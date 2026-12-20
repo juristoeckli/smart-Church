@@ -438,7 +438,17 @@ try {
   assert.deepEqual(await roster(event),beforeEmpty);
   assert.equal((await settings()).emptyRosterConflicts,1);
   assert.ok(JSON.stringify(await roster(second)).includes("Updated despite omitted roster"));
-  console.log("PASS omitted staffing retries once, protects saved roles and allows independent event updates");
+  const listedRoles = events[0].eventServices;
+  delete events[0].eventServices;
+  reads=0;
+  events[1].eventServices[0].name="Updated with no roster in index";
+  await runRoster();
+  assert.equal(reads,2);
+  assert.deepEqual(await roster(event),beforeEmpty);
+  assert.deepEqual((await settings()).emptyRosterEvents.map(row=>row.id),[event]);
+  assert.ok(JSON.stringify(await roster(second)).includes("Updated with no roster in index"));
+  events[0].eventServices=listedRoles;
+  console.log("PASS omitted staffing with and without index roles protects saved roles and allows independent event updates");
   globalThis.fetch=emptySource;
   reads=0;
   events[1].eventServices[0].name="Updated during conflict";
@@ -642,17 +652,29 @@ try {
   const savedDirect = await roster(newId);
   const savedMigrated = await roster(event);
   const unknown = { id: 77, serviceId: 999, isValid: true };
+  let cancellationRoster = "omitted";
   const cancellationRows = [fresh, events[0]].map(row => ({ ...row, isCanceled: true, eventServices: [unknown] }));
   globalThis.fetch = async url => {
     const path = new URL(url).pathname;
     if (path === "/api/events") return Response.json({ data: cancellationRows });
     const row = cancellationRows.find(item => path === "/api/events/" + item.id);
-    return row ? Response.json({ data: row }) : normalSource(url);
+    if (!row) return normalSource(url);
+    if (!row.isCanceled || cancellationRoster === "partial") return Response.json({data:row});
+    return Response.json({data:{id:row.id,isCanceled:true,eventServices:cancellationRoster === "empty" ? [] : undefined}});
   };
   const lifecycle = async () => (await query("SELECT action FROM service_event_lifecycle_audit ORDER BY action")).rows.map(row => row.action);
   await runRoster();
   await runRoster();
   assert.deepEqual(await lifecycle(), ["cancelled", "cancelled"]);
+  assert.deepEqual(await roster(newId),savedDirect);
+  assert.deepEqual(await roster(event),savedMigrated);
+  for (cancellationRoster of ["empty","partial"]) {
+    await runRoster();
+    assert.deepEqual(await lifecycle(), ["cancelled", "cancelled"]);
+    assert.deepEqual(await roster(newId),savedDirect);
+    assert.deepEqual(await roster(event),savedMigrated);
+  }
+  console.log("PASS cancellations with omitted, empty and partial staffing preserve direct and migrated rosters");
   assert.equal((await settings()).missingServiceCount, 0);
   await query("UPDATE service_events SET cancelled_by=$2, cancellation_reason='Local decision' WHERE id=$1", [event, recoveredContact]);
   cancellationRows.forEach(row => row.isCanceled = false);

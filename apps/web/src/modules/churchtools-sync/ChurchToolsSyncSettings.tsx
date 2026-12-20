@@ -40,10 +40,10 @@ type SyncStatus = {
   migration?: { includePersonStatuses?: boolean; includePersonLocations?: boolean; page: number; total: number; created: number; updated: number; skipped: number; failed?: number; failedRecords?: Array<{ area: string; sourceId: string }>; complete: boolean; previewAt: string; startDate: string; endDate: string } | null;
 };
 const emptyRosterWarnings = {
-  en: "Events skipped because ChurchTools listed assignments but returned an empty roster twice. Check event permissions and sync again.",
-  de: "Übersprungene Termine mit Diensten in der Übersicht, aber zweimal leerem Dienstplan. Bitte Terminrechte prüfen und erneut synchronisieren.",
-  fr: "Événements ignorés après deux réponses vides malgré des affectations dans la liste. Vérifiez les droits et relancez la synchronisation.",
-  it: "Eventi saltati dopo due risposte vuote nonostante gli incarichi in elenco. Controlla le autorizzazioni e sincronizza di nuovo.",
+  en: "Events skipped after two attempts because ChurchTools omitted the roster or returned an empty roster despite listed assignments. Check event permissions and sync again.",
+  de: "Termine nach zwei Versuchen übersprungen. Der Dienstplan fehlte oder war trotz aufgeführter Dienste leer. Bitte Terminrechte prüfen und erneut synchronisieren.",
+  fr: "Événements ignorés après deux tentatives. Le planning était absent ou vide malgré les affectations indiquées. Vérifiez les droits et relancez la synchronisation.",
+  it: "Eventi saltati dopo due tentativi. Il piano dei turni mancava o era vuoto nonostante gli incarichi in elenco. Controlla le autorizzazioni e sincronizza di nuovo.",
 };
 type StaffingSyncSummary = { missingServiceEvents?: ReviewService[]; missingServiceCount?: number; appendedEvents?: (ReviewService & { roles: string[] })[]; emptyRosterEvents?: ReviewService[]; emptyRosterConflicts?: number; positions: number; eventsWithPositions: number; eventsChecked: number; skippedAmbiguousRoster?: number; unmatchedPositions?: number; mixedEventsForReview?: number;
   breakdown?: { conflicts?: number; named: number; idOnly: number; hidden: number; vacant: number; accepted: number; pending: number };

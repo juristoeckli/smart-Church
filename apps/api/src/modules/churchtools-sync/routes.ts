@@ -1241,16 +1241,20 @@ const visibleStaffingConflictSql = `SELECT e.id,e.title,e.event_date::text AS da
   WHERE e.department_id=$1 AND e.cancelled_at IS NULL AND
     (p.instance_url=$2 OR (p.event_id IS NULL AND e.source_system='churchtools' AND e.source_id IS NOT NULL))`;
 
-async function readChurchToolsEventAssignments(config: Settings, token: string, events: JsonObject[], skipped?: Set<string>) {
+async function readChurchToolsEventAssignments(config: Settings, token: string, events: JsonObject[], skipped?: Set<string>, partialRosterIds?: Set<string>) {
   const results = await mapConcurrent(events, 6, async (row) => {
     // The event index can contain just part of the roster even when eventServices is present.
     const id = idOf(row);
     if (!id) return row;
     // Never reconstruct names from a potentially stale or differently permissioned index.
     const expectsRoster = row.isCanceled !== true && churchToolsAssignments(row).some(item => item.isValid !== false);
-    const detail = await readChurchToolsEventDetails(config, token, id, expectsRoster, Boolean(skipped && expectsRoster));
-    if (expectsRoster && detail.data.isCanceled !== true && detail.assignments.length === 0) {
-      if (!skipped) throw new Error("ChurchTools lists assignments but returned an empty event roster. Check event permissions and retry the migration preview.");
+    const detail = await readChurchToolsEventDetails(config, token, id, expectsRoster);
+    if (detail && (row.isCanceled === true || detail.data.isCanceled === true) && !detail.assignments.length) {
+      partialRosterIds?.add(id);
+    }
+    // A missing field is not an instruction to remove the saved roster.
+    if (!detail || (detail.omitted && !partialRosterIds) || (expectsRoster && detail.data.isCanceled !== true && detail.assignments.length === 0)) {
+      if (!skipped) throw new Error("ChurchTools did not return a complete event roster. Check event permissions and retry the migration preview.");
       skipped.add(id);
       return row;
     }
@@ -1266,16 +1270,15 @@ async function readChurchToolsEventAssignments(config: Settings, token: string, 
   return skipped?.size ? results.filter(row => !skipped.has(idOf(row))) : results;
 }
 
-async function readChurchToolsEventDetails(config: Settings, token: string, id: string, retryEmpty: boolean, skipMissing = false) {
+async function readChurchToolsEventDetails(config: Settings, token: string, id: string, retryEmpty: boolean) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const { data } = await get(config.instance_url, token, `events/${encodeURIComponent(id)}`);
     if (!data || idOf(data) !== id) break;
     const assignments = data.eventServices ?? data.event_services ?? data.services;
     if (assignments == null) {
       if (!attempt) continue;
-      // Only a scheduled conflict can use this result, and the caller skips the whole event.
-      if (skipMissing && data.isCanceled !== true) return { data, assignments: [] as JsonObject[] };
-      break;
+      // A verified cancellation remains authoritative even when its roster is withheld.
+      return data.isCanceled === true ? { data, assignments: [] as JsonObject[], omitted: true } : null;
     }
     if (!Array.isArray(assignments) || assignments.some(item => !item || typeof item !== "object" || Array.isArray(item))) break;
     if (!attempt && retryEmpty && data.isCanceled !== true && assignments.length === 0) continue;
@@ -1731,9 +1734,10 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         });
         const departmentProfile = await pool!.query<{ time_zone: string }>("SELECT time_zone FROM departments WHERE id=$1", [departmentId]);
         const emptyRosterConflicts = new Set<string>();
-        const detailedEvents = await readChurchToolsEventAssignments(config, token, events, emptyRosterConflicts);
-        const serviceCatalog = await churchToolsEventRoles(config, token, detailedEvents);
         const partialRosterIds = new Set<string>();
+        const detailedEvents = await readChurchToolsEventAssignments(config, token, events, emptyRosterConflicts, partialRosterIds);
+        const serviceCatalog = await churchToolsEventRoles(config, token, detailedEvents);
+
         const missingServiceIds = new Set<string>();
         const staffedEvents = detailedEvents.map(row => {
           // Never replace a saved roster with a partial list. Do not defer privacy changes.
@@ -4258,7 +4262,9 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       let candidates: Array<{ ref?: string; concealed: boolean; position?: ReturnType<typeof mapChurchToolsEventPositions>[number] }>;
       try {
         const token = decrypt(config.encrypted_login_token);
-        const { data, assignments } = await readChurchToolsEventDetails(config, token, event.source_id, true);
+        const detail = await readChurchToolsEventDetails(config, token, event.source_id, true);
+        if (!detail) return reply.code(502).send({ error: "ChurchTools omitted the event roster. Check the integration's event permissions." });
+        const { data, assignments } = detail;
         if (data.isCanceled === true) return reply.code(409).send({ error: "This event was cancelled in ChurchTools." });
         const { roles, groups, limited, missingReferences, unavailable } = await churchToolsEventRoles(config, token, [{ eventServices: assignments }], true);
         catalogUnavailable = unavailable;
