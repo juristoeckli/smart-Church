@@ -540,6 +540,16 @@ try {
   assert.deepEqual(await roster(newId), savedDirect);
   assert.deepEqual(await roster(event), savedMigrated);
   assert.deepEqual((await settings()).missingServiceEvents.map(row => row.id), [newId]);
+  cancellationRows[0].eventServices.push({ id: 51, serviceId: 1, person: { icon: "user-shield" }, name: "Private", isValid: true });
+  await runRoster();
+  await runRoster();
+  const redacted = await roster(newId);
+  assert.equal(redacted[0].sourceAssigneeName, concealedChurchToolsAssigneeLabel);
+  assert.equal(redacted[0].contactId, undefined);
+  assert.deepEqual(redacted[1], savedDirect[1]);
+  assert.equal((await query("SELECT * FROM event_position_responses WHERE event_id=$1",[newId])).rowCount, 0);
+  assert.doesNotMatch(JSON.stringify(redacted), /Changed pastor|Private/);
+  console.log("PASS concealed pastor cleared during incomplete sync without changing Band");
   console.log("PASS partial roster cancellation, restoration, local override and idempotent audit");
   console.log("PASS contradictory roster retry, preservation, independent event progress and genuine empty roster");
   console.log("PASS full sync resolves unique active contacts without a people feed and skips duplicates");

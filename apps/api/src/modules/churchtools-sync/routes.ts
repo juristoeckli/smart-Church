@@ -1485,6 +1485,19 @@ function mapChurchToolsEventPositions(assignments: JsonObject[], serviceRoles: M
   });
 }
 
+async function redactPartialRoster(db: PoolClient, departmentId: string, eventId: string,
+  previous: StoredChurchToolsStaffingPosition[], assignments: JsonObject[], instanceUrl: string, sourceEventId: string) {
+  const hidden = assignments.filter(item => item.isValid !== false && isConcealedChurchToolsPerson(item.person))
+    .map(item => ({ ref: churchToolsStaffingRef(instanceUrl, sourceEventId, item.id), concealed: true }));
+  if (!hidden.length) return;
+  const result = reconcileChurchToolsStaffing(previous, hidden, false, { instanceUrl, sourceEventId });
+  if (!result.concealedIndexes.length) return;
+  await db.query(`UPDATE service_events SET positions=$3::jsonb,updated_at=now()
+    WHERE id=$1 AND department_id=$2 AND positions IS DISTINCT FROM $3::jsonb`,
+    [eventId, departmentId, JSON.stringify(result.positions)]);
+  await clearStaleChurchToolsStaffingResponses(db, eventId, previous, result.positions);
+}
+
 async function clearStaleChurchToolsStaffingResponses(db: PoolClient, eventId: string,
   previous: readonly StoredChurchToolsStaffingPosition[], next: readonly StoredChurchToolsStaffingPosition[]) {
   const replaced = previous.flatMap((position, index) => {
@@ -1693,10 +1706,9 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const staffedEvents = detailedEvents.map(row => {
           // Never replace a saved roster with a partial list. Do not defer privacy changes.
           const active = churchToolsAssignments(row).filter(item => item.isValid !== false);
-          if (active.some(item => isConcealedChurchToolsPerson(item.person))) return row;
           const known = active.filter(item => {
             const service = String(item.serviceId ?? item.service?.id ?? "");
-            return !service || inlineServiceName(item) || serviceCatalog.roles.has(service) || firstText(item.title);
+            return isConcealedChurchToolsPerson(item.person) || !service || inlineServiceName(item) || serviceCatalog.roles.has(service) || firstText(item.title);
           });
           if (known.length === active.length) return row;
           partialRosterIds.add(idOf(row));
@@ -1886,7 +1898,11 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               FOR UPDATE OF local`, [departmentId, config.instance_url, event.sourceId]);
             if (migrated) {
               await applyChurchToolsEventCancellation(db, departmentId, migrated.id, event.cancelled);
-              if (partialRosterIds.has(event.sourceId)) continue;
+              if (partialRosterIds.has(event.sourceId)) {
+                await redactPartialRoster(db, departmentId, migrated.id, migrated.positions ?? [],
+                  assignmentsByEvent.get(event.sourceId) ?? [], config.instance_url, event.sourceId);
+                continue;
+              }
               await saveChurchToolsEventResponsibles(db, departmentId, migrated.id, config.instance_url, event.sourceResponsiblePersonIds, personMap);
               // Reviewed migration events may include local overrides alongside upstream slots.
               const grants = protectedAgenda.grants.get(event.sourceId);
@@ -1982,7 +1998,11 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                 [found.rows[0].id, departmentId, ...data.slice(1, 11), preserveRoster]);
               await applyChurchToolsEventCancellation(db, departmentId, found.rows[0].id, event.cancelled);
               await saveChurchToolsEventResponsibles(db, departmentId, found.rows[0].id, config.instance_url, event.sourceResponsiblePersonIds, personMap);
-              if (preserveRoster) continue;
+              if (preserveRoster) {
+                await redactPartialRoster(db, departmentId, found.rows[0].id, found.rows[0].positions ?? [],
+                  assignmentsByEvent.get(event.sourceId) ?? [], config.instance_url, event.sourceId);
+                continue;
+              }
               const previous = found.rows[0].positions ?? [];
               await clearStaleChurchToolsStaffingResponses(db, found.rows[0].id, previous, positions);
               await queueChurchToolsMappedStaffingWatchChanges(db, { departmentId, eventId: found.rows[0].id, previous, next: positions });
