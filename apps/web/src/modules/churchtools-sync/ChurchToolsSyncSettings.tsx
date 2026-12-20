@@ -297,10 +297,10 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false, onO
         <StaffingReviewEvents repair={{ csrfToken, t }} key={departmentId + ":" + status?.lastSyncAt + ":" + Boolean(staffingResult)} departmentId={departmentId}
           initial={staffingSummary} onOpenEvent={onOpenEvent} lastSyncAt={status?.lastSyncAt} reload={load} />
         {Boolean(staffingSummary.missingServiceCount) && <p role="status">{{
-          en: "Events skipped because a role name was unavailable. Check ChurchTools service permissions and sync again.",
-          de: "Anlässe wegen fehlender Dienstnamen übersprungen. Dienstberechtigungen in ChurchTools prüfen und erneut synchronisieren.",
-          fr: "Événements ignorés faute de nom de rôle. Vérifiez les autorisations des services dans ChurchTools et relancez la synchronisation.",
-          it: "Eventi ignorati per nomi di ruolo mancanti. Verifica i permessi dei servizi in ChurchTools e sincronizza di nuovo.",
+          en: "Events with incomplete staffing because a role name was unavailable. Check ChurchTools service permissions and sync again.",
+          de: "Anlässe mit unvollständiger Einteilung wegen fehlender Dienstnamen. Dienstberechtigungen in ChurchTools prüfen und erneut synchronisieren.",
+          fr: "Événements avec des affectations incomplètes faute de nom de rôle. Vérifiez les autorisations des services dans ChurchTools et relancez la synchronisation.",
+          it: "Eventi con assegnazioni incomplete per nomi di ruolo mancanti. Verifica i permessi dei servizi in ChurchTools e sincronizza di nuovo.",
         }[getActiveLanguage()]} ({staffingSummary.missingServiceCount})</p>}
         <SkippedRosterList key={"missingServiceEvents:" + departmentId + ":" + status?.lastSyncAt + ":" + connectionRevision}
           events={staffingSummary.missingServiceEvents} departmentId={departmentId} csrfToken={csrfToken}

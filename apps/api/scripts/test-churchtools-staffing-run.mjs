@@ -477,6 +477,32 @@ try {
   events[0].eventServices=[];
   assert.equal(await runRoster(),undefined);
   assert.equal((await roster(event)).length,0);
+  await query("ALTER TABLE service_events ADD kind text, ADD end_time time, ADD location text, ADD description text, ADD room text, ADD time_plan jsonb, ADD created_at timestamptz");
+  const fresh = { id: 103, name: "New service", startDate: new Date().toISOString(), eventServices: [
+    { id: 51, serviceId: 1, name: "New pastor", isValid: true },
+    { id: 51, serviceId: 999, name: "Unverified role", isValid: true },
+  ] };
+  globalThis.fetch = async url => {
+    const path = new URL(url).pathname;
+    if (path === "/api/events") return Response.json({ data: [fresh] });
+    if (path === "/api/events/103") return Response.json({ data: fresh });
+    return normalSource(url);
+  };
+  await runRoster();
+  const newId = (await query("SELECT id FROM service_events WHERE source_id='103'")).rows[0].id;
+  assert.deepEqual((await roster(newId)).map(p => p.name), ["Pastor"]);
+  assert.deepEqual((await settings()).missingServiceEvents.map(row => row.id), [newId]);
+  assert.equal((await roster(newId))[0].churchToolsStaffingRef, undefined);
+  fresh.eventServices[1].id = 52;
+  fresh.eventServices[0].name = "Changed pastor";
+  await runRoster();
+  assert.equal((await roster(newId))[0].sourceAssigneeName, "New pastor");
+  fresh.eventServices[1].serviceName = "Band";
+  await runRoster();
+  assert.deepEqual((await roster(newId)).map(p => p.name), ["Pastor", "Band"]);
+  assert.equal((await roster(newId))[0].sourceAssigneeName, "Changed pastor");
+  assert.equal((await settings()).missingServiceCount, 0);
+  console.log("PASS new event with partial staffing, stable retry, complete recovery");
   console.log("PASS contradictory roster retry, preservation, independent event progress and genuine empty roster");
   console.log("PASS full sync resolves unique active contacts without a people feed and skips duplicates");
   console.log("PASS reopened vacancy clears obsolete acceptance and reports once");

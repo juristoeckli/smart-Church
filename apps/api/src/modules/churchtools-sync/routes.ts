@@ -1689,17 +1689,23 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const detailedEvents = await readChurchToolsEventAssignments(config, token, events, emptyRosterConflicts);
         const serviceCatalog = await churchToolsEventRoles(config, token, detailedEvents);
         const missingServiceIds = new Set<string>();
-        const staffedEvents = detailedEvents.filter(row => {
+        const staffedEvents = detailedEvents.map(row => {
           // Never replace a saved roster with a partial list. Keep the strict path for
           // cancellations and privacy changes that cannot safely be deferred.
           const active = churchToolsAssignments(row).filter(item => item.isValid !== false);
-          if (row.isCanceled === true || active.some(item => isConcealedChurchToolsPerson(item.person))) return true;
-          const unknown = active.some(item => {
+          if (row.isCanceled === true || active.some(item => isConcealedChurchToolsPerson(item.person))) return row;
+          const known = active.filter(item => {
             const service = String(item.serviceId ?? item.service?.id ?? "");
-            return service && !inlineServiceName(item) && !serviceCatalog.roles.has(service) && !firstText(item.title);
+            return !service || inlineServiceName(item) || serviceCatalog.roles.has(service) || firstText(item.title);
           });
-          if (unknown) missingServiceIds.add(idOf(row));
-          return !unknown;
+          if (known.length === active.length) return row;
+          missingServiceIds.add(idOf(row));
+          // Dropping an unnamed slot must not turn a duplicate ID into a trusted assignment.
+          const unique = uniqueChurchToolsStaffingRefs(active.map(item => ({ ref: churchToolsStaffingAssignmentId(item.id) })));
+          return { ...row, eventServices: known.map(item => {
+            const ref = churchToolsStaffingAssignmentId(item.id);
+            return ref && !unique.has(ref) ? { ...item, id: undefined } : item;
+          }) };
         });
         const services = mapEvents(staffedEvents, departmentProfile.rows[0]?.time_zone ?? "Europe/Zurich", serviceCatalog.roles, !serviceCatalog.limited, undefined, serviceCatalog.groups);
         const protectedAgenda = await churchToolsAgendaGrantLookup(pool, config, token, staffedEvents, false);
@@ -1877,6 +1883,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               JOIN service_events local ON local.id=provenance.event_id AND local.department_id=provenance.department_id
               WHERE provenance.department_id=$1 AND provenance.instance_url=$2 AND provenance.source_event_id=$3
               FOR UPDATE OF local`, [departmentId, config.instance_url, event.sourceId]);
+            if (migrated && missingServiceIds.has(event.sourceId)) continue;
             if (migrated) {
               await applyChurchToolsEventCancellation(db, departmentId, migrated.id, event.cancelled);
               await saveChurchToolsEventResponsibles(db, departmentId, migrated.id, config.instance_url, event.sourceResponsiblePersonIds, personMap);
@@ -1957,6 +1964,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                ) AS already_linked
                FROM service_events e WHERE e.department_id=$1 AND e.source_system='churchtools' AND e.source_id=$2 FOR UPDATE OF e`,
               [departmentId, event.sourceId]);
+            if (found.rowCount && missingServiceIds.has(event.sourceId)) continue;
             // The verified source pair was handled above. Never let a legacy ID
             // overwrite a migrated event tied to another source or connection.
             if (found.rows.some(row => row.already_linked)) {
@@ -1984,7 +1992,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                 skippedAmbiguousRoster++;
                 continue;
               }
-              if (matching.rowCount && event.cancelled === true) continue;
+              if (matching.rowCount && (event.cancelled === true || missingServiceIds.has(event.sourceId))) continue;
               if (matching.rowCount) await db.query("UPDATE service_events SET title=$3,kind='service',event_date=$4,is_all_day=$5,start_time=$6,end_time=$7,location=$8,description=$9,room=$10,positions=$11::jsonb,time_plan=COALESCE($12::jsonb,time_plan),source_system='churchtools',source_id=$13,updated_at=now() WHERE id=$1 AND department_id=$2", [matching.rows[0].id, departmentId, ...data.slice(1)]);
               if (matching.rowCount) {
                 await applyChurchToolsEventCancellation(db, departmentId, matching.rows[0].id, event.cancelled);
