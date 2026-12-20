@@ -3,23 +3,50 @@ import { createRoot } from "react-dom/client";
 import { StaffingRosterMatrix, buildStaffingMatrix } from "../../src/StaffingRosterMatrix";
 
 const role = { contactId: "person", name: "Audio", category: "Tech" };
-const early = { id: "a", title: "Early", eventDate: "2026-11-29", startTime: "09:00", endTime: "10:30",
+const early = { id: "a", rosterRevision: "1", title: "Early", eventDate: "2026-11-29", startTime: "09:00", endTime: "10:30",
   positions: [role, { ...role, name: "Declined", responseStatus: "declined" }] };
 const late = { ...early, id: "b", title: "Late", startTime: "10:00", endTime: "11:00",
   positions: [{ name: "Open" }, { ...role, name: "Video" }, { ...role, name: "Band", sourceResponseStatus: "declined" }] };
 const schedule = [early, late, { ...late, id: "c", cancelledAt: "2026-10-01" }, { ...late, id: "d", startTime: "10:30" }];
 const matrix = buildStaffingMatrix([early], [{ id: "person", firstName: "Lee", lastName: "Example" }],
   () => true, d => d, event => event.startTime);
-let opened;
+let opened, reviewed, calls = 0;
+window.fetch = async (path, options) => {
+  calls++;
+  if (path !== "/api/events/a/volunteer-conflicts" || options.headers["x-department-id"] !== "dept") throw Error("Wrong absence scope");
+  const conflict = { positionIndex: 0, name: "Audio", contactId: "person", absent: true };
+  const base = { conflicts: [], incomplete: false, rosterRevision: "1" };
+  if (calls === 2) return Response.json({ ...base, conflicts: [{ ...conflict, contactId: "changed" }] });
+  if (calls === 3) return Response.json({}, { status: 403 });
+  if (calls === 4) return Response.json({ ...base, incomplete: true });
+  if (calls === 5) return Response.json({ ...base, rosterRevision: "2", conflicts: [conflict] });
+  if (calls === 6) return Response.json({ ...base, unverified: true });
+  if (calls === 7) return Response.json({ ...base, conflicts: [{ ...conflict, absent: false, overlap: true }] });
+  return Response.json({ ...base, conflicts: [conflict, conflict, { ...conflict, positionIndex: 1, name: "Declined" }] });
+};
 const root = createRoot(document.getElementById("root"));
 function render(matrix, schedule) {
-  root.render(<StaffingRosterMatrix matrix={matrix} schedule={schedule}
+  root.render(<StaffingRosterMatrix departmentId="dept" onReviewAbsences={origin => { reviewed = origin; }} matrix={matrix} schedule={schedule}
   markedEvents={new Set()} today="2026-11-20" onOpenSlot={(event, index) => { opened = [event.id, index]; }} />);
  }
 render(matrix, schedule);
 const pause = () => new Promise(resolve => setTimeout(resolve, 80));
 async function check() {
   await pause();
+  const panel = document.querySelector(".roster-absences");
+  const checkAbsences = async () => { panel.querySelector("button").click(); await pause(); };
+  if (calls || !panel) throw Error("Unexpected automatic check");
+  await checkAbsences();
+  const roles = panel.querySelectorAll("small button");
+  if (roles.length !== 1 || !roles[0].textContent.includes("Audio") || panel.textContent.includes("Private reason")) throw Error("Wrong absence result");
+  roles[0].click();
+  if (opened.join() !== "a,0") throw Error("Wrong absent role");
+  panel.querySelector(".button-secondary").click();
+  if (reviewed.id !== "a" || reviewed.eventDate !== early.eventDate || reviewed.positions) throw Error("Wrong absence navigation");
+  for (const label of ["incomplete", "Could not check", "incomplete", "incomplete", "incomplete", "No absence conflicts"]) {
+    await checkAbsences();
+    if (!panel.textContent.includes(label) || panel.querySelector("small button")) throw Error("Incorrect absence status " + panel.textContent);
+  }
   const toggle = document.querySelector(".staffing-roster-tools input");
   const links = () => document.querySelectorAll(".staffing-roster-table .user-access-feedback button");
   if (!toggle || links().length) throw Error("Unexpected initial conflict state");

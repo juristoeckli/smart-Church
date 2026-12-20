@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { RosterAbsences } from "./modules/event-absences/RosterAbsences";
 import { StaffingCoverage } from "./StaffingCoverage";
 import { overlappingDuties, visibleDutySlots, eventPreachers, responsiblePeople, staffingAssignment, staffingDirectory } from "./staffing-directory";
 import { ResponsiblePeople } from "./StaffingPerson";
@@ -150,9 +151,11 @@ function rosterOverlaps(matrix: StaffingMatrix, schedule: ServiceEvent[]) {
   return { links, pairs };
 }
 
-export function StaffingRosterMatrix({ schedule, renderPlanner, onOpenSlot, openPerson, matrix, location, today, onOpenEvent, onOpenLiveRunSheet, onNotice, markedEvents, onToggleMarked }: {
+export function StaffingRosterMatrix({ departmentId, onReviewAbsences, schedule, renderPlanner, onOpenSlot, openPerson, matrix, location, today, onOpenEvent, onOpenLiveRunSheet, onNotice, markedEvents, onToggleMarked }: {
   openPerson?: (id: string) => void;
   matrix: StaffingMatrix;
+  departmentId: string;
+  onReviewAbsences?: (origin: { id: string; title: string; eventDate: string }) => void;
   schedule: ServiceEvent[];
   location: string;
   today: string;
@@ -235,6 +238,10 @@ export function StaffingRosterMatrix({ schedule, renderPlanner, onOpenSlot, open
           {row.preaching && <small>Preaching · <span data-no-translate>{row.preaching}</span></small>}
           {row.responsible && <small>Responsible: <ResponsiblePeople people={row.people} openPerson={openPerson} /></small>}
           {row.event.cancelledAt && <small>Cancelled</small>}
+          {onReviewAbsences && !row.event.cancelledAt && <RosterAbsences
+            key={departmentId + ":" + row.event.id + ":" + row.event.eventDate}
+            departmentId={departmentId} event={row.event} slots={[...row.roles.values()].flat()} openSlot={onOpenSlot}
+            review={({ id, title, eventDate }) => onReviewAbsences({ id, title, eventDate })} />}
         </th>
         {matrix.categories.map(({ key }) => <td key={key}>{row.roles.has(key) ? <ul>
           {row.roles.get(key)?.map((role) => <li key={role.index}><strong title={role.description}><button
