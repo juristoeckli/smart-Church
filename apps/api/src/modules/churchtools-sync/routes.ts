@@ -1688,18 +1688,19 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const emptyRosterConflicts = new Set<string>();
         const detailedEvents = await readChurchToolsEventAssignments(config, token, events, emptyRosterConflicts);
         const serviceCatalog = await churchToolsEventRoles(config, token, detailedEvents);
+        const partialRosterIds = new Set<string>();
         const missingServiceIds = new Set<string>();
         const staffedEvents = detailedEvents.map(row => {
-          // Never replace a saved roster with a partial list. Keep the strict path for
-          // cancellations and privacy changes that cannot safely be deferred.
+          // Never replace a saved roster with a partial list. Do not defer privacy changes.
           const active = churchToolsAssignments(row).filter(item => item.isValid !== false);
-          if (row.isCanceled === true || active.some(item => isConcealedChurchToolsPerson(item.person))) return row;
+          if (active.some(item => isConcealedChurchToolsPerson(item.person))) return row;
           const known = active.filter(item => {
             const service = String(item.serviceId ?? item.service?.id ?? "");
             return !service || inlineServiceName(item) || serviceCatalog.roles.has(service) || firstText(item.title);
           });
           if (known.length === active.length) return row;
-          missingServiceIds.add(idOf(row));
+          partialRosterIds.add(idOf(row));
+          if (row.isCanceled !== true) missingServiceIds.add(idOf(row));
           // Dropping an unnamed slot must not turn a duplicate ID into a trusted assignment.
           const unique = uniqueChurchToolsStaffingRefs(active.map(item => ({ ref: churchToolsStaffingAssignmentId(item.id) })));
           return { ...row, eventServices: known.map(item => {
@@ -1883,9 +1884,9 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               JOIN service_events local ON local.id=provenance.event_id AND local.department_id=provenance.department_id
               WHERE provenance.department_id=$1 AND provenance.instance_url=$2 AND provenance.source_event_id=$3
               FOR UPDATE OF local`, [departmentId, config.instance_url, event.sourceId]);
-            if (migrated && missingServiceIds.has(event.sourceId)) continue;
             if (migrated) {
               await applyChurchToolsEventCancellation(db, departmentId, migrated.id, event.cancelled);
+              if (partialRosterIds.has(event.sourceId)) continue;
               await saveChurchToolsEventResponsibles(db, departmentId, migrated.id, config.instance_url, event.sourceResponsiblePersonIds, personMap);
               // Reviewed migration events may include local overrides alongside upstream slots.
               const grants = protectedAgenda.grants.get(event.sourceId);
@@ -1973,7 +1974,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             const data = [departmentId, event.title.slice(0, 160), event.date, event.isAllDay ?? false, event.start, event.end, event.location.slice(0, 160), event.description, event.room.slice(0, 160), JSON.stringify(positions), event.hasEmbeddedAgenda ? JSON.stringify(event.timePlan) : null, event.sourceId];
             if (found.rowCount) {
               // A partial roster must not freeze schedule changes or invalidate saved duty replies.
-              const preserveRoster = missingServiceIds.has(event.sourceId);
+              const preserveRoster = partialRosterIds.has(event.sourceId);
               await db.query(`UPDATE service_events SET title=$3,kind='service',event_date=$4,is_all_day=$5,
                 start_time=$6,end_time=$7,location=$8,description=$9,room=$10,
                 positions=CASE WHEN $13::boolean THEN positions ELSE $11::jsonb END,
@@ -1998,7 +1999,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                 skippedAmbiguousRoster++;
                 continue;
               }
-              if (matching.rowCount && (event.cancelled === true || missingServiceIds.has(event.sourceId))) continue;
+              if (matching.rowCount && (event.cancelled === true || partialRosterIds.has(event.sourceId))) continue;
               if (matching.rowCount) await db.query("UPDATE service_events SET title=$3,kind='service',event_date=$4,is_all_day=$5,start_time=$6,end_time=$7,location=$8,description=$9,room=$10,positions=$11::jsonb,time_plan=COALESCE($12::jsonb,time_plan),source_system='churchtools',source_id=$13,updated_at=now() WHERE id=$1 AND department_id=$2", [matching.rows[0].id, departmentId, ...data.slice(1)]);
               if (matching.rowCount) {
                 await applyChurchToolsEventCancellation(db, departmentId, matching.rows[0].id, event.cancelled);
