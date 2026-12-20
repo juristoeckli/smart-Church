@@ -429,6 +429,7 @@ export interface VisitorFollowUp {
 export { serviceIntervals, serviceRecurrenceDates } from "./service-recurrence.js";
 export interface EventRecurrence {
   interval: typeof import("./service-recurrence.js").serviceIntervals[number];
+  excludedDates?: string[];
   endDate: string;
 }
 

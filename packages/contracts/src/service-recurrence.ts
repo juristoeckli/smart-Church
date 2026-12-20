@@ -4,7 +4,7 @@ import type { EventRecurrence } from "./index.js";
 export const serviceIntervals = ["weekly", "biweekly", "monthly", "monthly_weekday", "monthly_last"] as const;
 const day = 86400000;
 
-export function serviceRecurrenceDates(startDate: string, endDate: string, interval: EventRecurrence["interval"]) {
+export function serviceRecurrenceDates(startDate: string, endDate: string, interval: EventRecurrence["interval"], excludedDates: readonly string[] = []) {
   const start = Date.parse(startDate + "T00:00:00Z");
   const end = Date.parse(endDate + "T00:00:00Z");
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 366 * day
@@ -25,5 +25,8 @@ export function serviceRecurrenceDates(startDate: string, endDate: string, inter
       dates.push(date.toISOString().slice(0, 10));
     }
   }
-  return dates;
+  if (!excludedDates.length) return dates;
+  const excluded = new Set(excludedDates);
+  if (excluded.size !== excludedDates.length || excluded.has(startDate) || excludedDates.some(date => !dates.includes(date))) return [];
+  return dates.filter(date => !excluded.has(date));
 }

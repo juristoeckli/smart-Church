@@ -41,8 +41,30 @@ export function ServiceRecurrence({ start, interval, onInterval }: {
     <p>{translate("events.recurrenceHelp")}</p>
     {invalidLast && <p role="alert">{mismatch}</p>}
     {interval === "monthly_weekday" && ordinal === 5 && <p>{skipped}</p>}
-    {dates.length > 0 && <details><summary>{preview} ({dates.length})</summary>
-      <ol>{dates.map(date => <li key={date}><time dateTime={date}>{formatUserDate(date)}</time></li>)}</ol>
-    </details>}
+    {dates.length > 0 && <SeriesDates key={start + interval} dates={dates} preview={preview} />}
   </section>;
+}
+
+function SeriesDates({ dates, preview }: { dates: string[]; preview: string }) {
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const [skip, restore, first] = {
+    en: ["Skip", "Restore all dates", "First service"],
+    de: ["Auslassen", "Alle Termine wiederherstellen", "Erster Anlass"],
+    fr: ["Ignorer", "Rétablir toutes les dates", "Premier événement"],
+    it: ["Salta", "Ripristina tutte le date", "Primo evento"],
+  }[getActiveLanguage()];
+  const count = dates.filter(date => !excluded.includes(date)).length;
+  return <details>
+    <summary>{preview} ({count}{count !== dates.length && " / " + dates.length})</summary>
+    {count !== dates.length && <button className="button button-secondary" type="button" onClick={() => setExcluded([])}>{restore}</button>}
+    <ul>{dates.map((date, index) => {
+      const time = <time dateTime={date}>{formatUserDate(date)}</time>;
+      const omitted = excluded.includes(date);
+      return <li key={date}>{index === 0 ? <>{first} · {time}</> : <label>
+        <input type="checkbox" name="recurrenceExcludedDate" value={date} checked={omitted}
+          onChange={() => setExcluded(current => current.includes(date) ? current.filter(item => item !== date) : [...current, date])} />
+        {skip} {omitted ? <s>{time}</s> : time}
+      </label>}</li>;
+    })}</ul>
+  </details>;
 }

@@ -4,9 +4,16 @@ import { flushSync } from "react-dom";
 import { ServicesEvents } from "../../src/ServicesEvents";
 
 const requests = [];
-window.fetch = async url => {
+let submitted;
+window.fetch = async (url, options) => {
+  if (url === "/api/events" && options?.method === "POST") {
+    submitted = JSON.parse(options.body);
+    return Response.json({ error: "Test submission captured" }, { status: 400 });
+  }
   requests.push(String(url));
-  return Response.json([]);
+  const path = String(url).split("?")[0];
+  return ["/api/events", "/api/resources", "/api/service-plan-templates", "/api/worship/songs", "/api/event-position-swaps",
+    "/api/events/volunteer-qualifications"].includes(path) ? Response.json([]) : Response.json({}, { status: 404 });
 };
 const root = createRoot(document.getElementById("root"));
 const props = { accountId: "manager", departmentLocation: "Test", departmentTimeZone: "Europe/Zurich",
@@ -20,6 +27,19 @@ if (!button) throw Error("No schedule for location");
 button.click();
 setTimeout(() => {
   if (month()?.getAttribute("aria-pressed") !== "true") throw Error("Lost early Month selection");
+  flushSync(() => document.querySelector(".event-create-card").click());
+  const repeat = document.querySelector('select[name="recurrence"]');
+  const form = repeat.form;
+  form.elements.title.value = "Sunday";
+  repeat.value = "weekly";
+  flushSync(() => repeat.dispatchEvent(new Event("change", { bubbles: true })));
+  const skip = form.querySelector('[name="recurrenceExcludedDate"]');
+  flushSync(() => skip.click());
+  form.requestSubmit();
+  if (submitted?.recurrence?.interval !== "weekly" ||
+      submitted.recurrence.excludedDates?.join() !== skip.value ||
+      submitted.recurrence.endDate !== form.elements.recurrenceEndDate.value)
+    throw Error("Missing recurrence in event submission " + JSON.stringify(submitted) + form.querySelector(":invalid")?.name);
   root.unmount();
   document.body.textContent = "PASS schedule startup";
 }, 300);
