@@ -2,7 +2,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { EventAgendaGroupNotes } from "../../src/EventAgendaGroupNotes";
 import { SongTimingReview, servicePlanArrangementPatch, servicePlanSongPatch } from "../../src/WorshipArrangementDuration";
-import { LiveRunSheet } from "../../src/LiveRunSheet";
+import { PersonalRunSheets, LiveRunSheet } from "../../src/LiveRunSheet";
 import { EventSongSequence } from "../../src/EventSongSequence";
 import { sectionItemTotals, ServicePlanHeadingEditor } from "../../src/ServicePlanHeadingEditor";
 import { CopyEventAgenda, insertAgendaItems } from "../../src/CopyEventAgenda";
@@ -175,6 +175,22 @@ async function check() {
   exportButton("PDF").click();
   await waitFor(() => blob?.type === "application/pdf");
   if ((await blob.slice(0, 5).text()) !== "%PDF-") throw Error("Invalid personal PDF");
+  let selected;
+  const assignment = { id: "one", title: "Direct only", eventDate: "2099-01-02", startTime: "11:00",
+    viewerAgendaContactId: "self", timePlan: [{ title: "Read", startTime: "11:00", durationMinutes: 5, responsibleContactIds: ["self"] }] };
+  root.render(<PersonalRunSheets timeZone="UTC" formatDate={date => date} onOpen={event => { selected = event; }}
+    events={[assignment, { ...assignment, id: "two", title: "Cancelled", cancelledAt: "yesterday" },
+      { ...assignment, id: "three", title: "Restricted", timePlan: [{ ...assignment.timePlan[0], songRestricted: true }] },
+      { ...assignment, id: "four", title: "Imported", importedFrom: "churchtools", eventDate: "2099-01-01",
+        positions: [{ name: "Band", canRespond: true }], timePlan: [{ title: "Intro", position: "band", startTime: "11:00" }] }]} />);
+  await waitFor(() => document.querySelector(".personal-run-sheets summary"));
+  document.querySelector(".personal-run-sheets summary").click();
+  await waitFor(() => document.querySelector(".personal-run-sheets button"));
+  const groups = document.querySelectorAll(".personal-run-sheets section");
+  if (groups.length !== 2 || !groups[0].textContent.includes("Imported") || !groups[1].textContent.includes("Read"))
+    throw Error("Incorrect personal events");
+  groups[1].querySelector("button").click();
+  if (selected !== assignment) throw Error("Wrong event opened");
   let change;
   const review = (minutes, disabled = false) => <SongTimingReview
     plan={[{ ...cue, title: "Opening", durationMinutes: minutes }, cue, { ...cue, songRestricted: true }]}

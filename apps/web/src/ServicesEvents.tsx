@@ -65,7 +65,7 @@ import { StaffingCategorySettings, staffingCategoryKey, useStaffingCategories } 
 import { StaffingColumnPreferences, useStaffingColumnPreferences } from "./StaffingColumnPreferences";
 import { csvCell, printHtml } from "./service-exports";
 import { downloadServicePlanPdf, openServicePlanPrint, servicePlanSectionHeading, servicePlanSongDetails } from "./service-plan-print";
-import { hasLiveRunSheet, LiveRunSheet, LiveRunSheetDialog, LiveRunSheetShortcut } from "./LiveRunSheet";
+import { PersonalRunSheets, hasLiveRunSheet, LiveRunSheet, LiveRunSheetDialog, LiveRunSheetShortcut } from "./LiveRunSheet";
 import { RunSheetRowActions, useRunSheetOrdering } from "./RunSheetRowActions";
 import { normalizeServicePlanTiming, ServicePlanTimingBoundary, withoutSourceOffsets } from "./ServicePlanTimingBoundary";
 import { SharedEventAgenda } from "./SharedEventAgenda";
@@ -2353,6 +2353,10 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
 
 
 
+        {scheduleView === "list" && !isLoading && !loadError && eventsDepartmentId === departmentId &&
+          <PersonalRunSheets key={departmentId} events={staffingFilter === "mine" && !activeRole && !roleCategoryFilter
+            ? matchingResponsibleEvents : dutyRosterEvents} formatDate={formatEventDate} timeZone={departmentTimeZone}
+            onOpen={event => hasLiveRunSheet(event) ? openLiveRunSheet(event) : setDetailsEvent(event)} />}
         {scheduleView === "roster" && canManage ? (!staffingMatrix || isLoading || loadError ? <p className="empty-state">{loadError ? translate("events.scheduleLoadFailed") : translate("events.loading")}</p> : <>
           {!detailsEvent && <EventStaffingSubscriptions positionRoles={dutyRosterEvents.flatMap(event => (event.positions ?? []).filter(dutyPositionMatches))}
             watch={staffingRoleWatches} />}

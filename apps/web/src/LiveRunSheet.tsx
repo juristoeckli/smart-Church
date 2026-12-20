@@ -66,6 +66,57 @@ type LiveRunSheetProps = {
   event: ServiceEvent; contacts: Contact[]; timeZone: string; departmentId: string; csrfToken: string; canManage: boolean;
 };
 
+function slotMap(rows: ReturnType<typeof timedRunSheet>, groups: ReturnType<typeof scheduledSongGroups>) {
+  const schedule = new Map(rows.map(row => [row.item, row]));
+  for (const [anchor, included] of groups) {
+    const slot = schedule.get(anchor);
+    if (slot) for (const song of included) schedule.set(song, slot);
+  }
+  return schedule;
+}
+
+export function PersonalRunSheets({ events, formatDate, onOpen, timeZone }: {
+  events: readonly ServiceEvent[];
+  formatDate: (date: string) => string;
+  onOpen: (event: ServiceEvent) => void;
+  timeZone: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [title, untimed] = {
+    en: ["My run-sheet assignments", "No fixed time"],
+    de: ["Meine Einsätze im Ablaufplan", "Ohne feste Uhrzeit"],
+    fr: ["Mes interventions au programme", "Sans heure fixe"],
+    it: ["I miei incarichi in scaletta", "Senza orario fisso"],
+  }[getActiveLanguage()];
+  const matches = events.flatMap(event => {
+    if (event.cancelledAt || !event.timePlan?.length) return [];
+    const items = event.timePlan.filter(personalPlanMatcher(event.positions ?? [], event.viewerAgendaContactId));
+    return items.length ? [{ event, items }] : [];
+  }).sort((a, b) => a.event.eventDate.localeCompare(b.event.eventDate) ||
+    (a.event.startTime ?? "").localeCompare(b.event.startTime ?? ""));
+  if (!matches.length) return null;
+  return <details className="personal-run-sheets directory-card" onToggle={e => setExpanded(e.currentTarget.open)}>
+    <summary>{title} ({matches.reduce((total, group) => total + group.items.length, 0)}) · {timeZone}</summary>
+    {expanded && matches.map(({ event, items }) => {
+      const plan = event.timePlan ?? [];
+      const times = slotMap(timedRunSheet(event), scheduledSongGroups(plan));
+      const sections = runSheetSections(plan);
+      return <section key={event.id}>
+        <button type="button" className="staffing-person-link" onClick={() => onOpen(event)}>
+          <span data-no-translate>{[formatDate(event.eventDate), event.title, event.location, event.room].filter(Boolean).join(" · ")}</span>
+        </button>
+        <ul>{items.map((item, index) => {
+          const slot = times.get(item);
+          return <li key={item.agendaItemId ?? index}>
+            {slot ? scheduledLabel(slot) : untimed} · <span data-no-translate>{[sections.get(item), item.title,
+              ...effectiveServicePlanRoles(item)].filter(Boolean).join(" · ")}</span>
+          </li>;
+        })}</ul>
+      </section>;
+    })}
+  </details>;
+}
+
 export function hasLiveRunSheet(event: ServiceEvent) {
   return !event.cancelledAt && !event.importedFrom && Boolean(event.timePlan?.some(item => !item.isSectionHeading));
 }
@@ -127,11 +178,7 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
   const sections = runSheetSections(event.timePlan);
   const untimed = untimedRunSheetItems(event.timePlan, rows);
   const personal = event.timePlan.filter(personalPlanMatcher(event.positions ?? [], event.viewerAgendaContactId));
-  const schedule = new Map(rows.map(row => [row.item, row]));
-  for (const [anchor, included] of groups) {
-    const slot = schedule.get(anchor);
-    if (slot) for (const song of included) schedule.set(song, slot);
-  }
+  const schedule = slotMap(rows, groups);
   const [personalLabel, noTime, nowLabel, nextLabel] = {
     en: ["My scheduled duties", "No fixed time", "Now", "Next for me"],
     de: ["Meine Einsätze im Ablauf", "Ohne feste Uhrzeit", "Jetzt", "Mein nächster Einsatz"],
