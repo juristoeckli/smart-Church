@@ -41,6 +41,17 @@ const planned = buildWorshipSongUsage([
   { ...event, id: "lost", eventDate: today, timePlan: [{ songId: "a", arrangementUnavailable: true }] },
   { ...event, id: "explicit", eventDate: today, timePlan: [{ songId: "a", arrangementId: "1" }] },
 ], today, { includeUpcoming: true }, false, new Map([["a", "2"]]));
+const selectionEvents = [
+  { ...event, id: "history", timePlan: [{ songId: "a" }] },
+  { ...event, id: "explicit", eventDate: today, timePlan: [{ songId: "a", arrangementId: "2" }] },
+  { ...event, id: "implicit", eventDate: today, timePlan: [{ songId: "a" }, { songId: "a" }, { songId: "a", arrangementId: "1" }] },
+  { ...event, id: "missing", eventDate: today, timePlan: [{ songId: "a", arrangementUnavailable: true }, { songId: "a", arrangementId: "1" }] },
+  { ...event, id: "hidden", eventDate: today, timePlan: [{ songId: "a", songRestricted: true, arrangementUnavailable: true }] },
+];
+const selectedUsage = mode => buildWorshipSongUsage(selectionEvents, today, { includeUpcoming: true }, false, new Map([["a", "2"]]), mode);
+assert.deepEqual(selectedUsage("default").get("a").map(row => [row.id, row.arrangements]), [["implicit", ["2"]]]);
+assert.deepEqual(selectedUsage("unavailable").get("a").map(row => [row.id, row.arrangements]), [["missing", [undefined]]]);
+assert.equal(buildWorshipSongUsage(selectionEvents, today, null, true, new Map(), "default").size, 0);
 const matchingDefault = matchingArrangementUsage(planned, new Map([["a", new Set(["2"])]]));
 assert.deepEqual(matchingDefault.get("a").map(item => item.id), ["future", "implicit"]);
 assert.deepEqual(songUsageRows([song], matchingDefault).map(row => row[7]), ["Acoustic", "Acoustic"]);

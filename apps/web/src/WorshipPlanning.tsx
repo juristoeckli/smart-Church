@@ -76,6 +76,12 @@ const upcomingLabels = {
   it: ["Da oggi", "Prossimi 30 giorni", "Prossimi 90 giorni", "Periodo futuro", "In programma", "Non in programma nel periodo", "Prossimo utilizzo", "In programma ({count})", "Esporta brani in programma"],
 };
 
+const selectionLabels = {
+  en: ["Uses the current default", "Unavailable arrangement"],
+  de: ["Verwendet das aktuelle Standardarrangement", "Arrangement nicht verfügbar"],
+  fr: ["Utilise l’arrangement par défaut actuel", "Arrangement indisponible"],
+  it: ["Usa l’arrangiamento predefinito attuale", "Arrangiamento non disponibile"],
+};
 const exactUsageLabels = {
   en: "Count only scheduled arrangements matching the arrangement filters",
   de: "Nur eingeplante Arrangements zählen, die den Arrangementfiltern entsprechen",
@@ -218,6 +224,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
     date !== "" && (upcoming ? date < today : date >= today));
   const usageRangeInvalid = customUsage && (reversed || outsidePeriod);
   const [exactUsage, setExactUsage] = useState(false);
+  const selection = usageFilter === "default" || usageFilter === "unavailable" ? usageFilter : "all";
   const songUsage = useMemo(() => {
     if (!usageEvents || usageRangeInvalid) return undefined;
     const period = customUsage ? { from: usageFrom, to: usageTo, includeUpcoming: combined } : periodValue === "all" ? null : Number(periodValue);
@@ -225,8 +232,8 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
       eventMatchesCalendar(calendarIndex, usageCalendar, event.id)
       && eventMatchesAppointmentTags(calendarIndex, usageCalendar, usageAppointmentTags, event.id)) : usageEvents;
     const defaults = new Map(songs.map(song => [song.id, activeDefaultArrangementId(song)] as const));
-    return buildWorshipSongUsage(events, today, period, upcoming, defaults);
-  }, [usageEvents, songs, today, periodValue, upcoming, combined, customUsage, usageFrom, usageTo, usageRangeInvalid, calendarIndex, usageCalendar, usageAppointmentTags]);
+    return buildWorshipSongUsage(events, today, period, upcoming, defaults, selection);
+  }, [usageEvents, songs, today, selection, periodValue, upcoming, combined, customUsage, usageFrom, usageTo, usageRangeInvalid, calendarIndex, usageCalendar, usageAppointmentTags]);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -340,12 +347,12 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
     return [...planned.keys()].flatMap(id => { const song = byId.get(id); return song ? [song] : []; });
   }, [songs, songStatus, planned]);
   const usage = useMemo(() => {
-    if (!songUsage || !exactUsage || (!keyFilter && !sourceFilter && !bpmFilter && !meterFilter)) return songUsage;
+    if (!songUsage || selection === "unavailable" || !exactUsage || (!keyFilter && !sourceFilter && !bpmFilter && !meterFilter)) return songUsage;
     const allowed = new Map(activeSongs.map(song => [
       song.id, new Set(availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter, bpmFilter, meterFilter).map(item => item.id)),
     ] as const));
     return matchingArrangementUsage(songUsage, allowed);
-  }, [songUsage, exactUsage, activeSongs, planned, keyFilter, sourceFilter, bpmFilter, meterFilter]);
+  }, [songUsage, selection, exactUsage, activeSongs, planned, keyFilter, sourceFilter, bpmFilter, meterFilter]);
   const arrangementFilters = useMemo(() => {
     const tempos = new Set<number>();
     const meters = new Set<string>();
@@ -391,7 +398,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
       if (categoryFilter && !song.categories?.some(label => labelKey(label) === categoryFilter)) return false;
       if (songCategoryFilter && !song.categoryIds?.includes(songCategoryFilter)) return false;
       if (!songMatchesArrangementFilters(song, keyFilter, sourceFilter, planned?.get(song.id), bpmFilter, meterFilter)) return false;
-      if (usage && usageFilter !== "all" && usage.has(song.id) !== (usageFilter === "used")) return false;
+      if (usage && usageFilter !== "all" && usage.has(song.id) !== (usageFilter !== "unused")) return false;
       return !value || [song.title, song.authors, song.copyright, song.defaultKey, song.ccliNumber, ...(song.categories ?? []), ...(song.tags ?? []),
         ...availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter, bpmFilter, meterFilter).flatMap(arrangement => [arrangement.name, arrangement.key, worshipArrangementSourceName(arrangement), arrangement.managedSource?.shortCode]),
       ].some(field => field && labelKey(field).includes(value));
@@ -421,10 +428,14 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
     return matches;
   }, [songsMatchingOtherFilters, tagFilter, planned, usage, usageOrder, upcoming]);
 
+  const selectionLabel = selection === "all" ? "" : selectionLabels[getActiveLanguage()][selection === "default" ? 0 : 1];
   const [usageExportLabel, ...usageHeaders] = usageExport[getActiveLanguage()];
   function downloadSongUsage() {
     if (!canManage || !usage || !filteredSongs.length) return;
     const rows = [usageHeaders, ...songUsageRows(filteredSongs, usage)];
+    if (selectionLabel) {
+      for (const row of rows.slice(1)) row[7] = [row[7], selectionLabel].filter(Boolean).join(" · ");
+    }
     const csv = "\uFEFF" + rows.map(row => row.map(csvCell).join(",")).join("\r\n");
     const link = document.createElement("a");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
@@ -715,13 +726,14 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
         </div>}
         {!songDraft && usageEvents && <div className="form-row">
           {(keyFilter || sourceFilter || bpmFilter || meterFilter) && <label className="qualification-manager-active">
-            <input type="checkbox" checked={exactUsage} onChange={event => setExactUsage(event.currentTarget.checked)} />
+            <input type="checkbox" disabled={selection === "unavailable"} checked={selection !== "unavailable" && exactUsage} onChange={event => setExactUsage(event.currentTarget.checked)} />
             {exactUsageLabels[getActiveLanguage()]}
           </label>}
           <EventCalendarFilter index={calendarIndex} value={usageCalendar} onChange={setUsageCalendar} songUsage />
           <AppointmentTagFilter index={calendarIndex} calendar={usageCalendar} value={usageAppointmentTags} onChange={setUsageAppointmentTags} songUsage />
           <label>{translate("events.songUsagePeriod")}<select value={usagePeriod} onChange={event => {
             if (event.target.value !== "combined" && event.target.value.startsWith("next-") !== upcoming) { setUsageFrom(""); setUsageTo(""); }
+            if (usageFilter === "default" && !event.target.value.startsWith("next-") && event.target.value !== "combined") setUsageFilter("all");
             setUsagePeriod(event.target.value);
           }}>
             <option value="all">{translate("events.songUsageAllPast")}</option><option value="90">{translate("events.songUsage90")}</option>
@@ -734,6 +746,8 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
           <label>{translate("events.songUsage")}<select disabled={usageRangeInvalid} value={usageFilter} onChange={event => { setUsageFilter(event.target.value); setLinkedSongId(""); }}>
             <option value="all">{translate("events.songUsageAny")}</option><option value="used">{(combined || upcoming ? future[4] : translate("events.songUsageScheduled"))}</option>
             <option value="unused">{(combined || upcoming ? future[5] : translate("events.songUsageUnused"))}</option>
+            {(upcoming || combined) && <option value="default">{selectionLabels[getActiveLanguage()][0]}</option>}
+            <option value="unavailable">{selectionLabels[getActiveLanguage()][1]}</option>
           </select></label>
           {!planned && <label>{translate("events.songUsageOrder")}<select disabled={usageRangeInvalid} value={usageOrder} onChange={event => setUsageOrder(event.target.value)}>
             <option value="name">{translate("events.songTitle")}</option><option value="most">{translate("events.songUsageMost")}</option>
@@ -853,7 +867,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
             <summary>{(combined ? rangeLabels[1] : upcoming ? future[7] : translate("events.songUsageCount")).replace("{count}", String(history.length))} · {formatUserDate(history[0].eventDate)}</summary>
             {expandedUsage === song.id && <ul>{history.map(event => <li key={event.id}><button className="button button-quiet" type="button"
               onClick={() => onOpenUsageEvent(event.id)}>{formatUserDate(event.eventDate)} {event.startTime} · {event.title}</button>
-              <small data-no-translate>{usageArrangementNames(song, event).join(" · ")}</small></li>)}</ul>}
+              <small data-no-translate>{[...usageArrangementNames(song, event), selectionLabel].filter(Boolean).join(" · ")}</small></li>)}</ul>}
           </details> : <small>{(combined || upcoming ? future[5] : translate("events.songUsageUnused"))}</small>)}
           {!!song.categories?.length && <small>{translate("events.songCategories")} · {song.categories.join(", ")}</small>}
           {accessCategories.length > 0 && <small>{translate("events.songAccessCategories")} · {accessCategories.join(", ")}</small>}
