@@ -1285,6 +1285,10 @@ function inlineServiceCategory(item: JsonObject) {
     item.service?.serviceGroupName, item.serviceGroup?.title, item.service?.serviceGroup?.title);
 }
 
+function staffingGroupId(item: JsonObject) {
+  return String(item.serviceGroupId ?? item.serviceGroup?.id ?? item.service?.serviceGroupId ?? item.service?.serviceGroup?.id ?? "").trim();
+}
+
 type ChurchToolsEventRole = { name: string; category?: string };
 class ChurchToolsStaffingCatalogError extends Error {}
 
@@ -1292,14 +1296,17 @@ async function churchToolsEventRoles(config: Settings, token: string, events: Js
   const assignments = events.flatMap(churchToolsAssignments).filter(item => item.isValid !== false);
   const missingRoleNames = assignments.filter(item => (item.serviceId ?? item.service?.id) && !inlineServiceName(item));
   const needsRoleName = missingRoleNames.some(item => !isConcealedChurchToolsPerson(item.person));
-  const needsCategory = assignments.some(item => (item.serviceId ?? item.service?.id) && !inlineServiceCategory(item));
-  if (!missingRoleNames.length && !needsCategory) return { roles: new Map<string, ChurchToolsEventRole>(), limited: false, unavailable: false };
+  const uncategorized = assignments.filter(item => !inlineServiceCategory(item));
+  const requestedGroups = new Set(uncategorized.map(staffingGroupId).filter(Boolean));
+  const needsServices = missingRoleNames.length > 0 || uncategorized.some(item =>
+    (item.serviceId ?? item.service?.id) && !staffingGroupId(item));
+  const groups = new Map<string, string>();
   let catalog: Awaited<ReturnType<typeof listComplete>>;
   try {
-    catalog = await listComplete(config.instance_url, token, "services");
+    catalog = needsServices ? await listComplete(config.instance_url, token, "services") : { items: [], complete: true };
   } catch (error) {
     if ((!needsRoleName || allowPartial) && error instanceof ChurchToolsReadError && [403, 404].includes(error.status)) {
-      return { roles: new Map<string, ChurchToolsEventRole>(), limited: true, unavailable: true };
+      return { roles: new Map<string, ChurchToolsEventRole>(), groups, limited: true, unavailable: true };
     }
     throw new ChurchToolsStaffingCatalogError("ChurchTools service definitions are unavailable.", { cause: error });
   }
@@ -1308,8 +1315,7 @@ async function churchToolsEventRoles(config: Settings, token: string, events: Js
   }
   let limited = !catalog.complete;
   const groupId = (role: JsonObject) => String(role.serviceGroupId ?? role.serviceGroup?.id ?? "");
-  const groups = new Map<string, string>();
-  if (catalog.items.some(role => groupId(role) && !firstText(role.serviceGroupName, role.serviceGroup?.name))) {
+  if (requestedGroups.size || catalog.items.some(role => groupId(role) && !firstText(role.serviceGroupName, role.serviceGroup?.name))) {
     try {
       const result = await listComplete(config.instance_url, token, "servicegroups");
       limited ||= !result.complete;
@@ -1332,7 +1338,8 @@ async function churchToolsEventRoles(config: Settings, token: string, events: Js
     return id && name ? [[id, { name, ...(category ? { category } : {}) }] as const] : [];
   }));
   limited ||= missingRoleNames.some(item => !roles.has(String(item.serviceId ?? item.service?.id)));
-  return { roles, limited, unavailable: false };
+  limited ||= [...requestedGroups].some(id => !groups.has(id));
+  return { roles, groups, limited, unavailable: false };
 }
 
 async function readChurchToolsAgendaGroupCatalog(config: Settings, token: string) {
@@ -1437,7 +1444,7 @@ async function staffingContacts(db: PoolClient, dept: string, instanceUrl: strin
   return contactIds;
 }
 
-function mapChurchToolsEventPositions(assignments: JsonObject[], serviceRoles: Map<string, ChurchToolsEventRole>, requireRoleMetadata = false, allowWatchIdentity = false) {
+function mapChurchToolsEventPositions(assignments: JsonObject[], serviceRoles: Map<string, ChurchToolsEventRole>, requireRoleMetadata = false, allowWatchIdentity = false, groups?: ReadonlyMap<string, string>) {
   const active = assignments.filter(item => item.isValid !== false);
   const uniqueAssignmentIds = uniqueChurchToolsStaffingRefs(active.map(item => ({ ref: churchToolsStaffingAssignmentId(item.id) })));
   return active.flatMap((item) => {
@@ -1456,7 +1463,8 @@ function mapChurchToolsEventPositions(assignments: JsonObject[], serviceRoles: M
     }
     const { id: personId, conflict } = staffingPersonIdentity(item);
     const inlineCategory = inlineServiceCategory(item);
-    const category = (inlineCategory || firstText(serviceRoles.get(serviceId)?.category)).slice(0, 80);
+    const group = staffingGroupId(item);
+    const category = (inlineCategory || firstText(group ? groups?.get(group) : serviceRoles.get(serviceId)?.category)).slice(0, 80);
     const sourceAssigneeName = conflict ? "" : churchToolsAssigneeName(item, roleName);
     const sourceResponseStatus = (personId || sourceAssigneeName) && typeof item.isAccepted === "boolean"
       ? (item.isAccepted ? "accepted" : "pending") as "accepted" | "pending" : undefined;
@@ -1490,7 +1498,7 @@ async function clearStaleChurchToolsStaffingResponses(db: PoolClient, eventId: s
   await cancelReplacedPositionSwaps(db, eventId, replaced);
 }
 
-function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRoles = new Map<string, ChurchToolsEventRole>(), allowWatchIdentity = false, omittedEnds?: OmittedEventEnd[]) {
+function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRoles = new Map<string, ChurchToolsEventRole>(), allowWatchIdentity = false, omittedEnds?: OmittedEventEnd[], groups?: ReadonlyMap<string, string>) {
   return events.flatMap((row) => {
     const sourceId = idOf(row);
     const start = parseChurchToolsEventDateTime(row.startDate ?? row.start ?? row.startDateTime ?? row.date, row.date, row.startTime, timeZone);
@@ -1515,7 +1523,7 @@ function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRole
       date: start.date, isAllDay, start: isAllDay ? "00:00" : start.time, end,
       location: firstText(row.location?.name, row.location, row.place, row.calendarName, row.calendar?.name) || "ChurchTools",
       room: firstText(row.room?.name, row.room), description: firstText(row.description, row.note).slice(0, 2000),
-      positions: mapChurchToolsEventPositions(assignments, serviceRoles, false, allowWatchIdentity),
+      positions: mapChurchToolsEventPositions(assignments, serviceRoles, false, allowWatchIdentity, groups),
       sourceResponsiblePersonIds: normalizeChurchToolsResponsibleIds(row.sourceResponsiblePersonIds),
       hasEmbeddedAgenda: Array.isArray(row.agenda?.items) || Array.isArray(row.agendaItems),
       timePlan: agenda.flatMap((item) => {
@@ -1678,7 +1686,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const emptyRosterConflicts = new Set<string>();
         const staffedEvents = await readChurchToolsEventAssignments(config, token, events, emptyRosterConflicts);
         const serviceCatalog = await churchToolsEventRoles(config, token, staffedEvents);
-        const services = mapEvents(staffedEvents, departmentProfile.rows[0]?.time_zone ?? "Europe/Zurich", serviceCatalog.roles, !serviceCatalog.limited);
+        const services = mapEvents(staffedEvents, departmentProfile.rows[0]?.time_zone ?? "Europe/Zurich", serviceCatalog.roles, !serviceCatalog.limited, undefined, serviceCatalog.groups);
         const protectedAgenda = await churchToolsAgendaGrantLookup(pool, config, token, staffedEvents, false);
         const assignmentsByEvent = new Map(staffedEvents.map(event => [idOf(event), churchToolsAssignments(event)]));
         let skippedAmbiguousRoster = 0;
@@ -2075,7 +2083,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const staffedEvents = await readChurchToolsEventAssignments(config, token, eventsResult.items);
         const serviceCatalog = await churchToolsEventRoles(config, token, staffedEvents);
         const omittedEnds: OmittedEventEnd[] = [];
-        const events = mapEvents(staffedEvents, timeZone, serviceCatalog.roles, !serviceCatalog.limited, omittedEnds);
+        const events = mapEvents(staffedEvents, timeZone, serviceCatalog.roles, !serviceCatalog.limited, omittedEnds, serviceCatalog.groups);
         const protectedAgenda = await churchToolsAgendaGrantLookup(pool!, config, token, staffedEvents, request.body.includeAgendaGroupNotes === true);
         const agendaGroupNotes = request.body.includeAgendaGroupNotes ? { eligible: 0, skipped: 0 } : null;
         const mappedEvents = request.body.includeEventAgendas
@@ -4156,12 +4164,12 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         }
         const { data, assignments } = detail;
         if (data.isCanceled === true) return reply.code(409).send({ error: "This event was cancelled in ChurchTools." });
-        const { roles, limited, unavailable } = await churchToolsEventRoles(config, token, [{ eventServices: assignments }], true);
+        const { roles, groups, limited, unavailable } = await churchToolsEventRoles(config, token, [{ eventServices: assignments }], true);
         catalogUnavailable = unavailable;
         candidates = assignments.filter(item => item.isValid !== false).map(item => ({
           ref: churchToolsStaffingRef(config.instance_url, event.source_id!, item.id),
           concealed: isConcealedChurchToolsPerson(item.person),
-          position: mapChurchToolsEventPositions([item], roles, true, !limited)[0],
+          position: mapChurchToolsEventPositions([item], roles, true, !limited, groups)[0],
         }));
         catalog = limited || candidates.some(item => !item.position) ? "limited" : "complete";
       } catch (error) {

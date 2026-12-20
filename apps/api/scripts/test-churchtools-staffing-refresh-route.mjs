@@ -97,7 +97,26 @@ try {
     assert.equal(calls - before, 1, "complete nested service data needs only the event request");
     assert.deepEqual(await roster(), initialRoster);
   }
+  for (const service of [
+    { id: 1, name: "Pastor", serviceGroupId: 1 },
+    { id: 1, name: "Pastor", serviceGroup: { id: "1" } },
+  ]) {
+    assignment.service = service;
+    const before = calls;
+    const grouped = await refresh();
+    assert.equal(grouped.status, "current");
+    assert.equal(grouped.catalog, "complete");
+    assert.equal(calls - before, 2, "only event and service groups needed");
+    assert.deepEqual(await roster(), initialRoster);
+  }
+  assignment.service = { id: 1, name: "Pastor", serviceGroupId: 404 };
+  assert.equal((await refresh()).catalog, "limited");
+  const { churchToolsStaffingServiceRef: watchRef, ...savedRole } = initialRoster[1];
+  assert.ok(watchRef);
+  assert.deepEqual(await roster(), [initialRoster[0], savedRole], "keep the role but suspend unverified watches");
   delete assignment.service;
+  assert.equal((await refresh()).catalog, "complete");
+  assert.deepEqual(await roster(), initialRoster, "restore verified watch metadata");
   const serviceRef = (await roster())[1].churchToolsStaffingServiceRef;
   assert.ok(serviceRef);
   const role = randomUUID(), subscriber = randomUUID(), restricted = randomUUID();

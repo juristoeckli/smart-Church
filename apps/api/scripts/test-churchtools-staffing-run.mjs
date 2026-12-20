@@ -101,7 +101,7 @@ try {
       "/api/persons": [], "/api/groups": [], "/api/resources": [],
       "/api/events/101": events[0], "/api/events/102": events[1],
       "/api/services": [{ id: 1, name: "Pastor" }, { id: 2, name: "Audio" }],
-      "/api/servicegroups": [],
+      "/api/servicegroups": [{ id: 27, name: "Production" }],
     };
     assert.ok(responses[pathname], url);
     return Response.json({ data: responses[pathname] });
@@ -179,7 +179,7 @@ try {
   const priorPageCount = pages.length;
   events[1].eventServices[0].name = "Scheduled Pastor";
   events[1].eventServices[0].isAccepted = true;
-  events[1].eventServices.push({ id: 43, serviceId: 3, service: { id: 3, title: "Video", serviceGroup: { title: "Production" } }, name: "Video volunteer", isValid: true });
+  events[1].eventServices.push({ id: 43, serviceId: 3, service: { id: 3, title: "Video" }, serviceGroupId: 27, name: "Video volunteer", isValid: true });
   await query("UPDATE churchtools_sync_settings SET last_sync_attempt_at=now()-interval '2 hours', last_staffing_summary=NULL");
   tick();
   for (let attempt = 0; attempt < 150; attempt++) {
