@@ -173,6 +173,20 @@ try {
     await db.query("UPDATE service_events SET updated_at=updated_at+interval '1 microsecond' WHERE id=$1",[service]);
     assert.notEqual((await warning({manager:"yes"})).json().rosterRevision,revision);
     assert.deepEqual(response.json().conflicts,own);
+    assert.equal(response.json().unverified,false);
+    for (const [item,unverified] of [
+      [{name:"Open"},false], [{name:"Guest",guestAssigneeName:"Private Guest"},true],
+      [{name:"Pastor",sourcePastorName:"Private Pastor"},true],
+      [{name:"Unresolved",churchToolsUnresolvedAssignee:true},true],
+      [{name:"Hidden",contactId:people[0],churchToolsStaffingConcealed:true},true],
+      [{name:"Declined",sourceResponseStatus:"declined",sourceAssigneeName:"Private Guest"},false],
+    ]) {
+      await db.query("UPDATE service_events SET positions=$1 WHERE id=$2",[JSON.stringify([item]),service]);
+      const checked = (await warning({manager:"yes"})).json();
+      assert.equal(checked.unverified,unverified,item.name);
+      assert.deepEqual(checked.conflicts,[]);
+      assert.doesNotMatch(JSON.stringify(checked),/Private|Hidden|Unresolved/);
+    }
     const enabled = isServerModuleEnabled("event-absences");
     try {
       slots.push({name:"Pastor",contactId:people[2]}, {name:"Band",contactId:people[27]},

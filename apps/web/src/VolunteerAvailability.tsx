@@ -223,6 +223,7 @@ export function MarkedAvailabilityReview({ marked, ...props }: ReviewProps & { m
 export function EventVolunteerAvailabilityWarning({ departmentId, event, schedule, onOpenSlot, onReload, t, review }: ReviewProps & {
   event: ServiceEvent; review?: boolean;
 }) {
+  const [unverified, setUnverified] = useState(false);
   const [stale, setStale] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -234,6 +235,7 @@ export function EventVolunteerAvailabilityWarning({ departmentId, event, schedul
   useEffect(() => {
     const controller = new AbortController();
     setStale(false);
+    setUnverified(false);
     setConflicts([]);
     setLoading(true);
     setIncomplete(false);
@@ -248,6 +250,7 @@ export function EventVolunteerAvailabilityWarning({ departmentId, event, schedul
         const valid = data.conflicts.filter((item: { positionIndex?: number; name?: string } | null) =>
           item && typeof item.name === "string" && typeof item.positionIndex === "number"
           && Number.isSafeInteger(item.positionIndex) && item.positionIndex >= 0);
+        setUnverified(data.unverified === true);
         setConflicts(valid);
         setIncomplete(data.incomplete === true || valid.length !== data.conflicts.length);
       }).catch(() => { if (!controller.signal.aborted) setIncomplete(true); })
@@ -282,7 +285,7 @@ export function EventVolunteerAvailabilityWarning({ departmentId, event, schedul
         void onReload(refreshController.current.signal).finally(() => setRefreshing(false));
       }}>{refresh}</button></p>;
   }
-  if (review && (loading || (!incomplete && !conflicts.length))) {
+  if (review && (loading || (!incomplete && !unverified && !conflicts.length))) {
     const [checking, clear] = {
       en: ["Checking availability…", "No conflicts found"],
       de: ["Verfügbarkeit wird geprüft…", "Keine Konflikte gefunden"],
@@ -291,8 +294,15 @@ export function EventVolunteerAvailabilityWarning({ departmentId, event, schedul
     }[getActiveLanguage()];
     return <p role="status">{loading ? checking : clear}</p>;
   }
-  return incomplete || conflicts.length ? <section className="event-details-section">
+  const limited = {
+    en: "Some assignments have no visible linked contact. Their availability could not be checked.",
+    de: "Bei einigen Diensten ist kein verknüpfter Kontakt sichtbar. Ihre Verfügbarkeit konnte nicht geprüft werden.",
+    fr: "Certaines affectations n’ont pas de contact lié visible. Leur disponibilité n’a pas pu être vérifiée.",
+    it: "Alcuni incarichi non hanno un contatto collegato visibile. Non è stato possibile verificarne la disponibilità.",
+  }[getActiveLanguage()];
+  return incomplete || unverified || conflicts.length ? <section className="event-details-section">
     <h3>{t("Volunteer availability conflicts")}</h3>
+    {unverified && <p role="status">{limited}</p>}
     {incomplete && <p role="status">{warning} <button type="button" className="button button-quiet"
       onClick={() => { setIncomplete(false); setRetry(value => value + 1); }}>{tryAgain}</button></p>}
     <ul>{conflicts.map(({ positionIndex, name, contactId, absent: isAway, overlap: doubleBooked, duties }) => {
