@@ -31,6 +31,44 @@ function calendarCell(data: Calendar, person: Calendar["people"][number], day: s
   return { unique, duties };
 }
 
+function printCalendar(popup: Window, title: string, rows: string[][]) {
+  const doc = popup.document;
+  doc.title = title;
+  doc.documentElement.lang = getActiveLanguage();
+  const style = doc.createElement("style");
+  style.textContent = `
+    @page { size: landscape; margin: 12mm; }
+    body { font: 10pt/1.35 system-ui, sans-serif; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    table + table { break-before: page; }
+    caption { text-align: left; font-weight: bold; font-size: 14pt; padding-bottom: 8pt; }
+    tr { break-inside: avoid; }
+    th, td { text-align: left; vertical-align: top; padding: 4pt; border: 1px solid #aaa;
+      white-space: pre-wrap; overflow-wrap: anywhere; }
+    th:first-child { width: 14%; }
+    th:nth-child(2) { width: 18%; }
+  `;
+  doc.head.append(style);
+  doc.body.replaceChildren();
+  for (let start = 2; start < rows[0].length; start += 7) {
+    const table = doc.createElement("table");
+    table.createCaption().textContent = title;
+    const head = table.createTHead();
+    const body = table.createTBody();
+    rows.forEach((values, index) => {
+      const row = (index ? body : head).insertRow();
+      for (const value of [...values.slice(0, 2), ...values.slice(start, start + 7)]) {
+        const cell = doc.createElement(index ? "td" : "th");
+        cell.textContent = value;
+        row.append(cell);
+      }
+    });
+    doc.body.append(table);
+  }
+  popup.focus();
+  popup.print();
+}
+
 function CalendarExport({ departmentId, parameters, dates, time, expected, showConflicts }: {
   departmentId: string; parameters: string; dates: string[]; time: Intl.DateTimeFormat; expected: number; showConflicts: boolean;
 }) {
@@ -46,15 +84,26 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
   useEffect(() => () => active.current?.abort(), []);
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState(false);
-  async function download() {
+  const printLabel = { en: "Print all matching people", de: "Alle Treffer drucken",
+    fr: "Imprimer tous les résultats", it: "Stampa tutti i risultati" }[language];
+  const [blocked, setBlocked] = useState(false);
+  async function download(print = false) {
     if (active.current) return;
+    setError(false);
+    const popup = print ? window.open("", "_blank", "width=1100,height=760") : null;
+    setBlocked(print && !popup);
+    if (print && !popup) return;
+    if (popup) {
+      popup.opener = null;
+      popup.document.body.textContent = t.title + " …";
+    }
     const controller = new AbortController();
     active.current = controller;
-    setError(false);
+    controller.signal.addEventListener("abort", () => popup?.close(), { once: true });
     setProgress(0);
     try {
       const query = new URLSearchParams(parameters);
-      const lines = [[t.person, t.category, ...dates].map(csvCell).join(",")];
+      const lines = [[t.person, t.category, ...dates]];
       const seen = new Set<string>();
       for (let page = 1; ; page++) {
         query.set("page", String(page));
@@ -63,7 +112,7 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
         });
         if (!response.ok) throw new Error();
         const data = await response.json() as Calendar;
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || popup?.closed) return;
         const day = query.get("awayOn");
         if ((day ? data.daily?.[day] : data.total) !== expected || !data.people.length ||
           (showConflicts && (data.conflictsTruncated || !data.conflicts))) throw new Error();
@@ -78,26 +127,33 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
             const { unique, duties } = calendarCell(data, person, date, time, t.away, showConflicts);
             return [...unique, ...duties.map(duty => "⚠ " + duty)].join("\n");
           });
-          lines.push([person.displayName, roles.join(", "), ...cells].map(csvCell).join(","));
+          lines.push([person.displayName, roles.join(", "), ...cells]);
         }
         setProgress(lines.length - 1);
         if (!data.hasMore) break;
         if (lines.length - 1 >= expected) throw new Error();
       }
       if (lines.length - 1 !== expected) throw new Error();
+      if (popup) return printCalendar(popup, t.title, lines);
       const link = document.createElement("a");
       link.download = "team-absences-" + dates[0] + "-" + dates[dates.length - 1] + ".csv";
-      link.href = URL.createObjectURL(new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" }));
+      link.href = URL.createObjectURL(new Blob(["\uFEFF" + lines.map(row => row.map(csvCell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     } catch {
+      popup?.close();
       if (!controller.signal.aborted) setError(true);
     } finally {
       if (active.current === controller) { active.current = null; setProgress(null); }
     }
   }
   return <div className="event-absence-actions">
-    {progress === null ? <button type="button" className="button button-secondary" onClick={download}>{label} · CSV ({expected})</button>
+    {blocked && <span role="alert">{{ en: "Allow pop-ups to print.", de: "Zum Drucken Pop-ups erlauben.",
+      fr: "Autorisez les fenêtres contextuelles pour imprimer.", it: "Consenti le finestre a comparsa per stampare." }[language]}</span>}
+    {progress === null ? <>
+      <button type="button" className="button button-secondary" onClick={() => download()}>{label} · CSV ({expected})</button>
+      <button type="button" className="button button-secondary" onClick={() => download(true)}>{printLabel} ({expected})</button>
+    </>
       : <button type="button" className="button button-secondary" onClick={() => active.current?.abort()}>{cancel} ({progress}/{expected})</button>}
     {error && <span role="alert">{failed}</span>}
   </div>;
