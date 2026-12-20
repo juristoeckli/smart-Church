@@ -151,6 +151,44 @@ async function check() {
   requestFilter.dispatchEvent(new Event("change", { bubbles: true }));
   await pause();
   if (!reviewDraft().disabled) throw Error("Selection retained after filter change");
+  requestFilter.value = "Requested";
+  requestFilter.dispatchEvent(new Event("change", { bubbles: true }));
+  await pause();
+  const bulkButton = label => [...coveragePanel.querySelectorAll("button")].find(button => button.textContent.startsWith(label));
+  bulkButton("Select all linked").click();
+  await pause();
+  if (!coveragePanel.innerText.includes("People · 1 · Events · 3") || !coveragePanel.innerText.includes("Lee Example"))
+    throw Error("Wrong contact totals");
+  reviewDraft().click();
+  if (draft.map(item => item.event.id).join() !== "a,b,imported") throw Error("Unexpected bulk selection");
+  bulkButton("Clear selection").click();
+  await pause();
+  if (!reviewDraft().disabled || coveragePanel.querySelector("tbody input:checked")) throw Error("Not cleared");
+  const many = Array.from({ length: 11 }, (_, i) => ({ ...early, id: "many-" + i }));
+  render(buildStaffingMatrix(many, [{ id: "person", firstName: "Lee", lastName: "Example" }],
+    () => true, d => d, event => event.startTime), many, slots => { draft = slots; });
+  await pause();
+  bulkButton("Select all linked").click();
+  await pause();
+  if (!reviewDraft().disabled || !coveragePanel.innerText.includes("at most 10 events")) throw Error("Event limit");
+  coveragePanel.querySelector("tbody input").click();
+  await pause();
+  if (reviewDraft().disabled) throw Error("Ten events should be allowed");
+  const people = Array.from({ length: 101 }, (_, i) => ({ id: "id-" + i, firstName: "Person", lastName: String(i) }));
+  const groups = [0, 1, 2].map(i => ({ ...early, id: "group-" + i,
+    positions: people.slice(i * 40, (i + 1) * 40).map(person => ({ ...role, contactId: person.id })) }));
+  groups[2].positions.push({ ...role, contactId: people[0].id, sourceAssigneeName: "Name hidden in ChurchTools" });
+  render(buildStaffingMatrix(groups, people, () => true, d => d, event => event.startTime), groups, slots => { draft = slots; });
+  await pause();
+  bulkButton("Select all linked").click();
+  await pause();
+  if (!reviewDraft().disabled || coveragePanel.querySelectorAll("tbody input:checked").length !== 101)
+    throw Error("Person limit or hidden assignment");
+  coveragePanel.querySelector("tbody input").click();
+  await pause();
+  if (reviewDraft().disabled) throw Error("100 recipients should be allowed");
+  reviewDraft().click();
+  if (draft.length !== 100 || draft.some(item => item.event.id === "group-2" && item.index === 21)) throw Error("Hidden request included");
   document.body.textContent = "PASS roster overlaps";
 }
 check().catch(error => { document.body.textContent = String(error); });

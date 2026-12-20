@@ -136,6 +136,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
       return [{
         event: row.event, index: role.index,
         mailable: pendingReport && Boolean(onPendingDraft && role.contactId),
+        assignee: role.assignee, contactId: role.contactId,
         roleId: role.status === "Requested" ? undefined : editableRole(row.event, role.index),
         token: JSON.stringify([role.index, role.name, role.status, row.event.positions?.[role.index]?.contactId]),
         cells: [row.date, row.time, row.event.title, row.location, category.name, role.name, role.index + 1, label,
@@ -150,7 +151,17 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
   }[getActiveLanguage()];
   const selectionKey = (item: typeof details[number]) => JSON.stringify([item.roleId ?? item.index, item.event.id]);
   const selected = details.filter(item => (item.roleId || item.mailable) && choices.get(selectionKey(item)) === item.token);
-  const canDraft = details.some(row => row.mailable);
+  const mailable = details.filter(row => row.mailable);
+  const canDraft = mailable.length > 0;
+  const selectedDates = new Set(selected.map(row => row.event.id));
+  const selectedPeople = new Set(selected.map(row => row.contactId));
+  const draftLimit = selectedDates.size > 10 || selectedPeople.size > 100;
+  const [selectRequests, peopleLabel, eventLabel, limitLabel] = {
+    en: ["Select all linked requests", "People", "Events", "Choose at most 10 events and 100 people per email."],
+    de: ["Alle verknüpften Anfragen auswählen", "Personen", "Anlässe", "Pro E-Mail höchstens 10 Anlässe und 100 Personen auswählen."],
+    fr: ["Sélectionner toutes les demandes liées", "Personnes", "Événements", "Choisissez au maximum 10 événements et 100 personnes par courriel."],
+    it: ["Seleziona tutte le richieste collegate", "Persone", "Eventi", "Seleziona al massimo 10 eventi e 100 persone per email."],
+  }[getActiveLanguage()];
   const selectable = renderPlanner && details.some(item => item.roleId);
   const headings = byEvent ? [date, time, eventTitle, location, columns[0], columns[1], slot, status, ...(pendingReport ? [lastReminder] : [])]
     : eventTotals ? [date, time, eventTitle, location, ...columns.slice(2)] : columns;
@@ -194,10 +205,19 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
       <button type="button" className="button button-secondary" disabled={!report.length} onClick={exportCsv}>{byEvent ? exportDetails : download}</button>
       <button type="button" className="button button-secondary" disabled={!report.length} onClick={printReport}>{byEvent ? printDetails : print}</button>
     </div>
-    {canDraft && <button type="button" className="button button-secondary"
-      disabled={!selected.length} onClick={() => onPendingDraft?.(selected)}>
+    {canDraft && <div className="staffing-roster-tools">
+      <button type="button" className="button button-secondary" disabled={selected.length === mailable.length}
+        onClick={() => setChoices(new Map(mailable.map(row => [selectionKey(row), row.token])))}>
+        {selectRequests} ({mailable.length})
+      </button>
+      <button type="button" className="button button-secondary" disabled={!selected.length}
+        onClick={() => setChoices(new Map())}>{clear}</button>
+      <span role="status">{peopleLabel} · {selectedPeople.size} · {eventLabel} · {selectedDates.size}{draftLimit && " · " + limitLabel}</span>
+      <button type="button" className="button button-secondary"
+        disabled={!selected.length || draftLimit} onClick={() => onPendingDraft?.(selected)}>
       {({ en: "Review email for selected requests", de: "E-Mail für ausgewählte Anfragen prüfen", fr: "Vérifier le courriel pour les demandes sélectionnées", it: "Verifica email per le richieste selezionate" })[getActiveLanguage()]} ({selected.length})
-    </button>}
+      </button>
+    </div>}
     {selectable && <>
       <p>{hint}</p>
       {!!selected.length && <button className="button button-secondary" type="button" onClick={() => setChoices(new Map())}>{clear} ({selected.length})</button>}
@@ -211,15 +231,15 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
         <caption>{reportTitle} ({details.length})</caption>
         <thead><tr>{(selectable || canDraft) && <th scope="col">{choose}</th>}{headings.map((column, i) => <th key={i} scope="col">{column}</th>)}</tr></thead>
         <tbody>{details.map(row => <tr key={row.event.id + ":" + row.index}>
-          {(selectable || canDraft) && <td>{(row.roleId || row.mailable) && <input type="checkbox"
-            aria-label={[choose, row.cells[2], row.cells[0], row.cells[5], "#" + (row.index + 1)].join(" · ")}
+          {(selectable || canDraft) && <td>{(row.roleId || row.mailable) && <label><input type="checkbox"
+            aria-label={[choose, row.mailable && row.assignee, row.cells[2], row.cells[0], row.cells[5], "#" + (row.index + 1)].filter(Boolean).join(" · ")}
             checked={choices.get(selectionKey(row)) === row.token}
             onChange={e => {
               const next = new Map(choices);
               if (e.target.checked) next.set(selectionKey(row), row.token);
               else next.delete(selectionKey(row));
               setChoices(next);
-            }} />}</td>}
+            }} />{row.mailable && <span data-no-translate>{row.assignee}</span>}</label>}</td>}
           {row.cells.map((value, i) => <td key={i} data-no-translate>{i === 2
             ? <button type="button" className="staffing-person-link" aria-label={[value, row.cells[0], row.cells[5], "#" + (row.index + 1)].join(" · ")}
                 onClick={() => onOpenSlot(row.event, row.index)}>{value}</button>
