@@ -43,11 +43,19 @@ await tick();
 toggle().click();
 select.form.requestSubmit();
 await tick();
-if (writes.join() !== "/api/events/anchor/series?scope=following&staffing=selected,/api/events/anchor/series?scope=following&staffing=replace")
+const agenda = () => select.form.elements.replaceSeriesAgenda;
+agenda().click();
+select.form.requestSubmit();
+await tick();
+toggle().click();
+select.form.requestSubmit();
+await tick();
+const expected = ["selected&agenda=selected", "replace&agenda=selected", "replace&agenda=replace", "selected&agenda=replace"];
+if (writes.join() !== expected.map(pair => "/api/events/anchor/series?scope=following&staffing=" + pair).join())
   throw Error("Unexpected staffing request " + writes.join());
 await choose("all");
-if (toggle().checked) throw Error("Scope change retained replacement");
+if (toggle().checked || agenda().checked) throw Error("Scope change retained replacement");
 await choose("single");
-if (toggle()) throw Error("Series option in single edit");
+if (toggle() || agenda()) throw Error("Series option in single edit");
 root.unmount();
 document.body.textContent = "PASS series staffing";

@@ -4260,10 +4260,11 @@ app.get<{ Querystring: { eventId?: string; openDuties?: boolean } }>("/api/event
 async function lockServiceSeries(client: PoolClient, departmentId: string, seriesId: string) {
   const { rows } = await client.query<{
     id: string; event_date: string; start_time: string; source_system: string | null;
+    shared_agenda_source_id: string | null; agenda_locked: boolean;
     positions: ServiceEvent["positions"]; time_plan: ServiceEvent["timePlan"]; cancelled_at: Date | null; fact_definition_ids: string[] | null;
     registration_capacity: number | null; registration_waitlist_mode: EventWaitlistMode;
   }>(
-    `SELECT id,event_date::text,start_time::text,source_system,positions,time_plan,cancelled_at,fact_definition_ids,
+    `SELECT id,event_date::text,start_time::text,source_system,positions,time_plan,shared_agenda_source_id,agenda_locked,cancelled_at,fact_definition_ids,
             registration_capacity,registration_waitlist_mode
        FROM service_events WHERE department_id=$1 AND recurrence_id=$2 ORDER BY id FOR UPDATE`,
     [departmentId, seriesId],
@@ -4596,10 +4597,10 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
   finally { client.release(); }
 });
 
-app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following"; staffing?: "selected" | "replace" }; Body: CreateServiceEvent }>("/api/events/:id/series", {
+app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following"; staffing?: "selected" | "replace"; agenda?: "selected" | "replace" }; Body: CreateServiceEvent }>("/api/events/:id/series", {
   schema: {
     params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
-    querystring: { type: "object", properties: { scope: { type: "string", enum: ["all", "following"] }, staffing: { type: "string", enum: ["selected", "replace"] } } },
+    querystring: { type: "object", properties: { scope: { type: "string", enum: ["all", "following"] }, staffing: { type: "string", enum: ["selected", "replace"] }, agenda: { type: "string", enum: ["selected", "replace"] } } },
     body: { ...serviceEventBodySchema, properties: Object.fromEntries(Object.entries(serviceEventProperties).filter(([key]) => key !== "recurrence")) },
   },
 }, async (request, reply): Promise<ServiceEvent[] | { error: string }> => {
@@ -4668,10 +4669,16 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following"; st
       await client.query("ROLLBACK");
       return reply.code(400).send({ error: "Choose active event facts from this location." });
     }
-    const songPlan = event.timePlan && await prepareWorshipAgendaWrite(client, selectedDepartmentId, request.authenticatedUser!.id,
-      reusableServicePlan(event.timePlan), affected.map(row => ({ id: row.id, items: row.time_plan ?? [] })), series[selectedIndex].id);
+    const selected = series[selectedIndex];
+    if (event.timePlan && request.query.agenda === "replace" && affected.some(row => row.shared_agenda_source_id || row.agenda_locked)) {
+      await client.query("ROLLBACK");
+      return reply.code(409).send({ error: "The selection contains a locked or shared service plan. Turn off plan replacement or choose a different range." });
+    }
+    const agendaTargets = request.query.agenda === "replace" ? affected : [selected];
+    const songPlan = !selected.shared_agenda_source_id && event.timePlan ? await prepareWorshipAgendaWrite(client, selectedDepartmentId, request.authenticatedUser!.id,
+      request.query.agenda === "replace" ? reusableServicePlan(event.timePlan) : event.timePlan, agendaTargets.map(row => ({ id: row.id, items: row.time_plan ?? [] })), selected.id) : undefined;
     if (songPlan?.error) { await client.query("ROLLBACK"); return reply.code(400).send({ error: songPlan.error }); }
-    const plansByEvent = songPlan?.plans && Object.fromEntries(affected.map((row, index) => [row.id, songPlan.plans![index]]));
+    const plansByEvent = songPlan?.plans && Object.fromEntries(agendaTargets.map((row, index) => [row.id, songPlan.plans![index]]));
     const positionsByEvent = Object.fromEntries(staffing.targets.map(row => [row.id, preserveUnchangedChurchToolsStaffing(
       row.positions ?? [], preserveGuestAssignments(row.positions ?? [], event.positions ?? []))]));
     const newlyAssigned = staffing.targets.flatMap(row => newCatalogStaffingAssignments(row.positions ?? [], positionsByEvent[row.id]));

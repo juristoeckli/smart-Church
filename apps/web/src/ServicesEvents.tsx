@@ -1616,8 +1616,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       ...(!editingEvent?.agendaStatus?.locked ? { timePlan: timePlan.filter((item) => item.title.trim()).map((item) => ({ ...item, section: item.section?.trim() || undefined })) } : {}) };
     setIsSaving(true);
     try {
-      const staffing = new FormData(form).has("replaceSeriesStaffing") ? "replace" : "selected";
-      const seriesPath = editingEvent?.seriesId && seriesEditScope !== "single" ? `/series?scope=${seriesEditScope}&staffing=${staffing}` : "";
+      const options = new FormData(form);
+      const agenda = options.has("replaceSeriesAgenda") ? "replace" : "selected";
+      const staffing = options.has("replaceSeriesStaffing") ? "replace" : "selected";
+      const seriesPath = editingEvent?.seriesId && seriesEditScope !== "single" ? `/series?scope=${seriesEditScope}&staffing=${staffing}&agenda=${agenda}` : "";
       const response = await fetch(editingEvent ? `/api/events/${editingEvent.id}${seriesPath}` : "/api/events", {
         method: editingEvent ? "PUT" : "POST",
         headers: { "content-type": "application/json", "x-department-id": departmentId },
@@ -2723,7 +2725,16 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           </select>
         </label>}
         {editingEvent?.seriesId && seriesEditScope !== "single" && <fieldset key={editingEvent.id + seriesEditScope}>
-          <legend>{translate("events.positionsHeading")}</legend>
+          <legend>{({ en: "Series changes", de: "Serienänderungen", fr: "Modifications de la série", it: "Modifiche alla serie" })[getActiveLanguage()]}</legend>
+          {!editingEvent.agendaStatus?.locked && !editingEvent.sharedAgendaSourceId && <label className="event-series-update">
+            <input type="checkbox" name="replaceSeriesAgenda" />
+            {({
+              en: "Replace the service plan and songs on all selected dates with this plan",
+              de: "Ablauf und Lieder an allen ausgewählten Terminen durch diesen Ablauf ersetzen",
+              fr: "Remplacer le déroulement et les chants de toutes les dates sélectionnées par ce programme",
+              it: "Sostituisci il programma e i canti di tutte le date selezionate con questo programma",
+            })[getActiveLanguage()]}
+          </label>}
           <label className="event-series-update">
             <input type="checkbox" name="replaceSeriesStaffing" />
             {({
