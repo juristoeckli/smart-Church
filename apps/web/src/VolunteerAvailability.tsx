@@ -177,9 +177,15 @@ export function EventVolunteerAvailabilityWarning({ departmentId, eventId, t }: 
   const [conflicts, setConflicts] = useState<Array<{ positionIndex: number; name: string }>>([]);
   useEffect(() => {
     const controller = new AbortController();
+    setConflicts([]);
     void fetch(`/api/events/${eventId}/volunteer-conflicts`, { signal: controller.signal, headers: { "x-department-id": departmentId } })
       .then(async (response) => {
-        if (response.ok && !controller.signal.aborted) setConflicts((await response.json() as { conflicts: typeof conflicts }).conflicts);
+        if (!response.ok || controller.signal.aborted) return;
+        const data = await response.json();
+        if (controller.signal.aborted || !Array.isArray(data?.conflicts)) return;
+        setConflicts(data.conflicts.filter((item: { positionIndex?: number; name?: string } | null) =>
+          item && typeof item.name === "string" && typeof item.positionIndex === "number"
+          && Number.isSafeInteger(item.positionIndex) && item.positionIndex >= 0));
       }).catch(() => {});
     return () => controller.abort();
   }, [departmentId, eventId]);
