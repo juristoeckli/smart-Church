@@ -13,6 +13,9 @@ const song = {...hymn, active:true, arrangements:[choir,band], defaultArrangemen
 assert.equal(planArrangement(song),choir);
 assert.equal(planArrangement(song,"band"),band);
 assert.equal(planArrangement(song,"removed"),undefined);
+assert.equal(servicePlanSongDetails(song,undefined,"removed"),"Hymn · Selected arrangement unavailable");
+assert.equal(servicePlanSongDetails(song,choir,"removed"),"Hymn · Selected arrangement unavailable");
+assert.equal(servicePlanSongDetails(song,band,"band"),"Hymn · Band · Key: E · 90 BPM · 6/8");
 assert.deepEqual(rehearsalLinks(song,choir),{chart:choir.chartUrl,audio:undefined});
 assert.equal(rehearsalLinks(song,band).audio,undefined);
 assert.deepEqual(rehearsalLinks({...song,active:false},choir),{});

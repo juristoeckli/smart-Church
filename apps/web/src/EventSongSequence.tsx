@@ -6,7 +6,7 @@ import type { ServicePlanItem, WorshipSong } from "@smart-church/contracts";
 import { downloadAgendaView, printAgendaView } from "./print-agenda-view";
 import { getActiveLanguage, translate } from "./i18n";
 import { runSheetSections } from "./live-run-sheet-schedule";
-import { planArrangement, rehearsalLinks, servicePlanSongDetails } from "./service-plan-song-details";
+import { planSongFields, planArrangement, rehearsalLinks, servicePlanSongDetails } from "./service-plan-song-details";
 
 const overrunLabels = {
   en: "Over scheduled time by", de: "Geplante Dauer überschritten um",
@@ -66,7 +66,7 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
         cells: [
           String(order + 1), timeAt(item, index),
           { main: sections.get(item) || "", detail: item.title === song.title ? [] : [item.title] },
-          servicePlanSongDetails(song, arrangement),
+          servicePlanSongDetails(song, arrangement, item.arrangementId, getActiveLanguage()),
           item.durationMinutes == null ? "" : String(item.durationMinutes), overrun ? { main: length, detail: [overrunLabel + " " + overrun] } : length, people,
         ],
       }));
@@ -93,9 +93,9 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
     const body = table.createTBody();
     entries.forEach(({ item, index, song, arrangement, overrun, people, length }, order) => {
       const row = body.insertRow();
+      const fields = planSongFields(song, arrangement, item.arrangementId, getActiveLanguage());
       for (const value of [order + 1, timeAt(item, index), sections.get(item), item.title, song.title,
-        arrangement?.name, arrangement?.key || song.defaultKey, arrangement?.bpm ?? song.bpm,
-        arrangement?.timeSignature || song.timeSignature, item.durationMinutes, length, overrun, people]) {
+        fields.name, fields.key, fields.bpm, fields.meter, item.durationMinutes, length, overrun, people]) {
         row.insertCell().textContent = String(value ?? "");
       }
     });
@@ -120,7 +120,7 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
       return <li key={item.agendaItemId ?? index}>
         {context.length > 0 && <div data-no-translate>{context.join(" · ")}</div>}
         <button type="button" className="staffing-person-link" data-no-translate
-          onClick={() => openSong(song.id, arrangement?.id ?? item.arrangementId)}>{servicePlanSongDetails(song, arrangement)}</button>
+          onClick={() => openSong(song.id, arrangement?.id ?? item.arrangementId)}>{servicePlanSongDetails(song, arrangement, item.arrangementId, getActiveLanguage())}</button>
         {length && <small> · {translate("events.arrangementDurationValue").replace("{duration}", length)}</small>}
         {overrun && <div><strong>{overrunLabel} {overrun}</strong></div>}
         {people && <div data-no-translate>{people}</div>}

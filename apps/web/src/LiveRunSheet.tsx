@@ -24,8 +24,8 @@ function servicePlanDetails(item: NonNullable<ServiceEvent["timePlan"]>[number],
   return notes.length || roles.length || people.length || text || song || item.notes?.trim() ? <small>
     {song && <span style={{ display: "block" }}>
       {openSong ? <button type="button" className="staffing-person-link" data-no-translate
-        onClick={() => openSong(song.id, arrangement?.id ?? item.arrangementId)}>{servicePlanSongDetails(song, arrangement)}</button>
-        : <span data-no-translate>{servicePlanSongDetails(song, arrangement)}</span>}
+        onClick={() => openSong(song.id, arrangement?.id ?? item.arrangementId)}>{servicePlanSongDetails(song, arrangement, item.arrangementId, getActiveLanguage())}</button>
+        : <span data-no-translate>{servicePlanSongDetails(song, arrangement, item.arrangementId, getActiveLanguage())}</span>}
       {chart && <> · <a href={chart} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}
       {audio && <> · <a href={audio} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}
     </span>}
