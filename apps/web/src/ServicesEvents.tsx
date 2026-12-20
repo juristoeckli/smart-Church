@@ -2,7 +2,7 @@ import { ServiceRecurrence, type RepeatInterval } from "./ServiceRecurrence";
 import { useTeamPreference } from "./AgendaTeamPreference";
 import { VolunteerWorkload } from "./VolunteerWorkload";
 import { StaffingFilterPresets, type StaffingPreset } from "./StaffingFilterPresets";
-import { serviceRoleFamilies, isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, isChurchToolsRosterFilter, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, buildDutyCandidateContext, serviceEditTargets, archivedRemovalScope, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
+import { matchesRosterReadiness, type RosterReadiness, serviceRoleFamilies, isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, isChurchToolsRosterFilter, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, buildDutyCandidateContext, serviceEditTargets, archivedRemovalScope, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 import { ResponsiblePeople, StaffingPerson, staffingPlaceholder } from "./StaffingPerson";
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
@@ -900,7 +900,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const { index: calendarIndex, failed: calendarIndexFailed } = useEventCalendarIndex(departmentId, Boolean(onOpenCalendarAppointment), calendarRefresh);
   const [staffingComparison, setStaffingComparison] = useState({ marked: new Set<string>(), onlyMarked: false });
   const [responsibleFilter, setResponsibleFilter] = useState("");
-  const [staffingFilter, setStaffingFilter] = useState<"all" | "mine" | "requested" | "emptyChurchTools" | "missingPreaching" | TeamStaffingFilter>("all");
+  const [staffingFilter, setStaffingFilter] = useState<"all" | "mine" | "requested" | "emptyChurchTools" | "missingPreaching" | TeamStaffingFilter | RosterReadiness>("all");
   const [chosenView, setChosenView] = useState<ScheduleView>(() => readScheduleView(accountId, departmentId, canManage));
   const scheduleView = allowedScheduleView(chosenView, canManage);
   function setScheduleView(view: ScheduleView) {
@@ -1262,6 +1262,14 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const teamFilter = canManage && !isChurchToolsRosterFilter(staffingFilter) && staffingFilter !== "all" && staffingFilter !== "mine" && staffingFilter !== "requested" ? staffingFilter : undefined;
   const staffingFilterLabels = {
     ...teamStaffingFilters,
+    allFilled: {
+      en: "All visible roles filled (includes pending)", de: "Alle sichtbaren Dienste besetzt (inkl. ausstehender Antworten)",
+      fr: "Tous les rôles visibles pourvus (réponses en attente incluses)", it: "Tutti i ruoli visibili coperti (incluse risposte in attesa)",
+    }[getActiveLanguage()],
+    allConfirmed: {
+      en: "All visible roles confirmed", de: "Alle sichtbaren Dienste bestätigt",
+      fr: "Tous les rôles visibles confirmés", it: "Tutti i ruoli visibili confermati",
+    }[getActiveLanguage()],
     concealed: {
       en: teamStaffingFilters.concealed, de: "Von ChurchTools verborgene Namen",
       fr: "Noms masqués par ChurchTools", it: "Nomi nascosti da ChurchTools",
@@ -1306,7 +1314,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const dutyPositionMatches = (position: ServicePosition) =>
     matchesRole(position)
 
-    && (!teamFilter || matchesTeamStaffing(position, teamFilter))
+    && (!teamFilter || teamFilter === "allFilled" || teamFilter === "allConfirmed" || matchesTeamStaffing(position, teamFilter))
     && (!showMyDuties || Boolean(position.canRespond))
     && (!showMyRequests || (position.responseStatus ?? "pending") === "pending");
   const responsibleContacts = useMemo(() => {
@@ -1399,6 +1407,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const dutyRosterEvents = reviewRoster ? matchingResponsibleEvents.filter(staffingFilter === "missingPreaching"
     ? event => missingChurchToolsPreaching(event, staffNames, isPastorServiceRole)
     : hasEmptyChurchToolsRoster)
+    : teamFilter === "allFilled" || teamFilter === "allConfirmed"
+    ? matchingResponsibleEvents.filter(event => !event.cancelledAt && matchesRosterReadiness((event.positions ?? []).filter(matchesRole), teamFilter))
     : activeRole || roleCategoryFilter || teamFilter || showMyDuties
     ? matchingResponsibleEvents.filter((event) => (!(teamFilter || showMyRequests) || !event.cancelledAt) && event.positions?.some(dutyPositionMatches))
     : matchingResponsibleEvents;

@@ -290,6 +290,16 @@ export const teamStaffingFilters = {
 };
 export type TeamStaffingFilter = keyof typeof teamStaffingFilters;
 
+export const rosterReadiness = ["allFilled", "allConfirmed"] as const;
+export type RosterReadiness = typeof rosterReadiness[number];
+
+export function matchesRosterReadiness(positions: readonly ServicePosition[], filter: RosterReadiness) {
+  return positions.length > 0 && positions.every(position => {
+    const status = staffingStatus(position);
+    return filter === "allConfirmed" ? status === "Confirmed" : status !== "Unfilled" && status !== "Declined";
+  });
+}
+
 export function buildDutyCandidateContext(events: ServiceEvent[], contactId: string, targetDate: string, language: string) {
   const assignments = events
     .filter((event) => !event.cancelledAt)

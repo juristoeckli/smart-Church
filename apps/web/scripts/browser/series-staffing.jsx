@@ -22,7 +22,7 @@ window.fetch = async (url, options) => {
   }
   const path = String(url).split("?")[0];
   if (path === "/api/events") reads++;
-  if (path === "/api/events") return Response.json([{ ...event, positions: [{ name: "Ton / Bild" }] }, { ...event, id: "other", positions: [{ name: "Sound" }, { name: "Moderation" }], rosterRevision: "123.000002", eventDate: "2099-03-16", agendaStatus: { locked: true } }, { ...event, id: "past", positions: [{ name: "Band" }], eventDate: "2099-03-02" }]);
+  if (path === "/api/events") return Response.json([{ ...event, positions: [{ name: "Ton / Bild", sourceAssigneeName: "Test", sourceResponseStatus: "accepted" }] }, { ...event, id: "other", positions: [{ name: "Sound", sourceAssigneeName: "Test", sourceResponseStatus: "accepted" }, { name: "Moderation" }], rosterRevision: "123.000002", eventDate: "2099-03-16", agendaStatus: { locked: true } }, { ...event, id: "past", positions: [{ name: "Band", guestAssigneeName: "Guest" }], eventDate: "2099-03-02" }]);
   if (path === "/api/events/anchor") return Response.json(event);
   return ["/api/resources", "/api/service-plan-templates", "/api/worship/songs", "/api/event-position-swaps",
     "/api/events/volunteer-qualifications"].includes(path) ? Response.json([]) : Response.json({}, { status: 404 });
@@ -44,6 +44,14 @@ for (const [filter, count] of [["Audio", 2], ["Video", 1], ["Music", 1], ["Moder
   roleSelect.value = filter;
   roleSelect.dispatchEvent(new Event("change", { bubbles: true }));
   await waitFor(() => roleSelect.value === filter && document.querySelectorAll('button[aria-label="Edit Sunday"]').length === count);
+}
+const staffingSelect = await waitFor(() => document.querySelector('option[value="allConfirmed"]')?.parentElement);
+for (const [role, status, count] of [["", "allFilled", 2], ["", "allConfirmed", 1], ["Audio", "allConfirmed", 2], ["", "all", 3]]) {
+  roleSelect.value = role;
+  roleSelect.dispatchEvent(new Event("change", { bubbles: true }));
+  staffingSelect.value = status;
+  staffingSelect.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => staffingSelect.value === status && document.querySelectorAll('button[aria-label="Edit Sunday"]').length === count);
 }
 (await waitFor(() => document.querySelector('button[aria-label="Edit Sunday"]'))).click();
 const select = await waitFor(() => document.querySelector('option[value="following"]')?.parentElement);

@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { isPastorServiceRole } from "../../../packages/contracts/src/pastor-service-role.ts";
-import { serviceRoleFamilies, reviewedStaffingSlot, nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, archivedRemovalScope, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+import { matchesRosterReadiness, serviceRoleFamilies, reviewedStaffingSlot, nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, archivedRemovalScope, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+
+const acceptedSlot = { name: "Ton", sourceResponseStatus: "accepted", sourceAssigneeName: "Test" };
+const pendingSlot = { name: "Bild", contactId: "pending", responseStatus: "pending" };
+for (const filter of ["allFilled", "allConfirmed"]) {
+  assert.equal(matchesRosterReadiness([], filter), false);
+  assert.equal(matchesRosterReadiness([acceptedSlot], filter), true);
+  assert.equal(matchesRosterReadiness([acceptedSlot, { name: "Band" }], filter), false);
+  assert.equal(matchesRosterReadiness([acceptedSlot, { ...pendingSlot, responseStatus: "declined" }], filter), false);
+  assert.equal(matchesRosterReadiness([acceptedSlot, pendingSlot], filter), filter === "allFilled");
+  assert.equal(matchesRosterReadiness([{ name: "Piano", guestAssigneeName: "Guest" }], filter), filter === "allFilled");
+}
 
 for (const [name, expected] of [
   ["Ton / Bild", ["Audio", "Video"]], ["Audio & Livestream", ["Audio", "Video"]],

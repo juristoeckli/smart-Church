@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { schedulePeriod } from "./event-date-range";
 import { getActiveLanguage } from "./i18n";
-import { teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
+import { rosterReadiness, type RosterReadiness, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 
 const periods = ["fixed", "week", "month", "nextMonth"] as const;
 type Period = typeof periods[number];
@@ -15,7 +15,7 @@ export type StaffingPreset = {
   relative?: Period;
   period: "upcoming" | "all" | "past" | "range";
   from: string; to: string; category: string; role: string; responsible: string;
-  status: string; staffing: "all" | "mine" | "requested" | "emptyChurchTools" | "missingPreaching" | TeamStaffingFilter;
+  status: string; staffing: "all" | "mine" | "requested" | "emptyChurchTools" | "missingPreaching" | TeamStaffingFilter | RosterReadiness;
   showHidden: boolean;
 };
 type Saved = StaffingPreset & { name: string };
@@ -34,7 +34,7 @@ function valid(row: Saved) {
     && [row.from, row.to, row.category, row.role, row.responsible, row.staffing].every(value => typeof value === "string")
     && ["upcoming", "all", "past", "range"].includes(row.period) && ["", "scheduled", "cancelled"].includes(row.status)
     && date(row.from) && date(row.to) && (!row.from || !row.to || row.to >= row.from)
-    && ["all", "mine", "requested", "emptyChurchTools", "missingPreaching", ...Object.keys(teamStaffingFilters)].includes(row.staffing)
+    && ["all", "mine", "requested", "emptyChurchTools", "missingPreaching", ...Object.keys(teamStaffingFilters), ...rosterReadiness].includes(row.staffing)
     && (row.relative === undefined || periods.includes(row.relative))
     && typeof row.showHidden === "boolean";
 }
