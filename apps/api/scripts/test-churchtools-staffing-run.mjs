@@ -334,10 +334,18 @@ try {
   assert.equal(pastorCoverage.source.assigned,1);
   assert.equal(pastorCoverage.saved.unverified,1);
   assert.equal(pastorCoverage.proposed.assigned,1);
+  const reviewedRefresh = headers => app.inject({method:"POST",
+    url:"/api/modules/sync/churchtools/events/"+event+"/staffing/reviewed",headers});
+  assert.equal((await reviewedRefresh({admin:"yes"})).statusCode,403);
+  assert.equal((await reviewedRefresh({csrf:"yes"})).statusCode,403);
+  const missingRevision = await reviewedRefresh({admin:"yes",csrf:"yes"});
+  assert.equal(missingRevision.statusCode,409,missingRevision.body);
+  assert.equal(missingRevision.json().code,"staffing_changed");
+  assert.deepEqual(await roster(event),unresolvedRoster);
   const reviewedHeaders = {admin:"yes",csrf:"yes","x-staffing-revision":comparison.json().revision};
   assert.match(reviewedHeaders["x-staffing-revision"],/^[a-f0-9]{64}$/);
   events[0].eventServices[0].person.domainAttributes.firstName = "Changed";
-  const changedSource = await refreshEvent(reviewedHeaders);
+  const changedSource = await reviewedRefresh(reviewedHeaders);
   assert.equal(changedSource.statusCode,409,changedSource.body);
   assert.equal(changedSource.json().code,"staffing_changed");
   assert.deepEqual(await roster(event),unresolvedRoster);
@@ -347,7 +355,7 @@ try {
   assert.equal((await refreshEvent(reviewedHeaders)).statusCode,409);
   assert.deepEqual(await roster(event),localEdit);
   await query("UPDATE service_events SET positions=$2 WHERE id=$1",[event,JSON.stringify(unresolvedRoster)]);
-  const recovered = await refreshEvent(reviewedHeaders);
+  const recovered = await reviewedRefresh(reviewedHeaders);
   assert.equal((await refreshEvent(reviewedHeaders)).statusCode,409);
   console.log("PASS compared refresh rejects changed source, local edits and replay");
   assert.equal(recovered.json().filled,1,recovered.body);

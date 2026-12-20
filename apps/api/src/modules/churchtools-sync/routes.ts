@@ -4239,9 +4239,13 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
     const staffingOptions = { schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } } };
     routes.get<StaffingRoute>(staffingPath + "/comparison", staffingOptions, (request, reply) => eventStaffing(request, reply, true));
     routes.post<StaffingRoute>(staffingPath, staffingOptions, (request, reply) => eventStaffing(request, reply, false));
-    async function eventStaffing(request: FastifyRequest<StaffingRoute>, reply: FastifyReply, compare: boolean) {
+    routes.post<StaffingRoute>(staffingPath + "/reviewed", staffingOptions, (request, reply) => eventStaffing(request, reply, false, true));
+    async function eventStaffing(request: FastifyRequest<StaffingRoute>, reply: FastifyReply, compare: boolean, reviewed = false) {
       const dept = await department(request, reply, true);
       if (!dept || (!compare && !deps.validateMutation(request, reply))) return reply;
+      if (reviewed && !request.headers["x-staffing-revision"]) {
+        return reply.code(409).send({ code: "staffing_changed", error: "Compare ChurchTools staffing again before refreshing." });
+      }
       reply.header("Cache-Control", "private, no-store");
       const config = await settings(dept);
       if (!config) return reply.code(404).send({ error: "ChurchTools is not configured for this location." });

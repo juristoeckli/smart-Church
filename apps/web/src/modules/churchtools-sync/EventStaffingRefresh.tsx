@@ -20,7 +20,7 @@ type StaffingRefreshResult = {
 };
 
 export async function refreshEventStaffing(eventId: string, departmentId: string, csrfToken: string, t: (key: string) => string, revision?: string) {
-  const response = await fetch("/api/modules/sync/churchtools/events/" + encodeURIComponent(eventId) + "/staffing", {
+  const response = await fetch("/api/modules/sync/churchtools/events/" + encodeURIComponent(eventId) + (revision ? "/staffing/reviewed" : "/staffing"), {
     method: "POST",
     headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken, ...(revision ? { "x-staffing-revision": revision } : {}) },
   });
