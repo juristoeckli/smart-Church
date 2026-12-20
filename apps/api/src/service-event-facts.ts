@@ -94,6 +94,28 @@ async function definitionHistoryConflict(client: PoolClient, departmentId: strin
 }
 
 export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, available, resolveScope, validateMutation, lockDepartmentForWrite }: Dependencies) {
+  async function calendarEventIds(departmentId: string, actorId: string | undefined, selectedCalendars: string[], from: string, to: string) {
+    let linkedEventIds: string[] | null = null;
+    if (selectedCalendars.length) {
+      if (!actorId || !isServerModuleEnabled("church-calendar")) return undefined;
+      const { rows: [schema] } = await pool!.query<{ ready: boolean }>(
+        `SELECT EXISTS(SELECT 1 FROM departments WHERE id=$1 AND 'church-calendar'=ANY(enabled_modules))
+            AND to_regclass('church_calendar_event_generations') IS NOT NULL
+            AND to_regclass('church_calendar_appointments') IS NOT NULL
+            AND to_regclass('church_calendar_calendars') IS NOT NULL
+            AND to_regclass('church_calendar_appointment_exceptions') IS NOT NULL
+            AND to_regclass('church_calendar_extra_dates') IS NOT NULL AS ready`, [departmentId],
+      );
+      if (!schema.ready) return undefined;
+      // Event managers have group calendar visibility. Personal calendars still require ownership.
+      const links = await loadServiceEventCalendarLinks(pool!, departmentId, null, actorId, true, false, {
+        calendarIds: selectedCalendars, from, to,
+      });
+      linkedEventIds = [...new Set(links.map(({ eventId }) => eventId))];
+    }
+    return linkedEventIds;
+  }
+
   async function scope(request: FastifyRequest, reply: FastifyReply) {
     if (!pool || !available()) {
       reply.code(503).send({ error: "Event facts are unavailable." });
@@ -280,25 +302,8 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
     if (from > to) return reply.code(400).send({ error: "The end date must be on or after the start date." });
     if (calendarId && calendarIds) return reply.code(400).send({ error: "Use either calendarId or calendarIds." });
     const selectedCalendars = calendarIds ? [...new Set(calendarIds.toLowerCase().split(","))] : calendarId ? [calendarId] : [];
-    let linkedEventIds: string[] | null = null;
-    if (selectedCalendars.length) {
-      const actorId = request.authenticatedUser?.id;
-      if (!actorId || !isServerModuleEnabled("church-calendar")) return reply.code(404).send({ error: "Calendar filtering is unavailable." });
-      const { rows: [schema] } = await pool!.query<{ ready: boolean }>(
-        `SELECT EXISTS(SELECT 1 FROM departments WHERE id=$1 AND 'church-calendar'=ANY(enabled_modules))
-            AND to_regclass('church_calendar_event_generations') IS NOT NULL
-            AND to_regclass('church_calendar_appointments') IS NOT NULL
-            AND to_regclass('church_calendar_calendars') IS NOT NULL
-            AND to_regclass('church_calendar_appointment_exceptions') IS NOT NULL
-            AND to_regclass('church_calendar_extra_dates') IS NOT NULL AS ready`, [departmentId],
-      );
-      if (!schema.ready) return reply.code(404).send({ error: "Calendar filtering is unavailable." });
-      // Event managers have group calendar visibility. Personal calendars still require ownership.
-      const links = await loadServiceEventCalendarLinks(pool!, departmentId, null, actorId, true, false, {
-        calendarIds: selectedCalendars, from, to,
-      });
-      linkedEventIds = [...new Set(links.map(({ eventId }) => eventId))];
-    }
+    const linkedEventIds = await calendarEventIds(departmentId, request.authenticatedUser?.id, selectedCalendars, from, to);
+    if (linkedEventIds === undefined) return reply.code(404).send({ error: "Calendar filtering is unavailable." });
     const [events, definitions] = await Promise.all([
       pool!.query<{ id: string; date: string; title: string; facts: ServiceEventFacts }>(
         `SELECT id,event_date::text AS date,title,COALESCE(recorded_facts,'{}'::jsonb) AS facts FROM service_events event
@@ -323,18 +328,26 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
       ));
   });
 
-  app.get<{ Querystring: { period: string } }>("/api/events/recorded-facts-summary", { schema: {
+  app.get<{ Querystring: { period: string; calendarIds?: string } }>("/api/events/recorded-facts-summary", { schema: {
     querystring: { type: "object", required: ["period"], properties: {
+      calendarIds: { type: "string", maxLength: 739, pattern: `^${calendarIdPattern}(?:,${calendarIdPattern}){0,19}$` },
       period: { type: "string", pattern: "^(?:19[1-9][0-9]|2[0-9]{3})-(?:0[1-9]|1[0-2])$" },
     } },
   } }, async (request, reply) => {
     const departmentId = await scope(request, reply);
     if (!departmentId) return reply;
+    const selectedCalendars = [...new Set(request.query.calendarIds?.toLowerCase().split(",") ?? [])];
+    const [year, month] = request.query.period.split("-").map(Number);
+    const from = new Date(Date.UTC(year - 1, month - 1, 1)).toISOString().slice(0, 10);
+    const to = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+    const linkedEventIds = await calendarEventIds(departmentId, request.authenticatedUser?.id, selectedCalendars, from, to);
+    if (linkedEventIds === undefined) return reply.code(404).send({ error: "Calendar filtering is unavailable." });
     const { rows } = await pool!.query<ServiceEventFactsPeriod>(`WITH periods AS (
       SELECT $2::date start_date UNION ALL SELECT ($2::date - interval '1 year')::date
     ), facts AS (
       SELECT p.start_date, e.recorded_facts f FROM periods p LEFT JOIN service_events e
         ON e.department_id=$1 AND e.cancelled_at IS NULL AND e.recorded_facts IS NOT NULL
+        AND ($3::uuid[] IS NULL OR e.id=ANY($3))
         AND e.event_date>=p.start_date AND e.event_date<p.start_date + interval '1 month'
     ), collections AS (
       SELECT start_date, f->'collection'->>'currency' currency,
@@ -359,7 +372,7 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
       COALESCE((SELECT json_agg(json_build_object('amount',amount,'currency',currency) ORDER BY currency)
         FROM collections c WHERE c.start_date=facts.start_date), '[]'::json) collections,
       COALESCE((SELECT json_agg(result ORDER BY id) FROM custom_summaries c WHERE c.start_date=facts.start_date), '[]'::json) custom
-    FROM facts GROUP BY start_date ORDER BY start_date DESC`, [departmentId, request.query.period + "-01"]);
+    FROM facts GROUP BY start_date ORDER BY start_date DESC`, [departmentId, request.query.period + "-01", linkedEventIds]);
     return { periods: rows };
   });
 }

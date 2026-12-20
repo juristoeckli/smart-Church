@@ -12,7 +12,10 @@ const periods = [
   ], custom: [{ id: "venue", counts: [{ value: "Hall", count: "5" }] }] },
 ];
 
+const calendarId = "11111111-1111-4111-8111-111111111111";
 window.fetch = async url => {
+  if (url.endsWith("/church-calendar/calendars")) return Response.json([{ id: calendarId, name: "Sunday" }]);
+  if (url.includes("calendarIds=" + calendarId)) return Response.json({ periods: periods.map(row => ({ ...row, visitors: "7" })) });
   if (url.includes("recorded-event-facts-summary")) return Response.json({
     periods: ["2026-11", "2025-11"],
     metrics: [{ id: "x", label: "Seats", kind: "number", unit: null, option: null,
@@ -48,6 +51,20 @@ async function check() {
     const imported = await waitFor(selector + " .imported-facts-comparison tbody td:last-child");
     if (imported.textContent !== "+6") throw Error("Unexpected imported difference " + imported.textContent);
   }
+  const picker = await waitFor("#event-detail-facts .event-facts-calendars");
+  picker.querySelector("summary").click();
+  picker.querySelector("input").click();
+  for (let i = 0; i < 50 && document.querySelector("tfoot td")?.textContent !== "0"; i++) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  if (document.querySelector("tfoot td")?.textContent !== "0" ||
+      document.querySelector("#event-detail-facts .imported-facts-comparison") ||
+      document.querySelector("form[aria-label='Export event facts'] .event-facts-calendars input")?.checked) {
+    throw Error("Incorrect calendar scope");
+  }
+  picker.querySelector("button").click();
+  await waitFor("#event-detail-facts .imported-facts-comparison");
+  if ((await waitFor("tfoot td")).textContent !== "−12") throw Error("Calendar reset failed");
   document.body.textContent = "PASS event facts";
 }
 check().catch(error => { document.body.textContent = String(error); });
