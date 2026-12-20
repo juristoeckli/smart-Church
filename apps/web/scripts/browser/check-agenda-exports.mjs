@@ -16,6 +16,7 @@ for (const [entry, expected] of [
   ["roster-overlap.jsx", "roster overlaps"],
   ["marked-availability.jsx", "marked availability"],
   ["template-arrangement.jsx", "template arrangement"],
+  ["template-role-import.jsx", "template role import"],
 ]) await checkFixture(entry, expected);
 
 async function checkFixture(entry, expected) {

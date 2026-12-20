@@ -8,7 +8,7 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
     throw error;
   }
 } });
-const { readChurchToolsServiceTemplates } = await import("../src/modules/churchtools-sync/service-templates.ts");
+const { readChurchToolsServiceTemplates, reviewChurchToolsServiceTemplates, applyChurchToolsServiceTemplates } = await import("../src/modules/churchtools-sync/service-templates.ts");
 hooks.deregister();
 
 const list = (data) => ({ data, meta: { count: data.length } });
@@ -50,6 +50,37 @@ assert.deepEqual(sectioned.sourceItems.map(({ plan }) => plan), [
 ]);
 assert.equal(sectioned.sourceItems[2].sourceArrangementId, "5");
 assert.ok(!sectioned.omitted.includes("agenda.headingAsPlanItem"));
+const roleAgenda = list([{ id: 8, name: "Team", items: [
+  { type: "text", title: "Opening", responsible: { text: "[Sound] starts" } },
+  { type: "text", title: "Verse", responsible: { persons: [{ service: "Sound" }, { service: "[Vocalist]" }] } },
+] }]);
+const parsed = readChurchToolsServiceTemplates("agenda", roleAgenda, roles);
+assert.deepEqual(parsed[0].positions, [{ name: "Sound" }, { name: "Vocalist" }]);
+assert.deepEqual(parsed[0].sourceStaffingSlots.map(slot => slot.count), [1, 1]);
+const withoutRoles = readChurchToolsServiceTemplates("agenda", roleAgenda)[0];
+assert.equal(withoutRoles.positions.length, 0);
+assert.ok(withoutRoles.omitted.includes("agenda.responsible"));
+const duplicate = readChurchToolsServiceTemplates("agenda", roleAgenda, list([{id:1,name:"Sound"},{id:2,name:"Sound"}]))[0];
+assert.equal(duplicate.positions.length, 0);
+const scope = { kind: "agenda", departmentId: "dept", instanceUrl: "https://demo.invalid" };
+const localRole = { id: "22222222-2222-4222-8222-222222222222", name: "Audio", category: "Tech" };
+let stored;
+const db = { query: async (sql, args) => {
+  if (sql.includes("INSERT INTO service_plan_templates")) stored = args;
+  return { rows: sql.includes("FROM service_staffing_roles") ? [localRole] : [], rowCount: 1 };
+}};
+const draft = await reviewChurchToolsServiceTemplates(db, scope, parsed);
+const sound = draft.rows[0].staffingMappings.find(role => role.sourceName === "Sound");
+const choices = [{ sourceStaffingRoleKey: sound.sourceStaffingRoleKey, staffingRoleId: localRole.id }];
+const linked = await reviewChurchToolsServiceTemplates(db, scope, parsed, true, [], choices);
+assert.notEqual(draft.reviewHash, linked.reviewHash);
+assert.equal(draft.rows[0].sourceHash, linked.rows[0].sourceHash);
+assert.equal(linked.rows[0].items[0].responsibilityText, "[Audio] starts");
+assert.equal(linked.rows[0].items[0].position, "Audio");
+assert.deepEqual(linked.rows[0].items[1].responsiblePositions, ["Audio", "Vocalist"]);
+await applyChurchToolsServiceTemplates(db, scope, linked, linked.reviewHash, ["8"]);
+assert.equal(JSON.parse(stored[4]).find(role => role.name === "Audio").staffingRoleId, localRole.id);
+assert.deepEqual(JSON.parse(stored[5])[0].responsiblePositions, ["Audio"]);
 const [occurrence] = readChurchToolsServiceTemplates("agenda", list([{ ...sourceAgenda, items: [{ ...sourceAgenda.items[0], startTimes: { 1: "10:00" } }] }]));
 assert.ok(occurrence.blocked.includes("instance_agenda_has_occurrence_times"));
 assert.throws(() => readChurchToolsServiceTemplates("agenda", { ...list([sourceAgenda]), meta: { count: 0 } }), /complete list/);

@@ -100,7 +100,7 @@ function eventDefaults(row: Raw, roles: Map<string, string>, template: Template)
   if (row.adminIds != null && (!adminIds || adminIds.length > 20)) template.unsupportedAdministrators = true;
 }
 
-function agendaDefaults(row: Raw, template: Template) {
+function agendaDefaults(row: Raw, template: Template, roles: Map<string, string>) {
   if (!Array.isArray(row.items) || row.items.length > 100) {
     template.blocked.push("invalid_or_oversized_agenda");
     return;
@@ -124,7 +124,21 @@ function agendaDefaults(row: Raw, template: Template) {
     }
     return item;
   });
-  const agenda = normalizeChurchToolsAgenda({ data: { items, eventStartPosition: row.eventStartPosition } }, "", "UTC", []);
+  // Agenda templates have no service counts. Only a unique catalog match can supply a slot.
+  const unique = new Map<string, string | null>();
+  for (const name of roles.values()) {
+    const key = nameKey(name.normalize("NFC"));
+    unique.set(key, unique.has(key) ? null : name);
+  }
+  const names = [...unique.values()].filter((name): name is string => !!name && name.length <= 80);
+  const agenda = normalizeChurchToolsAgenda({ data: { items, eventStartPosition: row.eventStartPosition } }, "", "UTC", names);
+  const used = new Set(agenda.items.flatMap(({ plan }) => plan.responsiblePositions ?? []));
+  if (used.size > 40) template.blocked.push("too_many_volunteer_slots");
+  if (used.size) {
+    template.sourceStaffingSlots = [...roles].flatMap(([sourceServiceId, sourceName]) =>
+      used.has(sourceName) ? [{ sourceServiceId, sourceName, count: 1 }] : []);
+    template.positions = [...used].map(name => ({ name }));
+  }
   template.sourceItems = agenda.items;
   if (agenda.unsupported) template.omitted.push("unsupported_agenda_items");
   template.omitted.push(...agenda.unmappedFields);
@@ -134,7 +148,7 @@ function agendaDefaults(row: Raw, template: Template) {
 }
 
 export function readChurchToolsServiceTemplates(kind: ChurchToolsTemplateKind, payload: unknown, rolesPayload?: unknown) {
-  const roles = new Map(kind === "event"
+  const roles = new Map(kind === "event" || rolesPayload !== undefined
     ? readItems(rolesPayload, 1000, "service roles").map(({ id, row }) => [id, text(row.name)])
     : []);
   return readItems(payload, 100, "templates").map(({ id, row }) => {
@@ -143,7 +157,7 @@ export function readChurchToolsServiceTemplates(kind: ChurchToolsTemplateKind, p
     template.sourceCalendarId = churchToolsAgendaSourceId(row.calendarId) ?? undefined;
     if (!name || name.length > 160) template.blocked.push("invalid_template_name");
     if (kind === "event") eventDefaults(row, roles, template);
-    else agendaDefaults(row, template);
+    else agendaDefaults(row, template, roles);
     if (!template.positions.length && !template.sourceItems.length && !template.description) template.blocked.push("nothing_importable");
     return { ...template, omitted: [...new Set(template.omitted)], blocked: [...new Set(template.blocked)] };
   });
@@ -209,13 +223,24 @@ export async function reviewChurchToolsServiceTemplates(db: Db, scope: Scope, te
     // Receipts track source changes. The review revision separately binds local mapping choices.
     const sourceHash = sourceStaffingSlots ? hash([calendarSourceHash, sourceStaffingSlots]) : calendarSourceHash;
     const positions = resolvedStaffing?.positions ?? template.positions;
+    // Map the original names simultaneously so swapped role names cannot cascade.
+    const replacements = new Map(resolvedStaffing?.sourceRoles.map(role =>
+      [nameKey(role.sourceName.normalize("NFC")), role.staffingRoleName ?? role.sourceName]));
+    const mappedItems = scope.kind === "agenda" && replacements.size ? items.map(item => {
+      if (!item.responsiblePositions?.length) return item;
+      const mapped = (name: string) => replacements.get(nameKey(name.trim().normalize("NFC"))) ?? name;
+      const names = [...new Set(item.responsiblePositions.map(mapped))];
+      return { ...item, responsiblePositions: names, position: names.length === 1 ? names[0] : undefined,
+        responsibilityText: item.responsibilityText?.replace(/\[([^\[\]]+)\]/g, (token, name: string) =>
+          replacements.has(nameKey(name.trim().normalize("NFC"))) ? "[" + mapped(name) + "]" : token) };
+    }) : items;
     const blocked = hasDefaults || selectedCalendar || positions.length ? template.blocked.filter(reason => reason !== "nothing_importable") : template.blocked;
     const prior = mapped.get(template.sourceId);
     const unchanged = prior && [sourceHash, calendarSourceHash, defaultsSourceHash, legacySourceHash].includes(prior.source_hash);
     const status = prior ? !prior.active ? "archived_local_copy" : unchanged ? "already_imported" : "source_changed"
       : blocked.length ? "unsupported"
       : localNames.has(nameKey(template.name)) || (names.get(nameKey(template.name)) ?? 0) > 1 ? "name_conflict" : "create";
-    return { ...template, positions, items, omitted: [...omissions], blocked, eventDefaults: hasDefaults ? defaults : null,
+    return { ...template, positions, items: mappedItems, omitted: [...omissions], blocked, eventDefaults: hasDefaults ? defaults : null,
       calendarMapping, staffingMappings: resolvedStaffing?.sourceRoles, sourceHash, status };
   });
   return { rows, calendarChoices: calendars.choices, staffingRoleChoices: staffing.choices, reviewHash: hash([scope, rows]) };

@@ -3,7 +3,7 @@ import { useState } from "react";
 type Kind = "event" | "agenda";
 type Row = {
   sourceId: string; name: string; description: string; positions: Array<{ name: string }>;
-  items: Array<{ title: string; durationMinutes?: number; notes?: string; songId?: string }>;
+  items: Array<{ title: string; responsiblePositions?: string[]; durationMinutes?: number; notes?: string; songId?: string }>;
   defaults?: { title?: string; startTime?: string; endTime?: string; administratorCount: number } | null;
   status: string; omitted: string[]; blocked: string[];
   calendarMapping?: { sourceCalendarKey: string; calendarId: string | null; calendarName: string | null };
@@ -158,6 +158,7 @@ export function ServiceTemplateImport({ departmentId, csrfToken, t }: {
       </fieldset>}
       {roleGroups.size > 0 && <fieldset disabled={busy}>
         <legend>{t("Staffing catalog roles")}</legend>
+        {kind === "agenda" && <p>{t("Each distinct agenda role adds one open volunteer slot per template. Repeated cues share that slot.")}</p>}
         {staffingRoleChoices.length ? <p>{t("Link a source role to an existing staffing catalog role for all listed templates.")}</p>
           : <p>{t("No active Smart-Church staffing catalog roles are available for this review.")}</p>}
         {[...roleGroups].map(([key, group]) => {
@@ -193,6 +194,7 @@ export function ServiceTemplateImport({ departmentId, csrfToken, t }: {
           {!!template.positions.length && <p>{t("Volunteer slots")} · {template.positions.map(({ name }) => name).join(", ")}</p>}
           {!!template.items.length && <ol>{template.items.map((item, index) => <li key={index}>
             {item.title}{item.durationMinutes != null && ` · ${item.durationMinutes} ${t("minutes")}`}{item.songId && ` · ${t("Linked song")}`}
+            {!!item.responsiblePositions?.length && <span data-no-translate> · {item.responsiblePositions.join(", ")}</span>}
             {item.notes && <p>{item.notes}</p>}
           </li>)}</ol>}
           {!!template.omitted.length && <p>{t("Check these source fields")} · {template.omitted.map(label).join(", ")}</p>}

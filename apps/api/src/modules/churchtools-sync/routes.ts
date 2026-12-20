@@ -2992,11 +2992,25 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       try {
         const token = decrypt(config.encrypted_login_token);
         const signal = AbortSignal.timeout(20_000);
-        const [source, roles] = await Promise.all([
-          get(config.instance_url, token, kind === "event" ? "eventtemplates" : "agendatemplates", signal),
-          kind === "event" ? get(config.instance_url, token, "services", signal) : undefined,
-        ]);
-        templates = readChurchToolsServiceTemplates(kind, source, roles);
+        if (kind === "event") {
+          const [source, roles] = await Promise.all([
+            get(config.instance_url, token, "eventtemplates", signal),
+            get(config.instance_url, token, "services", signal),
+          ]);
+          templates = readChurchToolsServiceTemplates(kind, source, roles);
+        } else {
+          const source = await get(config.instance_url, token, "agendatemplates", signal);
+          templates = readChurchToolsServiceTemplates(kind, source);
+          if (templates.some(template => template.omitted.includes("agenda.responsible"))) {
+            try {
+              const roles = await get(config.instance_url, token, "services", signal);
+              templates = readChurchToolsServiceTemplates(kind, source, roles);
+            } catch (error) {
+              // Keep the original review with explicit omissions when the catalog is inaccessible.
+              if (!(error instanceof ChurchToolsReadError && [403, 404].includes(error.status))) throw error;
+            }
+          }
+        }
       } catch (error) {
         const status = error instanceof ChurchToolsReadError && [401, 403, 404].includes(error.status) ? error.status : 400;
         return reply.code(status).send({ error: error instanceof Error ? error.message : "Could not read ChurchTools service templates." });
