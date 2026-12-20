@@ -2,20 +2,21 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { ServicesEvents } from "../../src/ServicesEvents";
 
-const event = { id: "anchor", seriesId: "series", title: "Sunday", eventDate: "2099-03-09", kind: "service",
+const event = { id: "anchor", rosterRevision: "123.000001", seriesId: "series", title: "Sunday", eventDate: "2099-03-09", kind: "service",
   startTime: "10:00", endTime: "11:15", location: "Hall", isAllDay: false, assetIds: [], timePlan: [], positions: [] };
 const writes = [];
 window.fetch = async (url, options) => {
   if (options?.method === "PUT") {
     const { expectedSeries, eventDate } = JSON.parse(options.body);
     if (eventDate !== "2099-03-10" || expectedSeries?.seriesId !== "series" ||
+      expectedSeries.dates.map(row => row.rosterRevision).join() !== "123.000001,123.000002" ||
       expectedSeries.dates.map(row => [row.id, row.eventDate, row.startTime].join("/")).join() !==
         "anchor/2099-03-09/10:00,other/2099-03-16/10:00") throw Error("Incorrect date snapshot");
     writes.push(String(url));
     return Response.json({ error: "Test submission captured" }, { status: 409 });
   }
   const path = String(url).split("?")[0];
-  if (path === "/api/events") return Response.json([event, { ...event, id: "other", eventDate: "2099-03-16", agendaStatus: { locked: true } }, { ...event, id: "past", eventDate: "2099-03-02" }]);
+  if (path === "/api/events") return Response.json([event, { ...event, id: "other", rosterRevision: "123.000002", eventDate: "2099-03-16", agendaStatus: { locked: true } }, { ...event, id: "past", eventDate: "2099-03-02" }]);
   if (path === "/api/events/anchor") return Response.json(event);
   return ["/api/resources", "/api/service-plan-templates", "/api/worship/songs", "/api/event-position-swaps",
     "/api/events/volunteer-qualifications"].includes(path) ? Response.json([]) : Response.json({}, { status: 404 });

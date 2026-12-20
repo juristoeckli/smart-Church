@@ -1637,7 +1637,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         headers: { "content-type": "application/json", "x-department-id": departmentId },
         body: JSON.stringify(seriesPath ? { ...payload, expectedSeries: {
           seriesId: editingEvent?.seriesId,
-          dates: seriesPreview.map(({ item: { id, eventDate, startTime } }) => ({ id, eventDate, startTime })),
+          dates: seriesPreview.map(({ item: { id, eventDate, startTime, rosterRevision } }) => ({ id, eventDate, startTime, rosterRevision })),
         } } : payload),
       });
       const result = await response.json() as ServiceEvent | { seriesId: string; events: ServiceEvent[] } | ServiceEvent[] | { error?: string };

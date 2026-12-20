@@ -1092,6 +1092,10 @@ function validateServicePlanTemplateInput(input: ServicePlanTemplateInput) {
   return null;
 }
 
+function mapSavedServiceEvent(row: ServiceEventRow): ServiceEvent {
+  return { ...mapServiceEvent(row), rosterRevision: row.roster_revision };
+}
+
 function mapServiceEvent(row: ServiceEventRow): ServiceEvent {
   return {
     ...(row.archived_responsibles && (row.archived_responsibles.local || row.archived_responsibles.synced)
@@ -4259,12 +4263,12 @@ app.get<{ Querystring: { eventId?: string; openDuties?: boolean } }>("/api/event
 
 async function lockServiceSeries(client: PoolClient, departmentId: string, seriesId: string) {
   const { rows } = await client.query<{
-    id: string; event_date: string; start_time: string; source_system: string | null;
+    id: string; event_date: string; start_time: string; roster_revision: string; source_system: string | null;
     shared_agenda_source_id: string | null; agenda_locked: boolean;
     positions: ServiceEvent["positions"]; time_plan: ServiceEvent["timePlan"]; cancelled_at: Date | null; fact_definition_ids: string[] | null;
     registration_capacity: number | null; registration_waitlist_mode: EventWaitlistMode;
   }>(
-    `SELECT id,event_date::text,start_time::text,source_system,positions,time_plan,shared_agenda_source_id,agenda_locked,cancelled_at,fact_definition_ids,
+    `SELECT id,event_date::text,start_time::text,extract(epoch FROM updated_at)::text AS roster_revision,source_system,positions,time_plan,shared_agenda_source_id,agenda_locked,cancelled_at,fact_definition_ids,
             registration_capacity,registration_waitlist_mode
        FROM service_events WHERE department_id=$1 AND recurrence_id=$2 ORDER BY id FOR UPDATE`,
     [departmentId, seriesId],
@@ -4459,7 +4463,7 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
       const result = await client.query<ServiceEventRow>(
         `INSERT INTO service_events (id, department_id, title, kind, event_date, is_all_day, start_time, end_time, location, description, room, asset_ids, positions, time_plan, recurrence_id, registration_enabled, registration_capacity, registration_token, responsible_contact_id, additional_responsible_contact_ids, delegate_staffing, fact_definition_ids, built_in_fact_keys, description_markdown)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb, $15, $16, $17, $18, $19, COALESCE($20::uuid[],'{}'::uuid[]), $21, $22::uuid[], $23::text[], $24)
-         RETURNING id, title, kind, event_date::text, is_all_day, to_char(start_time, 'HH24:MI') AS start_time,
+         RETURNING id, title, kind, event_date::text, is_all_day, extract(epoch FROM updated_at)::text AS roster_revision, to_char(start_time, 'HH24:MI') AS start_time,
                    CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
                    location, description, description_markdown, room, asset_ids, positions, time_plan, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id,
                    registration_enabled, registration_capacity, registration_waitlist_mode, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, delegate_staffing, fact_definition_ids, built_in_fact_keys, 0::int AS registration_count`,
@@ -4469,8 +4473,8 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
       await syncEventPositionResponses(client, selectedDepartmentId, result.rows[0].id, result.rows[0].positions);
     }
     await client.query("COMMIT");
-    if (seriesId) return reply.code(201).send({ seriesId, events: rows.map(mapServiceEvent) });
-    return reply.code(201).send(mapServiceEvent(rows[0]));
+    if (seriesId) return reply.code(201).send({ seriesId, events: rows.map(mapSavedServiceEvent) });
+    return reply.code(201).send(mapSavedServiceEvent(rows[0]));
   } catch (error) { await client.query("ROLLBACK"); throw error; }
   finally { client.release(); }
 });
@@ -4550,7 +4554,7 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
             built_in_fact_keys=CASE WHEN $26 THEN $27::text[] ELSE built_in_fact_keys END,
             description_markdown=CASE WHEN $28::boolean THEN $29::text ELSE description_markdown END, updated_at = now()
       WHERE id = $1 AND department_id = $2
-      RETURNING id, title, kind, event_date::text, is_all_day, to_char(start_time, 'HH24:MI') AS start_time,
+      RETURNING id, title, kind, event_date::text, is_all_day, extract(epoch FROM updated_at)::text AS roster_revision, to_char(start_time, 'HH24:MI') AS start_time,
                 CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
                 location, description, description_markdown, room, asset_ids, positions, time_plan, shared_agenda_source_id, agenda_locked, agenda_title, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
                  registration_enabled, registration_capacity, registration_waitlist_mode, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, ${archivedResponsiblesSql} AS archived_responsibles, delegate_staffing, fact_definition_ids, built_in_fact_keys, cancelled_at, cancellation_reason,
@@ -4585,7 +4589,7 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
     }
     const access = await readWorshipAgendaSongAccess(client, selectedDepartmentId, request.authenticatedUser!.id, [updatedEvent.time_plan ?? []]);
     await client.query("COMMIT");
-    return mapServiceEvent({ ...updatedEvent, time_plan: sanitizeWorshipAgendaSongs(updatedEvent.time_plan ?? [], access, updatedEvent.id),
+    return mapSavedServiceEvent({ ...updatedEvent, time_plan: sanitizeWorshipAgendaSongs(updatedEvent.time_plan ?? [], access, updatedEvent.id),
       asset_ids: event.assetIds ?? [] });
   } catch (error) {
     await client.query("ROLLBACK");
@@ -4607,6 +4611,7 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following"; st
         seriesId: { type: "string", format: "uuid" },
         dates: { type: "array", minItems: 1, items: { type: "object", additionalProperties: false,
           required: ["id", "eventDate", "startTime"], properties: {
+            rosterRevision: { type: "string", minLength: 1, maxLength: 64 },
             id: { type: "string", format: "uuid" }, eventDate: { type: "string", format: "date" },
             startTime: { type: "string", pattern: "^[0-9]{2}:[0-9]{2}$" },
           } } },
@@ -4652,7 +4657,7 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following"; st
     const preview = request.body.expectedSeries;
     if (preview && !matchesSeriesPreview(preview, source.recurrence_id, affected)) {
       await client.query("ROLLBACK");
-      return reply.code(409).send({ error: "The series dates or times changed. Refresh the schedule and review the affected dates before saving." });
+      return reply.code(409).send({ error: "The series changed while you were editing. Refresh the schedule and review the dates, staffing and service plans before saving." });
     }
     if (affected.some((row) => row.cancelled_at || row.source_system)) {
       await client.query("ROLLBACK");
@@ -4717,7 +4722,7 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following"; st
        built_in_fact_keys=CASE WHEN $26 THEN $27::text[] ELSE built_in_fact_keys END,
        description_markdown=CASE WHEN $28::boolean THEN $29::text ELSE description_markdown END, updated_at=now()
      WHERE department_id=$1 AND id=ANY($2::uuid[])
-     RETURNING id,title,kind,event_date::text,is_all_day,to_char(start_time,'HH24:MI') AS start_time,
+     RETURNING id,title,kind,event_date::text,is_all_day,extract(epoch FROM updated_at)::text AS roster_revision,to_char(start_time,'HH24:MI') AS start_time,
        CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time,'HH24:MI') END AS end_time,
        location,description,description_markdown,room,asset_ids,positions,time_plan,agenda_locked,agenda_title,attendance_adults,attendance_children,attendance_recorded_at,recurrence_id,source_system,
        registration_enabled,registration_capacity,registration_waitlist_mode,registration_token,responsible_contact_id,${serviceEventResponsiblesSql},${archivedResponsiblesSql} AS archived_responsibles,delegate_staffing,fact_definition_ids,built_in_fact_keys,cancelled_at,cancellation_reason,
@@ -4734,7 +4739,7 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following"; st
     for (const row of staffing.targets) await syncEventPositionResponses(client, selectedDepartmentId, row.id, positionsByEvent[row.id], row.positions);
     const access = await readWorshipAgendaSongAccess(client, selectedDepartmentId, request.authenticatedUser!.id, result.rows.map(row => row.time_plan ?? []));
     await client.query("COMMIT");
-    return result.rows.map((row) => mapServiceEvent({ ...row, time_plan: sanitizeWorshipAgendaSongs(row.time_plan ?? [], access, row.id),
+    return result.rows.map((row) => mapSavedServiceEvent({ ...row, time_plan: sanitizeWorshipAgendaSongs(row.time_plan ?? [], access, row.id),
       asset_ids: event.assetIds ?? [] }));
   } catch (error) {
     await client.query("ROLLBACK");

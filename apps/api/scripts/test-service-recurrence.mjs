@@ -42,10 +42,16 @@ assert.equal(original[0].contactId, "abc");
 assert.equal(roster([vacancy,vacancy]), null);
 for (const change of [{date:"2027-01-12"}, {positionIndex:2}, {contactId:"wrong"}]) assert.equal(roster([{...vacancy,...change}]),null);
 const series = ["2027-01-03", "2027-01-10", "2027-01-17"].map((event_date, id) => ({id: String(id), event_date}));
-const locked = series.map(row => ({ ...row, start_time: "10:00:00" }));
+const locked = series.map(row => ({ ...row, start_time: "10:00:00", roster_revision: "123.000001" }));
 const preview = { seriesId: "original", dates: series.map(row => ({ id: row.id, eventDate: row.event_date, startTime: "10:00" })) };
 assert.ok(matchesSeriesPreview(preview, "original", locked));
 assert.ok(!matchesSeriesPreview(preview, "split", locked));
+const reviewed = { ...preview, dates: preview.dates.map(date => ({ ...date, rosterRevision: "123.000001" })) };
+assert.ok(matchesSeriesPreview(reviewed, "original", locked));
+for (const index of [0, 1, 2]) {
+  const changed = locked.map((row, i) => i === index ? { ...row, roster_revision: "123.000002" } : row);
+  assert.ok(!matchesSeriesPreview(reviewed, "original", changed));
+}
 for (const changed of [locked.slice(1), [...locked, locked[0]], [...locked].reverse(),
   ...[{ id: "different" }, { event_date: "2027-01-05" }, { start_time: "10:15:00" }].map(change =>
     [{ ...locked[0], ...change }, ...locked.slice(1)])]) {
