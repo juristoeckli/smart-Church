@@ -174,6 +174,17 @@ async function check() {
   coveragePanel.querySelector("tbody input").click();
   await pause();
   if (reviewDraft().disabled) throw Error("Ten events should be allowed");
+  const chooseBatch = async index => {
+    const select = [...coveragePanel.querySelectorAll("select")].find(el => el.parentElement.textContent.includes("Select batch"));
+    select.value = String(index);
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await pause();
+    if (reviewDraft().disabled) throw Error("Cannot review batch " + index);
+    reviewDraft().click();
+    return draft;
+  };
+  const dates = [...await chooseBatch(0), ...await chooseBatch(1)];
+  if (dates.length !== 11 || new Set(dates.map(row => row.event.id)).size !== 11) throw Error("Missing or duplicated event");
   const people = Array.from({ length: 101 }, (_, i) => ({ id: "id-" + i, firstName: "Person", lastName: String(i) }));
   const groups = [0, 1, 2].map(i => ({ ...early, id: "group-" + i,
     positions: people.slice(i * 40, (i + 1) * 40).map(person => ({ ...role, contactId: person.id })) }));
@@ -189,6 +200,18 @@ async function check() {
   if (reviewDraft().disabled) throw Error("100 recipients should be allowed");
   reviewDraft().click();
   if (draft.length !== 100 || draft.some(item => item.event.id === "group-2" && item.index === 21)) throw Error("Hidden request included");
+  const first = await chooseBatch(0);
+  const second = await chooseBatch(1);
+  if (first.length !== 100 || second.length !== 1 || second[0].contactId !== "id-100"
+    || new Set([...first, ...second].map(row => row.contactId)).size !== 101) throw Error("Incorrect people batches");
+  const dense = Array.from({ length: 10 }, (_, i) => ({ ...early, id: "dense-" + i,
+    positions: Array.from({ length: i === 9 ? 41 : 40 }, (_, n) => ({ ...role, contactId: people[n >= 39 ? 39 : n].id })) }));
+  render(buildStaffingMatrix(dense, people, () => true, d => d, event => event.startTime), dense, slots => { draft = slots; });
+  await pause();
+  const large = await chooseBatch(0);
+  const remainder = await chooseBatch(1);
+  if (large.length !== 399 || remainder.length !== 2 || remainder.some(row => row.contactId !== "id-39" || row.event.id !== "dense-9"))
+    throw Error("Split duties for one person on the same date");
   document.body.textContent = "PASS roster overlaps";
 }
 check().catch(error => { document.body.textContent = String(error); });

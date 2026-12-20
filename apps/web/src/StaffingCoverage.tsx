@@ -99,6 +99,32 @@ export function coverageGroups(gaps: { event: ServiceEvent; index: number }[]) {
   return [...groups].filter(([, events]) => events.size >= 2);
 }
 
+// Keep each person's duties for a single event together when splitting a large report.
+function pendingBatches<T extends { event: ServiceEvent; contactId?: string }>(rows: T[]) {
+  const events = new Map<string, Map<string, T[]>>();
+  for (const row of rows) {
+    if (!row.contactId) continue;
+    const people = events.get(row.event.id) ?? new Map<string, T[]>();
+    const slots = people.get(row.contactId) ?? [];
+    slots.push(row);
+    people.set(row.contactId, slots);
+    events.set(row.event.id, people);
+  }
+  const batches: { rows: T[]; events: Set<string>; people: Set<string> }[] = [];
+  for (const [eventId, people] of events) for (const [person, slots] of people) {
+    let batch = batches[batches.length - 1];
+    if (!batch || (!batch.events.has(eventId) && batch.events.size >= 10)
+      || (!batch.people.has(person) && batch.people.size >= 100) || batch.rows.length + slots.length > 400) {
+      batch = { rows: [], events: new Set(), people: new Set() };
+      batches.push(batch);
+    }
+    batch.rows.push(...slots);
+    batch.events.add(eventId);
+    batch.people.add(person);
+  }
+  return batches;
+}
+
 export type PendingDraft = (slots: { event: ServiceEvent; index: number }[]) => void;
 
 export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, onPendingDraft }: {
@@ -153,14 +179,16 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
   const selected = details.filter(item => (item.roleId || item.mailable) && choices.get(selectionKey(item)) === item.token);
   const mailable = details.filter(row => row.mailable);
   const canDraft = mailable.length > 0;
+  const batches = pendingBatches(mailable);
+  const batchLabel = { en: "Select batch", de: "Teilmenge auswählen", fr: "Sélectionner le lot", it: "Seleziona gruppo" }[getActiveLanguage()];
   const selectedDates = new Set(selected.map(row => row.event.id));
   const selectedPeople = new Set(selected.map(row => row.contactId));
-  const draftLimit = selectedDates.size > 10 || selectedPeople.size > 100;
+  const draftLimit = selectedDates.size > 10 || selectedPeople.size > 100 || selected.length > 400;
   const [selectRequests, peopleLabel, eventLabel, limitLabel] = {
-    en: ["Select all linked requests", "People", "Events", "Choose at most 10 events and 100 people per email."],
-    de: ["Alle verknüpften Anfragen auswählen", "Personen", "Anlässe", "Pro E-Mail höchstens 10 Anlässe und 100 Personen auswählen."],
-    fr: ["Sélectionner toutes les demandes liées", "Personnes", "Événements", "Choisissez au maximum 10 événements et 100 personnes par courriel."],
-    it: ["Seleziona tutte le richieste collegate", "Persone", "Eventi", "Seleziona al massimo 10 eventi e 100 persone per email."],
+    en: ["Select all linked requests", "People", "Events", "Choose at most 10 events, 100 people and 400 duties per email."],
+    de: ["Alle verknüpften Anfragen auswählen", "Personen", "Anlässe", "Pro E-Mail höchstens 10 Anlässe, 100 Personen und 400 Dienste auswählen."],
+    fr: ["Sélectionner toutes les demandes liées", "Personnes", "Événements", "Choisissez au maximum 10 événements, 100 personnes et 400 postes par courriel."],
+    it: ["Seleziona tutte le richieste collegate", "Persone", "Eventi", "Seleziona al massimo 10 eventi, 100 persone e 400 incarichi per email."],
   }[getActiveLanguage()];
   const selectable = renderPlanner && details.some(item => item.roleId);
   const headings = byEvent ? [date, time, eventTitle, location, columns[0], columns[1], slot, status, ...(pendingReport ? [lastReminder] : [])]
@@ -210,6 +238,19 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
         onClick={() => setChoices(new Map(mailable.map(row => [selectionKey(row), row.token])))}>
         {selectRequests} ({mailable.length})
       </button>
+      {batches.length > 1 && <label>{batchLabel}
+        <select value={batches.findIndex(batch => batch.rows.length === selected.length &&
+          batch.rows.every(row => choices.get(selectionKey(row)) === row.token))}
+          onChange={event => {
+            const batch = batches[Number(event.currentTarget.value)];
+            if (batch) setChoices(new Map(batch.rows.map(row => [selectionKey(row), row.token])));
+          }}>
+          <option value={-1} disabled>—</option>
+          {batches.map((batch, index) => <option key={index} value={index}>
+            {index + 1}/{batches.length} · {peopleLabel} {batch.people.size} · {eventLabel} {batch.events.size} · {batch.rows.length}
+          </option>)}
+        </select>
+      </label>}
       <button type="button" className="button button-secondary" disabled={!selected.length}
         onClick={() => setChoices(new Map())}>{clear}</button>
       <span role="status">{peopleLabel} · {selectedPeople.size} · {eventLabel} · {selectedDates.size}{draftLimit && " · " + limitLabel}</span>
