@@ -41,6 +41,8 @@ Scope: core church-management workflows only. EventDesk is excluded.
 
 ## Services and events field checks
 
+From `apps/web`, run `node scripts/browser/check-agenda-exports.mjs` with Chrome installed. Set `CHROME_PATH` if Chrome is outside the default location. The test selects local and imported Audio columns separately and compares the filtered table, CSV, print document and PDF rows. It does not exercise the operating system print dialog or PDF pagination.
+
 Local checks use synthetic rosters. Keep the church review open until the following checks pass against the connected location. Record the event date, role, count and outcome without copying private names into the issue.
 
 - [ ] Compare a service in ChurchTools and Smart-Church by date and start time. Check the pastor, moderation, band, audio and video roles that exist in the source. Include a service with several people in one role.
