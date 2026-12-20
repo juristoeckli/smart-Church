@@ -70,7 +70,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   const [includeAgendaLinks, setIncludeAgendaLinks] = useState(false);
   const [includeAttachmentLinks, setIncludeAttachmentLinks] = useState(false);
   const [includeDutyLinks, setIncludeDutyLinks] = useState(false);
-  const [includeDuties, setIncludeDuties] = useState(false);
+  const [includeDuties, setIncludeDuties] = useState(Boolean(pendingOnly));
   const [includeSongList, setIncludeSongList] = useState(false);
   const [title, setTitle] = useState(() => event.title.slice(0, 120));
   const [body, setBody] = useState("");
@@ -593,7 +593,12 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
         })[getActiveLanguage()]}</label>
         <label><input type="checkbox" checked={includeDuties} onChange={change => {
           setIncludeDuties(change.currentTarget.checked); setPreview(undefined);
-        }} /> {({
+        }} /> {pendingOnly ? ({
+          en: "Include only the selected unanswered duties",
+          de: "Nur ausgewählte unbeantwortete Dienstanfragen einfügen",
+          fr: "Inclure uniquement les demandes sélectionnées sans réponse",
+          it: "Includi solo le richieste selezionate senza risposta",
+        })[getActiveLanguage()] : ({
           en: "Include each recipient’s own duties and response status",
           de: "Eigene Dienste und Antwortstatus pro Person einfügen",
           fr: "Inclure les services et le statut de réponse de chaque destinataire",

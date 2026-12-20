@@ -165,7 +165,13 @@ function staffEventLabel(event: EventStaffMail) {
     .filter(Boolean).join(" · ");
 }
 
-export function staffDutyText(events: ReadonlyMap<string, EventStaffMail>, eventIds: readonly string[], contactId: string, language: UserLanguage) {
+function includedDuty(duty: StaffDuty, eventId: string, contactId: string, selection?: readonly PendingDuty[]) {
+  return duty.contactId === contactId && (!selection || (duty.pending && selection.some(slot =>
+    slot.contactId === contactId && slot.eventId === eventId && slot.index === duty.index && slot.name === duty.name)));
+}
+
+export function staffDutyText(events: ReadonlyMap<string, EventStaffMail>, eventIds: readonly string[], contactId: string, language: UserLanguage,
+  selection?: readonly PendingDuty[]) {
   const [heading, accepted, pending] = {
     en: ["Your duties", "Confirmed", "Awaiting response"],
     de: ["Deine Dienste", "Bestätigt", "Antwort ausstehend"],
@@ -177,7 +183,7 @@ export function staffDutyText(events: ReadonlyMap<string, EventStaffMail>, event
     const event = events.get(id);
     if (!event) continue;
     const lines = event.duties.flatMap(duty => {
-      if (duty.contactId !== contactId.toLowerCase()) return [];
+      if (!includedDuty(duty, id, contactId.toLowerCase(), selection)) return [];
       const name = songListText(duty.name, 120);
       return name ? ["• " + name + " · " + (duty.accepted ? accepted : pending)] : [];
     });
@@ -258,6 +264,7 @@ export function staffMailActions(
   attachmentEvents?: ReadonlySet<string>,
   language: UserLanguage = "en",
   includeDutyLinks = false,
+  selection?: readonly PendingDuty[],
 ): Array<{ label: string; url: string }> {
   if ((!includeAgendaLinks && !attachmentEvents?.size && !includeDutyLinks) || !uuid.test(departmentId)) return [];
   const origin = eventStaffMailOrigin(configuredOrigin);
@@ -276,7 +283,7 @@ export function staffMailActions(
     if (!uuid.test(id) || !event?.staffIds.has(contactKey)) return [];
     const eventUrl = origin + "/#services-events/" + locationKey + "/" + id;
     return [
-      ...(includeDutyLinks && event.duties.some(duty => duty.contactId === contactKey && duty.canRespond)
+      ...(includeDutyLinks && event.duties.some(duty => duty.canRespond && includedDuty(duty, id, contactKey, selection))
         ? [{ label: respond + ": " + staffEventLabel(event), url: eventUrl + "/duties" }] : []),
       ...(includeAgendaLinks && event.hasAgenda ? [{ label: agenda + ": " + staffEventLabel(event), url: eventUrl }] : []),
       ...(attachmentEvents?.has(id) ? [{ label: attachments + ": " + staffEventLabel(event), url: eventUrl + "/attachments" }] : []),

@@ -122,7 +122,7 @@ async function check() {
   document.querySelector('button[type="submit"]').click();
   await tick();
   const slots = requests[before]?.eventStaff.pendingDuties;
-  if (slots?.length !== 1 || slots[0].eventId !== "Second" || slots[0].contactId !== "Lee" ||
+  if (!requests[before]?.eventStaff.includeDuties || slots?.length !== 1 || slots[0].eventId !== "Second" || slots[0].contactId !== "Lee" ||
     slots[0].index !== 1 || slots[0].name !== "Band" || requests[0].eventStaff.pendingDuties) throw Error("Wrong pending guard");
   document.body.textContent = "PASS staff mail dates";
 }

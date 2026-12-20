@@ -654,7 +654,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             const attachmentEvents = scope.includeAttachmentLinks
               ? await loadStaffAttachmentEvents(client, delivery.department_id, scope.eventIds, [delivery.recipient_user_id]) : null;
             actions = staffMailActions(events, scope.eventIds, contactId, scope.includeAgendaLinks,
-              process.env.SMART_CHURCH_WEB_ORIGIN, delivery.department_id, attachmentEvents?.get(delivery.recipient_user_id), delivery.recipient_language, scope.includeDutyLinks);
+              process.env.SMART_CHURCH_WEB_ORIGIN, delivery.department_id, attachmentEvents?.get(delivery.recipient_user_id), delivery.recipient_language, scope.includeDutyLinks, scope.pendingDuties);
             if (scope.format === "rich") {
               staffRecipient = (await loadStaffEmailRecipients(client, delivery.department_id, [contactId])).get(contactId);
               if (!staffRecipient) {
@@ -663,7 +663,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                 continue;
               }
             }
-            if (scope.includeDuties) dutyText = staffDutyText(events, scope.eventIds, contactId, delivery.recipient_language);
+            if (scope.includeDuties) dutyText = staffDutyText(events, scope.eventIds, contactId, delivery.recipient_language, scope.pendingDuties);
             if (scope.includeSongList) {
               const eventIds = scope.eventIds.filter(id => events.get(id)?.staffIds.has(contactId));
               const lists = await loadStaffSongLists(client, delivery.department_id, eventIds);
@@ -1431,8 +1431,8 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
             ...(eventStaff.pendingDuties ? { pendingDuties: eventStaff.pendingDuties.filter(slot => slot.contactId === contactId) } : {}) },
           ...(staffNames ? { staffName: staffNames.get(contactId) } : {}),
           actions: staffMailActions(events, eventIds, contactId, eventStaff.includeAgendaLinks,
-            process.env.SMART_CHURCH_WEB_ORIGIN, departmentId, attachmentEvents?.get(recipient.user_id), recipient.recipient_language, eventStaff.includeDutyLinks),
-          ...(eventStaff.includeDuties ? { dutyText: staffDutyText(events, eventIds, contactId, recipient.recipient_language) } : {}),
+            process.env.SMART_CHURCH_WEB_ORIGIN, departmentId, attachmentEvents?.get(recipient.user_id), recipient.recipient_language, eventStaff.includeDutyLinks, eventStaff.pendingDuties),
+          ...(eventStaff.includeDuties ? { dutyText: staffDutyText(events, eventIds, contactId, recipient.recipient_language, eventStaff.pendingDuties) } : {}),
           ...(songLists ? { songSections: staffSongSections(events, eventIds, contactId, recipient.user_id, songLists) } : {}),
         }] : [];
       }).sort((left, right) => left.user_id.localeCompare(right.user_id));

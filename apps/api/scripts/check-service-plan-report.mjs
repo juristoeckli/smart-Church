@@ -96,6 +96,8 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
     assert.deepEqual(responses.map(action => action.url),["https://example.org/#services-events/"+dept+"/"+eventId+"/duties"]);
     assert.equal(staffEventLinkPreview([eventId],responses)[0].duties,true);
     const duties = staffDutyText(mail,[eventId],people[0],"en");
+    const targeted = staffDutyText(mail,[eventId],people[0],"en",[{ eventId, contactId:people[0], index:3, name:"Band" }]);
+    assert.deepEqual(targeted.split("\n").filter(line => line.startsWith("•")), ["• Band · Awaiting response"]);
     assert.deepEqual(duties.split("\n").filter(line => line.startsWith("•")), ["• Band · Awaiting response","• Second duty · Confirmed"]);
     assert.equal(staffDutyText(mail,[eventId],people[1],"en"),"");
     assert.equal(staffDutyText(mail,[foreign],people[0],"en"),"");

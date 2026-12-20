@@ -33,6 +33,13 @@ import { staffMailActions, staffEventLinkPreview, staffSongSections, staffSongLi
   assert.ok(response.text.includes("Consulter et répondre") && response.html.includes(id + "/duties"));
   events.get(id).duties = [{ ...pending, canRespond: false }, { ...pending, contactId: "other" }];
   assert.deepEqual(dutyActions(), []);
+  const selected = { eventId: id, contactId: "lee", name: "Audio", index: 1 };
+  events.get(id).duties = [{ ...pending, pending: true, index: 0, name: "Audio" },
+    { ...pending, pending: true, index: 1, name: "Audio", canRespond: false }];
+  const targetedActions = slot => staffMailActions(events, [id], "lee", false, "https://example.org", dept, undefined, "fr", true, [slot]);
+  assert.deepEqual(targetedActions(selected), []);
+  assert.equal(targetedActions({ ...selected, index: 0 }).length, 1);
+  assert.deepEqual(targetedActions({ ...selected, index: 0, name: "Video" }), []);
   const actions = staffMailActions(events, [id], "lee", true, "https://example.org", dept, new Set([id]));
   const email = renderNotificationEmail("Schedule", "Welcome", "https://example.org", "en", undefined, actions);
   for (const prefix of ["View run sheet", "View event attachments"]) {
