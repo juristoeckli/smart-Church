@@ -10,7 +10,7 @@ import { churchToolsSongCrosswalkId, importChurchToolsSong, readChurchToolsSongC
 import { applyArrangementMedia, ArrangementMediaReviewError, buildArrangementMediaReview, loadArrangementMediaTarget, readChurchToolsArrangementMedia } from "./arrangement-media.js";
 import { agendaGroupProof, assignChurchToolsAgendaItemIds, churchToolsAgendaGroupCatalog, churchToolsAgendaGroupGrants,
   saveChurchToolsAgendaGroupNotes, verifiedAgendaGroupContacts, type AgendaGroupGrant, type StoredAgendaGroupNote } from "./agenda-group-notes.js";
-import { type AgendaItem, churchToolsAgendaSourceId, normalizeChurchToolsAgenda, normalizeChurchToolsAgendaHeading, resolveChurchToolsAgendaSongs } from "./event-agenda.js";
+import { applyAgendaResponsibility, type AgendaItem, churchToolsAgendaSourceId, normalizeChurchToolsAgenda, normalizeChurchToolsAgendaHeading, resolveChurchToolsAgendaSongs } from "./event-agenda.js";
 import { validStoredAgendaTitle } from "../../event-agenda-status.js";
 import { churchToolsEventResponsibleIds, normalizeChurchToolsResponsibleIds, saveChurchToolsEventResponsibles } from "./event-responsibles.js";
 import { churchToolsAssigneeName, isConcealedChurchToolsPerson, staffingBreakdown, staffingPersonIdentity, unresolvedAssignment } from "./event-assignee.js";
@@ -1258,7 +1258,10 @@ async function readChurchToolsEventAssignments(config: Settings, token: string, 
         return row;
       }
     }
-    return { ...row, ...(detail.data.isCanceled === true ? { isCanceled: true } : {}),
+    // An explicitly empty detail agenda clears stale index items. An omitted one leaves the index intact.
+    const detailAgenda = Array.isArray(detail.data.agenda?.items) ? detail.data.agenda
+      : Array.isArray(detail.data.agendaItems) ? { items: detail.data.agendaItems } : undefined;
+    return { ...row, ...(detailAgenda ? { agenda: detailAgenda } : {}), ...(detail.data.isCanceled === true ? { isCanceled: true } : {}),
       eventServices: detail.assignments, sourceResponsiblePersonIds: churchToolsEventResponsibleIds(detail.data) };
   });
   return skipped?.size ? results.filter(row => !skipped.has(idOf(row))) : results;
@@ -1523,6 +1526,8 @@ function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRole
     const title = firstText(row.name, row.title, row.subject) || "ChurchTools service";
     if (omitted) omittedEnds?.push({ title, ...omitted });
     const assignments = churchToolsAssignments(row);
+    const positions = mapChurchToolsEventPositions(assignments, serviceRoles, false, allowWatchIdentity, groups);
+    const roleNames = positions.map(position => position.name);
     const agenda = objectRows(Array.isArray(row.agenda?.items) ? row.agenda.items : Array.isArray(row.agendaItems) ? row.agendaItems : []);
     const supportedPlanFields = new Set(["name", "title", "label", "startDateTime", "start", "time", "startTime", "durationMinutes", "duration", "description", "note", "notes", "song"]);
     const unmappedFields = [...new Set(agenda.flatMap((item) => {
@@ -1538,7 +1543,7 @@ function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRole
       date: start.date, isAllDay, start: isAllDay ? "00:00" : start.time, end,
       location: firstText(row.location?.name, row.location, row.place, row.calendarName, row.calendar?.name) || "ChurchTools",
       room: firstText(row.room?.name, row.room), description: firstText(row.description, row.note).slice(0, 2000),
-      positions: mapChurchToolsEventPositions(assignments, serviceRoles, false, allowWatchIdentity, groups),
+      positions,
       sourceResponsiblePersonIds: normalizeChurchToolsResponsibleIds(row.sourceResponsiblePersonIds),
       hasEmbeddedAgenda: Array.isArray(row.agenda?.items) || Array.isArray(row.agendaItems),
       timePlan: agenda.flatMap((item) => {
@@ -1558,12 +1563,13 @@ function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRole
           typeof value === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value));
         const dated = typeof itemStart === "string" && /^\d{4}-\d{2}-\d{2}[T ](?:[01]\d|2[0-3]):[0-5]\d/.test(itemStart);
         const when = dated || clock ? parseChurchToolsEventDateTime(itemStart, start.date, clock, timeZone) : null;
-        const duration = Number(item.durationMinutes ?? (item.type === "song" && embeddedSongs
+        const duration = Number(item.durationMinutes ?? ((item.type === "song" || item.type === "text") && embeddedSongs
           ? Math.ceil(Number(item.duration) / 60) : item.duration));
         const notes = firstText(item.description, item.note, item.notes);
         const plan = { title, ...(when ? { startTime: when.time } : {}),
           ...(duration > 0 && Number.isFinite(duration) ? { durationMinutes: duration } : {}),
           ...(notes ? { notes: notes.slice(0, 500) } : {}) };
+        if (embeddedSongs && item.responsible) applyAgendaResponsibility(plan, item.responsible, roleNames);
         if (sourceSongId) embeddedSongs?.push({ plan, sourceSongId, sourceArrangementId: churchToolsAgendaSourceId(song.arrangementId),
           ...(!suppliedTitle ? { needsCatalogTitle: true as const } : {}) });
         return [plan];

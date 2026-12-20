@@ -534,6 +534,34 @@ try {
     {title:"Reprise",songId:localSong,durationMinutes:2,startTime:"10:20"},
     {title:"Closing",startTime:"10:45"},
   ]);
+  const indexedAgenda = fresh.agenda;
+  const detailedAgenda = { items: [
+    {type:"text", title:"Opening", duration:90, responsible:{persons:[{service:"[Pastor]"}]},
+      serviceGroupNotes:[{serviceGroupId:3,note:"Private team cue"}]},
+    {type:"song", song:{songId:17,arrangementId:19}, responsible:{text:"[Band], [Pastor]"}},
+    {type:"text", title:"Hidden detail",startTimes:{"103":null}},
+  ] };
+  const indexSource = globalThis.fetch;
+  globalThis.fetch = async url => new URL(url).pathname === "/api/events/103"
+    ? Response.json({data:{...fresh,agenda:detailedAgenda}}) : indexSource(url);
+  await runRoster();
+  const detailPlan = await readPlan();
+  assert.equal(detailPlan.length,2);
+  assert.equal(detailPlan[0].title,"Opening");
+  assert.equal(detailPlan[0].durationMinutes,2);
+  assert.equal(detailPlan[0].position,"Pastor");
+  assert.deepEqual(detailPlan[1].responsiblePositions,["Band","Pastor"]);
+  assert.equal(detailPlan[1].songId,localSong);
+  assert.doesNotMatch(JSON.stringify(detailPlan),/Private team cue|Hidden detail|Reprise/);
+  delete fresh.agenda;
+  await runRoster();
+  assert.deepEqual(await readPlan(),detailPlan);
+  detailedAgenda.items=[];
+  await runRoster();
+  assert.deepEqual(await readPlan(),[]);
+  globalThis.fetch = indexSource;
+  fresh.agenda = indexedAgenda;
+  console.log("PASS detailed agenda precedence, roles, privacy and explicit clearing");
   await query("UPDATE worship_songs SET active=false WHERE id=$1",[localSong]);
   await runRoster();
   assert.deepEqual(await readPlan(),[{title:"Song",durationMinutes:3},{title:"Reprise",durationMinutes:2,startTime:"10:20"},{title:"Closing",startTime:"10:45"}]);

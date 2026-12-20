@@ -42,6 +42,36 @@ function wallClockMinute(value?: { date: string; time: string }) {
   return Number.isFinite(wall) ? wall / 60_000 : null;
 }
 
+export function applyAgendaResponsibility(plan: ServicePlanItem, value: unknown, positionNames: string[], unmappedFields?: Set<string>) {
+  const responsibility = object(value);
+  const persons = Array.isArray(responsibility?.persons) ? responsibility.persons : [];
+  const responsibilityText = text(responsibility?.text, 1000);
+  const roleNames = new Set<string>();
+  const matchRole = (label: unknown) => {
+    if (typeof label !== "string") return undefined;
+    const role = /^\[([^\[\]]+)\]\??$/.exec(label.trim())?.[1].trim().toLowerCase();
+    if (!role) return undefined;
+    const matches = [...new Set(positionNames.filter((name) => name.trim().toLowerCase() === role))];
+    return matches.length === 1 ? matches[0] : undefined;
+  };
+  const placeholders = responsibilityText.match(/\[[^\[\]]+\]\??/g) ?? [];
+  const labels = [...placeholders, ...persons.map((person) => object(person)?.service)];
+  for (const label of labels) {
+    const name = matchRole(label);
+    if (!name || (roleNames.size >= 20 && !roleNames.has(name))) {
+      unmappedFields?.add("agenda.responsible");
+      continue;
+    }
+    roleNames.add(name);
+  }
+  if (roleNames.size) plan.responsiblePositions = [...roleNames];
+  if (roleNames.size === 1) plan.position = [...roleNames][0];
+  const otherText = responsibilityText.replace(/\[[^\[\]]+\]\??/g, "").replace(/[\s,;/&]+/g, "");
+  if (responsibilityText && (otherText || !placeholders.length || placeholders.some((label) => !roleNames.has(matchRole(label) ?? "")))) {
+    plan.responsibilityText = responsibilityText;
+  }
+}
+
 export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, timeZone: string, positionNames: string[], eventStart?: { date: string; time: string }): AgendaSnapshot {
   const data = object(object(payload)?.data);
   if (!data || !Array.isArray(data.items)) throw new Error("ChurchTools returned an invalid event agenda.");
@@ -160,31 +190,7 @@ export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, ti
     const note = text(typeof item.note === "string" ? item.note.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ") : item.note, 500);
     if (note) plan.notes = note;
     const groupNotes = readGroupNotes(item);
-    const responsibilityText = text(responsibility?.text, 1000);
-    const roleNames = new Set<string>();
-    const matchRole = (label: unknown) => {
-      if (typeof label !== "string") return undefined;
-      const role = /^\[([^\[\]]+)\]\??$/.exec(label.trim())?.[1].trim().toLowerCase();
-      if (!role) return undefined;
-      const matches = [...new Set(positionNames.filter((name) => name.trim().toLowerCase() === role))];
-      return matches.length === 1 ? matches[0] : undefined;
-    };
-    const placeholders = responsibilityText.match(/\[[^\[\]]+\]\??/g) ?? [];
-    const labels = [...placeholders, ...persons.map((person) => object(person)?.service)];
-    for (const label of labels) {
-      const name = matchRole(label);
-      if (!name || (roleNames.size >= 20 && !roleNames.has(name))) {
-        unmappedFields.add("agenda.responsible");
-        continue;
-      }
-      roleNames.add(name);
-    }
-    if (roleNames.size) plan.responsiblePositions = [...roleNames];
-    if (roleNames.size === 1) plan.position = [...roleNames][0];
-    const otherText = responsibilityText.replace(/\[[^\[\]]+\]\??/g, "").replace(/[\s,;/&]+/g, "");
-    if (responsibilityText && (otherText || !placeholders.length || placeholders.some((label) => !roleNames.has(matchRole(label) ?? "")))) {
-      plan.responsibilityText = responsibilityText;
-    }
+    applyAgendaResponsibility(plan, item.responsible, positionNames, unmappedFields);
     if (sourceSongId && item.duration === 0) plan.durationMinutes = 0;
     if (groupNotes.length) notesByItem.set(entry, groupNotes);
   }
