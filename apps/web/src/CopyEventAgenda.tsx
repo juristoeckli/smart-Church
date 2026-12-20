@@ -16,9 +16,9 @@ export function eventAgendaSources(events: readonly ServiceEvent[], targetId: st
     && event.timePlan?.some(item => !item.songRestricted && item.title.trim()));
   const sameDay = sources.filter(event => event.eventDate === date);
   const recent = sources.filter(event => event.eventDate !== date && event.eventDate <= today)
-    .sort((a, b) => b.eventDate.localeCompare(a.eventDate) || b.startTime.localeCompare(a.startTime) || a.id.localeCompare(b.id))
+    .sort((a, b) => b.eventDate.localeCompare(a.eventDate) || (b.startTime ?? "").localeCompare(a.startTime ?? "") || a.id.localeCompare(b.id))
     .slice(0, recentAgendaLimit);
-  return { sameDay, recent };
+  return { sameDay, recent, sources };
 }
 
 export function copiedEventAgenda(items: readonly ServicePlanItem[]): ServicePlanItem[] {
@@ -119,21 +119,56 @@ export function CopyEventAgenda({ events, positions = [], targetId, date, today,
     it: ["Annulla copia del programma", "Ripeti copia del programma"],
   }[getActiveLanguage()];
 
-  const { sameDay, recent } = eventAgendaSources(events, targetId, date, today);
-  const source = sameDay.find(({ id }) => id === sourceId) ?? recent.find(({ id }) => id === sourceId);
-  if (!sameDay.length && !recent.length && !canRestore) return null;
+  const [browse, setBrowse] = useState(false);
+  const [query, setQuery] = useState("");
+  const [from, setFrom] = useState("");
+  const [until, setUntil] = useState("");
+  const { sameDay, recent, sources } = eventAgendaSources(events, targetId, date, today);
+  if (!sources.length && !canRestore) return null;
+  const [search, shortcuts, prompt, start, end, invalid, noMatch] = {
+    en: ["Search all run sheets", "Show recent services", "Event, run sheet, item or role", "From", "Through", "End date must be on or after the start date.", "No matching run sheets"],
+    de: ["Alle Ablaufpläne durchsuchen", "Letzte Anlässe anzeigen", "Anlass, Ablaufplan, Punkt oder Dienst", "Von", "Bis", "Das Enddatum darf nicht vor dem Startdatum liegen.", "Keine passenden Ablaufpläne"],
+    fr: ["Rechercher tous les déroulements", "Afficher les événements récents", "Événement, déroulement, élément ou rôle", "Du", "Au", "La fin doit suivre ou égaler le début.", "Aucun déroulement trouvé"],
+    it: ["Cerca in tutte le scalette", "Mostra eventi recenti", "Evento, scaletta, voce o ruolo", "Dal", "Al", "La fine non può precedere l’inizio.", "Nessuna scaletta trovata"],
+  }[getActiveLanguage()];
+  const searching = browse || (!sameDay.length && !recent.length);
+  const terms = roleKey(query).split(/\s+/).filter(Boolean);
+  const invalidDates = Boolean(from && until && until < from);
+  const results = searching ? sources.filter(event => {
+    if (invalidDates || (from && event.eventDate < from) || (until && event.eventDate > until)) return false;
+    if (!terms.length) return true;
+    const text = roleKey([event.title, event.agendaTitle, event.eventDate, formatUserDate(event.eventDate),
+      ...(event.timePlan ?? []).flatMap(item => item.songRestricted || !item.title.trim()
+        ? [] : [item.title, item.section, ...effectiveServicePlanRoles(item)])].join(" "));
+    return terms.every(term => text.includes(term));
+  }).sort((a, b) => b.eventDate.localeCompare(a.eventDate) || (b.startTime ?? "").localeCompare(a.startTime ?? "")
+    || a.title.localeCompare(b.title)) : [...sameDay, ...recent];
+  const source = results.find(event => event.id === sourceId);
   const targets = [...new Map(positions.map(({ name }) => name.trim()).filter(name => name && name.length <= 80)
     .map(name => [roleKey(name), name])).values()];
   const options = (sources: ServiceEvent[]) => sources.map(event => <option key={event.id} value={event.id}>
     {formatUserDate(event.eventDate)} · {event.title}{event.agendaTitle ? " · " + event.agendaTitle : ""} · {formatTime(event)}
   </option>);
   return <div className="service-agenda-copy">
-    <label>{translate("events.copyAgendaFrom")}<select value={source?.id ?? ""} onChange={(event) => {
+    {(sameDay.length > 0 || recent.length > 0) && <button type="button" className="button button-quiet"
+      aria-expanded={searching} onClick={() => { setBrowse(!browse); setSourceId(""); }}>
+      {searching ? shortcuts : search}
+    </button>}
+    {searching && <div className="agenda-source-search">
+      <label>{prompt}<input type="search" value={query} onChange={e => { setQuery(e.target.value); setSourceId(""); }} /></label>
+      <div className="form-row">
+        <label>{start}<input type="date" value={from} onChange={e => { setFrom(e.target.value); setSourceId(""); }} /></label>
+        <label>{end}<input type="date" value={until} onChange={e => { setUntil(e.target.value); setSourceId(""); }} /></label>
+      </div>
+      <small role="status">{invalidDates ? invalid : results.length ? search + " (" + results.length + ")" : noMatch}</small>
+    </div>}
+    <label>{translate("events.copyAgendaFrom")}<select disabled={!results.length} value={source?.id ?? ""} onChange={(event) => {
       setSourceId(event.target.value);
     }}>
       <option value="">{translate("events.copyAgendaChoose")}</option>
-      {sameDay.length > 0 && <optgroup label={translate("events.copyAgendaSameDay")}>{options(sameDay)}</optgroup>}
-      {recent.length > 0 && <optgroup label={translate("events.copyAgendaRecent")}>{options(recent)}</optgroup>}
+      {searching && options(results)}
+      {!searching && sameDay.length > 0 && <optgroup label={translate("events.copyAgendaSameDay")}>{options(sameDay)}</optgroup>}
+      {!searching && recent.length > 0 && <optgroup label={translate("events.copyAgendaRecent")}>{options(recent)}</optgroup>}
     </select></label>
     {source?.timePlan && <EventAgendaMapping key={JSON.stringify([source.id, copiedEventAgenda(source.timePlan),
       source.timePlan.map(item => item.songRestricted ? [] : effectiveServicePlanRoles(item)), targets])}

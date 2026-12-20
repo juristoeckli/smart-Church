@@ -8,7 +8,7 @@ async function waitFor(condition) {
     if (condition()) return;
     await new Promise(resolve => setTimeout(resolve, 20));
   }
-  throw new Error("Timed out waiting for the selected agenda");
+  throw new Error("Timed out waiting for " + condition + " " + document.body.innerText.slice(-180));
 }
 async function check() {
   const root = createRoot(document.getElementById("root"));
@@ -108,6 +108,40 @@ async function check() {
   await waitFor(() => document.querySelector(".agenda-role-mapping summary").textContent.includes("0/2"));
   button("Insert selected").click();
   if (copied.length !== 5 || copied.some(row => row.position || row.responsiblePositions)) throw Error("Stale role link");
+  const archive = { ...source, id: "old", eventDate: "2024-12-24", title: "Christmas", agendaTitle: "Carols" };
+  const future = { ...source, id: "future", eventDate: "2027-12-24", title: "Christmas" };
+  const history = Array.from({ length: 24 }, (_, i) => ({ ...source, id: String(i), eventDate: "2025-12-24" }));
+  root.render(<CopyEventAgenda key="search" events={[archive, future, ...history, { ...archive, id: "target" },
+    { ...archive, id: "cancel", cancelledAt: "2024-01-01" }, { ...archive, id: "hidden", timePlan: [source.timePlan[1]] }]}
+    targetId="target" today="2026-01-01" date="2026-02-01" formatTime={() => "10:00"} onCopy={() => {}} />);
+  await waitFor(() => document.querySelector("select")?.options.length === 21);
+  button("Search all run sheets").click();
+  await waitFor(() => document.querySelector("select").options.length === 27);
+  const search = document.querySelector("input[type=search]");
+  const [from, until] = document.querySelectorAll("input[type=date]");
+  const input = (field, value) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  input(search, "Christmas MUSIC ton");
+  await waitFor(() => document.querySelector("select").options.length === 3);
+  input(from, "2024-12-24");
+  input(until, "2024-12-24");
+  await waitFor(() => document.querySelector("select").options.length === 2);
+  const chosen = document.querySelector("select");
+  if (chosen.options[1].value !== "old") throw Error("Missing archived run sheet");
+  chosen.value = "old";
+  chosen.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => button("Replace draft agenda"));
+  input(search, "Private");
+  await waitFor(() => chosen.disabled && !button("Replace draft agenda"));
+  input(from, "2027-12-24");
+  await waitFor(() => document.body.textContent.includes("End date must"));
+  input(search, "Christmas");
+  input(until, "2027-12-24");
+  await waitFor(() => chosen.options[1]?.value === "future");
+  button("Show recent services").click();
+  await waitFor(() => chosen.options.length === 21 && !chosen.value);
 }
 check().then(() => { document.body.textContent = "PASS template insertion"; })
   .catch(error => { document.body.textContent = "FAIL " + error; });
