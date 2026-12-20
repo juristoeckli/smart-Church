@@ -322,6 +322,15 @@ try {
   const overnightRows = await conflicts({calendar:"true",from:"2027-01-30",to:"2027-01-30"});
   const ids = overnightIds.rows.map(row=>row.id);
   assert.deepEqual(overnightRows.filter(row=>ids.includes(row.eventId)).map(row=>row.endTime),["00:31"]);
+  const overnightQuery = {from:"2027-01-30",to:"2027-01-30",awayOn:"2027-01-30",overlaps:"true",conflicts:"true"};
+  const overnightId = overnightRows.find(row=>ids.includes(row.eventId)).eventId;
+  assert.equal((await read({...overnightQuery,eventId:ids.find(id=>id!==overnightId)})).total,0);
+  const overnightCalendar = await read({...overnightQuery,eventId:overnightId});
+  assert.equal(overnightCalendar.overnightDate,"2027-01-31");
+  assert.deepEqual(overnightCalendar.daily,{"2027-01-30":1});
+  assert.equal(overnightCalendar.people[0].absences[0].startsOn,"2027-01-31");
+  const dutyKey = overnightCalendar.people[0].dayKeys["2027-01-30"];
+  assert.equal(overnightCalendar.conflicts[dutyKey][0].role,"Audio");
   await db.query("DELETE FROM service_events WHERE id=ANY($1::uuid[])",[ids]);
   const localConflicts = await conflicts({calendar:"true",from:"2027-01-31",to:"2027-01-31"});
   assert.deepEqual(localConflicts.map(row=>row.startTime),["00:30"]);

@@ -7,6 +7,7 @@ import { absenceDayLabels, type AbsencePeriod, absenceDay, addAbsenceDays as shi
 import "./team-calendar.css";
 
 type Calendar = {
+  overnightDate?: string;
   people: { dayKeys?: Record<string, string>; displayName: string; categories: string[]; duties?: {role: string; category: string | null; accepted: boolean}[]; absences: AbsencePeriod[] }[];
   roles?: string[]; categories: string[]; hasMore: boolean;
   conflicts?: Record<string, { role: string; category: string | null; start: string | null; accepted: boolean }[]>;
@@ -175,6 +176,12 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
               </th>
               {dates.map(day => {
                 const unique = absenceDayLabels(person.absences, day, time, t.away);
+                if (data.overnightDate) {
+                  const next = data.overnightDate;
+                  for (const label of absenceDayLabels(person.absences, next, time, t.away)) {
+                    unique.push(formatUserDate(next) + " " + label);
+                  }
+                }
                 const key = person.dayKeys?.[day];
                 const duties = (showConflicts && key ? data.conflicts?.[key] ?? [] : []).map(duty =>
                   [duty.start ?? translate("events.allDay"), duty.category, duty.role,

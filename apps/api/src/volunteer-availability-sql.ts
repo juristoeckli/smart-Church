@@ -1,7 +1,7 @@
 // A service ending exactly at midnight occupies only its starting date.
-export function lastDutyDate(alias: "event" | "bounds") {
-  const [allDay, start, end] = alias === "event"
-    ? ["event.is_all_day", "event.start_time", "event.end_time"]
+export function lastDutyDate(alias: "event" | "bounds" | "e") {
+  const [allDay, start, end] = alias !== "bounds"
+    ? [`${alias}.is_all_day`, `${alias}.start_time`, `${alias}.end_time`]
     : ["bounds.all_day", "bounds.event_start", "bounds.event_end"];
   return `(${alias}.event_date + CASE WHEN NOT ${allDay} AND ${end}<${start} AND ${end}>TIME '00:00' THEN 1 ELSE 0 END)`;
 }
