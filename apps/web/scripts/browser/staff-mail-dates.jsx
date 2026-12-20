@@ -44,13 +44,14 @@ async function check() {
   if (!coverage.innerText.includes("No recipients selected") || !coverage.innerText.includes("Preview to check eligibility"))
     throw Error("Before preview, show empty events without assuming eligibility");
   for (const label of document.querySelectorAll("label")) {
-    if (label.textContent.includes("Include signed-in") || label.textContent.includes("Include songs from")) label.querySelector("input").click();
+    if (label.textContent.includes("Include signed-in") || label.textContent.includes("Include songs from") || label.textContent.includes("Include each recipient")) label.querySelector("input").click();
   }
   await tick();
   for (const field of document.querySelectorAll("input[required],textarea[required]")) input(field, "Test");
   await tick();
   document.querySelector('button[type="submit"]').click();
   await tick();
+  if (requests[0]?.eventStaff.includeDuties !== true) throw Error("Missing duties in preview request");
   const choices = requests[0]?.eventStaff.recipientEvents;
   if (requests.length !== 1 || choices?.length !== 2 || choices.some(row => row.eventIds.join() !== "Second"))
     throw Error("Preview must keep hidden Pat and include only Lee's matching date");

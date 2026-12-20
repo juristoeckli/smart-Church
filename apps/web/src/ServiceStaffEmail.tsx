@@ -68,6 +68,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   const [roleCategory, setRoleCategory] = useState("");
   const [includeAgendaLinks, setIncludeAgendaLinks] = useState(false);
   const [includeAttachmentLinks, setIncludeAttachmentLinks] = useState(false);
+  const [includeDuties, setIncludeDuties] = useState(false);
   const [includeSongList, setIncludeSongList] = useState(false);
   const [title, setTitle] = useState(() => event.title.slice(0, 120));
   const [body, setBody] = useState("");
@@ -185,6 +186,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     includeAttachmentLinks,
     includeAgendaLinks,
     includeSongList,
+    includeDuties,
     title: title.trim(),
     body: body.trim(),
   });
@@ -374,6 +376,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
             includeAgendaLinks,
             includeAttachmentLinks,
             format: "rich",
+            ...(includeDuties ? { includeDuties: true } : {}),
             ...(includeSongList ? { includeSongList: true } : {}),
             ...(send && confirmedPreview ? { previewToken: confirmedPreview.previewToken } : {}),
           },
@@ -567,6 +570,14 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
         </div>
         <label><input type="checkbox" checked={includeAgendaLinks} onChange={(change) => { setIncludeAgendaLinks(change.target.checked); setPreview(undefined); }} /> Include signed-in run-sheet links</label>
         <label><input type="checkbox" checked={includeAttachmentLinks} onChange={(change) => { setIncludeAttachmentLinks(change.target.checked); setPreview(undefined); }} /> Include signed-in event attachment links</label>
+        <label><input type="checkbox" checked={includeDuties} onChange={change => {
+          setIncludeDuties(change.currentTarget.checked); setPreview(undefined);
+        }} /> {({
+          en: "Include each recipient’s own duties and response status",
+          de: "Eigene Dienste und Antwortstatus pro Person einfügen",
+          fr: "Inclure les services et le statut de réponse de chaque destinataire",
+          it: "Includi i servizi e lo stato della risposta di ciascun destinatario",
+        })[getActiveLanguage()]}</label>
         <label><input type="checkbox" checked={includeSongList} onChange={change => {
           setIncludeSongList(change.currentTarget.checked); setPreview(undefined);
         }} /> {translate("events.staffMailIncludeSongList")}</label>

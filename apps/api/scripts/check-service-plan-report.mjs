@@ -2,7 +2,7 @@ import { isServerModuleEnabled, setServerModuleEnabled } from "../src/modules/mo
 import Fastify from "fastify";
 import { archivedResponsiblesSql, confirmedResponsibleChanges } from "../src/service-responsible-counts.ts";
 import { registerEventSongUsageReviewRoutes } from "../src/event-song-usage-review.ts";
-import { loadEventStaffMail, loadStaffSongLists, staffMailActions, staffEventLinkPreview } from "../src/modules/notifications/event-staff-mail.ts";
+import { loadEventStaffMail, loadStaffSongLists, staffMailActions, staffEventLinkPreview, staffDutyText } from "../src/modules/notifications/event-staff-mail.ts";
 import { prepareWorshipAgendaWrite, sanitizeWorshipAgendaSongs } from "../src/worship-agenda-song-access.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -76,7 +76,9 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   await db.query("ALTER TABLE worship_songs ADD active boolean DEFAULT true, ADD default_arrangement_id uuid; ALTER TABLE worship_song_arrangements ADD active boolean DEFAULT true");
   await db.query("BEGIN");
   await db.query("UPDATE service_events SET positions=positions || $1::jsonb WHERE id=$2",[JSON.stringify([
-    {contactId:people[0],name:"Second duty"},
+    {contactId:people[0],name:"Second duty",sourceResponseStatus:"accepted"},
+    {contactId:people[0],name:"Private",churchToolsStaffingConcealed:true},
+    {contactId:people[0],name:"Declined",sourceResponseStatus:"declined"},
     {contactId:people[2],sourceAssigneeName:"Name hidden in ChurchTools"},
     {contactId:people[3],churchToolsUnresolvedAssignee:true},
     {contactId:people[4],sourceResponseStatus:"declined"},
@@ -89,6 +91,10 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
     assert.deepEqual([...mail.get(eventId).staffIds],[people[0]]);
     assert.match(mail.get(eventId).eventDate, /^\d{2}\.\d{2}\.\d{4}$/);
     assert.equal(mail.get(eventId).startTime,lock ? "00:05" : null);
+    const duties = staffDutyText(mail,[eventId],people[0],"en");
+    assert.deepEqual(duties.split("\n").filter(line => line.startsWith("•")), ["• Band · Awaiting response","• Second duty · Confirmed"]);
+    assert.equal(staffDutyText(mail,[eventId],people[1],"en"),"");
+    assert.equal(staffDutyText(mail,[foreign],people[0],"en"),"");
   }
   await db.query("UPDATE service_events SET start_time=NULL,is_all_day=true WHERE id=$1",[eventId]);
   const lists=await loadStaffSongLists(db,dept,[eventId]);

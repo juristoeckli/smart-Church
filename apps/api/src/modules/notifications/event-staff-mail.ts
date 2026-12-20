@@ -8,7 +8,7 @@ import { worshipSongCategoryAccessSql } from "../../worship-song-category-access
 
 import type { StaffEmailRecipient } from "./staff-email-format.js";
 
-export type EventStaffMailScope = { eventIds: string[]; includeAgendaLinks: boolean; includeAttachmentLinks?: boolean; includeSongList?: boolean; format?: "rich" };
+export type EventStaffMailScope = { eventIds: string[]; includeAgendaLinks: boolean; includeAttachmentLinks?: boolean; includeSongList?: boolean; includeDuties?: boolean; format?: "rich" };
 
 export async function loadStaffEmailRecipients(db: Pick<PoolClient, "query">, departmentId: string, contactIds: readonly string[]) {
   const { rows } = await db.query<StaffEmailRecipient & { id: string }>(
@@ -19,7 +19,7 @@ export async function loadStaffEmailRecipients(db: Pick<PoolClient, "query">, de
   return new Map(rows.map(({ id, firstName, lastName }) => [id, { firstName, lastName }]));
 }
 
-const eligibleStaffSql = `SELECT DISTINCT person.id
+const eligiblePositions = `
   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(event.positions)='array' THEN event.positions ELSE '[]'::jsonb END)
        WITH ORDINALITY position(item,ordinal)
   JOIN contacts person ON person.id::text=lower(position.item->>'contactId')
@@ -29,7 +29,9 @@ const eligibleStaffSql = `SELECT DISTINCT person.id
  WHERE COALESCE(response.status,position.item->>'sourceResponseStatus','pending')<>'declined'
    AND ${identifiableAssignmentSql("position.item", "$3", "$4")}`;
 
-type EventStaffMail = { id: string; title: string; eventDate: string; startTime: string | null; hasAgenda: boolean; staffIds: Set<string> };
+const eligibleStaffSql = `SELECT DISTINCT person.id ${eligiblePositions}`;
+type StaffDuty = { contactId: string; name: string | null; accepted: boolean };
+type EventStaffMail = { duties: StaffDuty[]; id: string; title: string; eventDate: string; startTime: string | null; hasAgenda: boolean; staffIds: Set<string> };
 
 export async function loadEventStaffMail(
   db: Pick<PoolClient, "query">,
@@ -48,18 +50,18 @@ export async function loadEventStaffMail(
     eventIds = rows.map(row => row.id);
     if (!eventIds.length) return new Map();
   }
-  const { rows } = await db.query<Omit<EventStaffMail, "staffIds"> & { staffIds: string[] }>(`
+  const { rows } = await db.query<Omit<EventStaffMail, "staffIds">>(`
     SELECT event.id,event.title,to_char(event.event_date,'DD.MM.YYYY') AS "eventDate",
       CASE WHEN NOT event.is_all_day THEN to_char(event.start_time,'HH24:MI') END AS "startTime",
       CASE WHEN jsonb_typeof(event.time_plan)='array' THEN jsonb_array_length(event.time_plan)>0 ELSE false END AS "hasAgenda",
-      ARRAY(
-        ${eligibleStaffSql}
-         ORDER BY person.id
-      ) AS "staffIds"
+      (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+        'contactId',person.id,'name',position.item->>'name',
+        'accepted',COALESCE(response.status,position.item->>'sourceResponseStatus','pending')='accepted'
+      ) ORDER BY position.ordinal),'[]'::jsonb) ${eligiblePositions}) AS duties
       FROM service_events event
      WHERE event.department_id=$1 AND event.id=ANY($2::uuid[]) AND event.cancelled_at IS NULL
      ORDER BY event.id`, [departmentId, eventIds, concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel]);
-  return new Map(rows.map(row => [row.id, { ...row, staffIds: new Set(row.staffIds) }]));
+  return new Map(rows.map(row => [row.id, { ...row, staffIds: new Set(row.duties.map(duty => duty.contactId)) }]));
 }
 
 export async function loadStaffAttachmentEvents(
@@ -157,6 +159,27 @@ export async function loadStaffSongLists(
 function staffEventLabel(event: EventStaffMail) {
   return [[event.eventDate, event.startTime].filter(Boolean).join(" "), songListText(event.title, 120)]
     .filter(Boolean).join(" · ");
+}
+
+export function staffDutyText(events: ReadonlyMap<string, EventStaffMail>, eventIds: readonly string[], contactId: string, language: UserLanguage) {
+  const [heading, accepted, pending] = {
+    en: ["Your duties", "Confirmed", "Awaiting response"],
+    de: ["Deine Dienste", "Bestätigt", "Antwort ausstehend"],
+    fr: ["Vos services", "Confirmé", "En attente de réponse"],
+    it: ["I tuoi servizi", "Confermato", "In attesa di risposta"],
+  }[language];
+  const sections: string[] = [];
+  for (const id of eventIds) {
+    const event = events.get(id);
+    if (!event) continue;
+    const lines = event.duties.flatMap(duty => {
+      if (duty.contactId !== contactId.toLowerCase()) return [];
+      const name = songListText(duty.name, 120);
+      return name ? ["• " + name + " · " + (duty.accepted ? accepted : pending)] : [];
+    });
+    if (lines.length) sections.push([staffEventLabel(event), ...lines].join("\n"));
+  }
+  return sections.length ? [heading, ...sections].join("\n\n") : "";
 }
 
 export function staffSongSections(
