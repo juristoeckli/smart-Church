@@ -80,7 +80,7 @@ async function check() {
   toggle.click();
   await pause();
   if (links().length || document.querySelector(".roster-overlap-review")) throw Error("Conflict remained after toggle");
-  const coverageEvents = [early, { ...both[1], positions: late.positions.map((position, index) =>
+  const coverageEvents = [{ ...early, positions: [{ ...role, lastUnansweredReminderEmailSentAt: "2026-11-24T10:00:00Z" }, early.positions[1]] }, { ...both[1], positions: late.positions.map((position, index) =>
     index === 2 ? { ...position, sourceAssigneeName: "Name hidden in ChurchTools" } : position) }, schedule[2]];
   render(buildStaffingMatrix(coverageEvents, [{ id: "person", firstName: "Lee", lastName: "Example" }], () => true, d => d, event => event.startTime), coverageEvents);
   await pause();
@@ -117,6 +117,26 @@ async function check() {
   const report = new DOMParser().parseFromString(reportHtml, "text/html");
   if (!printed || reportHtml.includes("Lee Example") || report.title !== "Coverage by event" || report.querySelectorAll("tbody tr").length !== 2 ||
     report.querySelectorAll("thead th").length !== 11) throw Error("Incorrect printed event coverage");
+  const imported = { ...early, id: "imported", title: "Imported", importedFrom: "churchtools" };
+  const requests = [...coverageEvents, imported];
+  render(buildStaffingMatrix(requests, [], () => true, d => d, event => event.startTime), requests);
+  await pause();
+  coveragePanel.querySelector('input[type="checkbox"]').click();
+  await pause();
+  const requestFilter = coveragePanel.querySelector("select");
+  for (const [value, titles] of [["Requested", "Early,=Late,Imported"], ["external", "Imported"], ["missing", "=Late"], ["sent", "Early"]]) {
+    requestFilter.value = value;
+    requestFilter.dispatchEvent(new Event("change", { bubbles: true }));
+    await pause();
+    const matching = [...coveragePanel.querySelectorAll("tbody tr")];
+    if (matching.map(row => row.cells[2].textContent).join() !== titles || matching.some(row => row.cells.length !== 9))
+      throw Error("Reminder filter " + value + " " + coveragePanel.innerText);
+    if (value === "sent" && !matching[0].cells[8].textContent.includes("2026")) throw Error("Missing reminder date");
+  }
+  [...coveragePanel.querySelectorAll("button")].find(button => button.textContent === "Export positions").click();
+  const reminderCsv = await csv.text();
+  if (!reminderCsv.includes("Last unanswered request reminder") || !reminderCsv.includes("Early") || reminderCsv.includes("Late"))
+    throw Error("Wrong reminder export");
   document.body.textContent = "PASS roster overlaps";
 }
 check().catch(error => { document.body.textContent = String(error); });

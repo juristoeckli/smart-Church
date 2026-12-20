@@ -1,4 +1,5 @@
 import { Fragment, useState, type ReactNode } from "react";
+import { formatUserDate } from "./date-format";
 import { getActiveLanguage } from "./i18n";
 import { csvCell, printHtml } from "./service-exports";
 import type { StaffingMatrix } from "./StaffingRosterMatrix";
@@ -112,16 +113,29 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner }
   if (!rows.length) return null;
   const [title, help, download, print, ...columns] = copy[getActiveLanguage()];
   const [detailTitle, date, time, eventTitle, location, slot, status, empty, exportDetails, printDetails] = followUpLabels[getActiveLanguage()];
-  const statuses = new Map([["Unfilled", columns[3]], ["Declined", columns[4]], ["Requested", columns[5]]]);
+  const [lastReminder, sent, missing, external] = {
+    en: ["Last unanswered request reminder", "Pending · reminder sent", "Pending · no local reminder recorded", "Pending · imported request"],
+    de: ["Letzte Erinnerung bei ausstehender Antwort", "Offen · Erinnerung gesendet", "Offen · keine lokale Erinnerung erfasst", "Offen · importierte Anfrage"],
+    fr: ["Dernier rappel sans réponse", "En attente · rappel envoyé", "En attente · aucun rappel local enregistré", "En attente · demande importée"],
+    it: ["Ultimo promemoria senza risposta", "In attesa · promemoria inviato", "In attesa · nessun promemoria locale registrato", "In attesa · richiesta importata"],
+  }[getActiveLanguage()];
+  const statuses = new Map([["Unfilled", columns[3]], ["Declined", columns[4]], ["Requested", columns[5]],
+    ["sent", sent], ["missing", missing], ["external", external]]);
+  const pendingReport = ["Requested", "sent", "missing", "external"].includes(filter);
   const details = byEvent ? matrix.rows.flatMap(row => row.event.cancelledAt ? [] : matrix.categories.flatMap(category =>
     (row.roles.get(category.key) ?? []).flatMap(role => {
       const label = statuses.get(role.status);
-      if (!label || (filter === "gaps" ? role.status === "Requested" : role.status !== filter)) return [];
+      if (!label) return [];
+      const reminder = row.event.importedFrom ? "external" : role.unansweredReminderAt ? "sent" : "missing";
+      if (pendingReport) {
+        if (role.status !== "Requested" || (filter !== "Requested" && filter !== reminder)) return [];
+      } else if (filter === "gaps" ? role.status === "Requested" : role.status !== filter) return [];
       return [{
         event: row.event, index: role.index,
         roleId: role.status === "Requested" ? undefined : editableRole(row.event, role.index),
         token: JSON.stringify([role.index, role.name, role.status, row.event.positions?.[role.index]?.contactId]),
-        cells: [row.date, row.time, row.event.title, row.location, category.name, role.name, role.index + 1, label],
+        cells: [row.date, row.time, row.event.title, row.location, category.name, role.name, role.index + 1, label,
+          ...(pendingReport ? [reminder === "sent" ? formatUserDate(role.unansweredReminderAt!, true) : statuses.get(reminder)!] : [])],
       }];
     }))) : [];
   const [choose, hint, clear] = {
@@ -133,7 +147,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner }
   const selectionKey = (item: typeof details[number]) => JSON.stringify([item.roleId, item.event.id]);
   const selected = details.filter(item => item.roleId && choices.get(selectionKey(item)) === item.token);
   const selectable = renderPlanner && details.some(item => item.roleId);
-  const headings = byEvent ? [date, time, eventTitle, location, columns[0], columns[1], slot, status]
+  const headings = byEvent ? [date, time, eventTitle, location, columns[0], columns[1], slot, status, ...(pendingReport ? [lastReminder] : [])]
     : eventTotals ? [date, time, eventTitle, location, ...columns.slice(2)] : columns;
   const reportTitle = byEvent ? detailTitle + " · " + (statuses.get(filter) ?? columns[8]) : eventTotals ? totalsLabel : title;
   const report = byEvent ? details : rows;
