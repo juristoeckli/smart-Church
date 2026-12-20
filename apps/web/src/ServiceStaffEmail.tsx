@@ -216,8 +216,40 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     const eligible = !confirmedPreview ? undefined : !confirmedPreview.emailConfigured ? []
       : byContact && ids.every(id => !byContact.has(id) || Array.isArray(byContact.get(id)))
         ? ids.filter(id => byContact.get(id)?.includes(item.id)) : undefined;
-    return { item, ids, eligible };
+    const matched = [...shownIds].filter(id => matchingDates.get(id)?.has(item.id));
+    const additions = matched.filter(id => !ids.includes(id));
+    const removals = matched.filter(id => ids.includes(id));
+    return { item, ids, eligible, additions, removals };
   });
+  const [addForDate, removeForDate, dateHelp] = {
+    en: ["Add matching staff", "Remove matching staff", "Changes apply only to this event and staff matching the current filters."],
+    de: ["Passende Mitarbeitende hinzufügen", "Passende Mitarbeitende entfernen", "Änderungen gelten nur für diesen Anlass und Mitarbeitende, die den aktuellen Filtern entsprechen."],
+    fr: ["Ajouter les personnes filtrées", "Retirer les personnes filtrées", "Seules les personnes correspondant aux filtres pour cet événement sont concernées."],
+    it: ["Aggiungi collaboratori filtrati", "Rimuovi collaboratori filtrati", "Le modifiche riguardano solo questo evento e i collaboratori che corrispondono ai filtri."]
+  }[getActiveLanguage()];
+  function changeEventRecipients(eventId: string, ids: string[], add: boolean) {
+    if (busy || !ids.length) return;
+    const nextSelected = new Set(personIds);
+    const nextDates = new Map(dateChoices);
+    for (const id of ids) {
+      const dates = new Set(eventChoices.get(id));
+      if (add) dates.add(eventId);
+      else dates.delete(eventId);
+      if (dates.size) {
+        nextSelected.add(id);
+        nextDates.set(id, [...dates]);
+      } else {
+        nextSelected.delete(id);
+        nextDates.delete(id);
+      }
+    }
+    if (nextSelected.size > maxStaffRecipients) return;
+    setSelected([...nextSelected]);
+    setDateChoices(nextDates);
+    setPreview(undefined);
+    setError("");
+    setStatus("");
+  }
   const recipientName = (id: string) => {
     const person = eligiblePeople.get(id);
     return [person?.firstName, person?.lastName].filter(Boolean).join(" ");
@@ -466,10 +498,18 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
           <input type="checkbox" checked={selected.includes(person.id)} disabled={personIds.length >= maxStaffRecipients && !selected.includes(person.id)}
             onChange={change => changeRecipients([person.id], change.currentTarget.checked)} /><span data-no-translate>{person.firstName} {person.lastName} · {[...matches.get(person.id)!].join(", ")}</span>
         </label>)}{recipients.length > 0 && !shown.length && <p role="status">{labels[5]}</p>}{!recipients.length && <p>No eligible staff are assigned to the selected events.</p>}</div>
-        {personIds.length > 0 && coverage.length > 1 && <details className="event-staff-email-coverage">
+        {recipients.length > 0 && coverage.length > 1 && <details className="event-staff-email-coverage">
           <summary>{byEvent} ({coverage.length})</summary>
-          <ul>{coverage.map(({ item, ids, eligible }) => <li key={item.id}>
+          <small>{dateHelp}</small>
+          <ul>{coverage.map(({ item, ids, eligible, additions, removals }) => <li key={item.id}>
             <strong data-no-translate>{eventLabel(item)}</strong>
+            <div className="event-staff-email-selection">
+              <button type="button" className="button button-secondary"
+                disabled={busy || !additions.length || new Set([...personIds, ...additions]).size > maxStaffRecipients}
+                onClick={() => changeEventRecipients(item.id, additions, true)}>{addForDate} ({additions.length})</button>
+              <button type="button" className="button button-quiet" disabled={busy || !removals.length}
+                onClick={() => changeEventRecipients(item.id, removals, false)}>{removeForDate} ({removals.length})</button>
+            </div>
             {!ids.length ? <p>{noSelection}</p> : <>
               <p>{chosenLabel} ({ids.length}) · {eligible ? eligible.length
                 ? eligibleLabel + " (" + eligible.length + ")" : noDelivery : pendingCheck}</p>

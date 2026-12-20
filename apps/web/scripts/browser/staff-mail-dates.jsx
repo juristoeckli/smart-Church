@@ -24,10 +24,13 @@ function input(el, value) {
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 async function check() {
-  createRoot(document.getElementById("root")).render(<ServiceStaffEmail event={events[0]} events={events}
+  const root = createRoot(document.getElementById("root"));
+  root.render(<ServiceStaffEmail event={events[0]} events={events}
     contacts={contacts} initialEventIds={events.map(event => event.id)} departmentId="site" csrfToken="" />);
   await tick();
   const search = document.querySelector('input[type="search"]');
+  const actions = () => [...document.querySelectorAll(".event-staff-email-coverage > ul > li")].map(row => row.querySelectorAll("button"));
+  if (!actions()[1][0].textContent.includes("(2)")) throw Error("Count people once across roles");
   input(search, "Pat");
   await tick();
   document.querySelector(".event-staff-email-recipients input").click();
@@ -65,6 +68,45 @@ async function check() {
       !coverage.innerText.includes("Preview to check eligibility")) throw Error("Stale event eligibility");
   const dates = [...document.querySelectorAll(".event-staff-email-review input")];
   if (dates.length !== 2 || !dates.every(el => el.checked)) throw Error("Expected both dates restored");
+  if (!actions()[0][1].disabled) throw Error("Video filter should prevent removing Audio");
+  actions()[1][1].click();
+  await tick();
+  if (!rows[1].innerText.includes("Pat") || rows[1].innerText.includes("Lee") || !rows[0].innerText.includes("Lee"))
+    throw Error("Removing one event must retain hidden people and other dates");
+  input(search, "Audio");
+  await tick();
+  actions()[0][1].click();
+  await tick();
+  if (document.querySelector(".event-staff-email-review").textContent.includes("Lee") || !rows[0].innerText.includes("No recipients selected"))
+    throw Error("Removing the last date must remove the recipient");
+  input(search, "Video");
+  await tick();
+  actions()[1][0].click();
+  await tick();
+  document.querySelector('button[type="submit"]').click();
+  await tick();
+  const final = requests[1]?.eventStaff.recipientEvents;
+  if (final?.length !== 2 || final.some(row => row.eventIds.join() !== "Second")) throw Error("Unexpected recipients after date edits");
+  actions()[1][1].click();
+  await tick();
+  if (button("Queue email") || requests.length !== 2) throw Error("Event edits require fresh preview");
+  const team = Array.from({ length: 101 }, (_, i) => ({ id: String(i), firstName: "Person" + i, lastName: "Example" }));
+  const series = [[0, 40], [40, 80], [80, 100], [100, 101], [0, 1]].map(([from, to], index) => ({
+    ...events[0], id: "event" + index, eventDate: "2027-02-0" + (index + 1),
+    positions: team.slice(from, to).map(person => ({ contactId: person.id, name: "Band" }))
+  }));
+  root.render(<ServiceStaffEmail key="limit" event={series[0]} events={series} contacts={team}
+    initialEventIds={series.map(event => event.id)} departmentId="site" csrfToken="" />);
+  await tick();
+  for (const index of [0, 1, 2, 4]) {
+    if (actions()[index][0].disabled) throw Error("Existing recipients may receive another date at the limit");
+    actions()[index][0].click();
+    await tick();
+  }
+  if (!actions()[3][0].disabled || actions()[4][1].disabled) throw Error("100-person limit failed");
+  actions()[2][1].click();
+  await tick();
+  if (actions()[3][0].disabled) throw Error("Limit must update after removing recipients");
   document.body.textContent = "PASS staff mail dates";
 }
 check().catch(error => { document.body.textContent = String(error); });
