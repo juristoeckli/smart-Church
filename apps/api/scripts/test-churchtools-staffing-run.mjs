@@ -575,6 +575,15 @@ try {
   assert.deepEqual(scheduleServicePlan(phased,"00:10").map(row=>[row.startTime,row.dayOffset]),
     [["23:50",-1],["23:50",-1],["00:10",0],["00:10",0],["00:15",0]]);
   assert.equal(scheduleServicePlan(phased,"09:00")[1].startTime,"08:40");
+  const nestedSource = globalThis.fetch;
+  fresh.agenda = { ...indexedAgenda, eventStartPosition: 0 };
+  globalThis.fetch = async url => new URL(url).pathname === "/api/events/103"
+    ? Response.json({data:{...fresh,agenda:undefined,agendaItems:detailedAgenda.items,eventStartPosition:3}})
+    : indexSource(url);
+  await runRoster();
+  assert.deepEqual(await readPlan(),phased,"Flat detail items retain their own preparation boundary");
+  globalThis.fetch = nestedSource;
+  delete fresh.agenda;
   detailedAgenda.items[1].startTimes["103"]="23:50";
   await runRoster();
   assert.equal((await readPlan())[1].sourceOffsetMinutes,-20);

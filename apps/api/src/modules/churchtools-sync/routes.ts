@@ -1260,7 +1260,10 @@ async function readChurchToolsEventAssignments(config: Settings, token: string, 
     }
     // An explicitly empty detail agenda clears stale index items. An omitted one leaves the index intact.
     const detailAgenda = Array.isArray(detail.data.agenda?.items) ? detail.data.agenda
-      : Array.isArray(detail.data.agendaItems) ? { items: detail.data.agendaItems } : undefined;
+      : Array.isArray(detail.data.agendaItems) ? {
+        items: detail.data.agendaItems,
+        eventStartPosition: detail.data.eventStartPosition ?? detail.data.agenda?.eventStartPosition,
+      } : undefined;
     return { ...row, ...(detailAgenda ? { agenda: detailAgenda } : {}), ...(detail.data.isCanceled === true ? { isCanceled: true } : {}),
       eventServices: detail.assignments, sourceResponsiblePersonIds: churchToolsEventResponsibleIds(detail.data) };
   });
@@ -1530,7 +1533,8 @@ function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRole
     const roleNames = positions.map(position => position.name);
     const agenda = objectRows(Array.isArray(row.agenda?.items) ? row.agenda.items : Array.isArray(row.agendaItems) ? row.agendaItems : []);
     const boundary = embeddedSongs && !isAllDay
-      ? agendaServiceBoundary(agenda, row.agenda?.eventStartPosition) : null;
+      ? agendaServiceBoundary(agenda, Array.isArray(row.agenda?.items)
+        ? row.agenda.eventStartPosition : row.eventStartPosition ?? row.agenda?.eventStartPosition) : null;
     const supportedPlanFields = new Set(["name", "title", "label", "startDateTime", "start", "time", "startTime", "durationMinutes", "duration", "description", "note", "notes", "song"]);
     const unmappedFields = [...new Set(agenda.flatMap((item) => {
       const song = item.song && typeof item.song === "object" ? item.song as JsonObject : {};
