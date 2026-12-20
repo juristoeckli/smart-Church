@@ -5,6 +5,7 @@ import { identifiableAssignmentSql } from "./modules/churchtools-sync/visible-st
 import { concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel } from "./modules/churchtools-sync/event-assignee.js";
 import { canonicalTimeZone } from "./calendar-time.js";
 import { isServerModuleEnabled } from "./modules/module-sdk.js";
+import { unavailableSql } from "./volunteer-availability-sql.js";
 import { volunteerEventWindow } from "./volunteer-absence-time.js";
 import { staffingCategoryKey } from "./event-staffing-categories.js";
 import { matchStaffingLineup } from "./staffing-lineup-matching.js";
@@ -59,20 +60,6 @@ const overlappingDuty = `CASE
   WHEN duty.end_time IS NULL THEN duty.start_time>=bounds.event_start AND duty.start_time<bounds.event_end
   WHEN bounds.event_end IS NULL THEN bounds.event_start>=duty.start_time AND bounds.event_start<duty.end_time
   ELSE duty.start_time<bounds.event_end AND bounds.event_start<duty.end_time END`;
-
-function unavailableSql(contact: string, start: string, end: string, useReasonedAbsences: boolean) {
-  const reasoned = useReasonedAbsences ? `
-    OR EXISTS (SELECT 1 FROM event_person_absences personal
-      WHERE personal.department_id=$1 AND personal.contact_id=${contact} AND personal.status='active'
-        AND bounds.event_date BETWEEN personal.starts_on AND personal.ends_on)` : "";
-  return `(EXISTS (
-    SELECT 1 FROM event_volunteer_absences absence
-     WHERE absence.department_id=$1 AND absence.contact_id=${contact}
-       AND ((absence.starts_at IS NULL AND bounds.event_date BETWEEN absence.starts_on AND absence.ends_on)
-         OR (absence.starts_at IS NOT NULL AND ${start}::timestamptz IS NOT NULL AND absence.ends_at>${start}
-         AND (CASE WHEN ${end}::timestamptz IS NULL THEN absence.starts_at<=${start} ELSE absence.starts_at<${end} END)))
-  ) ${reasoned})`;
-}
 
 function eventAvailability(event: Event) {
   const zone = canonicalTimeZone(event.zone);

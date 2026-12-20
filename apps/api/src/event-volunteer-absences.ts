@@ -1,3 +1,6 @@
+import { identifiableAssignmentSql, staffingPrivacyLabels } from "./modules/churchtools-sync/visible-staffing.js";
+import { isServerModuleEnabled } from "./modules/module-sdk.js";
+import { unavailableSql } from "./volunteer-availability-sql.js";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
@@ -198,27 +201,25 @@ export function registerEventVolunteerAbsenceRoutes(app: FastifyInstance, deps: 
   app.get<{ Params: { id: string } }>("/api/events/:id/volunteer-conflicts", { schema: { params } }, async (request, reply) => {
     const departmentId = await scope(request, reply, true);
     if (!departmentId) return reply;
-    const { rows: [event] } = await pool!.query<{ date: string; allDay: boolean; from: string | null; to: string | null; zone: string }>(`
+    const { rows: [event] } = await pool!.query<{ date: string; allDay: boolean; from: string | null; to: string | null; zone: string; teamEnabled: boolean }>(`
       SELECT e.event_date::text AS date,e.is_all_day AS "allDay",to_char(e.start_time,'HH24:MI:SS') AS "from",
-        to_char(e.end_time,'HH24:MI:SS') AS "to",d.time_zone AS zone
+        to_char(e.end_time,'HH24:MI:SS') AS "to",d.time_zone AS zone,
+        'event-absences'=ANY(d.enabled_modules) AND to_regclass('event_person_absences') IS NOT NULL AS "teamEnabled"
       FROM service_events e JOIN departments d ON d.id=e.department_id
       WHERE e.department_id=$1 AND e.id=$2 AND e.cancelled_at IS NULL`, [departmentId, request.params.id]);
     const zone = event && canonicalTimeZone(event.zone);
     const window = event && zone ? volunteerEventWindow(event.date, event.allDay, event.from, event.to, zone) : null;
-    const result = await pool!.query<{ positionIndex: number; name: string; contactId: string }>(`SELECT (position.ordinality - 1)::int AS "positionIndex",position.data->>'name' AS name, position.data->>'contactId' AS "contactId"
-      FROM service_events event CROSS JOIN LATERAL jsonb_array_elements(event.positions) WITH ORDINALITY position(data,ordinality)
-      LEFT JOIN event_position_responses response ON response.event_id=event.id
-        AND response.position_index=position.ordinality-1 AND response.contact_id::text=position.data->>'contactId'
-      WHERE event.department_id=$1 AND event.id=$2 AND event.cancelled_at IS NULL
-        AND COALESCE(response.status,position.data->>'sourceResponseStatus','pending') <> 'declined'
-        AND EXISTS (
-        SELECT 1 FROM event_volunteer_absences absence JOIN contacts c
-          ON c.id=absence.contact_id AND c.department_id=absence.department_id AND c.archived_at IS NULL
-        WHERE absence.department_id=event.department_id AND absence.contact_id::text=position.data->>'contactId'
-          AND ((absence.starts_at IS NULL AND event.event_date BETWEEN absence.starts_on AND absence.ends_on)
-            OR (absence.starts_at IS NOT NULL AND $3::timestamptz IS NOT NULL AND absence.ends_at>$3::timestamptz
-              AND (($4::timestamptz IS NULL AND absence.starts_at<=$3::timestamptz) OR absence.starts_at<$4::timestamptz))))
-      ORDER BY position.ordinality`, [departmentId, request.params.id, window?.startsAtUtc ?? null, window?.endsAtUtc ?? null]);
+    const result = await pool!.query<{ positionIndex: number; name: string; contactId: string }>(`SELECT (position.ordinality - 1)::int AS "positionIndex",position.item->>'name' AS name, person.id AS "contactId"
+      FROM service_events bounds CROSS JOIN LATERAL jsonb_array_elements(bounds.positions) WITH ORDINALITY position(item,ordinality)
+      JOIN contacts person ON person.department_id=bounds.department_id AND person.archived_at IS NULL
+        AND person.id::text=position.item->>'contactId'
+      LEFT JOIN event_position_responses response ON response.event_id=bounds.id
+        AND response.position_index=position.ordinality-1 AND response.contact_id=person.id
+      WHERE bounds.department_id=$1 AND bounds.id=$2 AND bounds.cancelled_at IS NULL
+        AND ${identifiableAssignmentSql("position.item", "$3", "$4")}
+        AND COALESCE(response.status,position.item->>'sourceResponseStatus','pending') <> 'declined'
+        AND ${unavailableSql("person.id", "$5", "$6", Boolean(event?.teamEnabled && isServerModuleEnabled("event-absences")))}
+      ORDER BY position.ordinality`, [departmentId, request.params.id, ...staffingPrivacyLabels, window?.startsAtUtc ?? null, window?.endsAtUtc ?? null]);
     return reply.header("Cache-Control", "private, no-store").send({ conflicts: result.rows });
   });
 }
