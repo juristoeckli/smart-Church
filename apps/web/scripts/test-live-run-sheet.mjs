@@ -13,7 +13,7 @@ const hooks = registerHooks({
   },
 });
 const { liveSegments, scheduleServicePlan, servicePlanHeadingDurations, validServicePlanHeading, validServicePlanTiming } = await import("../../../packages/contracts/src/index.ts");
-const { nextTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } = await import("../src/live-run-sheet-schedule.ts");
+const { nextTeamCue, scheduledTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } = await import("../src/live-run-sheet-schedule.ts");
 hooks.deregister();
 
 const segmentPlan = [
@@ -98,6 +98,15 @@ assert.equal(scheduledRunSheetProgress(overnight, 1445).current?.item.title, "Ev
 assert.equal(scheduledRunSheetProgress(overnight, 1445).next?.item.title, "After midnight");
 assert.equal(scheduledRunSheetProgress(overnight, 1460).minutesLeft, 10);
 assert.equal(scheduledRunSheetProgress(overnight, 1470).current, undefined);
+
+const nightPlan = overnight.map(entry => entry.item);
+assert.equal(scheduledTeamCue(nightPlan, overnight, 1445, nightPlan)?.minutesUntil, 5);
+assert.equal(scheduledTeamCue(nightPlan, overnight, 1450, nightPlan), undefined);
+assert.equal(scheduledTeamCue(nightPlan, overnight, 1390, [nightPlan[2]])?.minutesUntil, 60);
+assert.equal(scheduledTeamCue(nightPlan, overnight, 1390, []), undefined);
+assert.deepEqual(scheduledTeamCue(segmentPlan, segmentTimes, 598, [segmentPlan[2]])?.items, [segmentPlan[2]]);
+assert.equal(scheduledTeamCue(segmentPlan, segmentTimes, 600, [segmentPlan[2]]), undefined);
+console.log("PASS scheduled team cues before service, grouped songs, exact starts and overnight timing");
 
 const daytime = timedRunSheet({
   startTime: "09:00",

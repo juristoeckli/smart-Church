@@ -15,6 +15,20 @@ export function nextTeamCue(plan: ServicePlanItem[], index: number, title: strin
   }
 }
 
+export function scheduledTeamCue(plan: ServicePlanItem[], rows: TimedRunSheetItem[], minute: number,
+  cues: readonly ServicePlanItem[]) {
+  if (!cues.length) return;
+  const visible = new Set(cues);
+  const byAnchor = new Map(liveSegments(plan).map(segment => [plan[segment.anchor], segment]));
+  for (const row of rows) {
+    if (row.start <= minute) continue;
+    const group = byAnchor.get(row.item);
+    if (!group) continue;
+    const items = plan.slice(group.start, group.end).filter(item => !item.songRestricted && !item.isSectionHeading && visible.has(item));
+    if (items.length) return { anchor: row.item, items, minutesUntil: row.start - minute };
+  }
+}
+
 export function runSheetSections(plan: readonly ServicePlanItem[]) {
   const sections = new Map<ServicePlanItem, string>();
   let heading: string | undefined;

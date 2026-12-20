@@ -6,7 +6,7 @@ import { staffingPlaceholder } from "./StaffingPerson";
 import { ServicePlanPeople } from "./ServicePlanPeople";
 import { effectiveServicePlanRoles, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { LiveRunSheetSession } from "./LiveRunSheetSession";
-import { nextTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } from "./live-run-sheet-schedule";
+import { nextTeamCue, scheduledTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } from "./live-run-sheet-schedule";
 import { useLiveTeamNotes } from "./use-live-team-notes";
 import { AgendaTeamPicker, AgendaTeamPreference, unavailableTeam } from "./AgendaTeamPreference";
 import { viewLabels, type NoteView } from "./agenda-note-view";
@@ -47,7 +47,10 @@ function localMinutesFromEventDate(clock: Intl.DateTimeFormat, date: Date, event
 }
 
 function scheduledLabel(entry: ReturnType<typeof timedRunSheet>[number]) {
-  if (!entry.derived) return entry.item.startTime ?? "";
+  if (!entry.derived) {
+    const day = Math.floor(entry.start / 1440);
+    return (day ? (day > 0 ? "+" : "") + day + "d " : "") + (entry.item.startTime ?? "");
+  }
   const offset = entry.relativeMinutes ?? 0;
   const signed = offset < 0 ? `−${Math.abs(offset)}` : `+${offset}`;
   const day = entry.dayOffset ? `${entry.dayOffset > 0 ? "+" : ""}${entry.dayOffset}d ` : "";
@@ -117,7 +120,8 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
   }, [visible]);
 
   if (!event.timePlan?.some(item => !item.isSectionHeading) || event.cancelledAt) return null;
-  const { current, next, minutesLeft } = scheduledRunSheetProgress(rows, localMinutesFromEventDate(clock, now, event.eventDate));
+  const minute = localMinutesFromEventDate(clock, now, event.eventDate);
+  const { current, next, minutesLeft } = scheduledRunSheetProgress(rows, minute);
   const groups = scheduledSongGroups(event.timePlan);
   const sections = runSheetSections(event.timePlan);
   const untimed = untimedRunSheetItems(event.timePlan, rows);
@@ -150,17 +154,23 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
     !item.songRestricted && !item.isSectionHeading && teamNotes.forItem(item.agendaItemId).length > 0) : [];
   function upcomingCue(index: number, title: string, agendaItemId?: string) {
     if (!event.timePlan || !teamNotes.active || teamNotes.missing || !cues.length) return null;
-    const cue = nextTeamCue(event.timePlan, index, title, agendaItemId, cues);
+    return renderCue(nextTeamCue(event.timePlan, index, title, agendaItemId, cues));
+  }
+  function renderCue(cue: ReturnType<typeof nextTeamCue>, minutesUntil?: number) {
     if (!cue) return null;
     const row = rows.find(entry => entry.item === cue.anchor);
     const label = { en: "Next team cue", de: "Nächster Teamhinweis", fr: "Prochaine consigne", it: "Prossima indicazione" }[getActiveLanguage()];
     return <section aria-label={label}>
-      <p>{label}{row && scheduledLabel(row) && " · " + scheduledLabel(row)}</p>
+      <p>{label}{row && scheduledLabel(row) && " · " + scheduledLabel(row)}
+        {minutesUntil !== undefined && minutesUntil <= 1440 && " · " + new Intl.RelativeTimeFormat(getActiveLanguage(), { style: "short" }).format(minutesUntil, "minute")}
+      </p>
       <ul>{cue.items.map(item => <li key={item.agendaItemId}>
         <strong data-no-translate>{item.title}</strong>{details(item)}
       </li>)}</ul>
     </section>;
   }
+  const scheduledCue = teamNotes.active && !teamNotes.missing
+    ? scheduledTeamCue(event.timePlan, rows, minute, cues) : undefined;
   const session = visible && <>
     {teamNotes.choices.length > 0 && <label>{view}<select value={teamNotes.active} onChange={e => noteView.setFocus(e.target.value)}>
       {teamNotes.missing && <option value={teamNotes.active} disabled>{unavailableTeam()}</option>}
@@ -185,6 +195,7 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
     {current && <p>{minutesLeft} {minutesLeft === 1 ? "minute" : "minutes"} remaining</p>}
     {next ? <p>Next · {scheduledLabel(next)} · <strong>{next.item.title}</strong>{details(next.item)}</p> : <p>No later timed item.</p>}
     {includedSongs(next)}
+    {renderCue(scheduledCue, scheduledCue?.minutesUntil)}
     </>}
     {untimed.length > 0 && <section aria-label={untimedLabel}>
       <p>{untimedLabel}</p>
