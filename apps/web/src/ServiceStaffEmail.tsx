@@ -190,6 +190,20 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   const confirmedPreview = preview?.requestKey === requestKey ? preview : undefined;
   const deliveries = confirmedPreview?.staffDeliveries;
   const missing = deliveries ? personIds.filter(id => !deliveries.some(row => row.contactId === id)) : [];
+  const [byEvent, chosenLabel, eligibleLabel, noSelection, noDelivery, pendingCheck] = {
+    en: ["Recipients by event", "Selected", "Can receive email", "No recipients selected", "No eligible recipients", "Preview to check eligibility"],
+    de: ["Empfänger pro Anlass", "Ausgewählt", "E-Mail möglich", "Keine Empfänger ausgewählt", "Keine erreichbaren Empfänger", "Erreichbarkeit in der Vorschau prüfen"],
+    fr: ["Destinataires par événement", "Sélectionnés", "Envoi possible", "Aucun destinataire sélectionné", "Aucun destinataire joignable", "Vérifier dans l’aperçu"],
+    it: ["Destinatari per evento", "Selezionati", "Invio possibile", "Nessun destinatario selezionato", "Nessun destinatario raggiungibile", "Verifica nell’anteprima"],
+  }[getActiveLanguage()];
+  const byContact = deliveries && new Map(deliveries.map(row => [row.contactId, row.eventIds]));
+  const coverage = selectedEvents.map(item => {
+    const ids = personIds.filter(id => eventChoices.get(id)?.includes(item.id));
+    const eligible = !confirmedPreview ? undefined : !confirmedPreview.emailConfigured ? []
+      : byContact && ids.every(id => !byContact.has(id) || Array.isArray(byContact.get(id)))
+        ? ids.filter(id => byContact.get(id)?.includes(item.id)) : undefined;
+    return { item, ids, eligible };
+  });
   const recipientName = (id: string) => {
     const person = eligiblePeople.get(id);
     return [person?.firstName, person?.lastName].filter(Boolean).join(" ");
@@ -438,6 +452,20 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
           <input type="checkbox" checked={selected.includes(person.id)} disabled={personIds.length >= maxStaffRecipients && !selected.includes(person.id)}
             onChange={change => changeRecipients([person.id], change.currentTarget.checked)} /><span data-no-translate>{person.firstName} {person.lastName} · {[...matches.get(person.id)!].join(", ")}</span>
         </label>)}{recipients.length > 0 && !shown.length && <p role="status">{labels[5]}</p>}{!recipients.length && <p>No eligible staff are assigned to the selected events.</p>}</div>
+        {personIds.length > 0 && coverage.length > 1 && <details className="event-staff-email-coverage">
+          <summary>{byEvent} ({coverage.length})</summary>
+          <ul>{coverage.map(({ item, ids, eligible }) => <li key={item.id}>
+            <strong data-no-translate>{eventLabel(item)}</strong>
+            {!ids.length ? <p>{noSelection}</p> : <>
+              <p>{chosenLabel} ({ids.length}) · {eligible ? eligible.length
+                ? eligibleLabel + " (" + eligible.length + ")" : noDelivery : pendingCheck}</p>
+              <ul>{ids.map(id => <li key={id}>
+                <span data-no-translate>{recipientName(id)} · {duties.get(id)?.get(item.id)?.join(", ")}</span>
+                {eligible && !eligible.includes(id) && <strong> · {{ en: "Cannot receive this email", de: "E-Mail nicht zustellbar", fr: "Envoi impossible", it: "Invio non disponibile" }[getActiveLanguage()]}</strong>}
+              </li>)}</ul>
+            </>}
+          </li>)}</ul>
+        </details>}
         {personIds.length > 0 && <details className="event-staff-email-review">
           <summary>{review} ({personIds.length})</summary>
           <ul>{personIds.map(id => {

@@ -12,7 +12,9 @@ const requests = [];
 window.fetch = async (url, options) => {
   if (!url.endsWith("/preview")) throw Error("Only previews are permitted");
   requests.push(JSON.parse(options.body));
-  return Response.json({ emailConfigured: true, emailEligibleCount: 2, previewToken: "example",
+  return Response.json({ emailConfigured: true, emailEligibleCount: 1,
+    staffDeliveries: [{ contactId: "Lee", eventIds: ["Second"], agendaLinkCount: 0, attachmentLinkCount: 0, songListCount: 0 }],
+    previewToken: "example",
     sampleEmail: { subject: "Example", text: "Test" } });
 };
 const tick = () => new Promise(resolve => setTimeout(resolve, 120));
@@ -34,6 +36,10 @@ async function check() {
   await tick();
   button("Select matching dates only").click();
   await tick();
+  const coverage = document.querySelector(".event-staff-email-coverage");
+  coverage.open = true;
+  if (!coverage.innerText.includes("No recipients selected") || !coverage.innerText.includes("Preview to check eligibility"))
+    throw Error("Before preview, show empty events without assuming eligibility");
   for (const field of document.querySelectorAll("input[required],textarea[required]")) input(field, "Test");
   await tick();
   document.querySelector('button[type="submit"]').click();
@@ -41,9 +47,16 @@ async function check() {
   const choices = requests[0]?.eventStaff.recipientEvents;
   if (requests.length !== 1 || choices?.length !== 2 || choices.some(row => row.eventIds.join() !== "Second"))
     throw Error("Preview must keep hidden Pat and include only Lee's matching date");
+  const rows = coverage.querySelectorAll(":scope > ul > li");
+  if (rows.length !== 2 || !rows[0].innerText.includes("No recipients selected") ||
+      !rows[1].innerText.includes("Selected (2) · Can receive email (1)") ||
+      !rows[1].innerText.includes("Cannot receive this email") || !rows[1].innerText.includes("Video"))
+    throw Error("Event coverage must count recipients once across roles and distinguish undeliverable contacts");
   button("All dates for selected people shown").click();
   await tick();
   if (button("Queue email") || requests.length !== 1) throw Error("Date changes must discard the old preview");
+  if (coverage.innerText.includes("Cannot receive this email") || coverage.innerText.includes("No recipients selected") ||
+      !coverage.innerText.includes("Preview to check eligibility")) throw Error("Stale event eligibility");
   const dates = [...document.querySelectorAll(".event-staff-email-review input")];
   if (dates.length !== 2 || !dates.every(el => el.checked)) throw Error("Expected both dates restored");
   document.body.textContent = "PASS staff mail dates";
