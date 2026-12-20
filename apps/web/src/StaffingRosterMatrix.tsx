@@ -98,33 +98,56 @@ export function CompareStaffingEvent({ event, checked, onToggle }: {
   </label>;
 }
 
+type Duty = { event: ServiceEvent; index: number; role: string };
+type Overlap = { name: string; first: Duty; second: Duty };
+const dutyKey = (duty: Duty) => duty.event.id + ":" + duty.index;
+const dutyTime = ({ event }: Duty) => event.isAllDay ? "" : [event.startTime, event.endTime]
+  .filter(Boolean).map(time => time?.slice(0, 5)).join("–");
+
+function overlapCsv(pairs: Overlap[]) {
+  const columns = ["Event", "Date", "Time", "Role", "Position"];
+  const fields = (duty: Duty) => [duty.event.title, duty.event.eventDate, dutyTime(duty), duty.role, duty.index + 1];
+  const rows = [
+    ["Volunteer", ...columns.map(label => label + " 1"), ...columns.map(label => label + " 2")],
+    ...pairs.map(({ name, first, second }) => [name, ...fields(first), ...fields(second)]),
+  ];
+  return "\uFEFF" + rows.map(row => row.map(csvCell).join(",")).join("\r\n");
+}
+
 function rosterOverlaps(matrix: StaffingMatrix, schedule: ServiceEvent[]) {
   const selected = new Map<string, Set<string>>();
-  const links = new Map<string, { event: ServiceEvent; index: number; role: string }[]>();
+  const links = new Map<string, Duty[]>();
+  const names = new Map<string, string>();
+  const pairs: Overlap[] = [];
   for (const row of matrix.rows) {
     const visible = new Set(visibleDutySlots(row.event).map(slot => slot.roleNumber - 1));
     for (const roles of row.roles.values()) for (const role of roles) {
       if (!role.contactId || !visible.has(role.index)) continue;
+      names.set(row.event.id + ":" + role.index, role.assignee);
       const ids = selected.get(role.contactId) ?? new Set<string>();
       ids.add(row.event.id);
       selected.set(role.contactId, ids);
     }
   }
   for (const { first, second, contactId } of overlappingDuties(schedule, selected)) {
-    for (const [source, other] of [[first, second], [second, first]]) {
-      if (!selected.get(contactId)?.has(source.id)) continue;
-      for (const slot of visibleDutySlots(source)) {
-        if (slot.contactId !== contactId) continue;
-        const key = source.id + ":" + (slot.roleNumber - 1);
+    const duties = (event: ServiceEvent) => visibleDutySlots(event)
+      .filter(slot => slot.contactId === contactId)
+      .map(slot => ({ event, index: slot.roleNumber - 1, role: slot.role }));
+    const later = duties(second);
+    for (const a of duties(first)) for (const b of later) {
+      const name = names.get(dutyKey(a)) ?? names.get(dutyKey(b));
+      if (!name) continue;
+      pairs.push({ name, first: a, second: b });
+      for (const [source, target] of [[a, b], [b, a]]) {
+        const key = dutyKey(source);
+        if (!names.has(key)) continue;
         const items = links.get(key) ?? [];
-        for (const target of visibleDutySlots(other)) {
-          if (target.contactId === contactId) items.push({ event: other, index: target.roleNumber - 1, role: target.role });
-        }
+        items.push(target);
         links.set(key, items);
       }
     }
   }
-  return links;
+  return { links, pairs };
 }
 
 export function StaffingRosterMatrix({ schedule, renderPlanner, onOpenSlot, openPerson, matrix, location, today, onOpenEvent, onOpenLiveRunSheet, onNotice, markedEvents, onToggleMarked }: {
@@ -149,11 +172,12 @@ export function StaffingRosterMatrix({ schedule, renderPlanner, onOpenSlot, open
     fr: ["Vérifier les bénévoles liés dans tous les événements", "Service simultané", "Aucun chevauchement trouvé."],
     it: ["Controlla i volontari collegati in tutti gli eventi", "Servizio simultaneo", "Nessuna sovrapposizione trovata."],
   })[getActiveLanguage()];
-  function download() {
-    const url = URL.createObjectURL(new Blob([staffingMatrixCsv(matrix)], { type: "text/csv;charset=utf-8" }));
+  const reviewLabel = { en: "Overlapping assignments", de: "Überschneidungen", fr: "Services simultanés", it: "Servizi simultanei" }[getActiveLanguage()];
+  function download(content: string, filename: string) {
+    const url = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = "event-staffing-matrix.csv";
+    link.download = filename;
     document.body.append(link);
     link.click();
     link.remove();
@@ -178,10 +202,24 @@ export function StaffingRosterMatrix({ schedule, renderPlanner, onOpenSlot, open
     <div className="staffing-roster-tools">
       <label className="event-registration-toggle"><input type="checkbox" checked={showOverlaps}
         onChange={event => setShowOverlaps(event.currentTarget.checked)} />{checkLabel}</label>
-      {overlaps?.size === 0 && <span role="status">{none}</span>}
-      <button className="button button-secondary" type="button" onClick={download}><Download size={15} />Export matrix</button>
+      {overlaps?.pairs.length === 0 && <span role="status">{none}</span>}
+      <button className="button button-secondary" type="button" onClick={() => download(staffingMatrixCsv(matrix), "event-staffing-matrix.csv")}><Download size={15} />Export matrix</button>
       <button className="button button-secondary" type="button" onClick={print}><Printer size={15} />Print matrix</button>
     </div>
+    {overlaps && overlaps.pairs.length > 0 && <details className="roster-overlap-review">
+      <summary>{reviewLabel} ({overlaps.pairs.length})</summary>
+      <button type="button" className="button button-secondary" onClick={() => download(overlapCsv(overlaps.pairs), "overlapping-duties.csv")}>
+        <Download size={15} />{reviewLabel} · CSV
+      </button>
+      <ol>{overlaps.pairs.map(({ name, first, second }) => <li key={dutyKey(first) + "/" + dutyKey(second)}>
+        <strong data-no-translate>{name}</strong>
+        {[first, second].map(duty => <div key={dutyKey(duty)}>
+          <button type="button" className="staffing-person-link" data-no-translate onClick={() => onOpenSlot(duty.event, duty.index)}>
+            {[formatUserDate(duty.event.eventDate), dutyTime(duty), duty.event.title, duty.role, "#" + (duty.index + 1)].filter(Boolean).join(" · ")}
+          </button>
+        </div>)}
+      </li>)}</ol>
+    </details>}
     <div className="table-scroll"><table className="people-table staffing-roster-table">
       <caption>Staffing roster by role category</caption>
       <thead><tr><th scope="col">Event</th>{matrix.categories.map(({ key, name }) => <th scope="col" key={key}>{name}</th>)}</tr></thead>
@@ -205,7 +243,7 @@ export function StaffingRosterMatrix({ schedule, renderPlanner, onOpenSlot, open
             onClick={() => onOpenSlot(row.event, role.index)}>{role.name}</button></strong><small>{role.contactId && openPerson
             ? <><button className="staffing-person-link" type="button" data-no-translate onClick={() => openPerson(role.contactId!)}>{role.assignee}</button> · {role.status}</>
             : roleSummary(role)}</small>
-            {overlaps?.get(row.event.id + ":" + role.index)?.map(({ event, index, role: otherRole }) =>
+            {overlaps?.links.get(row.event.id + ":" + role.index)?.map(({ event, index, role: otherRole }) =>
               <small key={event.id + ":" + index} className="user-access-feedback">{overlapLabel} · <button
                 className="staffing-person-link" type="button" onClick={() => onOpenSlot(event, index)}>
                 {[event.title, formatUserDate(event.eventDate), !event.isAllDay && event.startTime?.slice(0, 5), otherRole].filter(Boolean).join(" · ")}
