@@ -69,7 +69,7 @@ import { PersonalRunSheets, hasLiveRunSheet, LiveRunSheet, LiveRunSheetDialog, L
 import { RunSheetRowActions, useRunSheetOrdering } from "./RunSheetRowActions";
 import { normalizeServicePlanTiming, ServicePlanTimingBoundary, withoutSourceOffsets } from "./ServicePlanTimingBoundary";
 import { SharedEventAgenda } from "./SharedEventAgenda";
-import { CopyEventAgenda } from "./CopyEventAgenda";
+import { CopyEventAgenda, InsertTemplateItems } from "./CopyEventAgenda";
 import { MultiEventStaffing } from "./MultiEventStaffing";
 import { isRestrictedStaffingRole, restrictedStaffingRoleIds, useStaffingRoleCandidates } from "./staffing-role-candidates";
 import { StaffingRoleSlotCounts, updateServicePlanRoleReference, updateStaffingSlotCount } from "./StaffingRoleSlotCounts";
@@ -2711,9 +2711,12 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
             <Plus size={14} />{translate("events.addHeading")}
           </button></div>
           {canManage && eventsDepartmentId === departmentId && !editingEvent?.cancelledAt && !editingEvent?.importedFrom &&
+            <><InsertTemplateItems templates={availablePlanTemplates} draft={timePlan} positions={positions}
+              key={departmentId + ":" + (editingEvent?.id ?? "new")}
+              onApply={(plan, slots) => { setTimePlanRaw(plan); setPositions(slots); }} />
             <CopyEventAgenda draft={timePlan} templateId={selectedPlanTemplateId} key={`${departmentId}:${editingEvent?.id ?? "new"}:${draftEventDate}`} events={events}
               targetId={editingEvent?.id} date={draftEventDate} today={today} formatTime={eventTimeLabel}
-              onCopy={(plan, templateId) => { setTimePlanRaw(plan); setSelectedPlanTemplateId(templateId); }} />}
+              onCopy={(plan, templateId) => { setTimePlanRaw(plan); setSelectedPlanTemplateId(templateId); }} /></>}
           {canManage && eventsDepartmentId === departmentId && worshipSongsDepartment === departmentId &&
             !editingEvent?.cancelledAt && !editingEvent?.importedFrom && !editingEvent?.agendaStatus?.locked &&
             <><ArrangementRepair plan={timePlan} songs={worshipSongs} onApply={setTimePlan} />

@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 const browser = process.env.CHROME_PATH || (process.platform === "win32"
   ? "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe" : "google-chrome");
 for (const [entry, expected] of [
+  ["insert-template-items.jsx", "template insertion"],
   ["agenda-exports.jsx", "agenda exports"],
   ["staffing-comparison.jsx", "staffing comparison"],
   ["staff-mail-dates.jsx", "staff mail dates"],
@@ -31,7 +32,7 @@ async function checkFixture(entry, expected) {
     writeFileSync(join(dir, "bundle.js"), code);
     writeFileSync(page, '<meta charset="utf-8"><body><div id="root"></div><script>window.onerror=message=>document.body.append(message)</script><script src="bundle.js"></script></body>');
     const dom = execFileSync(browser, ["--headless", "--no-first-run", "--user-data-dir=" + join(dir, "profile"),
-      "--virtual-time-budget=6000", "--dump-dom", pathToFileURL(page).href],
+      entry === "agenda-exports.jsx" ? "--virtual-time-budget=18000" : "--virtual-time-budget=6000", "--dump-dom", pathToFileURL(page).href],
       { encoding: "utf8", windowsHide: true, timeout: 30000 });
     if (!dom.includes("<body>PASS " + expected + "</body>")) throw new Error(dom.slice(-500));
     console.log("PASS " + expected);

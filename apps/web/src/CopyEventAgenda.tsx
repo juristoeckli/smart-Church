@@ -1,5 +1,8 @@
 import { useState } from "react";
-import type { ServiceEvent, ServicePlanItem } from "@smart-church/contracts";
+import { effectiveServicePlanRoles, roleKey } from "./service-plan-responsibility-ui";
+import { templateRoster } from "./service-plan-template";
+import { serviceTemplateLabel } from "./service-plan-template-metadata";
+import type { ServiceEvent, ServicePlanItem, ServicePlanTemplate, ServicePosition } from "@smart-church/contracts";
 import { unavailableArrangementLabels } from "./service-plan-song-details";
 import { getActiveLanguage, translate } from "./i18n";
 import { withoutSourceOffsets } from "./ServicePlanTimingBoundary";
@@ -85,7 +88,50 @@ export function CopyEventAgenda({ events, targetId, date, today, formatTime, onC
   </div>;
 }
 
-function AgendaSelection({ items, draft, onCopy }: { draft: ServicePlanItem[]; items: ServicePlanItem[]; onCopy: (plan: ServicePlanItem[]) => void }) {
+export function InsertTemplateItems({ templates, draft, positions, onApply }: {
+  templates: ServicePlanTemplate[];
+  draft: ServicePlanItem[];
+  positions: ServicePosition[];
+  onApply: (items: ServicePlanItem[], roster: ServicePosition[]) => void;
+}) {
+  const [id, setId] = useState("");
+  const [undo, setUndo] = useState<{ plan: ServicePlanItem[]; roster: ServicePosition[]; next: ServicePlanItem[]; slots: ServicePosition[] }>();
+  const options = templates.filter(template => template.active && template.items.some(item => !item.songRestricted));
+  if (!draft.length || !options.length) return null;
+  const source = options.find(template => template.id === id);
+  const [heading, help, restore, added] = {
+    en: ["Insert from template", "Includes notes and referenced roles. Event settings stay unchanged.", "Undo insertion", "Added volunteer slots"],
+    de: ["Aus Vorlage einfügen", "Notizen und benötigte Dienste werden übernommen. Anlassdaten bleiben unverändert.", "Einfügen rückgängig machen", "Zusätzliche Dienste"],
+    fr: ["Insérer depuis un modèle", "Inclut les notes et les rôles associés. Les paramètres restent inchangés.", "Annuler l’insertion", "Postes ajoutés"],
+    it: ["Inserisci da modello", "Include note e ruoli associati. Le impostazioni restano invariate.", "Annulla inserimento", "Ruoli aggiunti"],
+  }[getActiveLanguage()];
+  return <details className="insert-template-items">
+    <summary>{heading}</summary>
+    <label>{translate("events.planTemplate")}<select value={source?.id ?? ""} onChange={e => setId(e.target.value)}>
+      <option value="">{translate("events.chooseTemplate")}</option>
+      {options.map(template => <option key={template.id} value={template.id}>{serviceTemplateLabel(template)}</option>)}
+    </select></label>
+    {source && <AgendaSelection key={source.id + ":" + source.revision} draft={draft}
+      items={source.items.filter(item => !item.songRestricted).map(({ agendaItemId, sourceOffsetMinutes, responsibleContactIds, ...item }) => item)}
+      template={{ source, positions, help, added }} onCopy={(next, slots) => {
+        if (!slots) return;
+        setUndo({ plan: draft, roster: positions, next, slots });
+        onApply(next, slots);
+        setId("");
+      }} />}
+    {undo && undo.next === draft && undo.slots === positions &&
+      <button type="button" className="button button-secondary" onClick={() => {
+        onApply(undo.plan, undo.roster);
+        setUndo(undefined);
+      }}>{restore}</button>}
+  </details>;
+}
+
+function AgendaSelection({ items, draft, onCopy, template }: {
+  draft: ServicePlanItem[]; items: ServicePlanItem[];
+  onCopy: (plan: ServicePlanItem[], slots?: ServicePosition[]) => void;
+  template?: { source: ServicePlanTemplate; positions: ServicePosition[]; help: string; added: string };
+}) {
   const [position, setPosition] = useState("end");
   const [insert, after, beginning, end, limit, timingHelp] = {
     en: ["Insert selected items", "Insert after", "At the beginning", "At the end", "Maximum 100 items", "Inserted items follow the draft’s timing."],
@@ -103,6 +149,10 @@ function AgendaSelection({ items, draft, onCopy }: { draft: ServicePlanItem[]; i
   const selected = items.filter((_, index) => !omitted.has(index));
   const at = position === "end" ? draft.length : Number(position);
   const merged = insertAgendaItems(draft, selected, at);
+  const roles = new Set(selected.flatMap(effectiveServicePlanRoles).map(roleKey));
+  const slots = template && templateRoster(template.positions,
+    template.source.positions.filter(slot => roles.has(roleKey(slot.name))), true);
+  const added = slots?.slice(template?.positions.length) ?? [];
   const unavailable = selected.filter(item => item.arrangementUnavailable).length;
   function change(next: Set<number>) {
     setOmitted(next);
@@ -125,7 +175,9 @@ function AgendaSelection({ items, draft, onCopy }: { draft: ServicePlanItem[]; i
         </label>
       </li>)}</ol>
     </details>
-    <small>{help}</small>
+    <small>{template?.help ?? help}</small>
+    {template && added.length > 0 && <small>{template.added} ({added.length}) · {added.map(slot => slot.name).join(", ")}</small>}
+    {slots && slots.length > 40 && <small role="alert">{slots.length}/40</small>}
     {unavailable > 0 && <p role="status">{unavailableArrangementLabels[getActiveLanguage()]} ({unavailable})</p>}
     {draft.length > 0 && <>
       <label>{after}<select value={at > draft.length ? "" : position} onChange={e => setPosition(e.target.value)}>
@@ -138,11 +190,11 @@ function AgendaSelection({ items, draft, onCopy }: { draft: ServicePlanItem[]; i
       </select></label>
       <small>{timingHelp}</small>
       {draft.length + selected.length > 100 && <small role="alert">{limit} ({draft.length + selected.length}/100)</small>}
-      <button className="button button-secondary" type="button" disabled={!merged}
-        onClick={() => { if (merged) onCopy(merged); }}>{insert} ({selected.length})</button>
+      <button className="button button-secondary" type="button" disabled={!merged || Boolean(slots && slots.length > 40)}
+        onClick={() => { if (merged) onCopy(merged, slots); }}>{insert} ({selected.length})</button>
     </>}
-    <button className="button button-secondary" type="button" disabled={!selected.length || selected.length > 100} onClick={() => {
+    {!template && <button className="button button-secondary" type="button" disabled={!selected.length || selected.length > 100} onClick={() => {
       onCopy(selected);
-    }}>{translate("events.copyAgendaDraft")}</button>
+    }}>{translate("events.copyAgendaDraft")}</button>}
   </div>;
 }
