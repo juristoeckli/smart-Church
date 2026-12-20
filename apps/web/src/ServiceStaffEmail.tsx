@@ -20,7 +20,7 @@ const filterLabels = {
 type Preview = {
   sampleContactId?: string;
   staffDeliveries?: { contactId: string; eventIds?: string[];
-    eventLinks?: { eventId: string; agenda: boolean; attachments: boolean }[]; agendaLinkCount: number; attachmentLinkCount: number; songListCount: number }[];
+    eventLinks?: { eventId: string; agenda: boolean; attachments: boolean; songCount?: number }[]; agendaLinkCount: number; attachmentLinkCount: number; songListCount: number }[];
   emailEligibleCount: number;
   emailConfigured: boolean;
   sampleEmail: { subject: string; text: string; html?: string };
@@ -199,8 +199,10 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   function linkSummary(row: NonNullable<Preview["staffDeliveries"]>[number] | undefined, eventId: string) {
     const links = row?.eventLinks?.find(entry => entry.eventId === eventId);
     if (!links) return null;
+    const songs = { en: "Songs", de: "Lieder", fr: "Chants", it: "Canti" }[getActiveLanguage()];
     const text = [includeAgendaLinks && (links.agenda ? agendaYes : agendaNo),
-      includeAttachmentLinks && (links.attachments ? filesYes : filesNo)].filter(Boolean).join(" · ");
+      includeAttachmentLinks && (links.attachments ? filesYes : filesNo),
+      includeSongList && links.songCount !== undefined && songs + " (" + links.songCount + ")"].filter(Boolean).join(" · ");
     return text ? <small> · {text}</small> : null;
   }
   const missing = deliveries ? personIds.filter(id => !deliveries.some(row => row.contactId === id)) : [];

@@ -87,7 +87,7 @@ export async function loadStaffAttachmentEvents(
 }
 
 const maximumSongLines = 40;
-type StaffSongSection = { eventTitle: string; songs: string[] };
+type StaffSongSection = { eventId: string; eventTitle: string; songs: string[] };
 type StaffSongLists = Map<string, Map<string, string[]>>;
 const staffSongActorKey = (contactId: string, userId: string | null) => contactId.toLowerCase() + ":" + (userId?.toLowerCase() ?? "");
 
@@ -168,7 +168,7 @@ export function staffSongSections(
     if (!event?.staffIds.has(contactId.toLowerCase())) continue;
     const songs = recipientSongs?.get(id)?.slice(0, remaining);
     if (!songs?.length) continue;
-    sections.push({ eventTitle: songListText(event.title, 120), songs });
+    sections.push({ eventId: id, eventTitle: songListText(event.title, 120), songs });
     remaining -= songs.length;
     if (!remaining) break;
   }
@@ -202,11 +202,12 @@ export function eventStaffMailOrigin(configuredOrigin?: string | null) {
 }
 
 /** Use the generated actions, so a missing origin or access restriction never promises a link. */
-export function staffEventLinkPreview(eventIds: readonly string[], actions: readonly { url: string }[]) {
+export function staffEventLinkPreview(eventIds: readonly string[], actions: readonly { url: string }[], sections?: readonly StaffSongSection[]) {
   return eventIds.map(eventId => {
     const suffix = "/" + eventId.toLowerCase();
     return {
       eventId,
+      ...(sections && { songCount: sections.find(section => section.eventId === eventId)?.songs.length ?? 0 }),
       agenda: actions.some(action => action.url.endsWith(suffix)),
       attachments: actions.some(action => action.url.endsWith(suffix + "/attachments")),
     };

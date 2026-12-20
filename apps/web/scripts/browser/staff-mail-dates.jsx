@@ -13,7 +13,7 @@ window.fetch = async (url, options) => {
   if (!url.endsWith("/preview")) throw Error("Only previews are permitted");
   requests.push(JSON.parse(options.body));
   return Response.json({ emailConfigured: true, emailEligibleCount: 1,
-    staffDeliveries: [{ contactId: "Lee", eventIds: ["Second"], eventLinks: [{ eventId: "Second", agenda: true, attachments: false }], agendaLinkCount: 1, attachmentLinkCount: 0, songListCount: 0 }],
+    staffDeliveries: [{ contactId: "Lee", eventIds: ["Second"], eventLinks: [{ eventId: "Second", agenda: true, attachments: false, songCount: 3 }], agendaLinkCount: 1, attachmentLinkCount: 0, songListCount: 3 }],
     previewToken: "example",
     sampleEmail: { subject: "Example", text: "Test" } });
 };
@@ -44,7 +44,7 @@ async function check() {
   if (!coverage.innerText.includes("No recipients selected") || !coverage.innerText.includes("Preview to check eligibility"))
     throw Error("Before preview, show empty events without assuming eligibility");
   for (const label of document.querySelectorAll("label")) {
-    if (label.textContent.includes("Include signed-in")) label.querySelector("input").click();
+    if (label.textContent.includes("Include signed-in") || label.textContent.includes("Include songs from")) label.querySelector("input").click();
   }
   await tick();
   for (const field of document.querySelectorAll("input[required],textarea[required]")) input(field, "Test");
@@ -59,12 +59,12 @@ async function check() {
       !rows[1].innerText.includes("Selected (2) · Can receive email (1)") ||
       !rows[1].innerText.includes("Cannot receive this email") || !rows[1].innerText.includes("Video"))
     throw Error("Event coverage must count recipients once across roles and distinguish undeliverable contacts");
-  if (!rows[1].innerText.includes("Run sheet included · No attachment link") ||
+  if (!rows[1].innerText.includes("Run sheet included · No attachment link · Songs (3)") ||
       rows[0].innerText.includes("Run sheet included")) throw Error("Incorrect link preview for selected date");
   button("All dates for selected people shown").click();
   await tick();
   if (button("Queue email") || requests.length !== 1) throw Error("Date changes must discard the old preview");
-  if (coverage.innerText.includes("Run sheet included") || coverage.innerText.includes("Cannot receive this email") || coverage.innerText.includes("No recipients selected") ||
+  if (coverage.innerText.includes("Songs (3)") || coverage.innerText.includes("Run sheet included") || coverage.innerText.includes("Cannot receive this email") || coverage.innerText.includes("No recipients selected") ||
       !coverage.innerText.includes("Preview to check eligibility")) throw Error("Stale event eligibility");
   const dates = [...document.querySelectorAll(".event-staff-email-review input")];
   if (dates.length !== 2 || !dates.every(el => el.checked)) throw Error("Expected both dates restored");

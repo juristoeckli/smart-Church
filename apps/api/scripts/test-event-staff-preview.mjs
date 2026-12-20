@@ -1,6 +1,21 @@
 import assert from "node:assert/strict";
 import { selectStaffSample, staffRecipientEvents, createStaffPreviewToken, matchesStaffPreviewToken, normalizeStaffEmailScope, staffPreviewReceipt } from "../src/modules/notifications/event-staff-preview.ts";
 
+import { staffEventLinkPreview, staffSongSections, staffSongListText } from "../src/modules/notifications/event-staff-mail.ts";
+
+{
+  const ids = ["a", "b", "c"];
+  const events = new Map(ids.map(id => [id, { title: "Sunday", staffIds: new Set(["lee"]) }]));
+  const lists = new Map([["lee:user", new Map(ids.map(id => [id, Array(35).fill("Song " + id)]))]]);
+  const sections = staffSongSections(events, ids, "lee", "user", lists);
+  const preview = staffEventLinkPreview(ids, [], sections);
+  assert.deepEqual(preview.map(row => row.songCount), [35, 5, 0]);
+  assert.equal(staffSongListText(sections, "en").split("• ").length - 1, 40);
+  assert.deepEqual(staffEventLinkPreview(ids, [], staffSongSections(events, ids, "lee", "other", lists))
+    .map(row => row.songCount), [0, 0, 0]);
+  assert.ok(!("songCount" in staffEventLinkPreview(ids, [])[0]));
+}
+
 const samples = [
   { contact_id: "alice", actions: ["one", "two"] },
   { contact_id: "bob", actions: [], songSections: [{ songs: ["one"] }] },
