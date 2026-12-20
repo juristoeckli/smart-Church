@@ -55,6 +55,11 @@ Local checks use synthetic rosters. Keep the church review open until the follow
 - [ ] Compare a service plan report with the event and Excel export. Check section totals, pre-service times, the pastor and other responsible people, role instructions, and the selected arrangement. Open the song from the report. Repeat with a user who lacks access to its category and check that the song details and link are absent.
 - [ ] In the run sheet, choose an imported staff column and enable **Only items with notes**. Compare the CSV and print preview with the visible rows. Repeat with a local column of the same name and verify the other team's notes are absent.
 
+- [ ] Mark several imported services and choose **Compare ChurchTools staffing**. Confirm that no changes are saved. Compare role counts across the source, saved and proposed columns. Check that unverified assignments are separate from vacancies.
+- [ ] On test data, filter by team and vacant role. Confirm the apply count matches the visible events. Applying updates each entire event roster. Change one source assignment after comparing and confirm the affected event requires a fresh comparison.
+- [ ] Print two weeks of absences with enough people for multiple result pages. Confirm each week includes everyone matching the filters, including overnight absences. Compare the names and dates with the CSV.
+- [ ] In Songs, choose a key, tempo and time signature from one arrangement. Check exact usage against an upcoming service using the song default and another using a different arrangement. Count each service once. Past entries without a recorded arrangement should stay unspecified.
+
 ## Church reviewer worksheet
 
 For each row, a church reviewer should record:

@@ -34,6 +34,19 @@ assert.deepEqual(songUsageRows([song], combined).map(row => row.slice(3, 5)), [
   [4, "2026-04-01"], [4, today], [4, today], [4, "2026-03-02"],
 ]);
 assert.deepEqual(buildWorshipSongUsage(future, today, { from: "2026-04-02", includeUpcoming: true }).get("a").map(row => row.id), ["outside"]);
+const planned = buildWorshipSongUsage([
+  { ...event, id: "past", timePlan: [{ songId: "a" }] },
+  { ...event, id: "implicit", eventDate: today, timePlan: [{ songId: "a" }, { songId: "a", arrangementId: "2" }] },
+  { ...event, id: "future", eventDate: "2026-03-04", timePlan: [{ songId: "a" }] },
+  { ...event, id: "lost", eventDate: today, timePlan: [{ songId: "a", arrangementUnavailable: true }] },
+  { ...event, id: "explicit", eventDate: today, timePlan: [{ songId: "a", arrangementId: "1" }] },
+], today, { includeUpcoming: true }, false, new Map([["a", "2"]]));
+const matchingDefault = matchingArrangementUsage(planned, new Map([["a", new Set(["2"])]]));
+assert.deepEqual(matchingDefault.get("a").map(item => item.id), ["future", "implicit"]);
+assert.deepEqual(songUsageRows([song], matchingDefault).map(row => row[7]), ["Acoustic", "Acoustic"]);
+assert.deepEqual(planned.get("a").find(item => item.id === "implicit").arrangements, ["2"]);
+assert.deepEqual(planned.get("a").find(item => item.id === "explicit").arrangements, ["1"]);
+assert.equal(planned.get("a").length, 5);
 const mixed = buildWorshipSongUsage([...events,
   { ...event, id: "unknown", timePlan: [{ songId: "a" }] },
   { ...event, id: "band", timePlan: [{ songId: "a", arrangementId: "1" }] },

@@ -224,8 +224,9 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
     const events = usageCalendar || usageAppointmentTags.size ? usageEvents.filter(event =>
       eventMatchesCalendar(calendarIndex, usageCalendar, event.id)
       && eventMatchesAppointmentTags(calendarIndex, usageCalendar, usageAppointmentTags, event.id)) : usageEvents;
-    return buildWorshipSongUsage(events, today, period, upcoming);
-  }, [usageEvents, today, periodValue, upcoming, combined, customUsage, usageFrom, usageTo, usageRangeInvalid, calendarIndex, usageCalendar, usageAppointmentTags]);
+    const defaults = new Map(songs.map(song => [song.id, activeDefaultArrangementId(song)] as const));
+    return buildWorshipSongUsage(events, today, period, upcoming, defaults);
+  }, [usageEvents, songs, today, periodValue, upcoming, combined, customUsage, usageFrom, usageTo, usageRangeInvalid, calendarIndex, usageCalendar, usageAppointmentTags]);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");

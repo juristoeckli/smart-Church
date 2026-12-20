@@ -4,7 +4,8 @@ type SongUsageEvent = Pick<ServiceEvent, "id" | "title" | "eventDate" | "startTi
 
 export type SongUsageRange = { from?: string; to?: string; includeUpcoming?: boolean };
 
-export function buildWorshipSongUsage(events: readonly ServiceEvent[], today: string, period: number | SongUsageRange | null, upcoming = false) {
+export function buildWorshipSongUsage(events: readonly ServiceEvent[], today: string, period: number | SongUsageRange | null,
+  upcoming = false, activeDefaults?: ReadonlyMap<string, string | undefined>) {
   let range: SongUsageRange = {};
   if (typeof period === "number") {
     const start = new Date(today + "T00:00:00Z");
@@ -23,7 +24,9 @@ export function buildWorshipSongUsage(events: readonly ServiceEvent[], today: st
     for (const item of event.timePlan ?? []) {
       if (!item.songId || item.songRestricted || item.isSectionHeading) continue;
       const versions = bySong.get(item.songId) ?? new Set<string | undefined>();
-      versions.add(item.arrangementId);
+      // A current default can resolve a planned service, but cannot establish what was played in the past.
+      const plannedDefault = event.eventDate >= today ? activeDefaults?.get(item.songId) : undefined;
+      versions.add(item.arrangementUnavailable ? undefined : item.arrangementId ?? plannedDefault);
       bySong.set(item.songId, versions);
     }
     for (const [id, versions] of bySong) {
