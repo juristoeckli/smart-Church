@@ -4,7 +4,7 @@ import { planArrangement, rehearsalLinks, servicePlanSongDetails } from "./servi
 import type { Contact, ServiceEvent, WorshipSong } from "@smart-church/contracts";
 import { staffingPlaceholder } from "./StaffingPerson";
 import { ServicePlanPeople } from "./ServicePlanPeople";
-import { effectiveServicePlanRoles, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
+import { personalPlanMatcher, effectiveServicePlanRoles, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { LiveRunSheetSession } from "./LiveRunSheetSession";
 import { nextTeamCue, scheduledTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } from "./live-run-sheet-schedule";
 import { useLiveTeamNotes } from "./use-live-team-notes";
@@ -125,6 +125,20 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
   const groups = scheduledSongGroups(event.timePlan);
   const sections = runSheetSections(event.timePlan);
   const untimed = untimedRunSheetItems(event.timePlan, rows);
+  const personal = event.timePlan.filter(personalPlanMatcher(event.positions ?? [], event.viewerAgendaContactId));
+  const schedule = new Map(rows.map(row => [row.item, row]));
+  for (const [anchor, included] of groups) {
+    const slot = schedule.get(anchor);
+    if (slot) for (const song of included) schedule.set(song, slot);
+  }
+  const [personalLabel, noTime, nowLabel, nextLabel] = {
+    en: ["My scheduled duties", "No fixed time", "Now", "Next for me"],
+    de: ["Meine Einsätze im Ablauf", "Ohne feste Uhrzeit", "Jetzt", "Mein nächster Einsatz"],
+    fr: ["Mes interventions", "Sans heure fixe", "Maintenant", "Ma prochaine intervention"],
+    it: ["I miei interventi", "Senza orario fisso", "Ora", "Il mio prossimo intervento"],
+  }[getActiveLanguage()];
+  const personalSlots = new Set(personal.map(item => schedule.get(item)));
+  const upcoming = rows.find(row => row.start > minute && personalSlots.has(row));
   const untimedLabel = {
     en: "Items without a scheduled time", de: "Punkte ohne feste Uhrzeit",
     fr: "Éléments sans horaire fixe", it: "Elementi senza orario fisso",
@@ -153,18 +167,21 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
   const cues = visible && teamNotes.choices.length ? event.timePlan.filter(item =>
     !item.songRestricted && !item.isSectionHeading && teamNotes.forItem(item.agendaItemId).length > 0) : [];
   function upcomingCue(index: number, title: string, agendaItemId?: string) {
-    if (!event.timePlan || !teamNotes.active || teamNotes.missing || !cues.length) return null;
-    return renderCue(nextTeamCue(event.timePlan, index, title, agendaItemId, cues));
+    if (!event.timePlan) return null;
+    const team = teamNotes.active && !teamNotes.missing && cues.length
+      ? nextTeamCue(event.timePlan, index, title, agendaItemId, cues) : undefined;
+    const own = personal.length ? nextTeamCue(event.timePlan, index, title, agendaItemId, personal) : undefined;
+    return <>{renderCue(own, undefined, nextLabel)}{renderCue(team)}</>;
   }
-  function renderCue(cue: ReturnType<typeof nextTeamCue>, minutesUntil?: number) {
+  function renderCue(cue: ReturnType<typeof nextTeamCue>, minutesUntil?: number, personalTitle?: string) {
     if (!cue) return null;
     const row = rows.find(entry => entry.item === cue.anchor);
-    const label = { en: "Next team cue", de: "Nächster Teamhinweis", fr: "Prochaine consigne", it: "Prossima indicazione" }[getActiveLanguage()];
+    const label = personalTitle ?? { en: "Next team cue", de: "Nächster Teamhinweis", fr: "Prochaine consigne", it: "Prossima indicazione" }[getActiveLanguage()];
     return <section aria-label={label}>
       <p>{label}{row && scheduledLabel(row) && " · " + scheduledLabel(row)}
         {minutesUntil !== undefined && minutesUntil <= 1440 && " · " + new Intl.RelativeTimeFormat(getActiveLanguage(), { style: "short" }).format(minutesUntil, "minute")}
       </p>
-      <ul>{cue.items.map(item => <li key={item.agendaItemId}>
+      <ul>{cue.items.map((item, index) => <li key={item.agendaItemId ?? index}>
         <strong data-no-translate>{item.title}</strong>{details(item)}
       </li>)}</ul>
     </section>;
@@ -192,6 +209,17 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
           fr: "Actualiser les notes des équipes", it: "Aggiorna le note dei team",
         }[getActiveLanguage()]}</button>
     </div>}
+    {personal.length > 0 && <details className="personal-run-sheet">
+      <summary>{personalLabel} ({personal.length}){upcoming && " · " + scheduledLabel(upcoming)}</summary>
+      <ol>{personal.map((item, index) => {
+        const slot = schedule.get(item);
+        return <li key={item.agendaItemId ?? index}>
+          {slot && slot === current && <strong>{nowLabel} · </strong>}
+          {slot && slot === upcoming && <strong>{nextLabel} · </strong>}
+          {slot ? scheduledLabel(slot) : noTime} · <strong data-no-translate>{item.title}</strong>{details(item)}
+        </li>;
+      })}</ol>
+    </details>}
     <LiveRunSheetSession renderNextCue={upcomingCue} eventId={event.id} departmentId={departmentId} csrfToken={csrfToken}
     renderItemDetails={(index, title, agendaItemId) => {
       const item = event.timePlan?.[index];

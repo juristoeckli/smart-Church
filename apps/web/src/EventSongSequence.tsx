@@ -2,7 +2,7 @@ import { WorshipFiles } from "./WorshipFiles";
 import { ChurchToolsArrangementFiles } from "./modules/churchtools-sync/ChurchToolsArrangementFiles";
 import { formatArrangementDuration } from "./WorshipArrangementDuration";
 import { useState } from "react";
-import { effectiveServicePlanRoles } from "./service-plan-responsibility-ui";
+import { effectiveServicePlanRoles, personalPlanMatcher, roleKey } from "./service-plan-responsibility-ui";
 import type { ServicePlanItem, ServicePosition, WorshipSong } from "@smart-church/contracts";
 import { downloadAgendaView, printAgendaView } from "./print-agenda-view";
 import { getActiveLanguage, translate } from "./i18n";
@@ -27,7 +27,7 @@ const roleLabels = {
   fr: ["Responsabilité musicale", "Tous les rôles", "Mes affectations"],
   it: ["Responsabilità musicale", "Tutti i ruoli", "I miei incarichi"],
 };
-const roleKey = (name: string) => name.trim().normalize("NFC").toLocaleLowerCase();
+
 
 const searchLabels = {
   en: ["Find a song, section, arrangement or person", "No matching songs"],
@@ -86,11 +86,7 @@ export function EventSongSequence({ plan, viewerContactId, positions = [], songs
       if (!roles.has(roleKey(role))) roles.set(roleKey(role), role);
     }
   }
-  const mine = new Set(positions.filter(position => position.canRespond &&
-    (position.responseStatus ?? position.sourceResponseStatus) !== "declined").map(position => roleKey(position.name)));
-  const isMine = (item: ServicePlanItem) =>
-    Boolean(viewerContactId && item.responsibleContactIds?.includes(viewerContactId)) ||
-    effectiveServicePlanRoles(item).some(role => mine.has(roleKey(role)));
+  const isMine = personalPlanMatcher(positions, viewerContactId);
   const hasMine = selections.some(({ item }) => isMine(item));
   const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const entries = selections.map((entry, order) => ({

@@ -2,6 +2,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { EventAgendaGroupNotes } from "../../src/EventAgendaGroupNotes";
 import { SongTimingReview, servicePlanArrangementPatch, servicePlanSongPatch } from "../../src/WorshipArrangementDuration";
+import { LiveRunSheet } from "../../src/LiveRunSheet";
 import { EventSongSequence } from "../../src/EventSongSequence";
 import { sectionItemTotals, ServicePlanHeadingEditor } from "../../src/ServicePlanHeadingEditor";
 import { CopyEventAgenda, insertAgendaItems } from "../../src/CopyEventAgenda";
@@ -137,6 +138,27 @@ async function check() {
   document.querySelector("summary").click();
   await waitFor(() => document.querySelectorAll("ol li").length === 2);
   if (document.querySelector("#event-detail-songs select")) throw Error("Unlinked viewer has personal duties");
+  const previousFetch = window.fetch;
+  window.fetch = async () => Response.json({ active: { mode: "running", title: "Opening block", index: 0, remainingMs: null } });
+  root.render(<LiveRunSheet expanded event={{ id: "test", eventDate: "2099-01-01", startTime: "10:00",
+    viewerAgendaContactId: "self", positions: [{ name: "Band", canRespond: true }, { name: "Audio", canRespond: true, responseStatus: "declined" }],
+    timePlan: [
+      { title: "Opening block", startTime: "10:00", durationMinutes: 5 },
+      { ...cue, position: "Band" },
+      { title: "Talk", startTime: "10:05", durationMinutes: 10, responsibleContactIds: ["self"] },
+      { title: "Hidden", songRestricted: true, position: "Band" },
+      { title: "Declined", position: "Audio" },
+    ] }} noteView={{ focus: "" }} songs={[timedSong]} contacts={[]} timeZone="UTC" departmentId="demo" csrfToken="" canManage={false} />);
+  await waitFor(() => document.querySelector(".personal-run-sheet"));
+  await waitFor(() => document.querySelector('section[aria-label="Next for me"]'));
+  const liveCue = document.querySelector('section[aria-label="Next for me"]').textContent;
+  window.fetch = previousFetch;
+  if (!liveCue.includes("Talk") || liveCue.includes("Reprise")) throw Error("Wrong live personal cue");
+  const duties = document.querySelector(".personal-run-sheet");
+  const items = duties.querySelectorAll("ol > li");
+  if (items.length !== 2 || !items[0].textContent.includes("10:00") || !items[0].textContent.includes("Reprise") ||
+      !items[1].textContent.includes("Talk") || !duties.querySelector("summary").textContent.includes("10:00"))
+    throw Error("Incorrect live duties: " + duties.textContent);
   let change;
   const review = (minutes, disabled = false) => <SongTimingReview
     plan={[{ ...cue, title: "Opening", durationMinutes: minutes }, cue, { ...cue, songRestricted: true }]}
