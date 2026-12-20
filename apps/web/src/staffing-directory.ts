@@ -113,7 +113,8 @@ export function matchesEventSearch(event: ServiceEvent, directory: ReadonlyMap<s
 }
 
 // Compare local calendar minutes, independent of the browser's time zone or daylight saving changes.
-function eventWindow(event: ServiceEvent) {
+export type ScheduleDraft = Pick<ServiceEvent, "eventDate" | "isAllDay" | "startTime" | "endTime" | "location" | "room" | "positions" | "assetIds">;
+function eventWindow(event: ScheduleDraft) {
   const day = Date.parse(event.eventDate + "T00:00:00Z") / 60000;
   const minute = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
   if (event.isAllDay) return [day, day + 1440];
@@ -147,14 +148,14 @@ export function nextServiceGatherings(events: readonly ServiceEvent[], timeZone:
     || a.start - b.start || a.event.title.localeCompare(b.event.title)).map(entry => entry.event);
 }
 
-export function visibleDutySlots(event: ServiceEvent) {
+export function visibleDutySlots(event: Pick<ServiceEvent, "positions">) {
   return (event.positions ?? []).flatMap((position, index) =>
     position.contactId && !isStaffingPlaceholder(staffingLabel(position))
       && (position.responseStatus ?? position.sourceResponseStatus) !== "declined"
       ? [{ contactId: position.contactId, roleNumber: index + 1, role: position.name, category: position.category }] : []);
 }
 
-function visibleDuties(event: ServiceEvent) {
+function visibleDuties(event: Pick<ServiceEvent, "positions">) {
   return visibleDutySlots(event).map(slot => slot.contactId);
 }
 
@@ -214,7 +215,7 @@ export function overlappingDuties(events: ServiceEvent[], selected: ReadonlyMap<
   return conflicts;
 }
 
-export function restoreConflicts(event: ServiceEvent, events: ServiceEvent[]) {
+export function restoreConflicts(event: ScheduleDraft & { id?: string }, events: readonly ServiceEvent[]) {
   const [start, end] = eventWindow(event);
   const volunteers = new Set(visibleDuties(event));
   const assets = new Set(event.assetIds);

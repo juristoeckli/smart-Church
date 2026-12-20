@@ -1,3 +1,5 @@
+import { restoreConflicts, type ScheduleDraft } from "./staffing-directory";
+import type { ServiceEvent } from "@smart-church/contracts";
 import { useState } from "react";
 import { serviceRecurrenceDates, type EventRecurrence } from "@smart-church/contracts";
 import { getActiveLanguage, translate } from "./i18n";
@@ -5,7 +7,10 @@ import { formatUserDate } from "./date-format";
 
 export type RepeatInterval = "" | EventRecurrence["interval"];
 
-export function ServiceRecurrence({ start, interval, onInterval }: {
+type ScheduleReview = { events: readonly ServiceEvent[]; draft: Omit<ScheduleDraft, "eventDate"> };
+
+export function ServiceRecurrence({ start, interval, onInterval, review }: {
+  review?: ScheduleReview;
   start: string; interval: RepeatInterval; onInterval: (value: RepeatInterval) => void;
 }) {
   const [until, setUntil] = useState<string>();
@@ -38,14 +43,15 @@ export function ServiceRecurrence({ start, interval, onInterval }: {
       <option value="monthly_last">{last}{valid && " · " + weekday}</option>
     </select></label>
     {interval && <SeriesDates key={start + interval} start={start} interval={interval} preview={preview}
-      requested={requested} setRequested={setRequested} end={end} min={offset(1)} max={offset(366)} onEnd={setUntil} />}
+      review={review} requested={requested} setRequested={setRequested} end={end} min={offset(1)} max={offset(366)} onEnd={setUntil} />}
     <p>{translate("events.recurrenceHelp")}</p>
     {invalidLast && <p role="alert">{mismatch}</p>}
     {interval === "monthly_weekday" && ordinal === 5 && <p>{skipped}</p>}
   </section>;
 }
 
-function SeriesDates({ start, interval, preview, end, min, max, onEnd, requested, setRequested }: {
+function SeriesDates({ start, interval, preview, end, min, max, onEnd, requested, setRequested, review }: {
+  review?: ScheduleReview;
   requested?: string; setRequested: (value: string | undefined) => void;
   start: string; interval: EventRecurrence["interval"]; preview: string;
   end: string; min: string; max: string; onEnd: (value: string) => void;
@@ -135,5 +141,37 @@ function SeriesDates({ start, interval, preview, end, min, max, onEnd, requested
     })}</ul>
     {finalDates.length > 0 && <p role="status">{actual} · {finalDates.map(date => formatUserDate(date)).join(", ")}</p>}
   </details>}
+  {review && !invalidMove && (!byCount || last) && <SeriesConflicts review={review}
+    dates={activeMoves.length ? finalDates : included.slice(0, count)} />}
   </>;
+}
+
+function SeriesConflicts({ review: { draft, events }, dates }: { review: ScheduleReview; dates: string[] }) {
+  if (!dates.length || (!draft.isAllDay && !draft.startTime) ||
+    (!draft.room?.trim() && !draft.assetIds?.length && !draft.positions?.some(role => role.contactId))) return null;
+  const [title, person, room, asset, note] = {
+    en: ["Possible conflicts in the loaded schedule", "Volunteer", "Room", "Equipment", "Personal absences are not included."],
+    de: ["Mögliche Konflikte im geladenen Plan", "Mitarbeitende", "Raum", "Ausrüstung", "Persönliche Abwesenheiten sind nicht enthalten."],
+    fr: ["Conflits possibles dans le planning chargé", "Bénévole", "Salle", "Matériel", "Les absences personnelles ne sont pas incluses."],
+    it: ["Possibili conflitti nel programma caricato", "Volontario", "Sala", "Attrezzatura", "Le assenze personali non sono incluse."],
+  }[getActiveLanguage()];
+  // A timed service may cross midnight in either direction.
+  const nearby = new Map<string, ServiceEvent[]>();
+  for (const event of events) {
+    const bucket = nearby.get(event.eventDate);
+    if (bucket) bucket.push(event);
+    else nearby.set(event.eventDate, [event]);
+  }
+  const conflicts = dates.flatMap(eventDate => restoreConflicts({ ...draft, eventDate },
+    [-86400000, 0, 86400000].flatMap(offset => nearby.get(new Date(Date.parse(eventDate) + offset).toISOString().slice(0, 10)) ?? []))
+    .map(match => ({ ...match, eventDate })));
+  return <details className="series-conflicts">
+    <summary>{title} ({conflicts.length})</summary>
+    <p>{note}</p>
+    <ul>{conflicts.map(({ eventDate, event, sameRoom, volunteer, asset: shared }) =>
+      <li key={eventDate + ":" + event.id}>
+        <strong>{formatUserDate(eventDate)}</strong> · {[volunteer && person, sameRoom && room, shared && asset].filter(Boolean).join(", ")}
+        <br /><span data-no-translate>{event.title} · {formatUserDate(event.eventDate)}{!event.isAllDay && " " + event.startTime}</span>
+      </li>)}</ul>
+  </details>;
 }

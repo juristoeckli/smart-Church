@@ -3,9 +3,19 @@ import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { ServiceRecurrence } from "../../src/ServiceRecurrence";
 
+const draft = { location: "Hall", room: "Main", startTime: "10:00", endTime: "11:00", assetIds: ["mic"], positions: [{ contactId: "a" }] };
+const existing = { ...draft, id: "event", title: "Morning", eventDate: "2030-02-24" };
+const review = { draft, events: [
+  existing,
+  { ...existing, id: "adjacent", title: "Adjacent", startTime: "11:00", endTime: "12:00" },
+  { ...existing, id: "cancelled", title: "Cancelled", cancelledAt: "2030-01-01" },
+  { ...existing, id: "declined", title: "Declined", room: "Other", assetIds: [], positions: [{ contactId: "a", responseStatus: "declined" }] },
+  { ...existing, id: "night", title: "Overnight", eventDate: "2030-02-19", startTime: "23:00", endTime: "10:30" },
+] };
+const clashes = () => document.querySelector(".series-conflicts")?.textContent ?? "";
 function Editor({ start }) {
   const [interval, setInterval] = useState("");
-  return <form><ServiceRecurrence start={start} interval={interval} onInterval={setInterval} /></form>;
+  return <form><ServiceRecurrence review={review} start={start} interval={interval} onInterval={setInterval} /></form>;
 }
 const root = createRoot(document.getElementById("root"));
 const render = start => flushSync(() => root.render(<Editor start={start} />));
@@ -24,11 +34,13 @@ const data = new FormData(form);
 if (data.get("recurrence") !== "monthly_last" || data.get("recurrenceEndDate") !== "2030-04-27") throw Error("Default dates");
 const dates = () => [...form.querySelectorAll("time")].map(el => el.dateTime).join();
 if (dates() !== "2030-01-27,2030-02-24,2030-03-31") throw Error("Last weekday preview " + dates());
+if (!clashes().includes("Volunteer, Room, Equipment") || !clashes().includes("Morning") || /Adjacent|Cancelled|Declined|Overnight/.test(clashes()))
+  throw Error("Incorrect conflict preview " + clashes());
 const checkboxes = () => [...form.querySelectorAll('input[type="checkbox"]')];
 const omitted = () => new FormData(form).getAll("recurrenceExcludedDate").join();
 if (checkboxes().length !== 2 || checkboxes()[0].value !== "2030-02-24") throw Error("Protected first date");
 flushSync(() => checkboxes()[0].click());
-if (omitted() !== "2030-02-24" || !form.querySelector("summary").textContent.includes("2 / 3")) throw Error("Missing exception");
+if (omitted() !== "2030-02-24" || clashes().includes("Morning") || !form.querySelector("summary").textContent.includes("2 / 3")) throw Error("Missing exception");
 flushSync(() => form.querySelector("button").click());
 if (omitted() || form.querySelector("s")) throw Error("Restore dates");
 flushSync(() => checkboxes()[1].click());
@@ -54,6 +66,7 @@ function replace(value) {
 replace("2030-03-24");
 if (form.checkValidity() || !form.querySelector('[role="alert"]')) throw Error("Duplicate move allowed");
 replace("2030-02-20");
+if (!clashes().includes("Overnight") || clashes().includes("Morning")) throw Error("Move not reflected in conflicts");
 if (!form.checkValidity() || !form.querySelector('[role="status"]') ||
   new FormData(form).get("recurrenceMove:2030-02-24") !== "2030-02-20") throw Error("Move missing");
 flushSync(() => form.querySelector("li button").click());

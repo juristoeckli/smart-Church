@@ -970,6 +970,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const [myDutiesEventId, setMyDutiesEventId] = useState<string | null>(null);
   const [attachmentNavigation, setAttachmentNavigation] = useState<{ eventId: string; requestId: number } | null>(null);
   const [query, setQuery] = useState("");
+  const [draftLocation, setDraftLocation] = useState(departmentLocation);
   const [draftClock, setDraftClock] = useState({ startTime: "10:00", endTime: "" });
   const [draftEventDate, setDraftEventDate] = useState("");
   const [descriptionDraft, setDescriptionDraft] = useState<EventDescriptionDraft>({ value: "", formatted: false });
@@ -1453,6 +1454,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   function openCreateModal() {
     setFactSelection({});
     setDraftEventDate(departmentDateString(departmentTimeZone));
+    setDraftLocation(departmentLocation);
     setDraftClock({ startTime: "10:00", endTime: "" });
     setDescriptionDraft({ value: "", formatted: false });
     setEditingEvent(null);
@@ -1467,6 +1469,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     setFactSelection({ factDefinitionIds: event.factDefinitionIds, builtInFactKeys: event.builtInFactKeys });
     setEditingEvent(event);
     setDraftEventDate(event.eventDate);
+    setDraftLocation(event.location ?? departmentLocation);
     setDraftClock({ startTime: event.startTime ?? "10:00", endTime: event.endTime ?? "" });
     setDescriptionDraft({ value: event.descriptionMarkdown ?? event.description ?? "", formatted: event.descriptionMarkdown != null });
     setSelectedPlanTemplateId("");
@@ -1497,6 +1500,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     if (!editingEvent) {
       if (form && template.eventDefaults) {
         applyServiceEventDefaults(form, template.eventDefaults, isAllDay);
+        if (template.eventDefaults.location) setDraftLocation(template.eventDefaults.location);
         if (!isAllDay) setDraftClock(current => ({
           startTime: template.eventDefaults?.startTime || current.startTime,
           endTime: template.eventDefaults?.endTime || current.endTime,
@@ -2676,7 +2680,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           it: "Mantiene i ruoli esistenti e aggiunge quelli mancanti. Solo un programma non vuoto sostituisce la scaletta.",
         }[getActiveLanguage()] : translate("events.selectPlanTemplate")}</small></label>}
         <label>{translate("events.titleField")}<input name="title" autoFocus required maxLength={160} defaultValue={editingEvent?.title ?? ""} placeholder={translate("events.titlePlaceholder")} /></label>
-        <div className="form-row"><label>{translate("events.typeField")}<select name="kind" defaultValue={editingEvent?.kind ?? "service"}>{eventKinds.map((kind) => <option value={kind.value} key={kind.value}>{translate(kind.label)}</option>)}</select></label><label>{translate("events.locationBuilding")}<input name="location" required maxLength={160} defaultValue={editingEvent?.location ?? departmentLocation} placeholder={translate("events.locationPlaceholder")} /></label><label>{translate("events.roomField")}<input maxLength={160} value={room} onChange={(event) => setRoom(event.target.value)} placeholder={translate("events.roomPlaceholder")} /></label></div>
+        <div className="form-row"><label>{translate("events.typeField")}<select name="kind" defaultValue={editingEvent?.kind ?? "service"}>{eventKinds.map((kind) => <option value={kind.value} key={kind.value}>{translate(kind.label)}</option>)}</select></label><label>{translate("events.locationBuilding")}<input name="location" required maxLength={160} value={draftLocation} onChange={event => setDraftLocation(event.target.value)} placeholder={translate("events.locationPlaceholder")} /></label><label>{translate("events.roomField")}<input maxLength={160} value={room} onChange={(event) => setRoom(event.target.value)} placeholder={translate("events.roomPlaceholder")} /></label></div>
         <ServiceResponsiblePeopleFields contacts={contacts} ids={localResponsibleContactIds} onChange={setLocalResponsibleContactIds}
           help={translate("events.localResponsiblePeopleHint")}>
           {archivedRemovals.length > 0 && (seriesEditScope === "single" || changingPeople) && <label key={seriesEditScope + JSON.stringify(archivedRemovals)} className="event-all-day-toggle">
@@ -2703,7 +2707,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           onFormattedChange={(formatted, value) => setDescriptionDraft({ formatted, value })}
           renderReferencePicker={onInsert => <EventDescriptionReferencePicker departmentId={departmentId} onInsert={onInsert} />} />
         <section className="service-planning-section event-registration-settings"><div className="service-planning-heading"><div><h3>{translate("events.publicRegistrationTitle")}</h3><p>{translate("events.publicRegistrationHelp")}</p></div></div><label className="event-registration-toggle"><input type="checkbox" name="registrationEnabled" defaultChecked={editingEvent?.registrationEnabled ?? false} /><span>{translate("events.organizerRegistrationPublicLink")}</span></label><label>{translate("events.capacity")} <span className="optional-label">{translate("events.capacityOptional")}</span><input type="number" name="registrationCapacity" min="1" max="100000" step="1" defaultValue={editingEvent?.registrationCapacity ?? ""} placeholder={translate("events.noLimit")} /></label>{editingEvent?.registrationToken && <p className="event-registration-existing-link">{translate("events.currentRegistrationLink")}: <code>{window.location.origin}/register/{editingEvent.registrationToken}</code></p>}</section>
-        {!editingEvent && <ServiceRecurrence start={draftEventDate} interval={recurrenceInterval} onInterval={setRecurrenceInterval} />}
+        {!editingEvent && <ServiceRecurrence start={draftEventDate} interval={recurrenceInterval} onInterval={setRecurrenceInterval}
+          review={eventsDepartmentId === departmentId && !isLoading && !loadError ? { events, draft: { ...draftClock, isAllDay, room, location: draftLocation, positions, assetIds } } : undefined} />}
         {editingEvent?.seriesId && <label className="event-series-update">
           <span>{translateModuleText("Apply changes to", eventTranslations, getActiveLanguage())}</span>
           <select value={seriesEditScope} onChange={(event) => setSeriesEditScope(event.target.value as typeof seriesEditScope)}>
