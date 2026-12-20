@@ -17,7 +17,7 @@ export function normalizeChurchToolsAgendaHeading(title: string, duration: unkno
       ? { sectionDurationSeconds: duration } : {}) };
 }
 
-type AgendaItem = { plan: ServicePlanItem; needsCatalogTitle?: true; sourceSongId: string | null; sourceArrangementId: string | null };
+export type AgendaItem = { plan: ServicePlanItem; needsCatalogTitle?: true; sourceSongId: string | null; sourceArrangementId: string | null };
 type AgendaSourceItem = { sourceAgendaId: string; sourceItemId: string };
 type AgendaGroupNote = AgendaSourceItem & { sourceGroupId: string; note: string };
 type AgendaSnapshot = { locked: boolean; title?: string; items: AgendaItem[]; groupNotes: Array<AgendaGroupNote & { planIndex: number }>; sourceItemIds: Array<AgendaSourceItem & { planIndex: number }>; groupNotesSkipped: number; hidden: number; unsupported: number; unmappedFields: string[] };

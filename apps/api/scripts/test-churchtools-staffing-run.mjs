@@ -514,6 +514,30 @@ try {
   assert.equal((await roster(newId))[0].sourceAssigneeName, "Changed pastor");
   assert.equal((await settings()).missingServiceCount, 0);
   console.log("PASS new event with partial staffing, stable retry, complete recovery");
+  const localSong = randomUUID(), localArrangement = randomUUID();
+  await query(`CREATE TEMP TABLE worship_songs(id uuid, department_id uuid, title text, active boolean);
+    CREATE TEMP TABLE worship_song_arrangements(id uuid, song_id uuid, active boolean)`);
+  await query("INSERT INTO worship_songs VALUES($1,$2,'Catalog hymn',true)",[localSong,dept]);
+  await query("INSERT INTO worship_song_arrangements VALUES($1,$2,true)",[localArrangement,localSong]);
+  await query("INSERT INTO churchtools_migration_links VALUES($1,$2,$3,'song'),($4,$5,$3,'song_arrangement')",
+    [instance+"#17",localSong,dept,instance+"#17/19",localArrangement]);
+  fresh.agenda = {items:[
+    {type:"song", song:{songId:17,arrangementId:19}, duration:121},
+    {type:"song", title:"Hidden", song:{songId:17}, startTimes:{"103":null}},
+    {type:"song", title:"Reprise", song:{songId:17}, durationMinutes:2, startTimes:{"103":"2026-11-29T09:20:00Z"}},
+    {type:"text", title:"Closing", song:{songId:17}, time:"10:45"},
+  ]};
+  await runRoster();
+  const readPlan = async () => (await query("SELECT time_plan FROM service_events WHERE id=$1",[newId])).rows[0].time_plan;
+  assert.deepEqual(await readPlan(),[
+    {title:"Catalog hymn",songId:localSong,arrangementId:localArrangement,durationMinutes:3},
+    {title:"Reprise",songId:localSong,durationMinutes:2,startTime:"10:20"},
+    {title:"Closing",startTime:"10:45"},
+  ]);
+  await query("UPDATE worship_songs SET active=false WHERE id=$1",[localSong]);
+  await runRoster();
+  assert.deepEqual(await readPlan(),[{title:"Song",durationMinutes:3},{title:"Reprise",durationMinutes:2,startTime:"10:20"},{title:"Closing",startTime:"10:45"}]);
+  console.log("PASS scheduled agenda links, timing, hidden items and inactive catalog entries");
   await query(`ALTER TABLE service_events ADD cancelled_by uuid, ADD cancellation_reason text;
     CREATE TEMP TABLE service_event_lifecycle_audit(id uuid,department_id uuid,event_id uuid,action text,reason text)`);
   const savedDirect = await roster(newId);

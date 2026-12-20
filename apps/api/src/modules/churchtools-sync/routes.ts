@@ -10,7 +10,7 @@ import { churchToolsSongCrosswalkId, importChurchToolsSong, readChurchToolsSongC
 import { applyArrangementMedia, ArrangementMediaReviewError, buildArrangementMediaReview, loadArrangementMediaTarget, readChurchToolsArrangementMedia } from "./arrangement-media.js";
 import { agendaGroupProof, assignChurchToolsAgendaItemIds, churchToolsAgendaGroupCatalog, churchToolsAgendaGroupGrants,
   saveChurchToolsAgendaGroupNotes, verifiedAgendaGroupContacts, type AgendaGroupGrant, type StoredAgendaGroupNote } from "./agenda-group-notes.js";
-import { churchToolsAgendaSourceId, normalizeChurchToolsAgenda, normalizeChurchToolsAgendaHeading, resolveChurchToolsAgendaSongs } from "./event-agenda.js";
+import { type AgendaItem, churchToolsAgendaSourceId, normalizeChurchToolsAgenda, normalizeChurchToolsAgendaHeading, resolveChurchToolsAgendaSongs } from "./event-agenda.js";
 import { validStoredAgendaTitle } from "../../event-agenda-status.js";
 import { churchToolsEventResponsibleIds, normalizeChurchToolsResponsibleIds, saveChurchToolsEventResponsibles } from "./event-responsibles.js";
 import { churchToolsAssigneeName, isConcealedChurchToolsPerson, staffingBreakdown, staffingPersonIdentity, unresolvedAssignment } from "./event-assignee.js";
@@ -1513,7 +1513,7 @@ async function clearStaleChurchToolsStaffingResponses(db: PoolClient, eventId: s
   await cancelReplacedPositionSwaps(db, eventId, replaced);
 }
 
-function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRoles = new Map<string, ChurchToolsEventRole>(), allowWatchIdentity = false, omittedEnds?: OmittedEventEnd[], groups?: ReadonlyMap<string, string>) {
+function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRoles = new Map<string, ChurchToolsEventRole>(), allowWatchIdentity = false, omittedEnds?: OmittedEventEnd[], groups?: ReadonlyMap<string, string>, embeddedSongs?: AgendaItem[]) {
   return events.flatMap((row) => {
     const sourceId = idOf(row);
     const start = parseChurchToolsEventDateTime(row.startDate ?? row.start ?? row.startDateTime ?? row.date, row.date, row.startTime, timeZone);
@@ -1543,7 +1543,9 @@ function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRole
       hasEmbeddedAgenda: Array.isArray(row.agenda?.items) || Array.isArray(row.agendaItems),
       timePlan: agenda.flatMap((item) => {
         const song = item.song && typeof item.song === "object" ? item.song as JsonObject : {};
-        const title = firstText(item.name, item.title, item.label, song.title, song.name);
+        const sourceSongId = item.type === "song" && embeddedSongs ? churchToolsAgendaSourceId(song.songId) : null;
+        const suppliedTitle = firstText(item.name, item.title, item.label, song.title, song.name);
+        const title = suppliedTitle || (sourceSongId ? "Song" : "");
         if (!title) return [];
         const hasEventTime = item.startTimes && typeof item.startTimes === "object" && Object.hasOwn(item.startTimes, sourceId);
         if (hasEventTime && item.startTimes[sourceId] === null) return [];
@@ -1551,10 +1553,20 @@ function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRole
           const heading = normalizeChurchToolsAgendaHeading(title, item.duration ?? (typeof item.durationMinutes === "number" ? item.durationMinutes * 60 : undefined));
           return heading ? [heading] : [];
         }
-        const when = parseChurchToolsEventDateTime(hasEventTime ? item.startTimes[sourceId] : item.startDateTime ?? item.start ?? item.time, start.date, item.startTime, timeZone);
-        const duration = Number(item.durationMinutes ?? item.duration);
+        const itemStart = hasEventTime ? item.startTimes[sourceId] : item.startDateTime ?? item.start ?? item.time;
+        const clock = [itemStart, item.startTime].find(value =>
+          typeof value === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value));
+        const dated = typeof itemStart === "string" && /^\d{4}-\d{2}-\d{2}[T ](?:[01]\d|2[0-3]):[0-5]\d/.test(itemStart);
+        const when = dated || clock ? parseChurchToolsEventDateTime(itemStart, start.date, clock, timeZone) : null;
+        const duration = Number(item.durationMinutes ?? (item.type === "song" && embeddedSongs
+          ? Math.ceil(Number(item.duration) / 60) : item.duration));
         const notes = firstText(item.description, item.note, item.notes);
-        return [{ title, ...(when ? { startTime: when.time } : {}), ...(duration > 0 ? { durationMinutes: duration } : {}), ...(notes ? { notes: notes.slice(0, 500) } : {}) }];
+        const plan = { title, ...(when ? { startTime: when.time } : {}),
+          ...(duration > 0 && Number.isFinite(duration) ? { durationMinutes: duration } : {}),
+          ...(notes ? { notes: notes.slice(0, 500) } : {}) };
+        if (sourceSongId) embeddedSongs?.push({ plan, sourceSongId, sourceArrangementId: churchToolsAgendaSourceId(song.arrangementId),
+          ...(!suppliedTitle ? { needsCatalogTitle: true as const } : {}) });
+        return [plan];
       }),
       ...(unmappedFields.length ? { unmappedFields } : {}),
     }];
@@ -1720,7 +1732,9 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             return ref && !unique.has(ref) ? { ...item, id: undefined } : item;
           }) };
         });
-        const services = mapEvents(staffedEvents, departmentProfile.rows[0]?.time_zone ?? "Europe/Zurich", serviceCatalog.roles, !serviceCatalog.limited, undefined, serviceCatalog.groups);
+        const embeddedSongs: AgendaItem[] = [];
+        const services = mapEvents(staffedEvents, departmentProfile.rows[0]?.time_zone ?? "Europe/Zurich",
+          serviceCatalog.roles, !serviceCatalog.limited, undefined, serviceCatalog.groups, embeddedSongs);
         const protectedAgenda = await churchToolsAgendaGrantLookup(pool, config, token, staffedEvents, false);
         const assignmentsByEvent = new Map(staffedEvents.map(event => [idOf(event), churchToolsAssignments(event)]));
         let skippedAmbiguousRoster = 0;
@@ -1871,6 +1885,10 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           if (resources.length) {
             await db.query("DELETE FROM resource_bookings WHERE department_id=$1 AND resource_id IN (SELECT id FROM bookable_resources WHERE department_id=$1 AND source_system='churchtools' AND source_id<>ALL($2::text[]))", [departmentId, resources.map(idOf).filter(Boolean)]);
             await db.query("DELETE FROM bookable_resources WHERE department_id=$1 AND source_system='churchtools' AND source_id<>ALL($2::text[])", [departmentId, resources.map(idOf).filter(Boolean)]);
+          }
+          if (embeddedSongs.length) {
+            const linked = await resolveChurchToolsAgendaSongs(db, departmentId, config.instance_url, embeddedSongs);
+            linked.forEach((plan, index) => Object.assign(embeddedSongs[index].plan, plan));
           }
           const rosterContacts = await staffingContacts(db, departmentId, config.instance_url,
             [...new Set(services.flatMap(event => event.positions.flatMap(slot => slot.personId ? [slot.personId] : [])))]);
