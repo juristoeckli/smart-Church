@@ -158,6 +158,22 @@ function visibleDuties(event: ServiceEvent) {
   return visibleDutySlots(event).map(slot => slot.contactId);
 }
 
+export function reviewedStaffingSlot(schedule: readonly ServiceEvent[], staffingRoleId: string, row: {
+  eventId: string; eventDate?: string; startTime?: string; endTime?: string; allDay?: boolean;
+  positionIndex?: number; positions?: readonly { positionIndex: number; name: string; occupied: boolean }[];
+}) {
+  const index = row.positionIndex;
+  if (index === undefined || !Number.isSafeInteger(index) || index < 0) return;
+  const event = schedule.find(item => item.id === row.eventId && !item.cancelledAt);
+  const role = event?.positions?.[index];
+  const preview = row.positions?.find(item => item.positionIndex === index);
+  if (!event || !role || !preview || role.name !== preview.name || role.staffingRoleId !== staffingRoleId
+    || Boolean(role.contactId || role.guestAssigneeName) !== preview.occupied
+    || event.eventDate !== row.eventDate || Boolean(event.isAllDay) !== Boolean(row.allDay)) return;
+  if (!row.allDay && (event.startTime?.slice(0, 5) !== row.startTime || (event.endTime?.slice(0, 5) || undefined) !== row.endTime)) return;
+  return { event, index, name: role.name };
+}
+
 export function conflictingVolunteerSlots(target: ServiceEvent, events: ServiceEvent[], contactId: string) {
   if (!contactId || target.cancelledAt) return [];
   const [start, end] = eventWindow(target);

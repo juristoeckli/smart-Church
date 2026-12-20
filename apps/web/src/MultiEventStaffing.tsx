@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Contact, ServiceEvent } from "@smart-church/contracts";
-import { conflictingVolunteerSlots } from "./staffing-directory";
+import { conflictingVolunteerSlots, reviewedStaffingSlot } from "./staffing-directory";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage, translate } from "./i18n";
 import type { ServiceStaffingRole } from "./StaffingRoleCatalog";
@@ -55,7 +55,10 @@ const exclusionLabels = {
   it: ["Escludi", "Ripristina", "Esclusi da questa assegnazione"],
 };
 function eventDetails(row: Pick<PreviewRow, "eventDate" | "startTime" | "endTime" | "allDay" | "location" | "room">) {
-  const time = row.allDay ? translate("events.allDay") : [row.startTime, row.endTime].filter(Boolean).join("–");
+  const finish = row.eventDate && row.startTime && row.endTime && row.endTime < row.startTime
+    ? formatUserDate(new Date(Date.parse(row.eventDate + "T00:00:00Z") + 86400000).toISOString().slice(0, 10)) + " " + row.endTime
+    : row.endTime;
+  const time = row.allDay ? translate("events.allDay") : [row.startTime, finish].filter(Boolean).join("–");
   return [row.eventDate && formatUserDate(row.eventDate), time, row.location, row.room].filter(Boolean).join(" · ");
 }
 
@@ -367,8 +370,16 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
                 </button>
               </div>)}
               {review.key === key && row.overlappingEventIds?.length ? <div>
-                <ul>{previewRows.filter(other => row.overlappingEventIds?.includes(other.eventId)).map(other =>
-                  <li key={other.eventId} data-no-translate>{other.title} · {eventDetails(other)}</li>)}</ul>
+                <ul>{previewRows.filter(other => row.overlappingEventIds?.includes(other.eventId)).map(other => {
+                  const target = reviewedStaffingSlot(markedEvents, staffingRoleId, other);
+                  const details = <>{other.title} · {eventDetails(other)}</>;
+                  return <li key={other.eventId} data-no-translate>{target
+                    ? <button type="button" className="staffing-person-link" disabled={Boolean(busy)}
+                        onClick={() => onOpenSlot(target.event, target.index)}>
+                        {details} · {target.name} #{target.index + 1}
+                      </button>
+                    : details}</li>;
+                })}</ul>
                 {row.reasons?.length === 1 && <button type="button" className="button button-quiet" disabled={Boolean(busy)}
                   onClick={() => {
                     setReview(undefined);

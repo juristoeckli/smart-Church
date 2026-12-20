@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { isPastorServiceRole } from "../../../packages/contracts/src/pastor-service-role.ts";
-import { nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, archivedRemovalScope, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+import { reviewedStaffingSlot, nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, archivedRemovalScope, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
 
 const morning = { eventDate: "2027-06-12", startTime: "10:00", endTime: "11:00" };
 const evening = { ...morning, startTime: "18:00", endTime: "19:00" };
@@ -155,6 +155,15 @@ const collision = conflictingVolunteerSlots(active, [
   ] }, { ...overlap, id:"adjacent",startTime:"01:00",positions:[{name:"Other",contactId:"1"}] },
 ], "1");
 assert.deepEqual(collision.map(({event,slot}) => [event.id,slot.roleNumber,slot.role]), [["other",2,"Audio"]]);
+const reviewedEvent = { ...morning, id:"review", positions:[{name:"Audio",staffingRoleId:"a"},{name:"Audio",staffingRoleId:"a"}] };
+const proposed = { ...morning,eventId:"review",positionIndex:1,positions:[{positionIndex:1,name:"Audio",occupied:false}] };
+assert.equal(reviewedStaffingSlot([reviewedEvent],"a",proposed).index,1);
+for (const change of [{cancelledAt:"now"},{startTime:"11:00"},{eventDate:"2027-06-13"},{positions:[]},
+  {positions:[{}, {name:"Audio",staffingRoleId:"a",contactId:"new"}]}]) {
+  assert.equal(reviewedStaffingSlot([{...reviewedEvent,...change}],"a",proposed),undefined);
+}
+assert.equal(reviewedStaffingSlot([reviewedEvent],"b",proposed),undefined);
+console.log("PASS batch conflict links verify duplicate slots, date, time, cancellation, role and occupancy");
 const selectedDuties = new Map([["1", new Set(["old"])]]);
 const conflicts = overlappingDuties([overlap, active, { ...overlap, id:"adjacent", startTime:"01:00" },
   { ...overlap, id:"private", positions:[{contactId:"1",assigneeName:"Name hidden in ChurchTools"}] },
