@@ -110,7 +110,7 @@ root.render(<ServicesEvents key="workload" accountId="manager" departmentId="sit
 (await waitFor(() => [...document.querySelectorAll("summary")].find(el => el.textContent.includes("Previous volunteers")))).click();
 const matches = await waitFor(() => [...document.querySelectorAll("summary")].find(el => el.textContent.includes("Review matching open roles")));
 matches.click();
-matches.parentElement.querySelector("button").click();
+(await waitFor(() => matches.parentElement.querySelector("button"))).click();
 await waitFor(() => [...document.querySelectorAll("#event-role-row-1 .event-role-editor select")].some(el => el.value === "lee"));
 if (mutations.some(url => url.includes("assign"))) throw Error("Assignment sent without review");
 root.unmount();

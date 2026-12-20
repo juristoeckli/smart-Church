@@ -3,7 +3,7 @@ import { Download, Printer } from "lucide-react";
 import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage, translate } from "./i18n";
-import { overlappingDuties, visibleDutySlots } from "./staffing-directory";
+import { conflictingVolunteerSlots, overlappingDuties, visibleDutySlots } from "./staffing-directory";
 import { type WorkloadLink, buildWorkload, previousVolunteers, workloadEvents, workloadShare } from "./event-workload";
 import { csvCell, printHtml } from "./service-exports";
 
@@ -59,6 +59,8 @@ export function VolunteerWorkload({ onReviewVacancy, history, today, scheduleRan
   const { fromDate, toDate, query, status } = filters;
   const t = labels[getActiveLanguage()];
   const invalidRange = Boolean(fromDate && toDate && fromDate > toDate);
+  const [reviewing, setReviewing] = useState("");
+  const [hideOverlaps, setHideOverlaps] = useState(false);
   const [showPrevious, setShowPrevious] = useState(false);
   const [previousTitle, previousHelp] = {
     en: ["Previous volunteers without a matching duty", "Last matching confirmed duty. Includes only linked contacts absent from the selected duties, regardless of response filter. Check availability before assigning."],
@@ -114,6 +116,12 @@ export function VolunteerWorkload({ onReviewVacancy, history, today, scheduleRan
     selected.set(person.contactId, new Set(person.rows.filter(row => row.status !== "Declined").map(row => row.event.id)));
     names.set(person.contactId, person.name);
   }
+  const reviewingSlots = previous.find(person => person.id === reviewing)?.vacancies ?? [];
+  const otherDuties = reviewingSlots.length ? history.filter(event => !event.cancelledAt &&
+    visibleDutySlots(event).some(slot => slot.contactId === reviewing)) : [];
+  const reviewed = reviewingSlots.map(item => ({
+    ...item, overlaps: conflictingVolunteerSlots(item.event, otherDuties, reviewing),
+  }));
   const conflicts = includeLinked && showConflicts ? overlappingDuties(history, selected) : [];
   const total = people.reduce((sum, person) => sum + person.rows.length, 0);
 
@@ -275,7 +283,7 @@ export function VolunteerWorkload({ onReviewVacancy, history, today, scheduleRan
       <p>{explanation} {shareHelp} {peakHelp} {weeksHelp} {hoursHelp}</p>
     </>}
     <div className="form-actions">
-      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setMinimumDaily(""); setMinimumDays(""); setRoleBasis(false); setSort({ column: 2, descending: true }); setExpanded(undefined); }}>{t.reset}</button>
+      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setMinimumDaily(""); setMinimumDays(""); setHideOverlaps(false); setRoleBasis(false); setSort({ column: 2, descending: true }); setExpanded(undefined); }}>{t.reset}</button>
       <button className="button button-secondary" type="button" onClick={exportWorkload} disabled={!total}><Download size={15} />{t.export}</button>
       <button className="button button-secondary" type="button" onClick={printWorkload} disabled={!total}><Printer size={15} />{t.print}</button>
     </div>
@@ -296,7 +304,11 @@ export function VolunteerWorkload({ onReviewVacancy, history, today, scheduleRan
         </div>)}
       </li>)}</ul>
     </details>
-    <details hidden={!includeLinked} onToggle={event => setShowPrevious(event.currentTarget.open)}>
+    <details hidden={!includeLinked} onToggle={event => {
+      if (event.target !== event.currentTarget) return;
+      setShowPrevious(event.currentTarget.open);
+      setReviewing("");
+    }}>
       <summary>{previousTitle}{showPrevious && " (" + previous.length + ")"}</summary>
       <p>{previousHelp}</p>
       <label>{sinceLabel}<input type="number" min={0} step={1} value={minimumDays}
@@ -309,12 +321,28 @@ export function VolunteerWorkload({ onReviewVacancy, history, today, scheduleRan
         <span>{formatUserDate(last.event.eventDate)} {last.event.isAllDay ? "" : last.event.startTime} · <span data-no-translate>{last.role}</span></span>
         {openPerson && <button type="button" className="button button-secondary" onClick={() => openPerson(id)}>{t.profile}</button>}
         <button type="button" className="button button-secondary" data-no-translate onClick={() => onOpenEvent(last.event, { contactId: id, role: last.role, roleNumber: last.index + 1 })}>{last.event.title}</button>
-        {onReviewVacancy && vacancies.length > 0 && <details>
-          <summary>{({ en: "Review matching open roles", de: "Passende offene Dienste prüfen", fr: "Examiner les rôles disponibles", it: "Verifica ruoli disponibili" })[getActiveLanguage()]} ({vacancies.length})</summary>
-          {vacancies.map(({ event, index }) => <button key={event.id + ":" + index} type="button"
+        {onReviewVacancy && vacancies.length > 0 && <details open={reviewing === id}>
+          <summary onClick={event => { event.preventDefault(); setReviewing(current => current === id ? "" : id); }}>{({ en: "Review matching open roles", de: "Passende offene Dienste prüfen", fr: "Examiner les rôles disponibles", it: "Verifica ruoli disponibili" })[getActiveLanguage()]} ({vacancies.length})</summary>
+          {reviewing === id && <>
+            <p>{conflictHelp}</p>
+            <label><input type="checkbox" checked={hideOverlaps} onChange={event => setHideOverlaps(event.target.checked)} />
+              {({ en: "Hide roles with overlapping duties", de: "Dienste mit Überschneidungen ausblenden", fr: "Masquer les rôles en conflit", it: "Nascondi i ruoli con sovrapposizioni" })[getActiveLanguage()]}
+              {" (" + reviewed.filter(item => item.overlaps.length).length + ")"}
+            </label>
+          {reviewed.filter(item => !hideOverlaps || !item.overlaps.length).map(({ event, index, overlaps }) =>
+            <div key={event.id + ":" + index}><button type="button"
             className="button button-secondary" data-no-translate onClick={() => onReviewVacancy(event, index, id)}>
             {formatUserDate(event.eventDate)} {event.isAllDay ? "" : event.startTime} · {event.title} · {event.positions?.[index]?.name} #{index + 1}
-          </button>)}
+          </button>
+            {overlaps.length > 0 && <div>
+              <strong>{conflictTitle}</strong>
+              {overlaps.map(({ event: other, slot }) => <button type="button" className="staffing-person-link" data-no-translate
+                key={other.id + ":" + slot.roleNumber} onClick={() => onOpenEvent(other, slot)}>
+                {formatUserDate(other.eventDate)} {other.isAllDay ? "" : other.startTime} · {other.title} · {slot.role}
+              </button>)}
+            </div>}
+          </div>)}
+          </>}
         </details>}
       </li>)}</ul>
     </details>

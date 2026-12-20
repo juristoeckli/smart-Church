@@ -82,6 +82,11 @@ if (!header(7).textContent.includes("n=8")) throw Error("Basis not reset");
 const history = [1, 31].map((day, i) => ({ ...events[0], id: "past" + i, title: "Prior " + i,
   eventDate: "2026-12-" + String(day).padStart(2, "0"),
   positions: [{ name: "Audio", contactId: contacts[i].id, responseStatus: "accepted" }] }));
+const overnight = { ...events[0], id: "night", title: "Night shift", eventDate: "2026-12-31", startTime: "23:00", endTime: "10:15",
+  positions: [{ name: "Video", contactId: "Lee", responseStatus: "pending" }] };
+history.push(overnight, { ...overnight, id: "edge", title: "Adjacent", endTime: "10:00" },
+  { ...overnight, id: "hidden", title: "Hidden shift", positions: [{ name: "Audio", contactId: "Lee", sourceAssigneeName: "Name hidden in ChurchTools" }] },
+  { ...overnight, id: "decline", title: "Declined shift", positions: [{ name: "Audio", contactId: "Lee", responseStatus: "declined" }] });
 root.render(<VolunteerWorkload key="previous" events={[events.at(-1)]} history={history} today="2027-01-01"
   contacts={contacts} matchesCategory={() => true} onReviewVacancy={(event, index, id) => { opened = [event.id, index, id]; }} onOpenEvent={event => { opened = event.id; }} onNotice={() => {}} />);
 await tick();
@@ -96,6 +101,18 @@ const previous = await blob.text();
 if (!previous.includes("Lee Example") || previous.includes("Pat Example") || !previous.includes("2026-12-01")) throw Error("Previous volunteer export");
 const vacancies = [...document.querySelectorAll("summary")].find(el => el.textContent.includes("Review matching open roles"));
 vacancies.click();
+await tick();
+const conflict = vacancies.parentElement.querySelector(".staffing-person-link");
+if (!conflict?.textContent.includes("Night shift") || /Adjacent|Hidden shift|Declined shift/.test(vacancies.parentElement.textContent))
+  throw Error("Wrong vacancy conflicts");
+conflict.click();
+if (opened !== "night") throw Error("Wrong conflicting event");
+const hide = label("Hide roles with overlapping duties").querySelector("input");
+hide.click();
+await tick();
+if (vacancies.parentElement.querySelector("button")) throw Error("Overlapping vacancy still visible");
+hide.click();
+await tick();
 vacancies.parentElement.querySelector("button").click();
 if (opened.join() !== "open,0,Lee") throw Error("Wrong vacancy or volunteer");
 click("Prior 0");
