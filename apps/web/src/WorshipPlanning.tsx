@@ -49,6 +49,49 @@ function songLabels(songs: WorshipSong[], field: "categories" | "tags") {
   return [...labels].sort((left, right) => left[1].localeCompare(right[1]));
 }
 
+function ArrangementImpact({ song, draft, events, today }: {
+  song?: WorshipSong; draft: SongDraft; events?: readonly ServiceEvent[]; today: string;
+}) {
+  const before = song?.arrangements.find(item => item.active && item.id === song.defaultArrangementId);
+  const after = draft.arrangements.find(item => item.isDefault);
+  const changed = Boolean(after && draft.defaultArrangementChanged && (!after.id || after.id !== before?.id));
+  const removed = song?.arrangements.filter(item => item.active && !draft.arrangements.some(candidate => candidate.id === item.id)) ?? [];
+  const active = changed || removed.length > 0;
+  const usage = useMemo(() => {
+    if (!active || !events || !song) return [];
+    const implicit = new Set(events.filter(event => event.timePlan?.some(item =>
+      item.songId === song.id && item.arrangementId == null && !item.arrangementUnavailable &&
+      !item.songRestricted && !item.isSectionHeading)).map(event => event.id));
+    return (buildWorshipSongUsage(events, today, null, true).get(song.id) ?? []).map(event => ({
+      event, usesDefault: implicit.has(event.id),
+    }));
+  }, [active, events, today, song]);
+  if (!song || !active) return null;
+  const [heading, unavailable, removedLabel, defaultLabel] = {
+    en: ["Upcoming services affected", "Schedule unavailable", "Removed arrangement", "Default arrangement"],
+    de: ["Betroffene kommende Gottesdienste", "Dienstplan nicht verfügbar", "Entferntes Arrangement", "Standardarrangement"],
+    fr: ["Prochains cultes concernés", "Planning indisponible", "Arrangement supprimé", "Arrangement par défaut"],
+    it: ["Prossimi culti interessati", "Programma non disponibile", "Arrangiamento rimosso", "Arrangiamento predefinito"],
+  }[getActiveLanguage()];
+  const defaultRemoved = removed.some(item => item.id === before?.id);
+  const label = (item?: { name: string; key?: string; bpm?: number | null }) =>
+    [item?.name, item?.key, item?.bpm && item.bpm + " BPM"].filter(Boolean).join(" · ") || "—";
+  const impacts = usage.flatMap(({ event, usesDefault }) => {
+    const implicit = (changed || defaultRemoved) && usesDefault;
+    const lost = removed.filter(item => event.arrangements.includes(item.id));
+    return implicit || lost.length ? [{ event, implicit, lost }] : [];
+  });
+  return <aside className="arrangement-impact directory-card">
+    <strong>{heading} · {events ? impacts.length : unavailable}</strong>
+    {(changed || defaultRemoved) && <p>{defaultLabel} · <span data-no-translate>{label(before)} → {label(after ?? draft.arrangements[0])}</span></p>}
+    <ul>{impacts.map(({ event, implicit, lost }) => <li key={event.id}>
+      {formatUserDate(event.eventDate)} {event.startTime} · <span data-no-translate>{event.title}</span>
+      {implicit && <small> · {defaultLabel}</small>}
+      {lost.map(item => <small key={item.id}> · {removedLabel} · <span data-no-translate>{label(item)}</span></small>)}
+    </li>)}</ul>
+  </aside>;
+}
+
 function editSongDraft(song: WorshipSong): SongDraft {
   const { categories, tags, defaultArrangementId, canEdit: _canEdit, ...rest } = song;
   return { ...rest, categoriesText: (categories ?? []).join(", "), tagsText: (tags ?? []).join(", "),
@@ -850,6 +893,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
               && songs.some(song => song.id === songDraft.id && song.active && song.canEdit !== false)
               && <WorshipFiles key={"arrangement-files:" + arrangement.id} target="arrangements" id={arrangement.id} {...filePermissions} />}
           </fieldset>)}
+          {songDraft.id && <ArrangementImpact song={songs.find(song => song.id === songDraft.id)} draft={songDraft} events={usageEvents} today={today} />}
           <p className="worship-license-notice">{translate("events.linkLicenseNotice")}</p><div className="form-actions">{songDraft.id && <button className="button button-danger" type="button" disabled={busy || markSaving} onClick={() => { const current = songs.find((song) => song.id === songDraft.id); if (current) void archiveSong(current); }}><Trash2 size={14} />{translate("events.archiveSong")}</button>}<button className="button button-secondary" type="button" onClick={() => setSongDraft(null)}>{translate("events.cancel")}</button><button className="button button-primary" type="submit" disabled={busy}>{translate("events.saveSong")}</button></div>
         </form> : usageRangeInvalid ? null : <div className="worship-list">{filteredSongs.slice(firstSongIndex, lastSongIndex).map((song) => {
           const history = usage?.get(song.id) ?? [];
