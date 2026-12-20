@@ -1573,6 +1573,7 @@ function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRole
         const plan = { title, ...(timing ? { timing } : {}), ...(when ? { startTime: when.time } : {}),
           ...(duration > 0 && Number.isFinite(duration) ? { durationMinutes: duration } : {}),
           ...(notes ? { notes: notes.slice(0, 500) } : {}) };
+        if (sourceSongId && (item.durationMinutes ?? item.duration) === 0) plan.durationMinutes = 0;
         if (when) applyAgendaOffset(plan, start, when, undefined, !dated);
         if (embeddedSongs && item.responsible) applyAgendaResponsibility(plan, item.responsible, roleNames);
         if (sourceSongId) embeddedSongs?.push({ plan, sourceSongId, sourceArrangementId: churchToolsAgendaSourceId(song.arrangementId),
@@ -1899,7 +1900,12 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           }
           if (embeddedSongs.length) {
             const linked = await resolveChurchToolsAgendaSongs(db, departmentId, config.instance_url, embeddedSongs);
-            linked.forEach((plan, index) => Object.assign(embeddedSongs[index].plan, plan));
+            linked.forEach((plan, index) => {
+              const target = embeddedSongs[index].plan;
+              // The resolver removes zero duration when the catalog song is unavailable.
+              if (target.durationMinutes === 0 && plan.durationMinutes === undefined) delete target.durationMinutes;
+              Object.assign(target, plan);
+            });
           }
           const rosterContacts = await staffingContacts(db, departmentId, config.instance_url,
             [...new Set(services.flatMap(event => event.positions.flatMap(slot => slot.personId ? [slot.personId] : [])))]);

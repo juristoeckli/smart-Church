@@ -3,7 +3,7 @@
 import { staffingPersonIdentity, staffingBreakdown, churchToolsAssigneeName, concealedChurchToolsAssigneeLabel } from "../src/modules/churchtools-sync/event-assignee.ts";
 import { myServiceDutiesSql, staffingPrivacyLabels } from "../src/modules/church-calendar/my-service-duties.ts";
 import assert from "node:assert/strict";
-import { scheduleServicePlan } from "@smart-church/contracts";
+import { liveSegments, scheduleServicePlan, timedRunSheet } from "@smart-church/contracts";
 import { createCipheriv, randomBytes, randomUUID, scryptSync } from "node:crypto";
 import Fastify from "fastify";
 import pg from "pg";
@@ -582,6 +582,23 @@ try {
   await runRoster();
   assert.ok((await readPlan()).every(item=>!item.timing && item.sourceOffsetMinutes===undefined));
   console.log("PASS scheduled preparation, hidden rows, midnight offsets, rescheduling and conflicting boundaries");
+  detailedAgenda.eventStartPosition = 0;
+  detailedAgenda.items = [
+    {type:"text", title:"Medley", duration:300},
+    {type:"song", song:{songId:17}, duration:0},
+    {type:"song", title:"Reprise", song:{songId:17}, durationMinutes:0},
+    {type:"text", title:"Prayer", duration:120},
+    {type:"song", title:"Unlinked", song:{songId:999}, duration:0},
+    {type:"song", title:"No duration", song:{songId:17}},
+  ];
+  await runRoster();
+  const medley = await readPlan();
+  assert.deepEqual(medley.map(item=>item.durationMinutes),[5,0,0,2,undefined,undefined]);
+  assert.deepEqual(liveSegments(medley)[0],{start:0,anchor:0,end:3});
+  const live = timedRunSheet({timePlan:medley,startTime:"10:00",isAllDay:false});
+  assert.equal(live.find(row=>row.item.title==="Medley").end,605);
+  assert.equal(live.find(row=>row.item.title==="Prayer").start,605);
+  console.log("PASS linked zero-minute songs share the medley segment without advancing live timing");
   detailedAgenda.items=[];
   await runRoster();
   assert.deepEqual(await readPlan(),[]);
