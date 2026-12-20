@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { csvCell } from "../../service-exports";
+import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { getActiveLanguage, translate } from "../../i18n";
 import { formatUserDate } from "../../date-format";
@@ -16,6 +17,91 @@ type Calendar = {
 };
 type Props = { initialDate?: string; eventId?: string; departmentId: string; timeZone: string; revision: number;
   onConflicts?: (from: string, to: string, category: string, person: string, eventOnly: boolean, dayKey?: string, role?: string, response?: string) => void };
+
+function calendarCell(data: Calendar, person: Calendar["people"][number], day: string, time: Intl.DateTimeFormat, away: string, showConflicts: boolean) {
+  const unique = absenceDayLabels(person.absences, day, time, away);
+  if (data.overnightDate) {
+    const next = data.overnightDate;
+    for (const label of absenceDayLabels(person.absences, next, time, away)) unique.push(formatUserDate(next) + " " + label);
+  }
+  const key = person.dayKeys?.[day];
+  const duties = (showConflicts && key ? data.conflicts?.[key] ?? [] : []).map(duty =>
+    [duty.start ?? translate("events.allDay"), duty.category, duty.role,
+      translate(duty.accepted ? "events.accepted" : "events.awaitingResponse")].filter(Boolean).join(" · "));
+  return { unique, duties };
+}
+
+function CalendarExport({ departmentId, parameters, dates, time, expected, showConflicts }: {
+  departmentId: string; parameters: string; dates: string[]; time: Intl.DateTimeFormat; expected: number; showConflicts: boolean;
+}) {
+  const language = getActiveLanguage();
+  const t = calendarLabels[language];
+  const [label, cancel, failed] = {
+    en: ["Export all matching people", "Cancel export", "Export incomplete. Refresh the calendar and try again."],
+    de: ["Alle Treffer exportieren", "Export abbrechen", "Export unvollständig. Kalender aktualisieren und erneut versuchen."],
+    fr: ["Exporter tous les résultats", "Annuler l’export", "Export incomplet. Actualisez le calendrier et réessayez."],
+    it: ["Esporta tutti i risultati", "Annulla esportazione", "Esportazione incompleta. Aggiorna il calendario e riprova."],
+  }[language];
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
+  const [progress, setProgress] = useState<number | null>(null);
+  const [error, setError] = useState(false);
+  async function download() {
+    if (active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setError(false);
+    setProgress(0);
+    try {
+      const query = new URLSearchParams(parameters);
+      const lines = [[t.person, t.category, ...dates].map(csvCell).join(",")];
+      const seen = new Set<string>();
+      for (let page = 1; ; page++) {
+        query.set("page", String(page));
+        const response = await fetch("/api/modules/event-absences/team-calendar?" + query, {
+          headers: { "x-department-id": departmentId }, cache: "no-store", signal: controller.signal,
+        });
+        if (!response.ok) throw new Error();
+        const data = await response.json() as Calendar;
+        if (controller.signal.aborted) return;
+        const day = query.get("awayOn");
+        if ((day ? data.daily?.[day] : data.total) !== expected || !data.people.length ||
+          (showConflicts && (data.conflictsTruncated || !data.conflicts))) throw new Error();
+        for (const person of data.people) {
+          const keys = Object.values(person.dayKeys ?? {});
+          if (!keys.length || keys.some(key => seen.has(key))) throw new Error();
+          keys.forEach(key => seen.add(key));
+          const roles = person.duties?.length ? person.duties.map(duty =>
+            [duty.category, duty.role, translate(duty.accepted ? "events.accepted" : "events.awaitingResponse")].filter(Boolean).join(" · "))
+            : person.categories;
+          const cells = dates.map(date => {
+            const { unique, duties } = calendarCell(data, person, date, time, t.away, showConflicts);
+            return [...unique, ...duties.map(duty => "⚠ " + duty)].join("\n");
+          });
+          lines.push([person.displayName, roles.join(", "), ...cells].map(csvCell).join(","));
+        }
+        setProgress(lines.length - 1);
+        if (!data.hasMore) break;
+        if (lines.length - 1 >= expected) throw new Error();
+      }
+      if (lines.length - 1 !== expected) throw new Error();
+      const link = document.createElement("a");
+      link.download = "team-absences-" + dates[0] + "-" + dates[dates.length - 1] + ".csv";
+      link.href = URL.createObjectURL(new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" }));
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    } catch {
+      if (!controller.signal.aborted) setError(true);
+    } finally {
+      if (active.current === controller) { active.current = null; setProgress(null); }
+    }
+  }
+  return <div className="event-absence-actions">
+    {progress === null ? <button type="button" className="button button-secondary" onClick={download}>{label} · CSV ({expected})</button>
+      : <button type="button" className="button button-secondary" onClick={() => active.current?.abort()}>{cancel} ({progress}/{expected})</button>}
+    {error && <span role="alert">{failed}</span>}
+  </div>;
+}
 
 export function DutyResponseFilter({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const language = getActiveLanguage();
@@ -153,6 +239,8 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
       <strong>{t.away} · {formatUserDate(awayOn)}{data?.daily && " · " + (data.daily[awayOn] ?? 0)}</strong>
       <button type="button" className="button button-secondary" onClick={() => { setAwayOn(""); setPage(1); }}>{allDays}</button>
     </div>}
+    {data && data.people.length > 0 && <CalendarExport key={key} departmentId={departmentId} parameters={parameters}
+      dates={dates} time={time} expected={(awayOn ? data.daily?.[awayOn] : data.total) ?? 0} showConflicts={showConflicts} />}
     {showConflicts && data?.people.length && (data.conflictsTruncated || !data.conflicts)
       ? <p role="alert">{unavailable}</p> : null}
     {!ready ? <p role="status">{t.loading}</p> : !data ? <p role="alert">{t.failed} <button type="button" className="button button-secondary"
@@ -175,17 +263,7 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
                 </small>) : <small>{person.categories.join(", ")}</small>}
               </th>
               {dates.map(day => {
-                const unique = absenceDayLabels(person.absences, day, time, t.away);
-                if (data.overnightDate) {
-                  const next = data.overnightDate;
-                  for (const label of absenceDayLabels(person.absences, next, time, t.away)) {
-                    unique.push(formatUserDate(next) + " " + label);
-                  }
-                }
-                const key = person.dayKeys?.[day];
-                const duties = (showConflicts && key ? data.conflicts?.[key] ?? [] : []).map(duty =>
-                  [duty.start ?? translate("events.allDay"), duty.category, duty.role,
-                    translate(duty.accepted ? "events.accepted" : "events.awaitingResponse")].filter(Boolean).join(" · "));
+                const { unique, duties } = calendarCell(data, person, day, time, t.away, showConflicts);
                 const content = <>{unique.map(label => <span key={label}>{label}</span>)}
                   {duties.map((duty, index) => <small key={index} data-no-translate>⚠ {duty}</small>)}</>;
                 const personName = person.displayName.trim();
