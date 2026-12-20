@@ -1,3 +1,4 @@
+import { OverlappingDutyLinks } from "./OverlappingDutyLinks";
 import { MarkedAvailabilityScan } from "./MarkedAvailabilityScan";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage } from "./i18n";
@@ -203,7 +204,7 @@ export function MarkedAvailabilityReview({ marked, ...props }: ReviewProps & { m
     <summary>{title} · {selected.length}</summary>
     {open && <>
       {marked.size > selected.length && <p>{omitted} · {marked.size - selected.length}</p>}
-      {count > 1 && <MarkedAvailabilityScan onOpenSlot={props.onOpenSlot} departmentId={props.departmentId} selected={selected}
+      {count > 1 && <MarkedAvailabilityScan schedule={props.schedule} allDay={props.t("All day")} onOpenSlot={props.onOpenSlot} departmentId={props.departmentId} selected={selected}
         key={JSON.stringify(selected.map(event => [event.id, event.rosterRevision, event.eventDate, event.startTime, event.endTime,
           event.isAllDay, event.positions?.map(slot => [slot.name, slot.contactId, slot.responseStatus ?? slot.sourceResponseStatus])]))}
         review={index => { setPage(Math.floor(index / 5)); setRevision(n => n + 1); }} />}
@@ -318,18 +319,8 @@ export function EventVolunteerAvailabilityWarning({ departmentId, event, schedul
       return <li key={positionIndex}>{current
         ? <button type="button" className="button button-quiet" onClick={() => onOpenSlot(event, positionIndex)}>{label}</button>
         : label}
-        {current && doubleBooked === true && Array.isArray(duties) && duties.map(duty => {
-          if (!duty || !Number.isSafeInteger(duty.positionIndex) || duty.positionIndex < 0 || duty.eventId === eventId) return null;
-          const other = schedule.find(item => item.id === duty.eventId && !item.cancelledAt);
-          const role = other?.positions?.[duty.positionIndex];
-          if (!other || !role || role.contactId !== contactId || role.name !== duty.name) return null;
-          return <div key={other.id + ":" + duty.positionIndex}>
-            <button type="button" className="button button-quiet" onClick={() => onOpenSlot(other, duty.positionIndex)}>
-              {formatUserDate(other.eventDate)} {other.isAllDay ? t("All day") : other.startTime?.slice(0, 5)}
-              {" · "}<span data-no-translate>{other.title} · {role.name}</span> · {t("slot")} {duty.positionIndex + 1}
-            </button>
-          </div>;
-        })}
+        {current && doubleBooked === true && <OverlappingDutyLinks event={event} positionIndex={positionIndex}
+          schedule={schedule} duties={duties} onOpenSlot={onOpenSlot} allDay={t("All day")} />}
       </li>;
     })}</ul>
   </section> : null;

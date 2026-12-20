@@ -3,7 +3,9 @@ import type { ServiceEvent } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage } from "./i18n";
 
-type Conflict = { index: number; absent: boolean; overlap: boolean };
+import { OverlappingDutyLinks, type DutyReference } from "./OverlappingDutyLinks";
+
+type Conflict = { duties: DutyReference[]; index: number; absent: boolean; overlap: boolean };
 type Result = { conflicts: Conflict[]; issue?: "stale" | "unlinked" | "denied" | "failed" | "partial" };
 const followUp = {
   en: { resume: "Resume unchecked events", retry: "Retry incomplete checks", stale: "Roster changed. Reload the roster.", unlinked: "Missing linked contact", denied: "Access denied", failed: "Check failed", partial: "Some duties could not be checked" },
@@ -40,7 +42,9 @@ async function checkEvent(event: ServiceEvent, departmentId: string, signal: Abo
         continue;
       }
       const prior = affected.get(index);
-      affected.set(index, { index, absent: prior?.absent || item.absent === true, overlap: prior?.overlap || item.overlap === true });
+      const duties = prior?.duties ?? [];
+      if (item.overlap === true && Array.isArray(item.duties)) for (const duty of item.duties) duties.push(duty);
+      affected.set(index, { index, duties, absent: prior?.absent || item.absent === true, overlap: prior?.overlap || item.overlap === true });
     }
     return { conflicts: [...affected.values()], issue };
   } catch {
@@ -48,7 +52,8 @@ async function checkEvent(event: ServiceEvent, departmentId: string, signal: Abo
   }
 }
 
-export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenSlot }: {
+export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenSlot, schedule, allDay }: {
+  schedule: readonly ServiceEvent[]; allDay: string;
   onOpenSlot: (event: ServiceEvent, index: number) => void;
   selected: ServiceEvent[]; departmentId: string; review: (index: number) => void;
 }) {
@@ -126,6 +131,8 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
             <span data-no-translate>{event.positions?.[item.index]?.name}</span> · #{item.index + 1}
             {item.absent && " · " + absent}{item.overlap && " · " + overlap}
           </button>
+          {item.overlap && <OverlappingDutyLinks event={event} positionIndex={item.index}
+            schedule={schedule} duties={item.duties} onOpenSlot={onOpenSlot} allDay={allDay} />}
         </div>)}
       </li>;
     })}</ul>

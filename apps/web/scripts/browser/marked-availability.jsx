@@ -7,6 +7,14 @@ const schedule = Array.from({ length: 8 }, (_, i) => ({
   cancelledAt: i === 7 ? "2026-11-01" : null, positions: [{ name: "Audio", contactId: "person" }],
 }));
 schedule[6].positions.push({ name: "Video", contactId: "second" });
+const marked = new Set(schedule.map(e => e.id));
+schedule.push({ ...schedule[6], id: "other", title: "Parallel", positions: [
+  { name: "Audio", contactId: "other" }, { name: "Band", contactId: "second", responseStatus: "declined" },
+  { name: "Camera", contactId: "second" },
+] });
+const camera = { eventId: "other", positionIndex: 2, name: "Camera" };
+const duties = [camera, camera, { ...camera, name: "Renamed" }, { ...camera, eventId: "unknown" },
+  { ...camera, positionIndex: 1, name: "Band" }, { ...camera, positionIndex: 0, name: "Audio" }];
 let opened;
 const calls = [];
 let active = 0, peak = 0, aborted = 0, recovered = false;
@@ -21,9 +29,9 @@ window.fetch = async (path, { signal }) => {
   if (!recovered && id === "2") return Response.json({}, { status: 403 });
   const item = { positionIndex: 0, contactId: "person", name: "Audio", absent: true };
   return Response.json({ incomplete: false, unverified: !recovered && id === "4", rosterRevision: !recovered && id === "3" ? "2" : "1",
-    conflicts: id === "6" ? [item, item, { positionIndex: 1, contactId: "second", name: "Video", overlap: true }] : [] });
+    conflicts: id === "6" ? [item, item, { positionIndex: 1, contactId: "second", name: "Video", overlap: true, duties }] : [] });
 };
-createRoot(document.getElementById("root")).render(<MarkedAvailabilityReview marked={new Set(schedule.map(e => e.id))}
+createRoot(document.getElementById("root")).render(<MarkedAvailabilityReview marked={marked}
   schedule={schedule} departmentId="d" onOpenSlot={(event, index) => { opened = [event.id, index]; }} onReload={async () => {}} t={text => text} />);
 async function check() {
   await delay(80);
@@ -55,6 +63,14 @@ async function check() {
   if (opened.join() !== "6,0") throw Error("Wrong absence position");
   await choose("overlap", 1, "Video");
   if (opened.join() !== "6,1") throw Error("Wrong overlap position");
+  function checkTarget(container) {
+    const links = container.querySelectorAll(".overlapping-duty-link button");
+    if (links.length !== 1 || !links[0].textContent.includes("Parallel · Camera")) throw Error("Wrong linked duties");
+    opened = null;
+    links[0].click();
+    if (opened?.join() !== "other,2") throw Error("Wrong linked position");
+  }
+  checkTarget(panel);
   const beforeRetry = calls.length;
   recovered = true;
   panel.querySelector("button:nth-of-type(2)").click();
@@ -65,6 +81,7 @@ async function check() {
   await delay(120);
   if (calls.filter(id => id === "6").length !== 2 || !document.querySelector("article").textContent.includes("Service 5"))
     throw Error("Page not rechecked");
+  checkTarget(document.querySelector(".event-multi-staffing article:last-child"));
   panel.querySelector("button").click();
   await delay(45);
   panel.querySelector("button").click();
