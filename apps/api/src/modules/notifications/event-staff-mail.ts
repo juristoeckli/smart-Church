@@ -8,7 +8,8 @@ import { worshipSongCategoryAccessSql } from "../../worship-song-category-access
 
 import type { StaffEmailRecipient } from "./staff-email-format.js";
 
-export type EventStaffMailScope = { eventIds: string[]; includeAgendaLinks: boolean; includeAttachmentLinks?: boolean; includeSongList?: boolean; includeDuties?: boolean; includeDutyLinks?: boolean; format?: "rich" };
+export type PendingDuty = { eventId: string; contactId: string; index: number; name: string };
+export type EventStaffMailScope = { pendingDuties?: PendingDuty[]; eventIds: string[]; includeAgendaLinks: boolean; includeAttachmentLinks?: boolean; includeSongList?: boolean; includeDuties?: boolean; includeDutyLinks?: boolean; format?: "rich" };
 
 export async function loadStaffEmailRecipients(db: Pick<PoolClient, "query">, departmentId: string, contactIds: readonly string[]) {
   const { rows } = await db.query<StaffEmailRecipient & { id: string }>(
@@ -30,7 +31,7 @@ const eligiblePositions = `
    AND ${identifiableAssignmentSql("position.item", "$3", "$4")}`;
 
 const eligibleStaffSql = `SELECT DISTINCT person.id ${eligiblePositions}`;
-type StaffDuty = { contactId: string; name: string | null; accepted: boolean; canRespond: boolean };
+type StaffDuty = { index: number; pending: boolean; contactId: string; name: string | null; accepted: boolean; canRespond: boolean };
 type EventStaffMail = { duties: StaffDuty[]; id: string; title: string; eventDate: string; startTime: string | null; hasAgenda: boolean; staffIds: Set<string> };
 
 export async function loadEventStaffMail(
@@ -55,7 +56,8 @@ export async function loadEventStaffMail(
       CASE WHEN NOT event.is_all_day THEN to_char(event.start_time,'HH24:MI') END AS "startTime",
       CASE WHEN jsonb_typeof(event.time_plan)='array' THEN jsonb_array_length(event.time_plan)>0 ELSE false END AS "hasAgenda",
       (SELECT COALESCE(jsonb_agg(jsonb_build_object(
-        'contactId',person.id,'name',position.item->>'name',
+        'contactId',person.id,'name',position.item->>'name','index',position.ordinal-1,
+        'pending',COALESCE(response.status,position.item->>'sourceResponseStatus','pending')='pending',
         'canRespond',event.source_system IS NULL AND COALESCE(position.item->>'churchToolsManaged','false')='false'
           AND COALESCE(response.status,position.item->>'sourceResponseStatus','pending')='pending',
         'accepted',COALESCE(response.status,position.item->>'sourceResponseStatus','pending')='accepted'

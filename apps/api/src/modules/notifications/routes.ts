@@ -26,7 +26,7 @@ import { calendarAppointmentActionLabel, renderNotificationEmail, type Notificat
 import { getAnnouncementAudienceCounts, getAnnouncementRecipientIds, type AnnouncementAudience } from "./announcement-audience.js";
 import { eventStaffMailOrigin, loadEventStaffMail, loadStaffAttachmentEvents, loadStaffEmailRecipients, loadStaffSongLists, staffMailActions, staffEventLinkPreview, staffDutyText, staffSongListText, staffSongSections, type EventStaffMailScope } from "./event-staff-mail.js";
 import type { StaffEmailRecipient } from "./staff-email-format.js";
-import { createStaffPreviewToken, matchesStaffPreviewToken, normalizeStaffEmailScope, staffPreviewReceipt, selectStaffSample, staffRecipientEvents, type RecipientEvents } from "./event-staff-preview.js";
+import { createStaffPreviewToken, matchesStaffPreviewToken, normalizeStaffEmailScope, staffPreviewReceipt, selectStaffSample, staffRecipientEvents, pendingDutiesCurrent, type RecipientEvents } from "./event-staff-preview.js";
 import { currentServiceDutyNoticeSql, dutyNoticeTextSql, latestServiceDutyNotice, loadCurrentServiceDutyNotice,
   ordinaryServiceDutyNotice, serviceDutyNoticeEventId, serviceDutyRoleDetailsJoinSql } from "./service-duty-notice.js";
 import { getHomeDutyRequests } from "./home-duty-requests.js";
@@ -130,6 +130,12 @@ const announcementSchema = {
       eventStaff: { type: "object", additionalProperties: false, required: ["eventIds", "includeAgendaLinks"], properties: {
         eventIds: { type: "array", minItems: 1, maxItems: 10, uniqueItems: true, items: { type: "string", format: "uuid" } },
         sampleContactId: { type: "string", format: "uuid" },
+        pendingDuties: { type: "array", minItems: 1, maxItems: 400, items: {
+          type: "object", required: ["eventId", "contactId", "index", "name"], additionalProperties: false, properties: {
+            eventId: { type: "string", format: "uuid" }, contactId: { type: "string", format: "uuid" },
+            index: { type: "integer", minimum: 0 }, name: { type: "string", minLength: 1, maxLength: 512 },
+          },
+        } },
         recipientEvents: { type: "array", minItems: 1, maxItems: 100, items: {
           type: "object", additionalProperties: false, required: ["contactId", "eventIds"], properties: {
             contactId: { type: "string", format: "uuid" },
@@ -636,7 +642,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             const scope = normalizeStaffEmailScope(delivery.staff_email_context);
             const contactId = delivery.related_contact_id;
             const events = scope ? await loadEventStaffMail(client, delivery.department_id, scope.eventIds, true) : null;
-            if (!scope || !contactId || !events || ![...events.values()].some(event => event.staffIds.has(contactId))) {
+            if (!scope || !contactId || !events || ![...events.values()].some(event => event.staffIds.has(contactId)) ||
+                !pendingDutiesCurrent(scope.pendingDuties, new Map([[contactId, scope.eventIds]]), events)) {
               await client.query("UPDATE module_notification_email_deliveries SET status='skipped',last_error=NULL,updated_at=now() WHERE notification_id=$1", [delivery.notification_id]);
               await client.query("COMMIT");
               continue;
@@ -1409,7 +1416,7 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
       if (!eventStaff) throw new Error("Staff email context is required.");
       const events = await loadEventStaffMail(db, departmentId, eventStaff.eventIds, lock);
       const recipientEvents = staffRecipientEvents(eventStaff.eventIds, personIds, events, announcement.recipientEvents);
-      if (!recipientEvents) return null;
+      if (!recipientEvents || !pendingDutiesCurrent(eventStaff.pendingDuties, recipientEvents, events)) return null;
       const eligible = await getAnnouncementRecipientIds(db, departmentId, "people", [], personIds);
       const staffNames = eventStaff.format === "rich" ? await loadStaffEmailRecipients(db, departmentId, personIds) : undefined;
       const attachmentEvents = eventStaff.includeAttachmentLinks
@@ -1420,7 +1427,8 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
         if (!contactId || (staffNames && !staffNames.has(contactId))) return [];
         const eventIds = recipientEvents.get(contactId) ?? [];
         return eventIds.length ? [{
-          ...recipient, scope: { ...eventStaff, eventIds },
+          ...recipient, scope: { ...eventStaff, eventIds,
+            ...(eventStaff.pendingDuties ? { pendingDuties: eventStaff.pendingDuties.filter(slot => slot.contactId === contactId) } : {}) },
           ...(staffNames ? { staffName: staffNames.get(contactId) } : {}),
           actions: staffMailActions(events, eventIds, contactId, eventStaff.includeAgendaLinks,
             process.env.SMART_CHURCH_WEB_ORIGIN, departmentId, attachmentEvents?.get(recipient.user_id), recipient.recipient_language, eventStaff.includeDutyLinks),

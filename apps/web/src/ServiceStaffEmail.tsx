@@ -36,7 +36,7 @@ function staffAssignments(events: ServiceEvent[], matches?: (position: ServicePo
   return events.filter(event => !event.cancelledAt).flatMap(event => (event.positions ?? []).flatMap((role, index) =>
     (!matches || matches(role, event, index)) && role.contactId && (role.responseStatus ?? role.sourceResponseStatus) !== "declined" && ![role.assigneeName, role.guestAssigneeName, role.sourceAssigneeName, role.sourcePastorName]
       .some(name => name?.trim() === "Name hidden in ChurchTools" || name?.trim() === "Assigned in ChurchTools (name unavailable)")
-      ? [{ event, contactId: role.contactId, name: role.name, response: role.responseStatus ?? role.sourceResponseStatus ?? "pending", category: role.category?.trim() ?? "" }] : []));
+      ? [{ event, index, contactId: role.contactId, name: role.name, response: role.responseStatus ?? role.sourceResponseStatus ?? "pending", category: role.category?.trim() ?? "" }] : []));
 }
 
 function assignedStaffIds(events: ServiceEvent[]) {
@@ -170,6 +170,8 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     });
   }
   const needsDate = personIds.some(id => !eventChoices.get(id)?.length);
+  const pendingDuties = pendingOnly ? assignments.flatMap(({ event, index, contactId, name }) =>
+    eventChoices.get(contactId)?.includes(event.id) ? [{ eventId: event.id, index, contactId, name }] : []) : undefined;
   const recipientEvents = matchPosition || personIds.some(id => dateChoices.has(id))
     ? personIds.map(contactId => ({ contactId, eventIds: eventChoices.get(contactId)! })) : undefined;
   const datePrompt = ({
@@ -180,6 +182,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   })[getActiveLanguage()];
   const requestKey = JSON.stringify({
     recipientEvents,
+    pendingDuties,
     personIds,
     eventIds: selectedEventIds,
     eventData: selectedEvents.map((selectedEvent) => [selectedEvent.id, selectedEvent.title, selectedEvent.eventDate, selectedEvent.startTime,
@@ -379,6 +382,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
           eventStaff: {
             eventIds: selectedEventIds,
             recipientEvents,
+            pendingDuties,
             ...(!send && sampleContactId ? { sampleContactId } : {}),
             includeAgendaLinks,
             includeAttachmentLinks,

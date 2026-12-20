@@ -2,6 +2,7 @@ import { isServerModuleEnabled, setServerModuleEnabled } from "../src/modules/mo
 import Fastify from "fastify";
 import { archivedResponsiblesSql, confirmedResponsibleChanges } from "../src/service-responsible-counts.ts";
 import { registerEventSongUsageReviewRoutes } from "../src/event-song-usage-review.ts";
+import { pendingDutiesCurrent } from "../src/modules/notifications/event-staff-preview.ts";
 import { loadEventStaffMail, loadStaffSongLists, staffMailActions, staffEventLinkPreview, staffDutyText } from "../src/modules/notifications/event-staff-mail.ts";
 import { prepareWorshipAgendaWrite, sanitizeWorshipAgendaSongs } from "../src/worship-agenda-song-access.ts";
 import assert from "node:assert/strict";
@@ -137,6 +138,15 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   assert.deepEqual(lines(await loadStaffSongLists(db,dept,[eventId])),["Hymn · D · 90 BPM · 6/8","Hymn"]);
   await db.query("ROLLBACK TO SAVEPOINT song_email_defaults");
   console.log("PASS staff email keys, BPM, meter, default and foreign arrangements, restricted songs and headings");
+  const pendingDuty = [{ eventId, contactId: people[0], index: 3, name: "Band" }];
+  const addresses = new Map([[people[0], [eventId]]]);
+  assert.ok(pendingDutiesCurrent(pendingDuty, addresses, await loadEventStaffMail(db,dept,[eventId])));
+  await db.query("DELETE FROM event_position_responses WHERE event_id=$1 AND position_index=3", [eventId]);
+  await db.query("INSERT INTO event_position_responses VALUES($1,3,$2,'accepted')", [eventId,people[0]]);
+  const afterReply = await loadEventStaffMail(db,dept,[eventId],true);
+  assert.ok(afterReply.get(eventId).staffIds.has(people[0]));
+  assert.equal(pendingDutiesCurrent(pendingDuty, addresses, afterReply), false);
+  console.log("PASS pending follow-up blocked after acceptance while still assigned");
   // Recheck the current roster under the delivery lock after a preview.
   for (const [index,remaining] of [[3,1],[8,0]]) {
     await db.query("DELETE FROM event_position_responses WHERE event_id=$1 AND position_index=$2",[eventId,index]);

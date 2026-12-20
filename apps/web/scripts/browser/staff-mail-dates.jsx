@@ -114,6 +114,16 @@ async function check() {
   await tick();
   if (!document.body.innerText.includes("Only selected pending duties") || document.body.innerText.includes("Add another event")
     || !document.body.innerText.includes("Lee Example · Band") || document.body.innerText.includes("Pat Example") || document.body.innerText.includes("Video")) throw Error("Pending scope " + document.body.innerText.slice(0, 300));
+  const before = requests.length;
+  document.querySelector(".event-staff-email-recipients input").click();
+  await tick();
+  for (const field of document.querySelectorAll("input[required],textarea[required]")) input(field, "Follow up");
+  await tick();
+  document.querySelector('button[type="submit"]').click();
+  await tick();
+  const slots = requests[before]?.eventStaff.pendingDuties;
+  if (slots?.length !== 1 || slots[0].eventId !== "Second" || slots[0].contactId !== "Lee" ||
+    slots[0].index !== 1 || slots[0].name !== "Band" || requests[0].eventStaff.pendingDuties) throw Error("Wrong pending guard");
   document.body.textContent = "PASS staff mail dates";
 }
 check().catch(error => { document.body.textContent = String(error); });

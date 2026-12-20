@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import type { EventStaffMailScope } from "./event-staff-mail.js";
+import type { EventStaffMailScope, PendingDuty } from "./event-staff-mail.js";
 
 const maxEvents = 10;
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -37,6 +37,20 @@ export function staffRecipientEvents(eventIds: readonly string[], personIds: rea
   return result;
 }
 
+export function pendingDutiesCurrent(slots: readonly PendingDuty[] | undefined,
+  recipients: ReadonlyMap<string, readonly string[]>,
+  events: ReadonlyMap<string, { duties: readonly { index: number; name: string | null; contactId: string; pending: boolean }[] }>) {
+  if (!slots) return true;
+  const covered = new Set<string>();
+  for (const slot of slots) {
+    if (!recipients.get(slot.contactId)?.includes(slot.eventId) ||
+      !events.get(slot.eventId)?.duties.some(duty => duty.index === slot.index && duty.name === slot.name &&
+        duty.contactId === slot.contactId && duty.pending)) return false;
+    covered.add(slot.contactId + ":" + slot.eventId);
+  }
+  return [...recipients].every(([id, dates]) => dates.every(date => covered.has(id + ":" + date)));
+}
+
 export function normalizeStaffEmailScope(value: unknown): EventStaffMailScope | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const scope = value as Partial<EventStaffMailScope>;
@@ -48,7 +62,13 @@ export function normalizeStaffEmailScope(value: unknown): EventStaffMailScope | 
     || (scope.includeSongList !== undefined && typeof scope.includeSongList !== "boolean")
     || (scope.format !== undefined && scope.format !== "rich")) return null;
   const eventIds = [...new Set(scope.eventIds.map(id => id.toLowerCase()))];
+  const slots = scope.pendingDuties;
+  if (slots !== undefined && (!Array.isArray(slots) || !slots.length || slots.length > 400 ||
+    slots.some(slot => !slot || typeof slot.eventId !== "string" || !eventIds.includes(slot.eventId) ||
+      typeof slot.contactId !== "string" || !uuid.test(slot.contactId) || !Number.isInteger(slot.index) ||
+      slot.index < 0 || typeof slot.name !== "string" || !slot.name.trim()))) return null;
   return eventIds.length === scope.eventIds.length ? {
+    ...(slots ? { pendingDuties: slots } : {}),
     eventIds, includeAgendaLinks: scope.includeAgendaLinks,
     ...(scope.includeAttachmentLinks ? { includeAttachmentLinks: true } : {}),
     ...(scope.includeDutyLinks ? { includeDutyLinks: true } : {}),

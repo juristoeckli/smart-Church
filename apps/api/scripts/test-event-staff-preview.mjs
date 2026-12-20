@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { selectStaffSample, staffRecipientEvents, createStaffPreviewToken, matchesStaffPreviewToken, normalizeStaffEmailScope, staffPreviewReceipt } from "../src/modules/notifications/event-staff-preview.ts";
+import { pendingDutiesCurrent, selectStaffSample, staffRecipientEvents, createStaffPreviewToken, matchesStaffPreviewToken, normalizeStaffEmailScope, staffPreviewReceipt } from "../src/modules/notifications/event-staff-preview.ts";
 
 import { renderNotificationEmail } from "../src/modules/notifications/email-templates.ts";
 import { staffMailActions, staffEventLinkPreview, staffSongSections, staffSongListText } from "../src/modules/notifications/event-staff-mail.ts";
@@ -128,6 +128,25 @@ assert.deepEqual(Buffer.from(alternate.split(".").at(-1), "base64url"), Buffer.f
 assert.equal(matchesStaffPreviewToken(alternate, fingerprint, now), false);
 
 const id = "7b6d2ab0-aab0-4bd2-83ae-16859991caaa";
+{
+  const contactId = "1b6d2ab0-aab0-4bd2-83ae-16859991cbbb";
+  const slot = { eventId: id, contactId, index: 2, name: "Audio" };
+  const scope = { eventIds: [id], includeAgendaLinks: false, pendingDuties: [slot] };
+  assert.deepEqual(normalizeStaffEmailScope(scope), scope);
+  for (const pendingDuties of [[], null, [{ ...slot, index: -1 }], [{ ...slot, eventId: contactId }]]) {
+    assert.equal(normalizeStaffEmailScope({ ...scope, pendingDuties }), null);
+  }
+  const recipients = new Map([[contactId, [id]]]);
+  const current = change => new Map([[id, { duties: [{ ...slot, pending: true, ...change }, { ...slot, index: 3, pending: true }] }]]);
+  assert.ok(pendingDutiesCurrent([slot], recipients, current({})));
+  assert.ok(pendingDutiesCurrent(undefined, recipients, current({ pending: false })));
+  for (const change of [{ pending: false }, { contactId: id }, { index: 4 }, { name: "Video" }]) {
+    assert.equal(pendingDutiesCurrent([slot], recipients, current(change)), false);
+  }
+  assert.equal(pendingDutiesCurrent([slot], recipients, new Map()), false);
+  assert.equal(pendingDutiesCurrent([slot], new Map([[contactId, [id, "extra"]]]), current({})), false);
+  console.log("PASS pending email checks exact duty after acceptance, removal, replacement and date changes");
+}
 assert.deepEqual(normalizeStaffEmailScope({ eventIds: [id.toUpperCase()], includeAgendaLinks: true }), { eventIds: [id], includeAgendaLinks: true });
 assert.equal(normalizeStaffEmailScope({ eventIds: [id, id.toUpperCase()], includeAgendaLinks: true }), null);
 assert.equal(normalizeStaffEmailScope({ eventIds: [id], includeAgendaLinks: "true" }), null);
