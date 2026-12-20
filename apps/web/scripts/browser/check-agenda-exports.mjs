@@ -15,6 +15,7 @@ for (const [entry, expected] of [
   ["event-facts.jsx", "event facts"],
   ["roster-overlap.jsx", "roster overlaps"],
   ["marked-availability.jsx", "marked availability"],
+  ["template-arrangement.jsx", "template arrangement"],
 ]) await checkFixture(entry, expected);
 
 async function checkFixture(entry, expected) {

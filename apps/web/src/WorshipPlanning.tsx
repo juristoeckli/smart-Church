@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Bookmark, Music2, Plus, Search, Trash2, X } from "l
 import { type Contact, type ServiceEvent, type ServicePlanItem, type ServicePlanTemplate, type WorshipSong, type WorshipSongArrangement } from "@smart-church/contracts";
 import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEditor";
 import { WorshipProjectionFiles } from "./WorshipProjectionFiles";
+import { defaultArrangementLabels, planArrangement, rehearsalLinks, unavailableArrangementLabels } from "./service-plan-song-details";
 import { WorshipFiles } from "./WorshipFiles";
 import { ServiceEventDefaultsFields } from "./ServiceEventDefaultsFields";
 import { WorshipSongComments, type WorshipCommentAccess } from "./WorshipSongComments";
@@ -183,6 +184,36 @@ function editSongDraft(song: WorshipSong): SongDraft {
     arrangements: song.arrangements.filter(arrangement => arrangement.active)
       .map(({ managedSource, ...arrangement }) => ({ ...arrangement, managedSourceId: managedSource?.id,
         isDefault: arrangement.id === defaultArrangementId || undefined })) };
+}
+
+export function TemplateArrangement({ item, song, onChange }: {
+  item: ServicePlanItem; song: WorshipSong; onChange: (patch: Partial<ServicePlanItem>) => void;
+}) {
+  if (item.songRestricted) return null;
+  const language = getActiveLanguage();
+  const arrangement = planArrangement(song, item.arrangementUnavailable ? null : item.arrangementId);
+  const unavailable = item.arrangementUnavailable || Boolean(item.arrangementId && !arrangement);
+  const archived = arrangement && !arrangement.active;
+  const links = rehearsalLinks(song, arrangement);
+  const metadata = unavailable ? unavailableArrangementLabels[language] : arrangementMetadata(song, arrangement, true);
+  return <div className="template-arrangement">
+    <label>{translate("events.arrangement")}
+      <select value={unavailable ? "unavailable" : item.arrangementId ?? ""}
+        onChange={event => onChange(servicePlanArrangementPatch(item, song, event.currentTarget.value || undefined))}>
+        {unavailable && <option disabled value="unavailable">{unavailableArrangementLabels[language]}</option>}
+        {archived && <option disabled value={arrangement.id}>{arrangement.name} · {translate("events.songArchivedStatus")}</option>}
+        <option value="">{defaultArrangementLabels[language]}</option>
+        {song.arrangements.filter(candidate => candidate.active).map(candidate => <option key={candidate.id} value={candidate.id}>
+          {candidate.name}{candidate.key ? " · " + candidate.key : ""}
+        </option>)}
+      </select>
+    </label>
+    <small aria-live="polite">
+      <span data-no-translate>{metadata}</span>
+      {links.chart && <> · <a href={links.chart} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}
+      {links.audio && <> · <a href={links.audio} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}
+    </small>
+  </div>;
 }
 
 function arrangementMetadata(song: WorshipSong, arrangement?: WorshipSongArrangement, includeName = false) {
@@ -1130,7 +1161,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
               {item.isSectionHeading
                 ? <ServicePlanHeadingEditor item={item} duration={planHeadingDurations.get(index) ?? 0} onChange={patch => updatePlanItem(index, patch)} />
                 : <><label>Section (optional)<input maxLength={80} value={item.section ?? ""} onChange={(event) => updatePlanItem(index, { section: event.target.value })} /></label>
-              <div className="form-row"><label>{translate("events.chooseSong")}<select id={"template-song-" + index} value={item.songId ?? ""} disabled={item.songRestricted} onChange={(event) => { const song = songs.find((candidate) => candidate.id === event.target.value); updatePlanItem(index, servicePlanSongPatch(item, song)); }}><option value="">{translate("events.noSong")}</option>{songs.filter((song) => song.active).map((song) => <option key={song.id} value={song.id}>{song.title}</option>)}</select></label>{selectedSong && <label>{translate("events.arrangement")}<select value={item.arrangementId ?? ""} onChange={(event) => updatePlanItem(index, servicePlanArrangementPatch(item, selectedSong, event.target.value || undefined))}><option value="">{translate("events.noSong")}</option>{selectedSong.arrangements.filter((arrangement) => arrangement.active).map((arrangement) => <option key={arrangement.id} value={arrangement.id}>{arrangement.name}{arrangement.key ? ` · ${arrangement.key}` : ""}</option>)}</select></label>}</div>
+              <div className="form-row"><label>{translate("events.chooseSong")}<select id={"template-song-" + index} value={item.songId ?? ""} disabled={item.songRestricted} onChange={(event) => { const song = songs.find((candidate) => candidate.id === event.target.value); updatePlanItem(index, servicePlanSongPatch(item, song)); }}><option value="">{translate("events.noSong")}</option>{songs.filter((song) => song.active).map((song) => <option key={song.id} value={song.id}>{song.title}</option>)}</select></label>{selectedSong && <TemplateArrangement item={item} song={selectedSong} onChange={patch => updatePlanItem(index, patch)} />}</div>
               <div className="form-row"><label>{translate("events.planItems")}<input required maxLength={160} readOnly={item.songRestricted} value={item.title} onChange={(event) => updatePlanItem(index, { title: event.target.value })} /></label><label>{translate("events.startTime")}<input type="time" value={item.startTime ?? ""} onChange={(event) => updatePlanItem(index, { startTime: event.target.value || undefined })} /></label><label>{translate("events.minutes")}<input type="number" min={item.songId || item.songRestricted ? 0 : 1} max="1440" value={item.durationMinutes ?? ""} onChange={(event) => updatePlanItem(index, { durationMinutes: event.target.value ? Number(event.target.value) : undefined })} /></label></div>
               <UseArrangementDuration item={item} songs={songs} onUse={durationMinutes => updatePlanItem(index, { durationMinutes })} />
               <label>{translate("events.itemNotes")}<input maxLength={500} readOnly={item.songRestricted} value={item.notes ?? ""} onChange={(event) => updatePlanItem(index, { notes: event.target.value })} /></label><ServicePlanResponsibilityEditor item={item} contacts={contacts} roles={planDraft.positions} onChange={(patch) => updatePlanItem(index, patch)} /></>}
