@@ -18,6 +18,27 @@ const followUpLabels = {
   it: ["Turni per evento", "Data", "Ora", "Evento", "Luogo", "Posizione", "Stato", "Nessun turno corrispondente", "Esporta turni", "Stampa turni"],
 };
 
+const coverageStatuses = ["Unfilled", "Declined", "Requested", "Confirmed", "Assigned"];
+
+export function eventCoverageRows(matrix: StaffingMatrix) {
+  return matrix.rows.flatMap(row => {
+    if (row.event.cancelledAt) return [];
+    const roles = [...row.roles.values()].flat();
+    if (!roles.length) return [];
+    const counts = new Map<string, number>();
+    const gaps = roles.flatMap(role => {
+      counts.set(role.status, (counts.get(role.status) ?? 0) + 1);
+      if (role.status !== "Unfilled" && role.status !== "Declined") return [];
+      return [{ event: row.event, index: role.index, label: role.name + " · #" + (role.index + 1) }];
+    });
+    return [{
+      key: "event:" + row.event.id, gaps,
+      cells: [row.date, row.time, row.event.title, row.location, roles.length,
+        ...coverageStatuses.map(status => counts.get(status) ?? 0), gaps.length],
+    }];
+  });
+}
+
 export function coverageRows(matrix: StaffingMatrix) {
   return matrix.categories.flatMap(category => {
     const roles = new Map<string, {
@@ -40,7 +61,7 @@ export function coverageRows(matrix: StaffingMatrix) {
     }
     return Array.from(roles, ([key, item]) => ({
       key: JSON.stringify([category.key, key]), gaps: item.gaps,
-      cells: [category.name, item.name, item.total, ...["Unfilled", "Declined", "Requested", "Confirmed", "Assigned"]
+      cells: [category.name, item.name, item.total, ...coverageStatuses
         .map(status => item.counts[status] ?? 0), item.gaps.length],
     }));
   });
@@ -74,7 +95,9 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner }
   const [choices, setChoices] = useState(new Map<string, string>());
   const [byEvent, setByEvent] = useState(false);
   const [filter, setFilter] = useState("gaps");
-  const rows = coverageRows(matrix);
+  const [eventTotals, setEventTotals] = useState(false);
+  const totalsLabel = { en: "Coverage by event", de: "Besetzung pro Anlass", fr: "Couverture par événement", it: "Copertura per evento" }[getActiveLanguage()];
+  const rows = eventTotals ? eventCoverageRows(matrix) : coverageRows(matrix);
   if (!rows.length) return null;
   const [title, help, download, print, ...columns] = copy[getActiveLanguage()];
   const [detailTitle, date, time, eventTitle, location, slot, status, empty, exportDetails, printDetails] = followUpLabels[getActiveLanguage()];
@@ -99,15 +122,16 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner }
   const selectionKey = (item: typeof details[number]) => JSON.stringify([item.roleId, item.event.id]);
   const selected = details.filter(item => item.roleId && choices.get(selectionKey(item)) === item.token);
   const selectable = renderPlanner && details.some(item => item.roleId);
-  const headings = byEvent ? [date, time, eventTitle, location, columns[0], columns[1], slot, status] : columns;
-  const reportTitle = byEvent ? detailTitle + " · " + (statuses.get(filter) ?? columns[8]) : title;
+  const headings = byEvent ? [date, time, eventTitle, location, columns[0], columns[1], slot, status]
+    : eventTotals ? [date, time, eventTitle, location, ...columns.slice(2)] : columns;
+  const reportTitle = byEvent ? detailTitle + " · " + (statuses.get(filter) ?? columns[8]) : eventTotals ? totalsLabel : title;
   const report = byEvent ? details : rows;
   const table = [headings, ...report.map(row => row.cells)];
   function exportCsv() {
     const text = "\uFEFF" + table.map(row => row.map(csvCell).join(",")).join("\r\n");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
-    link.download = byEvent ? "staffing-positions.csv" : "staffing-coverage.csv";
+    link.download = byEvent ? "staffing-positions.csv" : eventTotals ? "event-coverage.csv" : "staffing-coverage.csv";
     document.body.append(link);
     link.click();
     link.remove();
@@ -129,7 +153,10 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner }
     <summary>{title} · {columns[8]} ({rows.reduce((sum, row) => sum + row.gaps.length, 0)})</summary>
     <p>{help}</p>
     <div className="staffing-roster-tools">
-      <label><input type="checkbox" checked={byEvent} onChange={e => { setChoices(new Map()); setByEvent(e.target.checked); setExpanded(new Set()); }} /> {detailTitle}</label>
+      <label><input type="checkbox" checked={byEvent} onChange={e => { setChoices(new Map()); setEventTotals(false); setByEvent(e.target.checked); setExpanded(new Set()); }} /> {detailTitle}</label>
+      <label><input type="checkbox" checked={eventTotals} onChange={e => {
+        setByEvent(false); setEventTotals(e.target.checked); setExpanded(new Set()); setChoices(new Map());
+      }} /> {totalsLabel}</label>
       {byEvent && <label>{status}<select value={filter} onChange={e => { setFilter(e.target.value); setChoices(new Map()); }}>
         <option value="gaps">{columns[8]}</option>
         {[...statuses].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -166,7 +193,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner }
         </tr>)}</tbody>
       </table>
     </div> : <div className="table-scroll"><table className="people-table">
-      <thead><tr>{columns.map(column => <th key={column} scope="col">{column}</th>)}</tr></thead>
+      <thead><tr>{headings.map(column => <th key={column} scope="col">{column}</th>)}</tr></thead>
       <tbody>{rows.map(row => <Fragment key={row.key}><tr>
         {row.cells.slice(0,-1).map((value, i) => <td key={i} data-no-translate>{value}</td>)}
         <td>{row.gaps.length ? <details onToggle={event => {
@@ -184,7 +211,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner }
       </tr>
         {expanded.has(row.key) && renderPlanner && coverageGroups(row.gaps).map(([roleId, events]) => {
           const planner = renderPlanner(roleId, [...events.values()]);
-          return planner && <tr key={roleId}><td colSpan={columns.length}>{planner}</td></tr>;
+          return planner && <tr key={roleId}><td colSpan={headings.length}>{planner}</td></tr>;
         })}
       </Fragment>)}</tbody>
     </table></div>}

@@ -80,6 +80,29 @@ async function check() {
   toggle.click();
   await pause();
   if (links().length || document.querySelector(".roster-overlap-review")) throw Error("Conflict remained after toggle");
+  const coverageEvents = [...both, schedule[2]];
+  render(buildStaffingMatrix(coverageEvents, [], () => true, d => d, event => event.startTime), coverageEvents);
+  await pause();
+  const totals = [...document.querySelectorAll("label")].find(label => label.textContent.trim() === "Coverage by event");
+  const coveragePanel = totals.closest("details");
+  coveragePanel.open = true;
+  totals.querySelector("input").click();
+  await pause();
+  const rows = [...coveragePanel.querySelectorAll("tbody tr")];
+  const counts = rows.map(row => [...row.cells].slice(4).map(cell => (cell.querySelector("summary") ?? cell).textContent).join());
+  if (counts.join("|") !== "2,0,1,1,0,0,1|3,1,1,1,0,0,2") throw Error("Incorrect coverage " + counts);
+  rows[1].querySelectorAll("button")[1].click();
+  if (opened.join() !== "b,2") throw Error("Wrong coverage slot");
+  [...coveragePanel.querySelectorAll("button")].find(button => button.textContent === "Export coverage").click();
+  const totalsCsv = await csv.text();
+  if (filename !== "event-coverage.csv" || !totalsCsv.includes("'=Late") || totalsCsv.split("\r\n").length !== 3)
+    throw Error("Incorrect coverage export " + totalsCsv);
+  let reportHtml, printed = false;
+  window.open = () => ({ document: { open() {}, write(html) { reportHtml = html; }, close() {} }, print() { printed = true; } });
+  [...coveragePanel.querySelectorAll("button")].find(button => button.textContent === "Print coverage").click();
+  const report = new DOMParser().parseFromString(reportHtml, "text/html");
+  if (!printed || report.title !== "Coverage by event" || report.querySelectorAll("tbody tr").length !== 2 ||
+    report.querySelectorAll("thead th").length !== 11) throw Error("Incorrect printed event coverage");
   document.body.textContent = "PASS roster overlaps";
 }
 check().catch(error => { document.body.textContent = String(error); });
