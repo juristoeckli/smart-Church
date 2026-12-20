@@ -4,7 +4,7 @@ import { planArrangement, rehearsalLinks, servicePlanSongDetails } from "./servi
 import type { Contact, ServiceEvent, WorshipSong } from "@smart-church/contracts";
 import { staffingPlaceholder } from "./StaffingPerson";
 import { ServicePlanPeople } from "./ServicePlanPeople";
-import { personalPlanMatcher, effectiveServicePlanRoles, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
+import { personalPlanMatcher, personalRoleKeys, roleKey, effectiveServicePlanRoles, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { PersonalDutyExports } from "./PersonalDutyExports";
 import { LiveRunSheetSession } from "./LiveRunSheetSession";
 import { nextTeamCue, scheduledTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } from "./live-run-sheet-schedule";
@@ -95,23 +95,35 @@ export function PersonalRunSheets({ events, formatDate, onOpen, timeZone }: {
   }).sort((a, b) => a.event.eventDate.localeCompare(b.event.eventDate) ||
     (a.event.startTime ?? "").localeCompare(b.event.startTime ?? ""));
   if (!matches.length) return null;
+  const groups = expanded ? matches.map(({ event, items }) => {
+    const plan = event.timePlan ?? [];
+    const times = slotMap(timedRunSheet(event), scheduledSongGroups(plan));
+    const sections = runSheetSections(plan);
+    const date = formatDate(event.eventDate);
+    const name = [event.title, event.location, event.room].filter(Boolean).join(" · ");
+    const mine = personalRoleKeys(event.positions ?? []);
+    const direct = { en: "Direct assignment", de: "Direkt zugeteilt", fr: "Affectation directe", it: "Incarico diretto" }[getActiveLanguage()];
+    const rows = items.map(item => {
+      const slot = times.get(item);
+      return {
+        date, event: name, time: slot ? scheduledLabel(slot) : untimed,
+        title: [sections.get(item), item.title].filter(Boolean).join(" · "),
+        roles: effectiveServicePlanRoles(item).filter(role => mine.has(roleKey(role))).join(", ") || direct,
+      };
+    });
+    return { event, date, name, rows };
+  }) : [];
   return <details className="personal-run-sheets directory-card" onToggle={e => setExpanded(e.currentTarget.open)}>
     <summary>{title} ({matches.reduce((total, group) => total + group.items.length, 0)}) · {timeZone}</summary>
-    {expanded && matches.map(({ event, items }) => {
-      const plan = event.timePlan ?? [];
-      const times = slotMap(timedRunSheet(event), scheduledSongGroups(plan));
-      const sections = runSheetSections(plan);
+    {expanded && <PersonalDutyExports title={title} context={timeZone} schedule={groups.flatMap(group => group.rows)} />}
+    {groups.map(({ event, date, name, rows }) => {
       return <section key={event.id}>
         <button type="button" className="staffing-person-link" onClick={() => onOpen(event)}>
-          <span data-no-translate>{[formatDate(event.eventDate), event.title, event.location, event.room].filter(Boolean).join(" · ")}</span>
+          <span data-no-translate>{[date, name].join(" · ")}</span>
         </button>
-        <ul>{items.map((item, index) => {
-          const slot = times.get(item);
-          return <li key={item.agendaItemId ?? index}>
-            {slot ? scheduledLabel(slot) : untimed} · <span data-no-translate>{[sections.get(item), item.title,
-              ...effectiveServicePlanRoles(item)].filter(Boolean).join(" · ")}</span>
-          </li>;
-        })}</ul>
+        <ul>{rows.map((row, index) => <li key={index}>
+          {row.time} · <span data-no-translate>{[row.title, row.roles].filter(Boolean).join(" · ")}</span>
+        </li>)}</ul>
       </section>;
     })}
   </details>;

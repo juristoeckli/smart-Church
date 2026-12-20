@@ -9,11 +9,15 @@ const labels = {
   it: ["Elemento", "Note", "Includi note del team visibili", "Stampa i miei interventi", "Consenti i popup per stampare.", "Impossibile creare il PDF."],
 };
 
-export function PersonalDutyExports({ title, context, team, rows }: {
+type DutyRow = { time: string; duration?: number | string; title: string; responsibility: string; notes: string; teamNotes: string[] };
+type ScheduleRow = { date: string; time: string; event: string; roles: string; title: string };
+
+export function PersonalDutyExports({ title, context, team, rows = [], schedule }: {
   title: string;
   context: string;
   team?: string;
-  rows: { time: string; duration?: number | string; title: string; responsibility: string; notes: string; teamNotes: string[] }[];
+  rows?: DutyRow[];
+  schedule?: ScheduleRow[];
 }) {
   const [include, setInclude] = useState(false);
   const [working, setWorking] = useState(false);
@@ -25,12 +29,22 @@ export function PersonalDutyExports({ title, context, team, rows }: {
   function table() {
     const output = document.createElement("table");
     const header = output.createTHead().insertRow();
-    for (const label of [translate("events.time"), translate("events.durationInMinutes"), item, translate("events.responsiblePeople"), notes]) {
+    const roles = { en: "Roles", de: "Dienste", fr: "Rôles", it: "Ruoli" }[getActiveLanguage()];
+    const headings = schedule ? [translate("events.date"), translate("events.time"), translate("events.gathering"), roles, item]
+      : [translate("events.time"), translate("events.durationInMinutes"), item, translate("events.responsiblePeople"), notes];
+    for (const label of headings) {
       const cell = document.createElement("th");
       cell.textContent = label;
       header.append(cell);
     }
     const body = output.createTBody();
+    if (schedule) {
+      for (const row of schedule) {
+        const line = body.insertRow();
+        for (const value of [row.date, row.time, row.event, row.roles, row.title]) line.insertCell().textContent = value;
+      }
+      return output;
+    }
     for (const row of rows) {
       const line = body.insertRow();
       const details = [row.notes, ...(withTeam ? row.teamNotes : [])].filter(Boolean).join("\n");
@@ -42,7 +56,7 @@ export function PersonalDutyExports({ title, context, team, rows }: {
   async function pdf() {
     setWorking(true);
     setError("");
-    try { await downloadAgendaViewPdf(table(), title, subtitle, notes); }
+    try { await downloadAgendaViewPdf(table(), title, subtitle, schedule ? item : notes); }
     catch { setError(failed); }
     finally { setWorking(false); }
   }

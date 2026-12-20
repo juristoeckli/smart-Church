@@ -182,13 +182,25 @@ async function check() {
     events={[assignment, { ...assignment, id: "two", title: "Cancelled", cancelledAt: "yesterday" },
       { ...assignment, id: "three", title: "Restricted", timePlan: [{ ...assignment.timePlan[0], songRestricted: true }] },
       { ...assignment, id: "four", title: "Imported", importedFrom: "churchtools", eventDate: "2099-01-01",
-        positions: [{ name: "Band", canRespond: true }], timePlan: [{ title: "Intro", position: "band", startTime: "11:00" }] }]} />);
+        positions: [{ name: "Band", canRespond: true }], timePlan: [{ title: "Intro", position: "band", responsiblePositions: ["Other role"], startTime: "11:00" }] }]} />);
   await waitFor(() => document.querySelector(".personal-run-sheets summary"));
   document.querySelector(".personal-run-sheets summary").click();
   await waitFor(() => document.querySelector(".personal-run-sheets button"));
   const groups = document.querySelectorAll(".personal-run-sheets section");
   if (groups.length !== 2 || !groups[0].textContent.includes("Imported") || !groups[1].textContent.includes("Read"))
     throw Error("Incorrect personal events");
+  const scheduleButton = name => [...document.querySelectorAll(".personal-run-sheets button")].find(el => el.textContent === name);
+  scheduleButton("CSV").click();
+  const scheduleCsv = await blob.text();
+  scheduleButton("Print my duties").click();
+  for (const output of [scheduleCsv, printed]) {
+    if (!output.includes("Direct only") || !output.includes("Read") || !output.includes("2099-01-01") ||
+        !output.includes("Imported") || output.indexOf("Imported") > output.indexOf("Direct only") ||
+        !output.includes("Direct assignment") || !output.includes("band") || /Cancelled|Restricted|Local mic|Other role/.test(output)) throw Error("Incorrect personal schedule: " + output);
+  }
+  blob = undefined;
+  scheduleButton("PDF").click();
+  await waitFor(() => blob?.type === "application/pdf");
   groups[1].querySelector("button").click();
   if (selected !== assignment) throw Error("Wrong event opened");
   let change;

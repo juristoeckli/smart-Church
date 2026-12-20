@@ -13,9 +13,13 @@ export function effectiveServicePlanRoles(item: Pick<ServicePlanItem, "position"
 
 export const roleKey = (name: string) => name.trim().normalize("NFC").toLocaleLowerCase();
 
-export function personalPlanMatcher(positions: readonly ServicePosition[], viewerContactId?: string) {
-  const mine = new Set(positions.filter(position => position.canRespond &&
+export function personalRoleKeys(positions: readonly ServicePosition[]) {
+  return new Set(positions.filter(position => position.canRespond &&
     (position.responseStatus ?? position.sourceResponseStatus) !== "declined").map(position => roleKey(position.name)));
+}
+
+export function personalPlanMatcher(positions: readonly ServicePosition[], viewerContactId?: string) {
+  const mine = personalRoleKeys(positions);
   return (item: ServicePlanItem) => !item.songRestricted && !item.isSectionHeading && (
     Boolean(viewerContactId && item.responsibleContactIds?.includes(viewerContactId)) ||
     effectiveServicePlanRoles(item).some(role => mine.has(roleKey(role))));

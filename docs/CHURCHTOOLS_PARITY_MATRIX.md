@@ -60,6 +60,12 @@ Local checks use synthetic rosters. Keep the church review open until the follow
 - [ ] Print two weeks of absences with enough people for multiple result pages. Confirm each week includes everyone matching the filters, including overnight absences. Compare the names and dates with the CSV.
 - [ ] In Songs, choose a key, tempo and time signature from one arrangement. Check exact usage against an upcoming service using the song default and another using a different arrangement. Count each service once. Past entries without a recorded arrangement should stay unspecified.
 
+### Personal assignments and music planning
+
+- Check two services with a linked member account. Assign a speaking item directly and a shared song through a staffed role. In **My run-sheet assignments**, check the date order and open each service. Check the combined PDF, print and CSV for the direct assignment and only the member’s own roles. Declined roles alone, cancelled services and restricted songs should be absent.
+- Compare **My scheduled duties** with **Next for me** while the leader advances the live service early. Shared songs use their block’s time. The live cue should follow the leader even when the scheduled time has not arrived. Export one service with and without visible team notes and check the selected team’s scope.
+- Filter the song list by assignment and search text together. Verify the original song numbers and subset count on the printout and PDF. In a test draft, replace an archived arrangement on repeated songs. Confirm the timing, notes and any different explicit selections survive. Repeat with a template.
+
 ## Church reviewer worksheet
 
 For each row, a church reviewer should record:
