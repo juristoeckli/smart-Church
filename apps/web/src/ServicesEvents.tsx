@@ -2,7 +2,7 @@ import { ServiceRecurrence, type RepeatInterval } from "./ServiceRecurrence";
 import { useTeamPreference } from "./AgendaTeamPreference";
 import { VolunteerWorkload } from "./VolunteerWorkload";
 import { StaffingFilterPresets, type StaffingPreset } from "./StaffingFilterPresets";
-import { isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, isChurchToolsRosterFilter, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, buildDutyCandidateContext, archivedRemovalScope, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
+import { isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, isChurchToolsRosterFilter, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, buildDutyCandidateContext, serviceEditTargets, archivedRemovalScope, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 import { ResponsiblePeople, StaffingPerson, staffingPlaceholder } from "./StaffingPerson";
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
@@ -1078,6 +1078,13 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   }
   const [recurrenceInterval, setRecurrenceInterval] = useState<RepeatInterval>("");
   const [seriesEditScope, setSeriesEditScope] = useState<"single" | "following" | "all">("single");
+  const seriesPreview = useMemo(() => {
+    if (!editingEvent?.seriesId || seriesEditScope === "single") return [];
+    const shift = Date.parse(draftEventDate) - Date.parse(editingEvent.eventDate);
+    return serviceEditTargets(events, editingEvent, seriesEditScope).map(item => ({
+      item, moved: shift && Number.isFinite(shift) ? new Date(Date.parse(item.eventDate) + shift).toISOString().slice(0, 10) : undefined,
+    }));
+  }, [events, editingEvent, seriesEditScope, draftEventDate]);
   const archivedRemovals = useMemo(() => archivedRemovalScope(events, editingEvent, seriesEditScope), [events, editingEvent, seriesEditScope]);
   const changingPeople = localResponsibleContactIds.length !== initialLocalResponsibleContactIds.length
     || localResponsibleContactIds.some(id => !initialLocalResponsibleContactIds.includes(id));
@@ -2726,6 +2733,17 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         </label>}
         {editingEvent?.seriesId && seriesEditScope !== "single" && <fieldset key={editingEvent.id + seriesEditScope}>
           <legend>{({ en: "Series changes", de: "Serienänderungen", fr: "Modifications de la série", it: "Modifiche alla serie" })[getActiveLanguage()]}</legend>
+          <details className="series-date-preview">
+            <summary>{({ en: "Affected dates in this schedule", de: "Betroffene Termine in diesem Plan", fr: "Dates concernées dans ce planning", it: "Date interessate in questo calendario" })[getActiveLanguage()]} · {seriesPreview.length}</summary>
+            <ol>
+              {seriesPreview.map(({ item, moved }) => <li key={item.id}>
+                <time dateTime={item.eventDate}>{item.eventDate}</time>
+                {moved && <> → <time dateTime={moved}>{moved}</time></>} · {item.title}
+                {item.cancelledAt || item.importedFrom ? <> · {({ en: "Blocks series changes", de: "Blockiert Serienänderungen", fr: "Bloque la modification de la série", it: "Impedisce la modifica della serie" })[getActiveLanguage()]}</>
+                  : item.agendaStatus?.locked || item.sharedAgendaSourceId ? <> · {({ en: "Plan protected", de: "Ablauf geschützt", fr: "Programme protégé", it: "Programma protetto" })[getActiveLanguage()]}</> : null}
+              </li>)}
+            </ol>
+          </details>
           {!editingEvent.agendaStatus?.locked && !editingEvent.sharedAgendaSourceId && <label className="event-series-update">
             <input type="checkbox" name="replaceSeriesAgenda" />
             {({

@@ -11,7 +11,7 @@ window.fetch = async (url, options) => {
     return Response.json({ error: "Test submission captured" }, { status: 409 });
   }
   const path = String(url).split("?")[0];
-  if (path === "/api/events") return Response.json([event, { ...event, id: "other", eventDate: "2099-03-16" }]);
+  if (path === "/api/events") return Response.json([event, { ...event, id: "other", eventDate: "2099-03-16", agendaStatus: { locked: true } }, { ...event, id: "past", eventDate: "2099-03-02" }]);
   if (path === "/api/events/anchor") return Response.json(event);
   return ["/api/resources", "/api/service-plan-templates", "/api/worship/songs", "/api/event-position-swaps",
     "/api/events/volunteer-qualifications"].includes(path) ? Response.json([]) : Response.json({}, { status: 404 });
@@ -37,6 +37,13 @@ async function choose(scope) {
   await tick();
 }
 await choose("following");
+const preview = () => Array.from(select.form.querySelectorAll(".series-date-preview li"), li => li.textContent);
+if (preview().length !== 2 || !preview()[1].includes("Plan protected")) throw Error("Following dates " + preview());
+const dateField = select.form.elements.eventDate;
+Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(dateField, "2099-03-10");
+dateField.dispatchEvent(new Event("input", { bubbles: true }));
+await tick();
+if (!preview()[1].includes("2099-03-16 → 2099-03-17")) throw Error("Shifted dates " + preview());
 if (toggle().checked) throw Error("Should preserve other dates");
 select.form.requestSubmit();
 await tick();
@@ -54,6 +61,7 @@ const expected = ["selected&agenda=selected", "replace&agenda=selected", "replac
 if (writes.join() !== expected.map(pair => "/api/events/anchor/series?scope=following&staffing=" + pair).join())
   throw Error("Unexpected staffing request " + writes.join());
 await choose("all");
+if (preview().length !== 3 || !preview()[0].includes("2099-03-02 → 2099-03-03")) throw Error("Full series " + preview());
 if (toggle().checked || agenda().checked) throw Error("Scope change retained replacement");
 await choose("single");
 if (toggle() || agenda()) throw Error("Series option in single edit");

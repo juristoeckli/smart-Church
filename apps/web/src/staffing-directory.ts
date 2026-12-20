@@ -29,12 +29,16 @@ export function staffingDirectory(contacts: readonly Contact[]) {
     [contact.id, [contact.firstName, contact.lastName].filter(Boolean).join(" ").trim()]));
 }
 
-export function archivedRemovalScope(events: readonly ServiceEvent[], anchor: ServiceEvent | null, scope: "single" | "following" | "all") {
+export function serviceEditTargets(events: readonly ServiceEvent[], anchor: ServiceEvent | null, scope: "single" | "following" | "all") {
   if (!anchor) return [];
-  const selected = scope === "single" || !anchor.seriesId ? [anchor] : events.filter(event =>
-    event.seriesId === anchor.seriesId && (scope === "all" || (event.eventDate.localeCompare(anchor.eventDate)
-      || event.startTime.localeCompare(anchor.startTime) || event.id.localeCompare(anchor.id)) >= 0));
-  return selected.flatMap(event => event.archivedResponsibles?.local
+  if (scope === "single" || !anchor.seriesId) return [anchor];
+  const compare = (a: ServiceEvent, b: ServiceEvent) => a.eventDate.localeCompare(b.eventDate)
+    || a.startTime.localeCompare(b.startTime) || a.id.localeCompare(b.id);
+  return events.filter(event => event.seriesId === anchor.seriesId && (scope === "all" || compare(event, anchor) >= 0)).sort(compare);
+}
+
+export function archivedRemovalScope(events: readonly ServiceEvent[], anchor: ServiceEvent | null, scope: "single" | "following" | "all") {
+  return serviceEditTargets(events, anchor, scope).flatMap(event => event.archivedResponsibles?.local
     ? [{ eventId: event.id, count: event.archivedResponsibles.local }] : []);
 }
 
