@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ServiceEvent } from "@smart-church/contracts";
 import { getActiveLanguage } from "../../i18n";
 import { formatUserDate } from "../../date-format";
-import { refreshEventStaffing, type StaffingRefreshReport } from "./EventStaffingRefresh";
+import { compareStaffing, StaffingComparison, type Comparison, refreshEventStaffing, type StaffingRefreshReport } from "./EventStaffingRefresh";
 
 const resultLabels = {
   en: ["Staffing results", "All events", "Needs review", "Not checked", "Checked", "Recheck events needing review"],
@@ -27,9 +27,10 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   events: T[]; departmentId: string; csrfToken: string;
   t: (key: string) => string; onRefreshed?: (signal: AbortSignal) => Promise<void>;
 }) {
+  const [reviewed, setReviewed] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number }>();
   const [filter, setFilter] = useState<"all" | "review" | "failed" | "pending" | "checked">("all");
-  const [reports, setReports] = useState<Record<string, { messages: string[]; failed: boolean; needsReview: boolean }>>({});
+  const [reports, setReports] = useState<Record<string, { comparison?: Comparison; messages: string[]; failed: boolean; needsReview: boolean }>>({});
   const running = useRef<AbortController | null>(null);
   const stop = useRef(false);
   useEffect(() => () => running.current?.abort(), []);
@@ -63,13 +64,17 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   const { review: reviewEvents, failed: failedEvents, pending: remaining } = groups;
   const names = { all, review, failed: failedLabel, pending, checked };
   const active = groups[filter].length ? filter : "all";
-  async function run(batch: T[], restart = false) {
+  const ready = groups[active].filter(event => reports[event.id]?.comparison?.revision);
+  const applyLabel = { en: "Apply compared rosters", de: "Verglichene Dienstpläne übernehmen",
+    fr: "Appliquer les plannings comparés", it: "Applica i turni confrontati" }[getActiveLanguage()];
+  async function run(batch: T[], restart = false, compare = reviewed) {
     if (running.current || disabled || !csrfToken) return;
     onBusy?.(true);
     const controller = new AbortController();
     running.current = controller;
     stop.current = false;
     setFilter("all");
+    if (compare) setReviewed(true);
     if (restart) setReports({});
     try {
       for (const [index, event] of batch.entries()) {
@@ -77,19 +82,29 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
         setProgress({ current: index + 1, total: batch.length });
         let failed = false;
         let needsReview = false;
-        let messages: string[];
+        let comparison: Comparison | undefined;
+        let messages: string[] = [];
         try {
-          ({ messages, needsReview } = await refreshEventStaffing(event.id, departmentId, csrfToken, t));
+          if (compare) {
+            const result = await compareStaffing(event.id, departmentId, controller.signal);
+            if (!result.revision) throw new Error();
+            comparison = result;
+            needsReview = result.reviewRequired > 0 || result.catalog === "limited";
+          } else {
+            const revision = reports[event.id]?.comparison?.revision;
+            if (reviewed && !revision) continue;
+            ({ messages, needsReview } = await refreshEventStaffing(event.id, departmentId, csrfToken, t, revision));
+          }
         } catch (error) {
           failed = true;
-          messages = [error instanceof Error ? error.message : t("Could not refresh ChurchTools staffing.")];
+          messages = [compare ? t("Could not compare ChurchTools staffing.") : error instanceof Error ? error.message : t("Could not refresh ChurchTools staffing.")];
         }
         if (controller.signal.aborted) return;
         if (selected.current.has(event.id)) {
-          setReports(previous => ({ ...previous, [event.id]: { messages, failed, needsReview } }));
+          setReports(previous => ({ ...previous, [event.id]: { messages, failed, needsReview, comparison } }));
         }
       }
-      if (!controller.signal.aborted) await onRefreshed?.(controller.signal);
+      if (!compare && !controller.signal.aborted) await onRefreshed?.(controller.signal);
     } finally {
       running.current = null;
       onBusy?.(false);
@@ -107,7 +122,8 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     </label>}
     <ol aria-live="polite">{groups[active].map(event => <li key={event.id}>
       {formatUserDate(event.eventDate)} · {event.startTime} · <span data-no-translate>{event.title}</span>
-      {onOpenPositions && reports[event.id] && <button type="button" className="button button-quiet"
+      {reports[event.id]?.comparison && <StaffingComparison comparison={reports[event.id].comparison!} t={t} />}
+      {onOpenPositions && reports[event.id] && !reports[event.id].comparison && <button type="button" className="button button-quiet"
         disabled={Boolean(progress)} onClick={e => onOpenPositions(event, e.currentTarget, report => {
           if (selected.current.has(event.id)) setReports(previous => ({ ...previous, [event.id]: { ...report, failed: false } }));
         })}>
@@ -122,7 +138,11 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     </button> : <>
       {(active === "all" || active === "review") && reviewEvents.length > 0 && <button type="button" className="button button-secondary"
         disabled={disabled} onClick={() => void run(reviewEvents)}>{recheck} ({reviewEvents.length})</button>}
-      {active === "all" && <button type="button" className="button button-secondary" disabled={disabled} onClick={() => void run(targets, true)}>{start}</button>}
+      {active === "all" && <button type="button" className="button button-secondary" disabled={disabled}
+        onClick={() => void run(targets, true, true)}>{t("Compare ChurchTools staffing")} ({targets.length})</button>}
+      {reviewed && ready.length > 0 && <button type="button" className="button button-secondary" disabled={disabled}
+        onClick={() => void run(ready, false, false)}>{applyLabel} ({ready.length})</button>}
+      {!reviewed && active === "all" && <button type="button" className="button button-secondary" disabled={disabled} onClick={() => void run(targets, true)}>{start}</button>}
       {(active === "all" || active === "failed") && failedEvents.length > 0 && <button type="button" className="button button-secondary"
         disabled={disabled} onClick={() => void run(failedEvents)}>{retry} ({failedEvents.length})</button>}
       {(active === "all" || active === "pending") && remaining.length > 0 && remaining.length < targets.length && <button type="button" className="button button-secondary"

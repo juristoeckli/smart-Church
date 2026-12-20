@@ -86,7 +86,7 @@ function coverageCell(total: number, coverage?: Coverage) {
   return <td>{total}{details && <small style={{display:"block"}}>{details}</small>}</td>;
 }
 
-type Comparison = {
+export type Comparison = {
   revision?: string;
   uncategorized?: Record<string, number>;
   roles: { role: string; category: string; source: number; saved: number; proposed: number;
@@ -109,7 +109,6 @@ function ScopedStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, 
   t: (key: string) => string;
 }) {
   const [busy, setBusy] = useState(false);
-  const [issuesOnly, setIssuesOnly] = useState(false);
   const [comparison, setComparison] = useState<Comparison>();
   const [reviewRequired, setReviewRequired] = useState(false);
   const [comparing, setComparing] = useState(false);
@@ -118,11 +117,7 @@ function ScopedStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, 
     const controller = new AbortController();
     async function compare() {
       try {
-        const response = await fetch("/api/modules/sync/churchtools/events/" + encodeURIComponent(eventId) + "/staffing/comparison", {
-          headers: { "x-department-id": departmentId }, cache: "no-store", signal: controller.signal,
-        });
-        const result = await response.json();
-        if (!response.ok || !Array.isArray(result?.roles)) throw new Error();
+        const result = await compareStaffing(eventId, departmentId, controller.signal);
         if (!controller.signal.aborted) setComparison(result);
       } catch {
         if (!controller.signal.aborted) setError("Could not compare ChurchTools staffing.");
@@ -161,39 +156,53 @@ function ScopedStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, 
   return <div className="stack">
     <button type="button" className="button button-secondary" disabled={busy || disabled || comparing}
       aria-label={eventLabel ? t("Compare ChurchTools staffing") + " · " + eventLabel : undefined}
-      onClick={() => { setComparison(undefined); setError(""); setMessages([]); setIssuesOnly(false); setReviewRequired(true); setComparing(true); }}>
+      onClick={() => { setComparison(undefined); setError(""); setMessages([]); setReviewRequired(true); setComparing(true); }}>
       {t(comparing ? "Comparing staffing…" : "Compare ChurchTools staffing")}
     </button>
     {comparison && !comparison.revision && <p role="alert">{t("Refresh unavailable. Compare again after updating the server.")}</p>}
-    {comparison && <section>
-      <p role="status">{t("Staffing preview. No changes saved.")}</p>
-      {comparison.catalog === "limited" && <p>{t("Some ChurchTools role definitions are unavailable.")}</p>}
-      {comparison.roles.some(row => staffingReviewReasons(row.reviewReasons).length > 0) &&
-        <label><input type="checkbox" checked={issuesOnly} onChange={e => setIssuesOnly(e.currentTarget.checked)} />
-          {{ en: "Only roles needing review", de: "Nur zu prüfende Dienste", fr: "Rôles à vérifier uniquement", it: "Solo ruoli da verificare" }[getActiveLanguage()]}
-        </label>}
-      {staffingReviewReasons(comparison.uncategorized).map(reason => <p key={reason}>{reason}</p>)}
-      <div className="table-scroll"><table className="people-table">
-        <thead><tr><th>{t("Role")}</th><th>ChurchTools</th><th>{t("Saved")}</th><th>{t("After refresh")}</th></tr></thead>
-        <tbody>{comparison.roles.filter(row => !issuesOnly || staffingReviewReasons(row.reviewReasons).length).map((row, i) => <tr key={i}>
-          <th scope="row"><span data-no-translate>{[row.category, row.role].filter(Boolean).join(" · ")}</span>
-            {staffingReviewReasons(row.reviewReasons).map(reason => <small style={{display:"block"}} key={reason}>{reason}</small>)}
-          </th>
-          {coverageCell(row.source, row.coverage?.source)}
-          {coverageCell(row.saved, row.coverage?.saved)}
-          {coverageCell(row.proposed, row.coverage?.proposed)}
-        </tr>)}</tbody>
-        {!issuesOnly && <tfoot><tr><th scope="row">{t("Total")}</th><td>{comparison.sourcePositions}</td>
-          <td>{comparison.savedPositions}</td><td>{comparison.proposedPositions}</td></tr></tfoot>}
-      </table></div>
-      <p>{[[t("New positions"), comparison.imported], [t("Filled positions"), comparison.filled],
-        [t("Linked contacts"), comparison.contactsLinked], [t("Response changes"), comparison.responsesUpdated],
-        [t("Concealed assignments"), comparison.redacted], [t("Needs review"), comparison.reviewRequired]]
-        .map(([label, count]) => label + " " + count).join(" · ")}</p>
-    </section>}
+    {comparison && <StaffingComparison comparison={comparison} t={t} />}
     <button type="button" className="button button-secondary" disabled={busy || disabled || comparing || (reviewRequired && !comparison?.revision)} aria-label={eventLabel ? t("Refresh ChurchTools staffing") + " · " + eventLabel : undefined}
       onClick={() => void refresh()}>{t(busy ? "Refreshing staffing…" : "Refresh ChurchTools staffing")}</button>
     {messages.length > 0 && <ul role="status">{messages.map(message => <li key={message}>{message}</li>)}</ul>}
     {error && <p role="alert">{t(error)}</p>}
   </div>;
+}
+
+export async function compareStaffing(eventId: string, departmentId: string, signal: AbortSignal): Promise<Comparison> {
+  const response = await fetch("/api/modules/sync/churchtools/events/" + encodeURIComponent(eventId) + "/staffing/comparison", {
+    headers: { "x-department-id": departmentId }, cache: "no-store", signal,
+  });
+  const result = await response.json();
+  if (!response.ok || !Array.isArray(result?.roles)) throw new Error();
+  return result;
+}
+
+export function StaffingComparison({ comparison, t }: { comparison: Comparison; t: (key: string) => string }) {
+  const [issuesOnly, setIssuesOnly] = useState(false);
+  return <section>
+    <p role="status">{t("Staffing preview. No changes saved.")}</p>
+    {comparison.catalog === "limited" && <p>{t("Some ChurchTools role definitions are unavailable.")}</p>}
+    {comparison.roles.some(row => staffingReviewReasons(row.reviewReasons).length > 0) &&
+      <label><input type="checkbox" checked={issuesOnly} onChange={e => setIssuesOnly(e.currentTarget.checked)} />
+        {{ en: "Only roles needing review", de: "Nur zu prüfende Dienste", fr: "Rôles à vérifier uniquement", it: "Solo ruoli da verificare" }[getActiveLanguage()]}
+      </label>}
+    {staffingReviewReasons(comparison.uncategorized).map(reason => <p key={reason}>{reason}</p>)}
+    <div className="table-scroll"><table className="people-table">
+      <thead><tr><th>{t("Role")}</th><th>ChurchTools</th><th>{t("Saved")}</th><th>{t("After refresh")}</th></tr></thead>
+      <tbody>{comparison.roles.filter(row => !issuesOnly || staffingReviewReasons(row.reviewReasons).length).map((row, i) => <tr key={i}>
+        <th scope="row"><span data-no-translate>{[row.category, row.role].filter(Boolean).join(" · ")}</span>
+          {staffingReviewReasons(row.reviewReasons).map(reason => <small style={{display:"block"}} key={reason}>{reason}</small>)}
+        </th>
+        {coverageCell(row.source, row.coverage?.source)}
+        {coverageCell(row.saved, row.coverage?.saved)}
+        {coverageCell(row.proposed, row.coverage?.proposed)}
+      </tr>)}</tbody>
+      {!issuesOnly && <tfoot><tr><th scope="row">{t("Total")}</th><td>{comparison.sourcePositions}</td>
+        <td>{comparison.savedPositions}</td><td>{comparison.proposedPositions}</td></tr></tfoot>}
+    </table></div>
+    <p>{[[t("New positions"), comparison.imported], [t("Filled positions"), comparison.filled],
+      [t("Linked contacts"), comparison.contactsLinked], [t("Response changes"), comparison.responsesUpdated],
+      [t("Concealed assignments"), comparison.redacted], [t("Needs review"), comparison.reviewRequired]]
+      .map(([label, count]) => label + " " + count).join(" · ")}</p>
+  </section>;
 }

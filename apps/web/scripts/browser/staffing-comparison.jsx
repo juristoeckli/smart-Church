@@ -2,10 +2,13 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { EventStaffingRefresh } from "../../src/modules/churchtools-sync/EventStaffingRefresh";
 
+import { MarkedStaffingRefresh } from "../../src/modules/churchtools-sync/MarkedStaffingRefresh";
+
 const root = createRoot(document.getElementById("root"));
 const calls = [];
 window.fetch = async (url, options = {}) => {
   calls.push([url, options.method || "GET"]);
+  if (url.includes("/b/staffing/")) return Response.json({}, { status: 403 });
   if (options.method === "POST") {
     const checked = url.endsWith("/a/staffing/reviewed") && options.headers["x-staffing-revision"] === "a".repeat(64);
     return Response.json({ code: checked ? "staffing_changed" : "wrong_endpoint" }, { status: 409 });
@@ -50,6 +53,30 @@ async function check() {
   render("b");
   await tick();
   if (document.querySelector("table") || calls.length !== 3) throw Error("Stale event comparison");
+  calls.length = 0;
+  let reloads = 0;
+  const events = ["a", "b", "local", "cancelled"].map(id => ({
+    id, title: id, eventDate: "2027-01-10", startTime: "10:00",
+    importedFrom: id === "local" ? undefined : "churchtools", cancelledAt: id === "cancelled" ? "2027-01-01" : null,
+  }));
+  root.render(<MarkedStaffingRefresh events={events} departmentId="site" csrfToken="demo"
+    t={s => s} onRefreshed={async () => { reloads++; }} />);
+  await tick();
+  document.querySelector("summary").click();
+  const button = label => [...document.querySelectorAll("button")].find(b => b.textContent.includes(label));
+  button("Compare ChurchTools staffing (2)").click();
+  await tick();
+  if (calls.length !== 2 || calls.some(([, method]) => method !== "GET") || reloads || rows().length !== 2)
+    throw Error("Batch comparison must read only eligible events");
+  button("Apply compared rosters (1)").click();
+  await tick();
+  if (reloads !== 1 || calls.length !== 3 || !calls[2][0].endsWith("/a/staffing/reviewed") ||
+      !document.body.innerText.includes("roster changed") || button("Apply compared") || button("Refresh staffing"))
+    throw Error("Only the compared event may apply and stale results require another comparison");
+  button("Retry failed events").click();
+  await tick();
+  if (calls.length !== 5 || calls.slice(3).some(([, method]) => method !== "GET") || reloads !== 1)
+    throw Error("Retry must compare again without writing");
   document.body.textContent = "PASS staffing comparison";
 }
 check().catch(error => { document.body.textContent = String(error); });
