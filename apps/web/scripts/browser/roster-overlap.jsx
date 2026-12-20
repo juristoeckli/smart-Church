@@ -80,28 +80,42 @@ async function check() {
   toggle.click();
   await pause();
   if (links().length || document.querySelector(".roster-overlap-review")) throw Error("Conflict remained after toggle");
-  const coverageEvents = [...both, schedule[2]];
-  render(buildStaffingMatrix(coverageEvents, [], () => true, d => d, event => event.startTime), coverageEvents);
+  const coverageEvents = [early, { ...both[1], positions: late.positions.map((position, index) =>
+    index === 2 ? { ...position, sourceAssigneeName: "Name hidden in ChurchTools" } : position) }, schedule[2]];
+  render(buildStaffingMatrix(coverageEvents, [{ id: "person", firstName: "Lee", lastName: "Example" }], () => true, d => d, event => event.startTime), coverageEvents);
   await pause();
   const totals = [...document.querySelectorAll("label")].find(label => label.textContent.trim() === "Coverage by event");
   const coveragePanel = totals.closest("details");
   coveragePanel.open = true;
+  const pendingRole = coveragePanel.querySelector('summary[aria-label^="Requested"][aria-label$="Audio"]');
+  pendingRole.click();
+  const roleLink = pendingRole.parentElement.querySelector("button");
+  if (!roleLink.textContent.includes("Lee Example") || !roleLink.textContent.includes("Early")) throw Error("Missing pending role details");
+  roleLink.click();
+  if (opened.join() !== "a,0") throw Error("Wrong role link");
   totals.querySelector("input").click();
   await pause();
   const rows = [...coveragePanel.querySelectorAll("tbody tr")];
   const counts = rows.map(row => [...row.cells].slice(4).map(cell => (cell.querySelector("summary") ?? cell).textContent).join());
   if (counts.join("|") !== "2,0,1,1,0,0,1|3,1,1,1,0,0,2") throw Error("Incorrect coverage " + counts);
-  rows[1].querySelectorAll("button")[1].click();
+  const declined = rows[1].cells[6].textContent;
+  if (!declined.includes("Name hidden in ChurchTools") || declined.includes("Lee Example")) throw Error("Hidden name leaked");
+  const pending = rows[1].cells[7];
+  pending.querySelector("summary").click();
+  if (!pending.textContent.includes("Video · Lee Example")) throw Error("Missing pending name");
+  pending.querySelector("button").click();
+  if (opened.join() !== "b,1") throw Error("Wrong pending slot");
+  rows[1].cells[10].querySelectorAll("button")[1].click();
   if (opened.join() !== "b,2") throw Error("Wrong coverage slot");
   [...coveragePanel.querySelectorAll("button")].find(button => button.textContent === "Export coverage").click();
   const totalsCsv = await csv.text();
-  if (filename !== "event-coverage.csv" || !totalsCsv.includes("'=Late") || totalsCsv.split("\r\n").length !== 3)
+  if (filename !== "event-coverage.csv" || totalsCsv.includes("Lee Example") || !totalsCsv.includes("'=Late") || totalsCsv.split("\r\n").length !== 3)
     throw Error("Incorrect coverage export " + totalsCsv);
   let reportHtml, printed = false;
   window.open = () => ({ document: { open() {}, write(html) { reportHtml = html; }, close() {} }, print() { printed = true; } });
   [...coveragePanel.querySelectorAll("button")].find(button => button.textContent === "Print coverage").click();
   const report = new DOMParser().parseFromString(reportHtml, "text/html");
-  if (!printed || report.title !== "Coverage by event" || report.querySelectorAll("tbody tr").length !== 2 ||
+  if (!printed || reportHtml.includes("Lee Example") || report.title !== "Coverage by event" || report.querySelectorAll("tbody tr").length !== 2 ||
     report.querySelectorAll("thead th").length !== 11) throw Error("Incorrect printed event coverage");
   document.body.textContent = "PASS roster overlaps";
 }

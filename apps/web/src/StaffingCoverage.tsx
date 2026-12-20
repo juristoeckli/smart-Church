@@ -20,21 +20,31 @@ const followUpLabels = {
 
 const coverageStatuses = ["Unfilled", "Declined", "Requested", "Confirmed", "Assigned"];
 
+type CoverageSlot = { event: ServiceEvent; index: number; label: string };
+type DutyGroups = Map<string, CoverageSlot[]>;
+
+function addDuty(groups: DutyGroups, status: string, slot: CoverageSlot) {
+  const entries = groups.get(status);
+  if (entries) entries.push(slot);
+  else groups.set(status, [slot]);
+}
+
 export function eventCoverageRows(matrix: StaffingMatrix) {
   return matrix.rows.flatMap(row => {
     if (row.event.cancelledAt) return [];
     const roles = [...row.roles.values()].flat();
     if (!roles.length) return [];
-    const counts = new Map<string, number>();
+    const duties: DutyGroups = new Map();
     const gaps = roles.flatMap(role => {
-      counts.set(role.status, (counts.get(role.status) ?? 0) + 1);
+      addDuty(duties, role.status, { event: row.event, index: role.index,
+        label: [role.name, role.assignee, "#" + (role.index + 1)].filter(Boolean).join(" · ") });
       if (role.status !== "Unfilled" && role.status !== "Declined") return [];
       return [{ event: row.event, index: role.index, label: role.name + " · #" + (role.index + 1) }];
     });
     return [{
-      key: "event:" + row.event.id, gaps,
+      key: "event:" + row.event.id, gaps, duties,
       cells: [row.date, row.time, row.event.title, row.location, roles.length,
-        ...coverageStatuses.map(status => counts.get(status) ?? 0), gaps.length],
+        ...coverageStatuses.map(status => duties.get(status)?.length ?? 0), gaps.length],
     }];
   });
 }
@@ -42,7 +52,7 @@ export function eventCoverageRows(matrix: StaffingMatrix) {
 export function coverageRows(matrix: StaffingMatrix) {
   return matrix.categories.flatMap(category => {
     const roles = new Map<string, {
-      name: string; counts: Record<string, number>; total: number;
+      name: string; duties: DutyGroups; total: number;
       gaps: { event: ServiceEvent; index: number; label: string }[];
     }>();
     for (const row of matrix.rows) {
@@ -50,19 +60,20 @@ export function coverageRows(matrix: StaffingMatrix) {
       for (const role of row.roles.get(category.key) ?? []) {
         const name = role.name.trim().normalize("NFC");
         const key = name.toLowerCase();
-        if (!roles.has(key)) roles.set(key, { name, counts: {}, total: 0, gaps: [] });
+        if (!roles.has(key)) roles.set(key, { name, duties: new Map(), total: 0, gaps: [] });
         const item = roles.get(key)!;
         item.total++;
-        item.counts[role.status] = (item.counts[role.status] ?? 0) + 1;
+        addDuty(item.duties, role.status, { event: row.event, index: role.index,
+          label: [row.date, row.time, row.event.title, role.assignee, "#" + (role.index + 1)].filter(Boolean).join(" · ") });
         if (role.status === "Unfilled" || role.status === "Declined") item.gaps.push({
           event: row.event, index: role.index, label: [row.date, row.time, row.event.title, "#" + (role.index + 1)].join(" · "),
         });
       }
     }
     return Array.from(roles, ([key, item]) => ({
-      key: JSON.stringify([category.key, key]), gaps: item.gaps,
+      key: JSON.stringify([category.key, key]), gaps: item.gaps, duties: item.duties,
       cells: [category.name, item.name, item.total, ...coverageStatuses
-        .map(status => item.counts[status] ?? 0), item.gaps.length],
+        .map(status => item.duties.get(status)?.length ?? 0), item.gaps.length],
     }));
   });
 }
@@ -195,7 +206,14 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner }
     </div> : <div className="table-scroll"><table className="people-table">
       <thead><tr>{headings.map(column => <th key={column} scope="col">{column}</th>)}</tr></thead>
       <tbody>{rows.map(row => <Fragment key={row.key}><tr>
-        {row.cells.slice(0,-1).map((value, i) => <td key={i} data-no-translate>{value}</td>)}
+        {row.cells.slice(0,-1).map((value, i) => {
+          const slots = row.duties.get(coverageStatuses[i - (eventTotals ? 5 : 3)]);
+          return <td key={i} data-no-translate>{slots?.length ? <details>
+            <summary aria-label={[headings[i], value, ...row.cells.slice(0, eventTotals ? 3 : 2)].join(" · ")}>{value}</summary>
+            {slots.map(slot => <button key={slot.event.id + ":" + slot.index} type="button" className="staffing-person-link"
+              onClick={() => onOpenSlot(slot.event, slot.index)}>{slot.label}</button>)}
+          </details> : value}</td>;
+        })}
         <td>{row.gaps.length ? <details onToggle={event => {
           const open = event.currentTarget.open;
           setExpanded(current => {
