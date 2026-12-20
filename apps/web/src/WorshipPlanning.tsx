@@ -77,10 +77,10 @@ const upcomingLabels = {
 };
 
 const exactUsageLabels = {
-  en: "Count only scheduled arrangements matching the key and source filters",
-  de: "Nur eingeplante Arrangements zählen, die den Filtern für Tonart und Quelle entsprechen",
-  fr: "Compter uniquement les arrangements programmés correspondant aux filtres de tonalité et de source",
-  it: "Conta solo gli arrangiamenti programmati che corrispondono ai filtri di tonalità e fonte",
+  en: "Count only scheduled arrangements matching the arrangement filters",
+  de: "Nur eingeplante Arrangements zählen, die den Arrangementfiltern entsprechen",
+  fr: "Compter uniquement les arrangements programmés correspondant aux filtres d’arrangement",
+  it: "Conta solo gli arrangiamenti programmati che corrispondono ai filtri degli arrangiamenti",
 };
 
 const outsidePeriodLabels = {
@@ -195,6 +195,8 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
   const [marksRevision, setMarksRevision] = useState(0);
   const [marksFailed, setMarksFailed] = useState(false);
   const [markSaving, setMarkSaving] = useState(false);
+  const [bpmFilter, setBpmFilter] = useState("");
+  const [meterFilter, setMeterFilter] = useState("");
   const [keyFilter, setKeyFilter] = useState("");
   const [sourceFilter, setSourceFilter] = useState("");
   const [usagePeriod, setUsagePeriod] = useState("all");
@@ -306,7 +308,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
       setTab("songs");
       setSearch(song.title);
       setCategoryFilter(""); setSongCategoryFilter(""); setTagFilter(""); setUsageFilter("all"); setUsagePeriod("all"); setUsageCalendar("");
-      setKeyFilter(""); setSourceFilter(""); setAgendaOnly(false); setUsageAppointmentTags(new Set());
+      setKeyFilter(""); setSourceFilter(""); setBpmFilter(""); setMeterFilter(""); setAgendaOnly(false); setUsageAppointmentTags(new Set());
       setSongStatus(song.active ? "active" : "archived");
       setPracticeOnly(false); setMarkedOnly(false);
       setLinkedSongId(song.id);
@@ -320,7 +322,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
     setTab("songs");
     setSearch(directorySearch.query);
     setCategoryFilter(""); setSongCategoryFilter(""); setTagFilter(""); setUsageFilter("all"); setUsagePeriod("all"); setUsageCalendar("");
-    setKeyFilter(""); setSourceFilter(""); setAgendaOnly(false); setUsageAppointmentTags(new Set());
+    setKeyFilter(""); setSourceFilter(""); setBpmFilter(""); setMeterFilter(""); setAgendaOnly(false); setUsageAppointmentTags(new Set());
     setSongStatus("active");
     setPracticeOnly(false); setMarkedOnly(false);
     setLinkedSongId("");
@@ -337,18 +339,26 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
     return [...planned.keys()].flatMap(id => { const song = byId.get(id); return song ? [song] : []; });
   }, [songs, songStatus, planned]);
   const usage = useMemo(() => {
-    if (!songUsage || !exactUsage || (!keyFilter && !sourceFilter)) return songUsage;
+    if (!songUsage || !exactUsage || (!keyFilter && !sourceFilter && !bpmFilter && !meterFilter)) return songUsage;
     const allowed = new Map(activeSongs.map(song => [
-      song.id, new Set(availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter).map(item => item.id)),
+      song.id, new Set(availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter, bpmFilter, meterFilter).map(item => item.id)),
     ] as const));
     return matchingArrangementUsage(songUsage, allowed);
-  }, [songUsage, exactUsage, activeSongs, planned, keyFilter, sourceFilter]);
+  }, [songUsage, exactUsage, activeSongs, planned, keyFilter, sourceFilter, bpmFilter, meterFilter]);
   const arrangementFilters = useMemo(() => {
+    const tempos = new Set<number>();
+    const meters = new Set<string>();
     const keys = new Map<string, string>();
     const sources = new Map<string, string>();
     for (const song of activeSongs) {
       const options = availableSongArrangements(song, planned?.get(song.id));
       if (!options.length && requiresPlannedArrangement(planned?.get(song.id))) continue;
+      for (const option of options.length ? options : [undefined]) {
+        const bpm = option?.bpm ?? song.bpm;
+        const meter = option?.timeSignature || song.timeSignature;
+        if (bpm) tempos.add(bpm);
+        if (meter) meters.add(meter);
+      }
       const effectiveKeys = options.length ? options.map(option => option.key || song.defaultKey) : [song.defaultKey];
       for (const key of effectiveKeys) if (key?.trim()) keys.set(songFilterKey(key), key);
       for (const option of options) {
@@ -357,12 +367,14 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
       }
     }
     const byLabel = (a: [string, string], b: [string, string]) => a[1].localeCompare(b[1]);
-    return { keys: [...keys].sort(byLabel), sources: [...sources].sort(byLabel) };
+    return { tempos: [...tempos].sort((a, b) => a - b), meters: [...meters].sort(), keys: [...keys].sort(byLabel), sources: [...sources].sort(byLabel) };
   }, [activeSongs, planned]);
   useEffect(() => {
+    if (bpmFilter && !arrangementFilters.tempos.includes(Number(bpmFilter))) setBpmFilter("");
+    if (meterFilter && !arrangementFilters.meters.includes(meterFilter)) setMeterFilter("");
     if (keyFilter && !arrangementFilters.keys.some(([key]) => key === keyFilter)) setKeyFilter("");
     if (sourceFilter && !arrangementFilters.sources.some(([source]) => source === sourceFilter)) setSourceFilter("");
-  }, [arrangementFilters, keyFilter, sourceFilter]);
+  }, [arrangementFilters, keyFilter, sourceFilter, bpmFilter, meterFilter]);
   const categories = useMemo(() => songLabels(activeSongs, "categories"), [activeSongs]);
   const tags = useMemo(() => songLabels(activeSongs, "tags"), [activeSongs]);
   useEffect(() => {
@@ -377,13 +389,13 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
       if (markedOnly && markedSongs && !markedSongs.has(song.id)) return false;
       if (categoryFilter && !song.categories?.some(label => labelKey(label) === categoryFilter)) return false;
       if (songCategoryFilter && !song.categoryIds?.includes(songCategoryFilter)) return false;
-      if (!songMatchesArrangementFilters(song, keyFilter, sourceFilter, planned?.get(song.id))) return false;
+      if (!songMatchesArrangementFilters(song, keyFilter, sourceFilter, planned?.get(song.id), bpmFilter, meterFilter)) return false;
       if (usage && usageFilter !== "all" && usage.has(song.id) !== (usageFilter === "used")) return false;
       return !value || [song.title, song.authors, song.copyright, song.defaultKey, song.ccliNumber, ...(song.categories ?? []), ...(song.tags ?? []),
-        ...availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter).flatMap(arrangement => [arrangement.name, arrangement.key, worshipArrangementSourceName(arrangement), arrangement.managedSource?.shortCode]),
+        ...availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter, bpmFilter, meterFilter).flatMap(arrangement => [arrangement.name, arrangement.key, worshipArrangementSourceName(arrangement), arrangement.managedSource?.shortCode]),
       ].some(field => field && labelKey(field).includes(value));
     });
-  }, [activeSongs, search, categoryFilter, songCategoryFilter, keyFilter, sourceFilter, planned, usage, usageFilter, practiceOnly, markedOnly, markedSongs]);
+  }, [activeSongs, search, categoryFilter, songCategoryFilter, keyFilter, sourceFilter, bpmFilter, meterFilter, planned, usage, usageFilter, practiceOnly, markedOnly, markedSongs]);
 
   const tagCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -424,7 +436,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
   }
 
   const songPageScope = JSON.stringify([
-    departmentId, agendaOnly, songStatus, search, categoryFilter, songCategoryFilter, tagFilter, keyFilter, sourceFilter,
+    departmentId, agendaOnly, songStatus, search, categoryFilter, songCategoryFilter, tagFilter, keyFilter, sourceFilter, bpmFilter, meterFilter,
     practiceOnly, markedOnly, usageFilter, usageOrder, usagePeriod, usageFrom, usageTo,
     usageCalendar, [...usageAppointmentTags],
   ]);
@@ -672,7 +684,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
             <button className="button button-quiet" type="button" onClick={() => setMarksRevision(current => current + 1)}>{translate("events.tryAgain")}</button>
           </p>}
         </div>}
-        {!songDraft && (categories.length > 0 || tags.length > 0 || arrangementFilters.keys.length > 0 || arrangementFilters.sources.length > 0) && <div className="form-row">
+        {!songDraft && (categories.length > 0 || tags.length > 0 || arrangementFilters.keys.length > 0 || arrangementFilters.sources.length > 0 || arrangementFilters.tempos.length > 0 || arrangementFilters.meters.length > 0) && <div className="form-row">
           {categories.length > 0 && <label>{translate("events.songCategories")}<select value={categoryFilter} onChange={event => {
             setCategoryFilter(event.target.value); setLinkedSongId("");
           }}><option value="">{translate("events.allSongCategories")}</option>
@@ -687,13 +699,21 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
             <option value="">{translate("events.allSongKeys")}</option>
             {arrangementFilters.keys.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select></label>}
+          {arrangementFilters.tempos.length > 0 && <label>{translate("events.arrangementTempo")}<select value={bpmFilter} onChange={event => setBpmFilter(event.target.value)}>
+            <option value="">{{ en: "All tempos", de: "Alle Tempi", fr: "Tous les tempos", it: "Tutti i tempi" }[getActiveLanguage()]}</option>
+            {arrangementFilters.tempos.map(bpm => <option key={bpm} value={bpm}>{bpm} BPM</option>)}
+          </select></label>}
+          {arrangementFilters.meters.length > 0 && <label>{translate("events.arrangementMeter")}<select value={meterFilter} onChange={event => setMeterFilter(event.target.value)}>
+            <option value="">{{ en: "All time signatures", de: "Alle Taktarten", fr: "Toutes les mesures", it: "Tutte le indicazioni di tempo" }[getActiveLanguage()]}</option>
+            {arrangementFilters.meters.map(meter => <option key={meter}>{meter}</option>)}
+          </select></label>}
           {arrangementFilters.sources.length > 0 && <label>{translate("events.arrangementSource")}<select value={sourceFilter} onChange={event => setSourceFilter(event.target.value)}>
             <option value="">{translate("events.allSongSources")}</option>
             {arrangementFilters.sources.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select></label>}
         </div>}
         {!songDraft && usageEvents && <div className="form-row">
-          {(keyFilter || sourceFilter) && <label className="qualification-manager-active">
+          {(keyFilter || sourceFilter || bpmFilter || meterFilter) && <label className="qualification-manager-active">
             <input type="checkbox" checked={exactUsage} onChange={event => setExactUsage(event.currentTarget.checked)} />
             {exactUsageLabels[getActiveLanguage()]}
           </label>}
@@ -839,7 +859,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
           {!!song.tags?.length && <small>{translate("events.songTags")} · {song.tags.join(", ")}</small>}
           {songFiles && <WorshipFiles id={song.id} target="songs" {...songFiles} />}
           {songComments && <WorshipSongComments key={`${departmentId}:${song.id}`} songId={song.id} {...songComments} />}
-          <SongArrangementDetails song={song} planned={planned?.get(song.id)} initialArrangementId={initialAgendaSong?.id === song.id ? initialAgendaSong.arrangementId : undefined} showAll={showAllArrangements} arrangements={availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter)}
+          <SongArrangementDetails song={song} planned={planned?.get(song.id)} initialArrangementId={initialAgendaSong?.id === song.id ? initialAgendaSong.arrangementId : undefined} showAll={showAllArrangements} arrangements={availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter, bpmFilter, meterFilter)}
             files={songFiles} comments={songComments}
             churchToolsFiles={song.active && canViewChurchToolsArrangementFiles ? { departmentId, csrfToken } : undefined} />
           </div><div className="worship-song-actions">

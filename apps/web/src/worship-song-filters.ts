@@ -19,10 +19,12 @@ export function activeDefaultArrangementId(song?: WorshipSong) {
 export const songFilterKey = (value: string) => value.trim().normalize("NFC").toLowerCase();
 export const worshipArrangementSourceName = (arrangement: WorshipSongArrangement) => arrangement.managedSource?.name ?? arrangement.source ?? "";
 
-export function availableSongArrangements(song: WorshipSong, planned?: ReadonlySet<string | undefined>, key = "", source = "") {
+export function availableSongArrangements(song: WorshipSong, planned?: ReadonlySet<string | undefined>, key = "", source = "", bpm = "", meter = "") {
   return song.arrangements.filter(arrangement =>
     (!planned || planned.has(arrangement.id) || planned.has(undefined))
     && (arrangement.active || planned?.has(arrangement.id))
+    && (!bpm || String(arrangement.bpm ?? song.bpm) === bpm)
+    && (!meter || (arrangement.timeSignature || song.timeSignature) === meter)
     && (!key || songFilterKey(arrangement.key || song.defaultKey || "") === key)
     && (!source || songFilterKey(worshipArrangementSourceName(arrangement)) === source));
 }
@@ -31,9 +33,11 @@ export function requiresPlannedArrangement(planned?: ReadonlySet<string | undefi
   return Boolean(planned && !planned.has(undefined));
 }
 
-export function songMatchesArrangementFilters(song: WorshipSong, key: string, source: string, planned?: ReadonlySet<string | undefined>) {
-  if (!key && !source) return true;
+export function songMatchesArrangementFilters(song: WorshipSong, key: string, source: string, planned?: ReadonlySet<string | undefined>, bpm = "", meter = "") {
+  if (!key && !source && !bpm && !meter) return true;
   const choices = availableSongArrangements(song, planned);
-  if (!choices.length) return !requiresPlannedArrangement(planned) && !source && songFilterKey(song.defaultKey ?? "") === key;
-  return availableSongArrangements(song, planned, key, source).length > 0;
+  if (!choices.length) return !requiresPlannedArrangement(planned) && !source
+    && (!key || songFilterKey(song.defaultKey ?? "") === key)
+    && (!bpm || String(song.bpm) === bpm) && (!meter || song.timeSignature === meter);
+  return availableSongArrangements(song, planned, key, source, bpm, meter).length > 0;
 }

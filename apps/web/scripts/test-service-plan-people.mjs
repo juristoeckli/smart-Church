@@ -12,6 +12,14 @@ assert.equal(servicePlanSongDetails(hymn, {name:"Band",timeSignature:"4/4"}), "H
 const choir = {id:"choir",name:"Choir",active:true,key:"F",chartUrl:"https://example.invalid/chart",audioUrl:"https://guest@example.invalid/audio"};
 const band = {id:"band",name:"Band",active:true,key:"E",audioUrl:"http://example.invalid/audio"};
 const song = {...hymn, active:true, arrangements:[choir,band], defaultArrangementId:"choir"};
+const varied = {...song, arrangements:[choir, {...band, bpm:120, timeSignature:"4/4", source:"Band book"}]};
+assert.equal(songMatchesArrangementFilters(varied,"e","band book",undefined,"120","4/4"),true);
+assert.equal(songMatchesArrangementFilters(varied,"f","",undefined,"120","4/4"),false);
+assert.equal(songMatchesArrangementFilters(varied,"","",undefined,"120","6/8"),false);
+assert.equal(songMatchesArrangementFilters(varied,"f","",undefined,"90","6/8"),true);
+assert.equal(songMatchesArrangementFilters(varied,"","",new Set(["choir"]),"120",""),false);
+assert.equal(songMatchesArrangementFilters({...song,arrangements:[]},"","",undefined,"90","6/8"),true);
+assert.equal(songMatchesArrangementFilters(varied,"","",new Set(["missing"]),"90","6/8"),false);
 const removed = collectAgendaSongs([
   {songId:"s",arrangementId:"removed"}, {songId:"s",songRestricted:true}, {songId:"s",isSectionHeading:true},
 ]).get("s");
