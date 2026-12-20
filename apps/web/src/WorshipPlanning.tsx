@@ -30,7 +30,9 @@ import { translateModuleMessage } from "./modules/translations";
 
 type Tab = "songs" | "plans";
 type ArrangementDraft = Omit<WorshipSongArrangement, "id" | "managedSource"> & { id?: string; durationText?: string; isDefault?: boolean; managedSourceId?: string | null };
-type SongDraft = Omit<WorshipSong, "id" | "arrangements" | "categories" | "tags" | "defaultArrangementId" | "canEdit"> & { id?: string; categoriesText: string; tagsText: string; arrangements: ArrangementDraft[]; defaultArrangementChanged?: boolean };
+type SongDraft = Omit<WorshipSong, "id" | "arrangements" | "categories" | "tags" | "defaultArrangementId" | "canEdit"> & { id?: string; categoriesText: string; tagsText: string; arrangements: ArrangementDraft[]; defaultArrangementChanged?: boolean;
+  removedArrangements?: { index: number; item: ArrangementDraft }[];
+};
 type PlanDraft = Omit<ServicePlanTemplate, "id"> & { id?: string };
 type VolunteerQualification = { id: string; name: string; category: string; active: boolean; contactIds: string[] };
 
@@ -47,6 +49,42 @@ function songLabels(songs: WorshipSong[], field: "categories" | "tags") {
     }
   }
   return [...labels].sort((left, right) => left[1].localeCompare(right[1]));
+}
+
+function undoArrangementRemoval(draft: SongDraft | null, choice: number) {
+  const removed = draft?.removedArrangements?.[choice];
+  if (!draft || !removed || draft.arrangements.length >= 40) return draft;
+  const arrangements = [...draft.arrangements];
+  let index = removed.index;
+  // Replay subsequent removals to recover the original order even when undoing out of order.
+  const removedArrangements = draft.removedArrangements?.flatMap((entry, step) => {
+    if (step === choice) return [];
+    if (step < choice) return [entry];
+    if (entry.index < index) {
+      index--;
+      return [entry];
+    }
+    return [{ ...entry, index: entry.index + 1 }];
+  });
+  arrangements.splice(index, 0, removed.item);
+  return { ...draft, arrangements, removedArrangements };
+}
+
+function ArrangementUndo({ draft, undo }: { draft: SongDraft; undo: (choice: number) => void }) {
+  if (!draft.removedArrangements?.length) return null;
+  const [label, limit] = {
+    en: ["Undo removal", "Remove another arrangement first to stay within the limit of 40."],
+    de: ["Entfernen rückgängig machen", "Zuerst ein anderes Arrangement entfernen. Maximal 40 sind möglich."],
+    fr: ["Annuler le retrait", "Retirez d’abord un autre arrangement pour respecter la limite de 40."],
+    it: ["Annulla rimozione", "Rimuovi prima un altro arrangiamento per rispettare il limite di 40."],
+  }[getActiveLanguage()];
+  return <div className="arrangement-undo">
+    {draft.removedArrangements.map(({ item }, choice) => <button key={choice} type="button" className="button button-secondary"
+      onClick={() => undo(choice)} disabled={draft.arrangements.length >= 40}>
+      {label} · <span data-no-translate>{[item.name || "#" + (choice + 1), item.key].filter(Boolean).join(" · ")}</span>
+    </button>)}
+    {draft.arrangements.length >= 40 && <small>{limit}</small>}
+  </div>;
 }
 
 function ArrangementImpact({ song, draft, events, today, plans }: {
@@ -544,7 +582,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
     if (!songDraft) return;
     setBusy(true);
     try {
-      const { id, categoriesText, tagsText, arrangements, defaultArrangementChanged, ...body } = songDraft;
+      const { id, categoriesText, tagsText, arrangements, defaultArrangementChanged, removedArrangements: _removed, ...body } = songDraft;
       const savedArrangements = arrangements.map(({ durationText, isDefault, ...details }) => {
         const arrangement = { ...details, ...(defaultArrangementChanged && isDefault ? { isDefault: true } : {}) };
         if (durationText === undefined) return arrangement;
@@ -873,6 +911,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
               <input type="radio" name="defaultArrangement" checked={arrangement.isDefault === true
                 || (index === 0 && !songDraft.arrangements.some(candidate => candidate.isDefault))}
                 onChange={() => setSongDraft(current => current && { ...current, defaultArrangementChanged: true,
+                  removedArrangements: current.removedArrangements?.map(entry => ({ ...entry, item: { ...entry.item, isDefault: undefined } })),
                   arrangements: current.arrangements.map((candidate, choice) => ({ ...candidate, isDefault: index === choice || undefined })) })} />
               {translate("events.worshipDefaultArrangement")}
             </label>
@@ -903,6 +942,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
               <label>{translate("events.chartLink")}<input type="url" maxLength={2048} placeholder="https://" value={arrangement.chartUrl ?? ""} onChange={event => updateArrangement(index, { chartUrl: event.target.value })} /></label>
               <label>{translate("events.audioLink")}<input type="url" maxLength={2048} placeholder="https://" value={arrangement.audioUrl ?? ""} onChange={event => updateArrangement(index, { audioUrl: event.target.value })} /></label>
               <button className="button button-secondary" type="button" onClick={() => setSongDraft(current => current && { ...current,
+                removedArrangements: [...(current.removedArrangements ?? []), { index, item: current.arrangements[index] }],
                 arrangements: current.arrangements.filter((_, itemIndex) => itemIndex !== index) })}><Trash2 size={14} />{translate("events.removeArrangement")}</button>
             </div>
             {arrangement.id && <WorshipProjectionFiles key={arrangement.id} arrangementId={arrangement.id} departmentId={departmentId} csrfToken={csrfToken} />}
@@ -910,6 +950,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
               && songs.some(song => song.id === songDraft.id && song.active && song.canEdit !== false)
               && <WorshipFiles key={"arrangement-files:" + arrangement.id} target="arrangements" id={arrangement.id} {...filePermissions} />}
           </fieldset>)}
+          <ArrangementUndo draft={songDraft} undo={choice => setSongDraft(current => undoArrangementRemoval(current, choice))} />
           {songDraft.id && <ArrangementImpact plans={plans} song={songs.find(song => song.id === songDraft.id)} draft={songDraft} events={usageEvents} today={today} />}
           <p className="worship-license-notice">{translate("events.linkLicenseNotice")}</p><div className="form-actions">{songDraft.id && <button className="button button-danger" type="button" disabled={busy || markSaving} onClick={() => { const current = songs.find((song) => song.id === songDraft.id); if (current) void archiveSong(current); }}><Trash2 size={14} />{translate("events.archiveSong")}</button>}<button className="button button-secondary" type="button" onClick={() => setSongDraft(null)}>{translate("events.cancel")}</button><button className="button button-primary" type="submit" disabled={busy}>{translate("events.saveSong")}</button></div>
         </form> : usageRangeInvalid ? null : <div className="worship-list">{filteredSongs.slice(firstSongIndex, lastSongIndex).map((song) => {
