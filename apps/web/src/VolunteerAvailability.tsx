@@ -1,3 +1,4 @@
+import { formatUserDate } from "./date-format";
 import { getActiveLanguage } from "./i18n";
 import type { ServiceEvent } from "@smart-church/contracts";
 import { useEffect, useState, type FormEvent } from "react";
@@ -175,11 +176,12 @@ export function VolunteerAvailability({ departmentId, csrfToken, t, onChanged }:
   </details>;
 }
 
-export function EventVolunteerAvailabilityWarning({ departmentId, event, onOpenSlot, t }: {
-  departmentId: string; event: ServiceEvent; onOpenSlot: (event: ServiceEvent, index: number) => void; t: Translate;
+export function EventVolunteerAvailabilityWarning({ departmentId, event, schedule, onOpenSlot, t }: {
+  departmentId: string; event: ServiceEvent; schedule: readonly ServiceEvent[]; onOpenSlot: (event: ServiceEvent, index: number) => void; t: Translate;
 }) {
   const eventId = event.id;
-  const [conflicts, setConflicts] = useState<Array<{ positionIndex: number; name: string; contactId?: string; absent?: boolean; overlap?: boolean }>>([]);
+  const [conflicts, setConflicts] = useState<Array<{ positionIndex: number; name: string; contactId?: string; absent?: boolean; overlap?: boolean;
+    duties?: { eventId: string; positionIndex: number; name: string }[] }>>([]);
   useEffect(() => {
     const controller = new AbortController();
     setConflicts([]);
@@ -202,13 +204,27 @@ export function EventVolunteerAvailabilityWarning({ departmentId, event, onOpenS
   }[getActiveLanguage()];
   return conflicts.length ? <section className="event-details-section">
     <h3>{t("Volunteer availability conflicts")}</h3>
-    <ul>{conflicts.map(({ positionIndex, name, contactId, absent: isAway, overlap: doubleBooked }) => {
+    <ul>{conflicts.map(({ positionIndex, name, contactId, absent: isAway, overlap: doubleBooked, duties }) => {
       const slot = event.positions?.[positionIndex];
       const label = <><span data-no-translate>{name}</span> · {t("slot")} {positionIndex + 1}
         {isAway === true && <> · {away}</>}{doubleBooked === true && <> · {overlap}</>}</>;
-      return <li key={positionIndex}>{contactId && slot?.contactId === contactId && slot.name === name
+      const current = contactId && slot?.contactId === contactId && slot.name === name;
+      return <li key={positionIndex}>{current
         ? <button type="button" className="button button-quiet" onClick={() => onOpenSlot(event, positionIndex)}>{label}</button>
-        : label}</li>;
+        : label}
+        {current && doubleBooked === true && Array.isArray(duties) && duties.map(duty => {
+          if (!duty || !Number.isSafeInteger(duty.positionIndex) || duty.positionIndex < 0 || duty.eventId === eventId) return null;
+          const other = schedule.find(item => item.id === duty.eventId && !item.cancelledAt);
+          const role = other?.positions?.[duty.positionIndex];
+          if (!other || !role || role.contactId !== contactId || role.name !== duty.name) return null;
+          return <div key={other.id + ":" + duty.positionIndex}>
+            <button type="button" className="button button-quiet" onClick={() => onOpenSlot(other, duty.positionIndex)}>
+              {formatUserDate(other.eventDate)} {other.isAllDay ? t("All day") : other.startTime?.slice(0, 5)}
+              {" · "}<span data-no-translate>{other.title} · {role.name}</span> · {t("slot")} {duty.positionIndex + 1}
+            </button>
+          </div>;
+        })}
+      </li>;
     })}</ul>
   </section> : null;
 }
