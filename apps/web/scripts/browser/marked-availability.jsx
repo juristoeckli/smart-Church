@@ -6,6 +6,8 @@ const schedule = Array.from({ length: 8 }, (_, i) => ({
   id: String(i), title: "Service " + i, eventDate: "2026-12-0" + (i+1), startTime: "09:00", rosterRevision: "1",
   cancelledAt: i === 7 ? "2026-11-01" : null, positions: [{ name: "Audio", contactId: "person" }],
 }));
+schedule[6].positions.push({ name: "Video", contactId: "second" });
+let opened;
 const calls = [];
 let active = 0, peak = 0, aborted = 0, recovered = false;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -19,10 +21,10 @@ window.fetch = async (path, { signal }) => {
   if (!recovered && id === "2") return Response.json({}, { status: 403 });
   const item = { positionIndex: 0, contactId: "person", name: "Audio", absent: true };
   return Response.json({ incomplete: false, unverified: !recovered && id === "4", rosterRevision: !recovered && id === "3" ? "2" : "1",
-    conflicts: id === "6" ? [item] : [] });
+    conflicts: id === "6" ? [item, item, { positionIndex: 1, contactId: "second", name: "Video", overlap: true }] : [] });
 };
 createRoot(document.getElementById("root")).render(<MarkedAvailabilityReview marked={new Set(schedule.map(e => e.id))}
-  schedule={schedule} departmentId="d" onOpenSlot={() => {}} onReload={async () => {}} t={text => text} />);
+  schedule={schedule} departmentId="d" onOpenSlot={(event, index) => { opened = [event.id, index]; }} onReload={async () => {}} t={text => text} />);
 async function check() {
   await delay(80);
   document.querySelector("summary").click();
@@ -38,6 +40,21 @@ async function check() {
   for (const label of ["Access denied", "Roster changed", "Missing linked contact"]) {
     if (!panel.textContent.includes(label)) throw Error("Missing reason " + label);
   }
+  const filter = panel.querySelector("select");
+  async function choose(value, count, role) {
+    filter.value = value;
+    filter.dispatchEvent(new Event("change", { bubbles: true }));
+    await delay(15);
+    const slots = panel.querySelectorAll(".staffing-person-link");
+    if (panel.querySelectorAll("li").length !== count || slots.length !== (role ? 1 : 0) ||
+        (role && !slots[0].textContent.includes(role))) throw Error("Incorrect filter " + value);
+    if (role) slots[0].click();
+  }
+  await choose("incomplete", 3);
+  await choose("absent", 1, "Audio");
+  if (opened.join() !== "6,0") throw Error("Wrong absence position");
+  await choose("overlap", 1, "Video");
+  if (opened.join() !== "6,1") throw Error("Wrong overlap position");
   const beforeRetry = calls.length;
   recovered = true;
   panel.querySelector("button:nth-of-type(2)").click();

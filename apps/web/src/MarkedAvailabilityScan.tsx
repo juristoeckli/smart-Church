@@ -3,7 +3,8 @@ import type { ServiceEvent } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage } from "./i18n";
 
-type Result = { conflicts: number; issue?: "stale" | "unlinked" | "denied" | "failed" | "partial" };
+type Conflict = { index: number; absent: boolean; overlap: boolean };
+type Result = { conflicts: Conflict[]; issue?: "stale" | "unlinked" | "denied" | "failed" | "partial" };
 const followUp = {
   en: { resume: "Resume unchecked events", retry: "Retry incomplete checks", stale: "Roster changed. Reload the roster.", unlinked: "Missing linked contact", denied: "Access denied", failed: "Check failed", partial: "Some duties could not be checked" },
   de: { resume: "Ungeprüfte Veranstaltungen prüfen", retry: "Unvollständige Prüfungen wiederholen", stale: "Dienstplan geändert. Bitte neu laden.", unlinked: "Kontaktverknüpfung fehlt", denied: "Zugriff verweigert", failed: "Prüfung fehlgeschlagen", partial: "Einige Dienste konnten nicht geprüft werden" },
@@ -22,12 +23,12 @@ async function checkEvent(event: ServiceEvent, departmentId: string, signal: Abo
     const response = await fetch("/api/events/" + event.id + "/volunteer-conflicts", {
       headers: { "x-department-id": departmentId }, signal,
     });
-    if (response.status === 403) return { conflicts: 0, issue: "denied" };
+    if (response.status === 403) return { conflicts: [], issue: "denied" };
     if (!response.ok) throw Error();
     const data = await response.json();
     if (!Array.isArray(data.conflicts)) throw Error();
-    if (event.rosterRevision && event.rosterRevision !== data.rosterRevision) return { conflicts: 0, issue: "stale" };
-    const affected = new Set<number>();
+    if (event.rosterRevision && event.rosterRevision !== data.rosterRevision) return { conflicts: [], issue: "stale" };
+    const affected = new Map<number, Conflict>();
     let issue: Result["issue"] = data.incomplete !== false ? "partial" : data.unverified === true ? "unlinked" : undefined;
     for (const item of data.conflicts) {
       const index = item?.positionIndex;
@@ -36,18 +37,29 @@ async function checkEvent(event: ServiceEvent, departmentId: string, signal: Abo
           slot.name !== item.name || (slot.responseStatus ?? slot.sourceResponseStatus) === "declined" ||
           !(item.absent === true || item.overlap === true)) {
         issue = "partial";
-      } else affected.add(index);
+        continue;
+      }
+      const prior = affected.get(index);
+      affected.set(index, { index, absent: prior?.absent || item.absent === true, overlap: prior?.overlap || item.overlap === true });
     }
-    return { conflicts: affected.size, issue };
+    return { conflicts: [...affected.values()], issue };
   } catch {
-    return { conflicts: 0, issue: "failed" };
+    return { conflicts: [], issue: "failed" };
   }
 }
 
-export function MarkedAvailabilityScan({ selected, departmentId, review }: {
+export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenSlot }: {
+  onOpenSlot: (event: ServiceEvent, index: number) => void;
   selected: ServiceEvent[]; departmentId: string; review: (index: number) => void;
 }) {
   const [start, stop, last, conflicts, incomplete, page] = labels[getActiveLanguage()];
+  const [all, absent, overlap] = {
+    en: ["All results", "Absent", "Overlapping duty"],
+    de: ["Alle Ergebnisse", "Abwesend", "Zeitgleicher Dienst"],
+    fr: ["Tous les résultats", "Absence", "Service simultané"],
+    it: ["Tutti i risultati", "Assente", "Servizio simultaneo"],
+  }[getActiveLanguage()];
+  const [filter, setFilter] = useState("all");
   const controller = useRef<AbortController | null>(null);
   const [running, setRunning] = useState(false);
   const [results, setResults] = useState(new Map<string, Result>());
@@ -60,6 +72,7 @@ export function MarkedAvailabilityScan({ selected, departmentId, review }: {
     const request = new AbortController();
     controller.current = request;
     setRunning(true);
+    setFilter("all");
     setResults(previous => {
       const retained = new Map(previous);
       for (const event of queue) retained.delete(event.id);
@@ -88,16 +101,32 @@ export function MarkedAvailabilityScan({ selected, departmentId, review }: {
     {!running && unfinished.length > 0 &&
       <button className="button button-quiet" type="button" onClick={() => void scan(unfinished)}>{text.retry} ({unfinished.length})</button>}
     {(running || results.size > 0) && <p role="status">{last} · {results.size} / {selected.length}
-      {" · "}{conflicts} · {rows.filter(row => row.conflicts).length}
+      {" · "}{conflicts} · {rows.filter(row => row.conflicts.length).length}
       {" · "}{incomplete} · {unfinished.length}</p>}
+    {results.size > 0 && <label>{last}
+      <select value={filter} onChange={event => setFilter(event.currentTarget.value)}>
+        <option value="all">{all}</option>
+        <option value="absent">{absent} ({rows.filter(row => row.conflicts.some(item => item.absent)).length})</option>
+        <option value="overlap">{overlap} ({rows.filter(row => row.conflicts.some(item => item.overlap)).length})</option>
+        <option value="incomplete">{incomplete} ({unfinished.length})</option>
+      </select>
+    </label>}
     <ul>{selected.map((event, index) => {
       const row = results.get(event.id);
-      if (!row || (!row.conflicts && !row.issue)) return null;
+      if (!row || (filter === "incomplete" && !row.issue)) return null;
+      const matches = row.conflicts.filter(item => filter === "absent" ? item.absent : filter === "overlap" ? item.overlap : true);
+      if (!matches.length && (!row.issue || filter === "absent" || filter === "overlap")) return null;
       return <li key={event.id}>
         <button type="button" className="button button-quiet" onClick={() => review(index)}>
           {formatUserDate(event.eventDate)} {event.startTime?.slice(0, 5)} · <span data-no-translate>{event.title}</span>
-          {row.conflicts > 0 && " · " + row.conflicts}{row.issue && " · " + text[row.issue]} · {page}
+          {matches.length > 0 && " · " + matches.length}{row.issue && " · " + text[row.issue]} · {page}
         </button>
+        {matches.map(item => <div key={item.index}>
+          <button type="button" className="staffing-person-link" onClick={() => onOpenSlot(event, item.index)}>
+            <span data-no-translate>{event.positions?.[item.index]?.name}</span> · #{item.index + 1}
+            {item.absent && " · " + absent}{item.overlap && " · " + overlap}
+          </button>
+        </div>)}
       </li>;
     })}</ul>
   </section>;
