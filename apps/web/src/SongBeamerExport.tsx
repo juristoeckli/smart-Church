@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { ServiceEvent, WorshipSong } from "@smart-church/contracts";
 import { savedProjectionFiles } from "./worship-projection-files";
 import { downloadChurchToolsSongBeamer } from "./modules/churchtools-sync/arrangement-file-endpoints";
-import { downloadSongBeamerSchedule, downloadSongBeamerBundle } from "./song-beamer-schedule";
+import { downloadSongBeamerSchedule, downloadSongBeamerBundle, songBeamerTextOnlySongs } from "./song-beamer-schedule";
 import { translate } from "./i18n";
 
 export function SongBeamerExport({ event, songs, departmentId, useChurchToolsFiles = false }: {
@@ -16,6 +16,8 @@ export function SongBeamerExport({ event, songs, departmentId, useChurchToolsFil
   const [result, setResult] = useState<{ count: number; missingSongs: string[] }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  const textOnly = songBeamerTextOnlySongs(event.timePlan ?? [], songs, includeArrangements);
 
   async function bundle() {
     if (busy) return;
@@ -40,6 +42,10 @@ export function SongBeamerExport({ event, songs, departmentId, useChurchToolsFil
     <label>Song files<input type="file" accept=".sng" multiple disabled={busy}
       onChange={change => { setFiles(Array.from(change.currentTarget.files ?? [])); setResult(undefined); setError(""); }} /></label>
     <p>{includeArrangements ? "Use Song Title - Arrangement.sng for arranged songs." : "Use Song Title.sng for linked songs."}</p>
+    {textOnly.length > 0 && <div role="status">
+      <p>These song cues will appear as text only. Check for unavailable songs or arrangements and duplicate filenames.</p>
+      <ul>{textOnly.map((title, index) => <li key={index} data-no-translate>{title}</li>)}</ul>
+    </div>}
     <div className="form-actions">
       <button className="button button-secondary" type="button" disabled={busy}
         onClick={() => downloadSongBeamerSchedule(event, songs, includeArrangements)}>Download schedule</button>

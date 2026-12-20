@@ -37,10 +37,10 @@ export async function savedProjectionFiles(event: Pick<ServiceEvent, "timePlan">
     const alternate = title + " - " + arrangement.name.trim() + extension;
     const filename = includeArrangementNames && item.arrangementId && arrangement.name.trim() ? alternate : base;
     const key = matchName(filename);
-    const lookup = format === "opensong" ? arrangement.id + ":" + key : arrangement.id;
+    const lookup = format.startsWith("propresenter") ? arrangement.id : arrangement.id + ":" + key;
     if (lookedUp.has(lookup)) continue;
     lookedUp.add(lookup);
-    if (usedNames.has(key) || (format !== "opensong" && usedNames.has(matchName(base))) || /[<>:"/\\|?*\u0000-\u001f\u007f]/.test(filename)) continue;
+    if (usedNames.has(key) || (format.startsWith("propresenter") && usedNames.has(matchName(base))) || /[<>:"/\\|?*\u0000-\u001f\u007f]/.test(filename)) continue;
     const url = "/api/worship/arrangements/" + encodeURIComponent(arrangement.id) + "/projection-files/" + format + "/download";
     let response = await fetch(url, { headers: { "x-department-id": departmentId }, cache: "no-store" });
     if (loadFallback && (response.status === 404 || response.status === 503)) {

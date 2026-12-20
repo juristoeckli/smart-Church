@@ -1,9 +1,9 @@
 import type { ServiceEvent, ServicePlanItem, WorshipSong } from "@smart-church/contracts";
-import { storedZip } from "./stored-zip";
+
 
 type ScheduleItem = Pick<ServicePlanItem, "title" | "section" | "songId" | "arrangementId" | "arrangementUnavailable" | "songRestricted" | "isSectionHeading">;
-type LibrarySong = Pick<WorshipSong, "id" | "title" | "arrangements">;
-type ScheduleEntry = { caption: string; color: string; filename?: string };
+type LibrarySong = Pick<WorshipSong, "id" | "title" | "arrangements" | "defaultArrangementId">;
+type ScheduleEntry = { caption: string; linkedSong?: boolean; color: string; filename?: string };
 type PlanEvent = Pick<ServiceEvent, "title" | "eventDate" | "timePlan">;
 
 // SongBeamer uses Delphi text resources. Non-ASCII UTF-16 code units are emitted
@@ -26,6 +26,7 @@ function libraryFilename(title: string | undefined) {
 function scheduleEntries(plan: readonly ScheduleItem[], songs: readonly LibrarySong[], includeArrangementNames: boolean) {
   const library = new Map(songs.map(song => [song.id, song]));
   const entries: ScheduleEntry[] = [];
+  const identities = new Map<string, Set<string>>();
   let lastSection = "";
   for (const item of plan) {
     if (item.songRestricted) continue;
@@ -44,9 +45,27 @@ function scheduleEntries(plan: readonly ScheduleItem[], songs: readonly LibraryS
       ? song?.arrangements.find(candidate => candidate.active && candidate.id === item.arrangementId)?.name.trim() : undefined;
     const songTitle = includeArrangementNames && item.arrangementId && !arrangement ? undefined : song?.title.trim();
     const filename = libraryFilename(songTitle && arrangement ? songTitle + " - " + arrangement : songTitle);
-    entries.push({ caption: item.title, color: filename ? "clBlue" : "clBlack", filename });
+    if (filename && song) {
+      const key = fileKey(filename);
+      const ids = identities.get(key) ?? new Set<string>();
+      ids.add(JSON.stringify([song.id, item.arrangementId ?? song.defaultArrangementId]));
+      identities.set(key, ids);
+    }
+    entries.push({ caption: item.title, linkedSong: Boolean(item.songId), color: filename ? "clBlue" : "clBlack", filename });
+  }
+  // A single file cannot represent different selections. Keep both cues as text.
+  for (const entry of entries) {
+    if (entry.filename && identities.get(fileKey(entry.filename))!.size > 1) {
+      entry.filename = undefined;
+      entry.color = "clBlack";
+    }
   }
   return entries;
+}
+
+export function songBeamerTextOnlySongs(plan: readonly ScheduleItem[], songs: readonly LibrarySong[], includeArrangementNames: boolean) {
+  return scheduleEntries(plan, songs, includeArrangementNames)
+    .filter(entry => entry.linkedSong && !entry.filename).map(entry => entry.caption);
 }
 
 function scheduleText(entries: readonly ScheduleEntry[]) {
@@ -107,6 +126,7 @@ export async function songBeamerBundle(event: PlanEvent, songs: readonly Library
   }
   if (!matched.size) throw new Error("The selected files do not match any linked song filenames in this schedule.");
   const data = new TextEncoder().encode(scheduleText(entries));
+  const { storedZip } = await import("./stored-zip");
   return { blob: storedZip(new Map([["Schedule.col", data], ...archive])), count: matched.size, missingSongs: [...missingSongs.values()] };
 }
 
