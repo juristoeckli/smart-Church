@@ -76,6 +76,20 @@ export function staffingAssignment(position: ServicePosition, directory: Readonl
   return { assignee, contactId, status };
 }
 
+// Match complete role names or components of combined duties such as "Ton / Bild".
+// Keep the imported labels unchanged for exact filters and exports.
+function roleMatcher(pattern: RegExp) {
+  return (name: string) => name.normalize("NFC").split(/[/,&+;|()]+/u).some(part =>
+    pattern.test(part.trim().replace(/\s+/gu, " ").replace(/(?:\s*[-–:]?\s*#?\d+)$/u, "").trim()));
+}
+
+export const serviceRoleFamilies = {
+  Audio: roleMatcher(/^(?:ton(?:technik|techniker(?:in)?|dienst)?|audio(?: tech(?:nician)?|technik| engineer)?|sound(?: tech(?:nician)?| engineer| desk)?|mischpult|foh|son(?:orisation)?|technicien(?:ne)? son|fonico|tecnico audio)$/iu),
+  Video: roleMatcher(/^(?:bild(?:technik|dienst)?|vid[eé]o(?:technik| tech(?:nician)?| operator)?|kamera|camera(?: operator)?|live[ -]?stream(?:ing)?|streaming|beamer|projektion|projection|proiezione|regia video|régie vidéo)$/iu),
+  Music: roleMatcher(/^(?:band(?:leitung|leader)?|music(?: team| director)?|musik(?:team|leitung)?|musique|musica|worship(?: team| leader)?|lobpreis(?:team|leitung)?|louange|lode|gesang|vocals?|sänger(?:in)?|chant|canto|chor|choir|chorale|coro|piano|klavier|keyboard|keys|guitar|gitarre|guitare|chitarra|bass|basse|basso|drums|schlagzeug|batterie|batteria)$/iu),
+  Moderation: roleMatcher(/^(?:mod[eé]ration|moderator(?:in)?|moderazione|moderator[ei]|moderatrice|gottesdienstleitung|service (?:leader|host)|worship service leader|animation|présidence|conduzione)$/iu),
+};
+
 export function isPreachingRole(name: string) {
   return /^(?:predigt|(?:gast[ -]?)?prediger(?:[/:*]?in|\(in\))?|(?:guest )?preacher|sermon|prédication|prédicateur|prédicatrice|predicazione|predicatore|predicatrice)$/iu.test(name.trim().normalize("NFC"));
 }

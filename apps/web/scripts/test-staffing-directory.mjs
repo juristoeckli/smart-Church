@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { isPastorServiceRole } from "../../../packages/contracts/src/pastor-service-role.ts";
-import { reviewedStaffingSlot, nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, archivedRemovalScope, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+import { serviceRoleFamilies, reviewedStaffingSlot, nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, archivedRemovalScope, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+
+for (const [name, expected] of [
+  ["Ton / Bild", ["Audio", "Video"]], ["Audio & Livestream", ["Audio", "Video"]],
+  ["Sound engineer", ["Audio"]], ["Technicienne son", ["Audio"]], ["Fonico", ["Audio"]],
+  ["Kamera 2", ["Video"]], ["Re\u0301gie vide\u0301o", ["Video"]], ["Proiezione", ["Video"]],
+  ["Band (Gitarre)", ["Music"]], ["Musik", ["Music"]], ["Vocals #3", ["Music"]], ["Chitarra", ["Music"]],
+  ["Moderation", ["Moderation"]], ["Service host", ["Moderation"]], ["Présidence", ["Moderation"]],
+  ["Tonhalle", []], ["Bandage", []], ["Bildung", []], ["Predigt", []],
+]) {
+  assert.deepEqual(Object.keys(serviceRoleFamilies).filter(key => serviceRoleFamilies[key](name)), expected, name);
+}
 
 const morning = { eventDate: "2027-06-12", startTime: "10:00", endTime: "11:00" };
 const evening = { ...morning, startTime: "18:00", endTime: "19:00" };

@@ -22,7 +22,7 @@ window.fetch = async (url, options) => {
   }
   const path = String(url).split("?")[0];
   if (path === "/api/events") reads++;
-  if (path === "/api/events") return Response.json([event, { ...event, id: "other", rosterRevision: "123.000002", eventDate: "2099-03-16", agendaStatus: { locked: true } }, { ...event, id: "past", eventDate: "2099-03-02" }]);
+  if (path === "/api/events") return Response.json([{ ...event, positions: [{ name: "Ton / Bild" }] }, { ...event, id: "other", positions: [{ name: "Sound" }, { name: "Moderation" }], rosterRevision: "123.000002", eventDate: "2099-03-16", agendaStatus: { locked: true } }, { ...event, id: "past", positions: [{ name: "Band" }], eventDate: "2099-03-02" }]);
   if (path === "/api/events/anchor") return Response.json(event);
   return ["/api/resources", "/api/service-plan-templates", "/api/worship/songs", "/api/event-position-swaps",
     "/api/events/volunteer-qualifications"].includes(path) ? Response.json([]) : Response.json({}, { status: 404 });
@@ -38,6 +38,12 @@ async function waitFor(find) {
     await tick();
   }
   throw Error("Control missing " + find + " " + document.body.innerText.slice(-200));
+}
+const roleSelect = await waitFor(() => document.querySelector('option[value="Audio"]')?.parentElement);
+for (const [filter, count] of [["Audio", 2], ["Video", 1], ["Music", 1], ["Moderation", 1], ["sound", 1], ["", 3]]) {
+  roleSelect.value = filter;
+  roleSelect.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => roleSelect.value === filter && document.querySelectorAll('button[aria-label="Edit Sunday"]').length === count);
 }
 (await waitFor(() => document.querySelector('button[aria-label="Edit Sunday"]'))).click();
 const select = await waitFor(() => document.querySelector('option[value="following"]')?.parentElement);

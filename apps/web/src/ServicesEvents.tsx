@@ -2,7 +2,7 @@ import { ServiceRecurrence, type RepeatInterval } from "./ServiceRecurrence";
 import { useTeamPreference } from "./AgendaTeamPreference";
 import { VolunteerWorkload } from "./VolunteerWorkload";
 import { StaffingFilterPresets, type StaffingPreset } from "./StaffingFilterPresets";
-import { isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, isChurchToolsRosterFilter, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, buildDutyCandidateContext, serviceEditTargets, archivedRemovalScope, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
+import { serviceRoleFamilies, isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, isChurchToolsRosterFilter, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, buildDutyCandidateContext, serviceEditTargets, archivedRemovalScope, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 import { ResponsiblePeople, StaffingPerson, staffingPlaceholder } from "./StaffingPerson";
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
@@ -1289,6 +1289,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   }
   // Individual keys are lowercase, so these group keys cannot collide with a custom role.
   const allRoleGroups = new Map([
+    ["Audio", { matches: serviceRoleFamilies.Audio, label: { en: "All audio roles", de: "Alle Tondienste", fr: "Tous les rôles son", it: "Tutti i ruoli audio" }[getActiveLanguage()] }],
+    ["Video", { matches: serviceRoleFamilies.Video, label: { en: "All video and projection roles", de: "Alle Bild- und Videodienste", fr: "Tous les rôles vidéo et projection", it: "Tutti i ruoli video e proiezione" }[getActiveLanguage()] }],
+    ["Music", { matches: serviceRoleFamilies.Music, label: { en: "All band and music roles", de: "Alle Band- und Musikdienste", fr: "Tous les rôles musicaux", it: "Tutti i ruoli musicali" }[getActiveLanguage()] }],
+    ["Moderation", { matches: serviceRoleFamilies.Moderation, label: { en: "All service hosting roles", de: "Alle Moderationsdienste", fr: "Tous les rôles de présidence", it: "Tutti i ruoli di conduzione" }[getActiveLanguage()] }],
     ["Pastors", { matches: isPastorServiceRole, label: { en: "All pastor roles", de: "Alle Pastorendienste", fr: "Tous les rôles pastoraux", it: "Tutti i ruoli pastorali" }[getActiveLanguage()] }],
     ["Preaching", { matches: isPreachingRole, label: { en: "All preaching roles", de: "Alle Predigtdienste", fr: "Tous les rôles de prédication", it: "Tutti i ruoli di predicazione" }[getActiveLanguage()] }],
   ]);
