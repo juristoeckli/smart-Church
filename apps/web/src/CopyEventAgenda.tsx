@@ -6,7 +6,7 @@ import { serviceTemplateLabel } from "./service-plan-template-metadata";
 import type { ServiceEvent, ServicePlanItem, ServicePlanTemplate, ServicePosition } from "@smart-church/contracts";
 import { unavailableArrangementLabels } from "./service-plan-song-details";
 import { getActiveLanguage, translate } from "./i18n";
-import { withoutSourceOffsets } from "./ServicePlanTimingBoundary";
+import { servicePlanBeforeCount, withoutSourceOffsets } from "./ServicePlanTimingBoundary";
 import { formatUserDate } from "./date-format";
 
 const recentAgendaLimit = 20;
@@ -29,11 +29,14 @@ export function copiedEventAgenda(items: readonly ServicePlanItem[]): ServicePla
             ...(arrangementUnavailable && songId ? { arrangementUnavailable: true as const } : { arrangementId }) });
 }
 
-export function insertAgendaItems(draft: ServicePlanItem[], selected: ServicePlanItem[], at: number) {
+export function insertAgendaItems(draft: ServicePlanItem[], selected: ServicePlanItem[], at: number, before?: number) {
   if (!selected.length || draft.length + selected.length > 100 || !Number.isInteger(at) || at < 0 || at > draft.length) return;
-  const timing = draft[at - 1]?.timing ?? draft[0]?.timing;
-  const additions = selected.map(({ timing: _timing, startTime, ...item }) =>
-    timing ? { ...item, timing } : { ...item, ...(startTime ? { startTime } : {}) });
+  const boundary = servicePlanBeforeCount(draft);
+  if (before !== undefined && (boundary !== at || !Number.isInteger(before) || before < 0 || before > selected.length)) return;
+  const count = before ?? (boundary !== null && at > 0 && at <= boundary ? selected.length : 0);
+  const additions = selected.map(({ timing: _timing, startTime, ...item }, index): ServicePlanItem =>
+    boundary !== null ? { ...item, timing: index < count ? "before-service" : "service" }
+      : { ...item, ...(startTime ? { startTime } : {}) });
   return withoutSourceOffsets([...draft.slice(0, at), ...additions, ...draft.slice(at)]);
 }
 
@@ -318,7 +321,18 @@ function AgendaSelection({ items: original, draft, onCopy, template, from, to }:
   const wrongDay = adjust && shift ? [...shift.invalid].filter(index => !omitted.has(index)) : [];
   const selected = items.filter((_, index) => !omitted.has(index));
   const at = position === "end" ? draft.length : Number(position);
-  const merged = insertAgendaItems(draft, selected, at);
+  const boundary = servicePlanBeforeCount(draft);
+  const [firstCue, setFirstCue] = useState<number>();
+  const indices = items.map((_, i) => i).filter(i => !omitted.has(i));
+  const split = firstCue === undefined ? (at === 0 ? 0 : selected.length)
+    : indices.filter(i => i < firstCue).length;
+  const merged = insertAgendaItems(draft, selected, at, at === boundary ? split : undefined);
+  const [firstLabel, allBefore, relativeHelp] = {
+    en: ["First inserted item in the service", "All before the service", "Insertion uses relative timing and ignores fixed times."],
+    de: ["Erster eingefügter Punkt im Gottesdienst", "Alle vor dem Gottesdienst", "Beim Einfügen gilt die relative Planung. Feste Uhrzeiten entfallen."],
+    fr: ["Premier élément inséré dans le culte", "Tous avant le culte", "L’insertion utilise les horaires relatifs et ignore les heures fixes."],
+    it: ["Prima voce inserita nel culto", "Tutte prima del culto", "L’inserimento usa tempi relativi e ignora gli orari fissi."]
+  }[getActiveLanguage()];
   const [selectSection, clearSection, selectSlot, clearSlot, moved] = {
     en: ["Select section", "Clear section", "Select shared slot", "Clear shared slot", "Songs changing time slots"],
     de: ["Abschnitt auswählen", "Abschnitt abwählen", "Zeitblock auswählen", "Zeitblock abwählen", "Lieder mit geändertem Zeitblock"],
@@ -384,7 +398,7 @@ function AgendaSelection({ items: original, draft, onCopy, template, from, to }:
     </details>
     {shift && <label><input type="checkbox" checked={adjust} onChange={e => setAdjust(e.target.checked)} />
       {shiftLabel} · {from?.startTime} → {to?.startTime}</label>}
-    {wrongDay.length > 0 && <p role="alert">{dayWarning} <span data-no-translate>{wrongDay.map(i => items[i].title).join(", ")}</span></p>}
+    {wrongDay.length > 0 && <p role="alert">{boundary !== null && translate("events.copyAgendaDraft") + " · "}{dayWarning} <span data-no-translate>{wrongDay.map(i => items[i].title).join(", ")}</span></p>}
     <small>{template?.help ?? help}</small>
     {template && added.length > 0 && <small>{template.added} ({added.length}) · {added.map(slot => slot.name).join(", ")}</small>}
     {slots && slots.length > 40 && <small role="alert">{slots.length}/40</small>}
@@ -398,10 +412,16 @@ function AgendaSelection({ items: original, draft, onCopy, template, from, to }:
         </option>)}
         <option value="end">{end}</option>
       </select></label>
-      <small>{timingHelp}</small>
+      {at === boundary && selected.length > 0 && <label>{firstLabel}
+        <select value={indices[split] ?? items.length} onChange={e => setFirstCue(Number(e.target.value))}>
+          {indices.map((i, order) => <option key={i} value={i} data-no-translate>{order + 1} · {items[i].title}</option>)}
+          <option value={items.length}>{allBefore}</option>
+        </select>
+      </label>}
+      <small>{boundary !== null && selected.some(item => item.startTime) ? relativeHelp : timingHelp}</small>
       {timingWarning(changes, insert)}
       {draft.length + selected.length > 100 && <small role="alert">{limit} ({draft.length + selected.length}/100)</small>}
-      <button className="button button-secondary" type="button" disabled={!merged || (wrongDay.length > 0 && !draft.some(row => row.timing)) || Boolean(slots && slots.length > 40)}
+      <button className="button button-secondary" type="button" disabled={!merged || (wrongDay.length > 0 && boundary === null) || Boolean(slots && slots.length > 40)}
         onClick={() => { if (merged) onCopy(merged, slots); }}>{insert} ({selected.length})</button>
     </>}
     {timingWarning(replacementChanges, translate("events.copyAgendaDraft"))}

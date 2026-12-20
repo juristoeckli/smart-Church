@@ -36,10 +36,16 @@ async function check() {
   after.value = "1";
   after.dispatchEvent(new Event("change", { bubbles: true }));
   await waitFor(() => button("Insert selected").textContent.includes("(2)"));
+  await waitFor(() => document.querySelectorAll("select").length === 3);
+  const phase = document.querySelectorAll("select")[2];
+  if (phase.selectedOptions[0].textContent !== "All before the service") throw Error("Default timing changed");
+  phase.value = "1";
+  phase.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => phase.selectedOptions[0].textContent.includes("Sound"));
   button("Insert selected").click();
   await waitFor(() => button("Undo insertion"));
   const [plan, slots] = result;
-  if (plan.map(i => i.title).join() !== "Intro,Music,Sound,Talk" || plan[1].timing !== "before-service" ||
+  if (plan.map(i => i.title).join() !== "Intro,Music,Sound,Talk" || plan[1].timing !== "before-service" || plan[2].timing !== "service" ||
       plan[1].agendaItemId || plan[1].responsibleContactIds || plan[1].notes !== "Piano" || plan[0].agendaItemId !== "original" ||
       slots.length !== 2 || slots[0] !== roster[0] || slots[1].name !== "Band") throw Error("Invalid template merge");
   button("Undo insertion").click();
@@ -158,6 +164,7 @@ async function check() {
   await waitFor(() => document.body.textContent.includes("Shift fixed times"));
   document.querySelector(".stack > label input").click();
   await waitFor(() => button("Replace draft agenda").disabled);
+  if (button("Insert selected").disabled || !document.body.textContent.includes("ignores fixed times")) throw Error("Relative insertion");
   if (!document.body.textContent.includes("10:05 → 23:35")) throw Error("Missing shift preview");
   document.querySelectorAll("li input")[1].click();
   await waitFor(() => !button("Replace draft agenda").disabled);
