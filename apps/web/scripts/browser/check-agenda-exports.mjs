@@ -11,6 +11,7 @@ const browser = process.env.CHROME_PATH || (process.platform === "win32"
 for (const [entry, expected] of [
   ["agenda-exports.jsx", "agenda exports"],
   ["staffing-comparison.jsx", "staffing comparison"],
+  ["staff-mail-dates.jsx", "staff mail dates"],
 ]) await checkFixture(entry, expected);
 
 async function checkFixture(entry, expected) {

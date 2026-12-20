@@ -113,6 +113,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   const eligiblePeople = new Map(recipients.map(person => [person.id, person]));
   const [review, remove, outside] = reviewLabels[getActiveLanguage()];
   const duties = new Map<string, Map<string, string[]>>();
+  const matchingDates = new Map<string, Set<string>>();
   const matches = new Map<string, Set<string>>();
   for (const role of assignments) {
     const person = eligiblePeople.get(role.contactId);
@@ -130,6 +131,9 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     const text = eventSearchTerms([person.firstName, person.lastName, role.name, role.category,
       eventLabel(role.event), role.event.eventDate.split("-").reverse().join(".")].join(" ")).join(" ");
     if (!terms.every(term => text.includes(term))) continue;
+    const dates = matchingDates.get(person.id) ?? new Set<string>();
+    dates.add(role.event.id);
+    matchingDates.set(person.id, dates);
     const roles = matches.get(person.id) ?? new Set<string>();
     roles.add(selectedEvents.length > 1 ? description : role.name + " · " + statusLabel);
     matches.set(person.id, roles);
@@ -145,6 +149,22 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     const chosen = dateChoices.get(id);
     return [id, [...duties.get(id)!.keys()].filter(key => !chosen || chosen.includes(key))] as const;
   }));
+  const narrowerDates = shown.some(person => matchingDates.get(person.id)!.size < duties.get(person.id)!.size);
+  const [onlyDates, datesHelp, restoreDates] = {
+    en: ["Select matching dates only", "For visible recipients, include only events matching the current filters. Other selections stay unchanged.", "All dates for selected people shown"],
+    de: ["Nur passende Termine auswählen", "Für sichtbare Empfänger werden nur passende Anlässe ausgewählt. Andere Auswahlen bleiben erhalten.", "Alle Termine der sichtbaren ausgewählten Personen"],
+    fr: ["Sélectionner les dates correspondantes", "Seules les dates correspondant aux filtres seront sélectionnées pour les destinataires visibles. Les autres choix restent inchangés.", "Toutes les dates des personnes sélectionnées visibles"],
+    it: ["Seleziona solo le date corrispondenti", "Per i destinatari visibili includi solo gli eventi che corrispondono ai filtri. Le altre selezioni restano invariate.", "Tutte le date delle persone selezionate visibili"],
+  }[getActiveLanguage()];
+  function selectMatchingDates() {
+    if (busy || selectionWouldExceedLimit) return;
+    changeRecipients(shownIds, true);
+    setDateChoices(current => {
+      const next = new Map(current);
+      for (const [id, dates] of matchingDates) next.set(id, [...dates]);
+      return next;
+    });
+  }
   const needsDate = personIds.some(id => !eventChoices.get(id)?.length);
   const recipientEvents = matchPosition || personIds.some(id => dateChoices.has(id))
     ? personIds.map(contactId => ({ contactId, eventIds: eventChoices.get(contactId)! })) : undefined;
@@ -387,6 +407,20 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
             onClick={() => changeRecipients(shownIds, true)}>{translate("events.staffMailSelectShown")}</button>
           <button className="button button-secondary" type="button" disabled={!personIds.some(id => shownIds.has(id))}
             onClick={() => changeRecipients(shownIds, false)}>{translate("events.staffMailClearShown")}</button>
+          {narrowerDates && <>
+            <button className="button button-secondary" type="button" disabled={busy || selectionWouldExceedLimit}
+              onClick={selectMatchingDates}>{onlyDates}</button>
+            <small>{datesHelp}</small>
+          </>}
+          {personIds.some(id => shownIds.has(id) && dateChoices.has(id)) &&
+            <button className="button button-quiet" type="button" disabled={busy} onClick={() => {
+              setDateChoices(current => {
+                const next = new Map(current);
+                for (const id of shownIds) next.delete(id);
+                return next;
+              });
+              setPreview(undefined);
+            }}>{restoreDates}</button>}
           {hiddenCount > 0 && <button className="button button-quiet" type="button" onClick={() => changeRecipients(personIds, false)}>
             {translate("events.staffMailClearAll")}</button>}
           <small role="status">{translate("events.staffMailSelectedCount").replace("{count}", String(personIds.length))}
