@@ -1,6 +1,19 @@
-import type { ServiceEvent, WorshipSong } from "@smart-church/contracts";
+import type { ServiceEvent, ServicePlanTemplate, WorshipSong } from "@smart-church/contracts";
 
 type SongUsageEvent = Pick<ServiceEvent, "id" | "title" | "eventDate" | "startTime"> & { arrangements: (string | undefined)[] };
+
+export function affectedSongTemplates(plans: readonly ServicePlanTemplate[], songId: string,
+  defaultChanged: boolean, removed: ReadonlySet<string>) {
+  return plans.flatMap(plan => {
+    if (!plan.active) return [];
+    const items = plan.items.flatMap((item, index) => {
+      if (item.songId !== songId || item.songRestricted || item.arrangementUnavailable || item.isSectionHeading) return [];
+      if (item.arrangementId ? !removed.has(item.arrangementId) : !defaultChanged) return [];
+      return [{ number: index + 1, title: item.title, arrangementId: item.arrangementId }];
+    });
+    return items.length ? [{ id: plan.id, name: plan.name, items }] : [];
+  });
+}
 
 export type SongUsageRange = { from?: string; to?: string; includeUpcoming?: boolean };
 

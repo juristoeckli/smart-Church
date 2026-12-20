@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { buildWorshipSongUsage, matchingArrangementUsage, songUsageRows } from "../src/worship-song-usage.ts";
+import { affectedSongTemplates, buildWorshipSongUsage, matchingArrangementUsage, songUsageRows } from "../src/worship-song-usage.ts";
 import { csvCell } from "../src/service-exports.ts";
 
 const song = { id: "a", title: "Song", authors: "Writer", ccliNumber: "123", arrangements: [
@@ -52,6 +52,16 @@ const selectedUsage = mode => buildWorshipSongUsage(selectionEvents, today, { in
 assert.deepEqual(selectedUsage("default").get("a").map(row => [row.id, row.arrangements]), [["implicit", ["2"]]]);
 assert.deepEqual(selectedUsage("unavailable").get("a").map(row => [row.id, row.arrangements]), [["missing", [undefined]]]);
 assert.equal(buildWorshipSongUsage(selectionEvents, today, null, true, new Map(), "default").size, 0);
+const template = { id: "plan", name: "Weekly", active: true, items: [
+  { songId: "a", isSectionHeading: true }, { songId: "a", title: "Opening" },
+  { songId: "a", arrangementId: "1", title: "Finale" }, { songId: "a", arrangementUnavailable: true },
+  { songId: "a", songRestricted: true }, { songId: "b" }, { songId: "a", arrangementId: "2" },
+] };
+const affected = (changed, ids) => affectedSongTemplates([template, { ...template, active: false }], "a", changed, new Set(ids));
+assert.deepEqual(affected(true, []).map(plan => plan.items.map(item => item.number)), [[2]]);
+assert.deepEqual(affected(false, ["1"]).map(plan => plan.items.map(item => item.number)), [[3]]);
+assert.deepEqual(affected(true, ["1"]).map(plan => plan.items.map(item => item.number)), [[2, 3]]);
+assert.deepEqual(affected(false, []), []);
 const matchingDefault = matchingArrangementUsage(planned, new Map([["a", new Set(["2"])]]));
 assert.deepEqual(matchingDefault.get("a").map(item => item.id), ["future", "implicit"]);
 assert.deepEqual(songUsageRows([song], matchingDefault).map(row => row[7]), ["Acoustic", "Acoustic"]);
