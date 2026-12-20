@@ -1,3 +1,4 @@
+import type { ServiceEvent } from "@smart-church/contracts";
 import { useEffect, useState, type FormEvent } from "react";
 
 type Range = { startsOn: string; endsOn: string };
@@ -173,8 +174,11 @@ export function VolunteerAvailability({ departmentId, csrfToken, t, onChanged }:
   </details>;
 }
 
-export function EventVolunteerAvailabilityWarning({ departmentId, eventId, t }: { departmentId: string; eventId: string; t: Translate }) {
-  const [conflicts, setConflicts] = useState<Array<{ positionIndex: number; name: string }>>([]);
+export function EventVolunteerAvailabilityWarning({ departmentId, event, onOpenSlot, t }: {
+  departmentId: string; event: ServiceEvent; onOpenSlot: (event: ServiceEvent, index: number) => void; t: Translate;
+}) {
+  const eventId = event.id;
+  const [conflicts, setConflicts] = useState<Array<{ positionIndex: number; name: string; contactId?: string }>>([]);
   useEffect(() => {
     const controller = new AbortController();
     setConflicts([]);
@@ -188,9 +192,15 @@ export function EventVolunteerAvailabilityWarning({ departmentId, eventId, t }: 
           && Number.isSafeInteger(item.positionIndex) && item.positionIndex >= 0));
       }).catch(() => {});
     return () => controller.abort();
-  }, [departmentId, eventId]);
+  }, [departmentId, eventId, event]);
   return conflicts.length ? <section className="event-details-section">
     <h3>{t("Volunteer availability conflicts")}</h3>
-    <ul>{conflicts.map(({ positionIndex, name }) => <li key={positionIndex}>{name} · {t("slot")} {positionIndex + 1}</li>)}</ul>
+    <ul>{conflicts.map(({ positionIndex, name, contactId }) => {
+      const slot = event.positions?.[positionIndex];
+      const label = <><span data-no-translate>{name}</span> · {t("slot")} {positionIndex + 1}</>;
+      return <li key={positionIndex}>{contactId && slot?.contactId === contactId && slot.name === name
+        ? <button type="button" className="button button-quiet" onClick={() => onOpenSlot(event, positionIndex)}>{label}</button>
+        : label}</li>;
+    })}</ul>
   </section> : null;
 }

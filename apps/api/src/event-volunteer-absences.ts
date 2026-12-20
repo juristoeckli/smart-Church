@@ -205,9 +205,13 @@ export function registerEventVolunteerAbsenceRoutes(app: FastifyInstance, deps: 
       WHERE e.department_id=$1 AND e.id=$2 AND e.cancelled_at IS NULL`, [departmentId, request.params.id]);
     const zone = event && canonicalTimeZone(event.zone);
     const window = event && zone ? volunteerEventWindow(event.date, event.allDay, event.from, event.to, zone) : null;
-    const result = await pool!.query<{ positionIndex: number; name: string }>(`SELECT (position.ordinality - 1)::int AS "positionIndex",position.data->>'name' AS name
+    const result = await pool!.query<{ positionIndex: number; name: string; contactId: string }>(`SELECT (position.ordinality - 1)::int AS "positionIndex",position.data->>'name' AS name, position.data->>'contactId' AS "contactId"
       FROM service_events event CROSS JOIN LATERAL jsonb_array_elements(event.positions) WITH ORDINALITY position(data,ordinality)
-      WHERE event.department_id=$1 AND event.id=$2 AND event.cancelled_at IS NULL AND EXISTS (
+      LEFT JOIN event_position_responses response ON response.event_id=event.id
+        AND response.position_index=position.ordinality-1 AND response.contact_id::text=position.data->>'contactId'
+      WHERE event.department_id=$1 AND event.id=$2 AND event.cancelled_at IS NULL
+        AND COALESCE(response.status,position.data->>'sourceResponseStatus','pending') <> 'declined'
+        AND EXISTS (
         SELECT 1 FROM event_volunteer_absences absence JOIN contacts c
           ON c.id=absence.contact_id AND c.department_id=absence.department_id AND c.archived_at IS NULL
         WHERE absence.department_id=event.department_id AND absence.contact_id::text=position.data->>'contactId'
