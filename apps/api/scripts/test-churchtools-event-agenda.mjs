@@ -164,11 +164,26 @@ const database = (arrangementSongId) => ({ query: async (sql, args) => {
   assert.equal(args[0], location);
   if (sql.includes("area='song'")) {
     assert.deepEqual(args[1], [songKey]);
-    return { rows: [{ source_id: songKey, id: "local-song" }] };
+    return { rows: [{ source_id: songKey, id: "local-song", title: "Catalog title" }] };
   }
   assert.deepEqual(args[1], [arrangementKey]);
   return { rows: [{ source_id: arrangementKey, id: "local-arrangement", song_id: arrangementSongId }] };
 } });
+const nameless = sectionSource([
+  { type: "song", song: { songId: 17, arrangementId: 19 }, duration: 120, startTimes: { 1: start } },
+  { type: "song", song: { songId: 17 }, startTimes: { 1: null } },
+  { type: "song", title: "Song", song: { songId: 17 } },
+]);
+assert.equal(nameless.hidden, 1);
+const linked = await resolveChurchToolsAgendaSongs(database("local-song"), location, base, nameless.items);
+assert.deepEqual(linked.map(item => item.title), ["Catalog title", "Song"]);
+assert.equal(linked[0].startTime, "09:00");
+assert.equal(linked[0].durationMinutes, 2);
+assert.equal(linked[0].arrangementId, "local-arrangement");
+assert.ok(!("needsCatalogTitle" in linked[0]));
+const absent = await resolveChurchToolsAgendaSongs({ query: async () => ({ rows: [] }) }, location, base, nameless.items);
+assert.equal(absent[0].title, "Song");
+assert.equal(absent[0].songId, undefined);
 const resolved = await resolveChurchToolsAgendaSongs(database("local-song"), location, base, agenda.items);
 assert.equal(resolved[1].songId, "local-song");
 assert.equal(resolved[1].arrangementId, "local-arrangement");

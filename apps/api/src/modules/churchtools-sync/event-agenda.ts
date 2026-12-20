@@ -17,7 +17,7 @@ export function normalizeChurchToolsAgendaHeading(title: string, duration: unkno
       ? { sectionDurationSeconds: duration } : {}) };
 }
 
-type AgendaItem = { plan: ServicePlanItem; sourceSongId: string | null; sourceArrangementId: string | null };
+type AgendaItem = { plan: ServicePlanItem; needsCatalogTitle?: true; sourceSongId: string | null; sourceArrangementId: string | null };
 type AgendaSourceItem = { sourceAgendaId: string; sourceItemId: string };
 type AgendaGroupNote = AgendaSourceItem & { sourceGroupId: string; note: string };
 type AgendaSnapshot = { locked: boolean; title?: string; items: AgendaItem[]; groupNotes: Array<AgendaGroupNote & { planIndex: number }>; sourceItemIds: Array<AgendaSourceItem & { planIndex: number }>; groupNotesSkipped: number; hidden: number; unsupported: number; unmappedFields: string[] };
@@ -114,16 +114,17 @@ export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, ti
       continue;
     }
     const song = item.type === "song" ? object(item.song) : undefined;
-    const title = text(item.title, 160) || text(song?.title, 160);
+    const sourceSongId = churchToolsAgendaSourceId(song?.songId);
+    const suppliedTitle = text(item.title, 160) || text(song?.title, 160);
+    const title = suppliedTitle || (sourceSongId ? "Song" : "");
     const plan: ServicePlanItem | null = item.type === "header" ? normalizeChurchToolsAgendaHeading(title, item.duration) : title ? { title } : null;
     if (!plan) {
       unsupported += 1;
       continue;
     }
     if (serviceBoundary !== null) plan.timing = index < serviceBoundary ? "before-service" : "service";
-    const sourceSongId = churchToolsAgendaSourceId(song?.songId);
     const sourceArrangementId = churchToolsAgendaSourceId(song?.arrangementId);
-    const entry = { plan, sourceSongId, sourceArrangementId };
+    const entry = { plan, sourceSongId, sourceArrangementId, ...(!suppliedTitle ? { needsCatalogTitle: true as const } : {}) };
     const sourceItemId = churchToolsAgendaSourceId(item.id);
     if (sourceAgendaId && sourceItemId && itemIdCounts.get(sourceItemId) === 1) {
       identityByItem.set(entry, { sourceAgendaId, sourceItemId });
@@ -204,13 +205,13 @@ export async function resolveChurchToolsAgendaSongs(db: Pick<PoolClient, "query"
   const arrangementKeys = [...new Set(items.flatMap((item) => item.sourceSongId && item.sourceArrangementId
     ? [`${churchToolsSongCrosswalkId(instanceUrl, item.sourceSongId)}/${item.sourceArrangementId}`]
     : []))];
-  const songs = new Map<string, string>();
+  const songs = new Map<string, { id: string; title: string }>();
   const arrangements = new Map<string, { id: string; song_id: string }>();
   if (songKeys.length) {
-    const found = await db.query<{ source_id: string; id: string }>(`SELECT link.source_id, song.id FROM churchtools_migration_links link
+    const found = await db.query<{ source_id: string; id: string; title: string }>(`SELECT link.source_id, song.id, song.title FROM churchtools_migration_links link
       JOIN worship_songs song ON song.id=link.local_record_id AND song.department_id=link.department_id AND song.active
       WHERE link.department_id=$1 AND link.area='song' AND link.source_id=ANY($2::text[])`, [departmentId, songKeys]);
-    for (const row of found.rows) songs.set(row.source_id, row.id);
+    for (const row of found.rows) songs.set(row.source_id, row);
   }
   if (arrangementKeys.length) {
     const found = await db.query<{ source_id: string; id: string; song_id: string }>(`SELECT link.source_id, arrangement.id, arrangement.song_id FROM churchtools_migration_links link
@@ -219,15 +220,17 @@ export async function resolveChurchToolsAgendaSongs(db: Pick<PoolClient, "query"
       WHERE link.department_id=$1 AND link.area='song_arrangement' AND link.source_id=ANY($2::text[])`, [departmentId, arrangementKeys]);
     for (const row of found.rows) arrangements.set(row.source_id, row);
   }
-  return items.map(({ plan, sourceSongId, sourceArrangementId }) => {
+  return items.map(({ plan, sourceSongId, sourceArrangementId, needsCatalogTitle }) => {
     const key = sourceSongId ? churchToolsSongCrosswalkId(instanceUrl, sourceSongId) : null;
-    const songId = key ? songs.get(key) : undefined;
+    const song = key ? songs.get(key) : undefined;
+    const songId = song?.id;
     if (!songId) {
       if (plan.durationMinutes !== 0) return plan;
       const { durationMinutes: _unlinkedZero, ...unlinked } = plan;
       return unlinked;
     }
     const arrangement = sourceArrangementId ? arrangements.get(`${key}/${sourceArrangementId}`) : undefined;
-    return { ...plan, songId, ...(arrangement?.song_id === songId ? { arrangementId: arrangement.id } : {}) };
+    const title = needsCatalogTitle ? text(song?.title, 160) || plan.title : plan.title;
+    return { ...plan, title, songId, ...(arrangement?.song_id === songId ? { arrangementId: arrangement.id } : {}) };
   });
 }
