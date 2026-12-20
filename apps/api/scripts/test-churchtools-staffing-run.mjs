@@ -330,6 +330,10 @@ try {
   assert.doesNotMatch(comparison.body,/Recovered|92401|contactId|staffingRef|sourceAssigneeName/i);
   assert.deepEqual(await roster(event),unresolvedRoster);
   console.log("PASS read-only roster comparison, projected fill, privacy and manager access");
+  const pastorCoverage = comparison.json().roles.find(row=>row.role==="Pastor").coverage;
+  assert.equal(pastorCoverage.source.assigned,1);
+  assert.equal(pastorCoverage.saved.unverified,1);
+  assert.equal(pastorCoverage.proposed.assigned,1);
   const recovered = await refreshEvent();
   assert.equal(recovered.json().filled,1,recovered.body);
   const resolvedSlot = (await roster(event))[pastorIndex];
@@ -369,6 +373,11 @@ try {
   unresolvedRoster[pastorIndex].sourceResponseStatus = "accepted";
   await query("UPDATE service_events SET positions=$2 WHERE id=$1",[event,JSON.stringify(unresolvedRoster)]);
   events[0].eventServices[0] = {id:41,serviceId:1,isValid:true};
+  const opening = (await compare({admin:"yes"})).json().roles.find(row=>row.role==="Pastor").coverage;
+  assert.equal(opening.source.vacant,1);
+  assert.equal(opening.saved.unverified,1);
+  assert.equal(opening.proposed.vacant,1);
+  console.log("PASS role coverage distinguishes projected vacancies from unresolved and named assignments");
   const reopened = await refreshEvent();
   assert.equal(reopened.json().reopened,1,reopened.body);
   assert.equal(reopened.json().status,"updated");

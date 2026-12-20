@@ -1,3 +1,4 @@
+import { getActiveLanguage } from "../../i18n";
 import { staffingPositionCounts, staffingReviewReasons } from "./staffing-review";
 import { useState, useEffect } from "react";
 
@@ -62,8 +63,26 @@ export async function refreshEventStaffing(eventId: string, departmentId: string
 
 export type StaffingRefreshReport = Awaited<ReturnType<typeof refreshEventStaffing>>;
 
+type Coverage = { assigned: number; vacant: number; unverified: number };
+
+function coverageCell(total: number, coverage?: Coverage) {
+  const [assigned, vacant, unverified] = {
+    en: ["assigned", "vacant", "unverified"],
+    de: ["besetzt", "offen", "nicht verifiziert"],
+    fr: ["attribués", "vacants", "non vérifiés"],
+    it: ["assegnati", "liberi", "non verificati"],
+  }[getActiveLanguage()];
+  const details = coverage && [
+    coverage.assigned && coverage.assigned + " " + assigned,
+    coverage.vacant && coverage.vacant + " " + vacant,
+    coverage.unverified && coverage.unverified + " " + unverified,
+  ].filter(Boolean).join(" · ");
+  return <td>{total}{details && <small style={{display:"block"}}>{details}</small>}</td>;
+}
+
 type Comparison = {
-  roles: { role: string; category: string; source: number; saved: number; proposed: number }[];
+  roles: { role: string; category: string; source: number; saved: number; proposed: number;
+    coverage?: Record<"source" | "saved" | "proposed", Coverage> }[];
   sourcePositions: number; savedPositions: number; proposedPositions: number; catalog: string;
   filled: number; imported: number; reviewRequired: number; contactsLinked: number; responsesUpdated: number; redacted: number;
 };
@@ -140,7 +159,9 @@ function ScopedStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, 
         <thead><tr><th>{t("Role")}</th><th>ChurchTools</th><th>{t("Saved")}</th><th>{t("After refresh")}</th></tr></thead>
         <tbody>{comparison.roles.map((row, i) => <tr key={i}>
           <th scope="row" data-no-translate>{[row.category, row.role].filter(Boolean).join(" · ")}</th>
-          <td>{row.source}</td><td>{row.saved}</td><td>{row.proposed}</td>
+          {coverageCell(row.source, row.coverage?.source)}
+          {coverageCell(row.saved, row.coverage?.saved)}
+          {coverageCell(row.proposed, row.coverage?.proposed)}
         </tr>)}</tbody>
         <tfoot><tr><th scope="row">{t("Total")}</th><td>{comparison.sourcePositions}</td>
           <td>{comparison.savedPositions}</td><td>{comparison.proposedPositions}</td></tr></tfoot>

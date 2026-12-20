@@ -1,3 +1,4 @@
+import { identifiableAssignment } from "./visible-staffing.js";
 import { createHash } from "node:crypto";
 import { concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel } from "./event-assignee.js";
 import { churchToolsAgendaSourceId } from "./event-agenda.js";
@@ -22,6 +23,34 @@ export type ChurchToolsStaffingCandidate = {
   identityConflict?: boolean;
   position?: StoredChurchToolsStaffingPosition;
 };
+
+export function compareStaffingRoles(incoming: readonly ChurchToolsStaffingCandidate[],
+  saved: readonly StoredChurchToolsStaffingPosition[], proposed: readonly StoredChurchToolsStaffingPosition[]) {
+  const empty = () => ({ assigned: 0, vacant: 0, unverified: 0 });
+  const create = (role: string, category: string) => ({
+    role, category, source: 0, saved: 0, proposed: 0,
+    coverage: { source: empty(), saved: empty(), proposed: empty() },
+  });
+  const rows = new Map<string, ReturnType<typeof create>>();
+  function count(slot: StoredChurchToolsStaffingPosition, side: "source" | "saved" | "proposed", unknown = false) {
+    const role = slot.name.trim();
+    const category = slot.category?.trim() ?? "";
+    const key = JSON.stringify([category, role]);
+    const row = rows.get(key) ?? create(role, category);
+    row[side]++;
+    const coverage = row.coverage[side];
+    if (unknown || !identifiableAssignment(slot)) coverage.unverified++;
+    else if ([slot.contactId, slot.sourceAssigneeName, slot.sourcePastorName, slot.assigneeName, slot.guestAssigneeName]
+      .some(value => typeof value === "string" && value.trim())) coverage.assigned++;
+    else coverage.vacant++;
+    rows.set(key, row);
+  }
+  for (const item of incoming) if (item.position) count(item.position, "source",
+    Boolean(item.concealed || item.unresolvedAssignee || item.identityConflict));
+  for (const slot of saved) count(slot, "saved");
+  for (const slot of proposed) count(slot, "proposed");
+  return [...rows.values()];
+}
 
 export function churchToolsStaffingAssignmentId(value: unknown) {
   return typeof value === "string" && /^[1-9][0-9]{0,15}$/.test(value)

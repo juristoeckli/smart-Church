@@ -16,7 +16,7 @@ import { churchToolsEventResponsibleIds, normalizeChurchToolsResponsibleIds, sav
 import { churchToolsAssigneeName, isConcealedChurchToolsPerson, staffingBreakdown, staffingPersonIdentity, unresolvedAssignment } from "./event-assignee.js";
 import { readEventIndex } from "./event-index.js";
 import { churchToolsStaffingAssignmentId, churchToolsStaffingRef, reconcileChurchToolsStaffing, reviewManagedChurchToolsStaffing, uniqueChurchToolsStaffingRefs,
-  type ChurchToolsStaffingCandidate, type StoredChurchToolsStaffingPosition } from "./event-staffing-repair.js";
+  compareStaffingRoles, type ChurchToolsStaffingCandidate, type StoredChurchToolsStaffingPosition } from "./event-staffing-repair.js";
 import { cancelReplacedPositionSwaps } from "../../event-multi-event-staffing.js";
 import { churchToolsStaffingServiceRef, registerChurchToolsEventStaffingRoleMappings } from "./event-staffing-role-mappings.js";
 import { queueChurchToolsMappedStaffingWatchChanges } from "../../event-churchtools-staffing-watch.js";
@@ -4325,20 +4325,9 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             error: "ChurchTools service definitions are unavailable. Check the integration’s service permissions." });
         }
         if (compare) {
-          const counts = new Map<string, { role: string; category: string; source: number; saved: number; proposed: number }>();
-          function count(slot: StoredChurchToolsStaffingPosition, side: "source" | "saved" | "proposed") {
-            const role = slot.name.trim();
-            const category = slot.category?.trim() ?? "";
-            const key = JSON.stringify([category, role]);
-            const row = counts.get(key) ?? { role, category, source: 0, saved: 0, proposed: 0 };
-            row[side]++;
-            counts.set(key, row);
-          }
-          for (const candidate of incoming) if (candidate.position) count(candidate.position, "source");
-          for (const slot of previous) count(slot, "saved");
-          for (const slot of result.positions) count(slot, "proposed");
+          const roles = compareStaffingRoles(incoming, previous, result.positions);
           await db.query("ROLLBACK");
-          return { roles: [...counts.values()], sourcePositions: candidates.length, savedPositions: previous.length,
+          return { roles, sourcePositions: candidates.length, savedPositions: previous.length,
             proposedPositions: result.positions.length, catalog, imported, filled, reviewRequired,
             redacted: result.redacted, contactsLinked: result.contactsLinked, responsesUpdated: result.responsesUpdated };
         }
