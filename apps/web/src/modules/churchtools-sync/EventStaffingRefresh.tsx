@@ -67,7 +67,7 @@ export function EventStaffingRefresh({ eventId, departmentId, csrfToken, onRefre
   eventId: string;
   departmentId: string;
   csrfToken: string;
-  onRefreshed: (report: StaffingRefreshReport) => Promise<void>;
+  onRefreshed?: (report: StaffingRefreshReport) => Promise<void>;
   t: (key: string) => string;
 }) {
   const [busy, setBusy] = useState(false);
@@ -84,7 +84,7 @@ export function EventStaffingRefresh({ eventId, departmentId, csrfToken, onRefre
       const report = await refreshEventStaffing(eventId, departmentId, csrfToken, t);
       // A scheduled sync or another administrator may have updated this event already.
       onMessages?.(report.messages);
-      await onRefreshed(report);
+      await onRefreshed?.(report);
       if (!onMessages) setMessages(report.messages);
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : t("Could not refresh ChurchTools staffing."));

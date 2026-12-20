@@ -1,4 +1,5 @@
 import { OmittedEventEnds, type OmittedEventEnd } from "./OmittedEventEnds";
+import { EventStaffingRefresh } from "./EventStaffingRefresh";
 import { StaffingReviewEvents, ReviewServiceLink, type ReviewService, type ReviewEvent } from "./StaffingReviewEvents";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, CircleAlert, Database, RefreshCw, Trash2 } from "lucide-react";
@@ -51,6 +52,28 @@ type ChurchToolsMigrationPreview = { omittedEnds?: OmittedEventEnd[]; previewAt?
 
 function shiftUtcYear(years: number) {
   const date = new Date(); date.setUTCFullYear(date.getUTCFullYear() + years); return date.toISOString().slice(0, 10);
+}
+
+function SkippedRosterList({ events, departmentId, csrfToken, disabled, onOpenEvent, t }: {
+  events?: ReviewService[]; departmentId: string; csrfToken: string; disabled: boolean;
+  onOpenEvent?: (id: string) => void; t: (message: string) => string;
+}) {
+  const [refreshing, setRefreshing] = useState(false);
+  if (!events?.length) return null;
+  return <>
+    <small>{{
+      en: "Last full sync. Refreshing staffing here updates only the selected roster.",
+      de: "Letzte vollständige Synchronisierung. Hier wird nur der ausgewählte Dienstplan aktualisiert.",
+      fr: "Dernière synchronisation complète. Seul le planning sélectionné sera actualisé ici.",
+      it: "Ultima sincronizzazione completa. Qui si aggiorna solo il turno selezionato.",
+    }[getActiveLanguage()]}</small>
+    <ul>{events.map(event => <li key={event.id}>
+      <ReviewServiceLink event={event} onOpenEvent={onOpenEvent} />
+      {csrfToken && <EventStaffingRefresh eventId={event.id} departmentId={departmentId} csrfToken={csrfToken}
+        eventLabel={[event.title, event.date, event.time].join(" ")} t={t}
+        disabled={disabled || refreshing} onBusy={setRefreshing} />}
+    </li>)}</ul>
+  </>;
 }
 
 export function SyncModule({ departmentId, csrfToken, settingsPanel = false, onOpenEvent }: { departmentId: string; csrfToken: string; settingsPanel?: boolean; onOpenEvent?: (id: string) => void }) {
@@ -279,17 +302,13 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false, onO
           fr: "Événements ignorés faute de nom de rôle. Vérifiez les autorisations des services dans ChurchTools et relancez la synchronisation.",
           it: "Eventi ignorati per nomi di ruolo mancanti. Verifica i permessi dei servizi in ChurchTools e sincronizza di nuovo.",
         }[getActiveLanguage()]} ({staffingSummary.missingServiceCount})</p>}
-        {Boolean(staffingSummary.missingServiceEvents?.length) && <ul>
-          {staffingSummary.missingServiceEvents?.map(event => <li key={event.id}>
-            <ReviewServiceLink event={event} onOpenEvent={onOpenEvent} />
-          </li>)}
-        </ul>}
+        <SkippedRosterList key={"missingServiceEvents:" + departmentId + ":" + status?.lastSyncAt + ":" + connectionRevision}
+          events={staffingSummary.missingServiceEvents} departmentId={departmentId} csrfToken={csrfToken}
+          disabled={busy || !status?.configured} onOpenEvent={onOpenEvent} t={t} />
         {Boolean(staffingSummary.emptyRosterConflicts) && <p role="status">{emptyRosterWarnings[getActiveLanguage()]} ({staffingSummary.emptyRosterConflicts})</p>}
-        {Boolean(staffingSummary.emptyRosterEvents?.length) && <ul>
-          {staffingSummary.emptyRosterEvents?.map(event => <li key={event.id}>
-            <ReviewServiceLink event={event} onOpenEvent={onOpenEvent} />
-          </li>)}
-        </ul>}
+        <SkippedRosterList key={"emptyRosterEvents:" + departmentId + ":" + status?.lastSyncAt + ":" + connectionRevision}
+          events={staffingSummary.emptyRosterEvents} departmentId={departmentId} csrfToken={csrfToken}
+          disabled={busy || !status?.configured} onOpenEvent={onOpenEvent} t={t} />
         {Boolean(staffingSummary.skippedAmbiguousRoster) && <p>{t("Skipped {count} event matches that had local staffing, an existing ChurchTools link, or multiple matching local events.")
           .replace("{count}", String(staffingSummary.skippedAmbiguousRoster))}</p>}
         {staffingSummary.eventsChecked > 0 && <p>{t("If you expected more roles, check the ChurchTools account’s event and service-group visibility.")}</p>}
