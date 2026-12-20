@@ -270,6 +270,10 @@ function eventPayload(form: HTMLFormElement, draft: EventDescriptionDraft): Crea
   const source = draft.value.trim();
   const description = draft.formatted ? eventDescriptionPlainText(source) : source;
   const recurrenceInterval = String(values.get("recurrence") ?? "");
+  const openDuties = values.getAll("recurrenceOpenDuty").map(value => {
+    const [date, index, contactId] = String(value).split(":");
+    return { date, positionIndex: Number(index), contactId };
+  });
   const excludedDates = values.getAll("recurrenceExcludedDate").map(String);
   const movedDates = Array.from(values.entries()).flatMap(([name, value]) =>
     name.startsWith("recurrenceMove:") ? [{ from: name.slice("recurrenceMove:".length), to: String(value) }] : []);
@@ -286,7 +290,7 @@ function eventPayload(form: HTMLFormElement, draft: EventDescriptionDraft): Crea
     registrationEnabled: values.get("registrationEnabled") === "on",
     ...(values.get("registrationCapacity") ? { registrationCapacity: Number(values.get("registrationCapacity")) } : {}),
     delegateStaffing: values.get("delegateStaffing") === "on",
-    ...(recurrenceInterval ? { recurrence: { interval: recurrenceInterval as Exclude<RepeatInterval, "">, endDate: String(values.get("recurrenceEndDate")), ...(excludedDates.length ? { excludedDates } : {}), ...(movedDates.length ? { movedDates } : {}) } } : {}),
+    ...(recurrenceInterval ? { recurrence: { interval: recurrenceInterval as Exclude<RepeatInterval, "">, endDate: String(values.get("recurrenceEndDate")), ...(excludedDates.length ? { excludedDates } : {}), ...(movedDates.length ? { movedDates } : {}), ...(openDuties.length ? { openDuties } : {}) } } : {}),
   };
 }
 
@@ -2708,7 +2712,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           renderReferencePicker={onInsert => <EventDescriptionReferencePicker departmentId={departmentId} onInsert={onInsert} />} />
         <section className="service-planning-section event-registration-settings"><div className="service-planning-heading"><div><h3>{translate("events.publicRegistrationTitle")}</h3><p>{translate("events.publicRegistrationHelp")}</p></div></div><label className="event-registration-toggle"><input type="checkbox" name="registrationEnabled" defaultChecked={editingEvent?.registrationEnabled ?? false} /><span>{translate("events.organizerRegistrationPublicLink")}</span></label><label>{translate("events.capacity")} <span className="optional-label">{translate("events.capacityOptional")}</span><input type="number" name="registrationCapacity" min="1" max="100000" step="1" defaultValue={editingEvent?.registrationCapacity ?? ""} placeholder={translate("events.noLimit")} /></label>{editingEvent?.registrationToken && <p className="event-registration-existing-link">{translate("events.currentRegistrationLink")}: <code>{window.location.origin}/register/{editingEvent.registrationToken}</code></p>}</section>
         {!editingEvent && <ServiceRecurrence start={draftEventDate} interval={recurrenceInterval} onInterval={setRecurrenceInterval}
-          review={eventsDepartmentId === departmentId && !isLoading && !loadError && canManage ? { departmentId, csrfToken, staffNames, events, draft: { ...draftClock, isAllDay, room, location: draftLocation, positions, assetIds } } : undefined} />}
+          review={eventsDepartmentId === departmentId && !isLoading && !loadError && canManage ? { departmentId, csrfToken, staffNames, events, draft: { ...draftClock, isAllDay, room, location: draftLocation, positions: positions.filter(position => position.name.trim()), assetIds } } : undefined} />}
         {editingEvent?.seriesId && <label className="event-series-update">
           <span>{translateModuleText("Apply changes to", eventTranslations, getActiveLanguage())}</span>
           <select value={seriesEditScope} onChange={(event) => setSeriesEditScope(event.target.value as typeof seriesEditScope)}>

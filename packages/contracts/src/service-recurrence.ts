@@ -40,3 +40,16 @@ export function serviceRecurrenceDates(startDate: string, endDate: string, inter
   const scheduled = dates.filter(date => !excluded.has(date)).map(date => moves.get(date) ?? date);
   return new Set(scheduled).size === scheduled.length ? scheduled.sort() : [];
 }
+
+export function seriesDutyRosters<T extends { contactId?: string }>(dates: readonly string[], positions: readonly T[],
+  openDuties: EventRecurrence["openDuties"] = []) {
+  const rosters = new Map(dates.map(date => [date, [...positions]]));
+  for (const { date, positionIndex, contactId } of openDuties) {
+    const roster = rosters.get(date);
+    if (!roster || !Number.isInteger(positionIndex) || roster[positionIndex]?.contactId?.toLowerCase() !== contactId.toLowerCase()) return null;
+    const open = { ...roster[positionIndex] };
+    delete open.contactId;
+    roster[positionIndex] = open;
+  }
+  return rosters;
+}

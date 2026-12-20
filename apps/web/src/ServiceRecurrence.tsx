@@ -1,7 +1,7 @@
 import { restoreConflicts, visibleDutySlots, type ScheduleDraft } from "./staffing-directory";
 import type { ServiceEvent } from "@smart-church/contracts";
 import { useState } from "react";
-import { serviceRecurrenceDates, type EventRecurrence } from "@smart-church/contracts";
+import { seriesDutyRosters, serviceRecurrenceDates, type EventRecurrence } from "@smart-church/contracts";
 import { getActiveLanguage, translate } from "./i18n";
 import { formatUserDate } from "./date-format";
 
@@ -147,6 +147,8 @@ function SeriesDates({ start, interval, preview, end, min, max, onEnd, requested
 }
 
 function SeriesConflicts({ review: { departmentId, csrfToken, staffNames, draft, events }, dates }: { review: ScheduleReview; dates: string[] }) {
+  const [chosen, setChosen] = useState("");
+  const [vacancies, setVacancies] = useState<Record<string, string>>({});
   if (!dates.length || (!draft.isAllDay && !draft.startTime) ||
     (!draft.room?.trim() && !draft.assetIds?.length && !draft.positions?.some(role => role.contactId))) return null;
   const [title, person, room, asset, note] = {
@@ -162,10 +164,31 @@ function SeriesConflicts({ review: { departmentId, csrfToken, staffNames, draft,
     if (bucket) bucket.push(event);
     else nearby.set(event.eventDate, [event]);
   }
-  const conflicts = dates.flatMap(eventDate => restoreConflicts({ ...draft, eventDate },
+  const slots = visibleDutySlots(draft);
+  const selected = dates.includes(chosen) ? chosen : dates[0];
+  const keyFor = (date: string, slot: typeof slots[number]) => [date, slot.roleNumber - 1, slot.contactId].join(":");
+  const open = dates.flatMap(date => slots.flatMap(slot => {
+    const key = keyFor(date, slot);
+    return vacancies[key] === slot.role ? [{ date, positionIndex: slot.roleNumber - 1, contactId: slot.contactId, slot, key }] : [];
+  }));
+  const rosters = seriesDutyRosters(dates, draft.positions ?? [], open);
+  function toggle(key: string, role: string) {
+    setVacancies(current => {
+      const next = { ...current };
+      if (next[key] === role) delete next[key];
+      else next[key] = role;
+      return next;
+    });
+  }
+  const [leave, restore, dateLabel] = {
+    en: ["Leave duties open on selected dates", "Restore assignment", "Service date"],
+    de: ["Dienste an ausgewählten Terminen offenlassen", "Einteilung wiederherstellen", "Termin"],
+    fr: ["Laisser des postes libres à certaines dates", "Rétablir l’affectation", "Date du service"],
+    it: ["Lascia incarichi aperti in date specifiche", "Ripristina incarico", "Data del servizio"],
+  }[getActiveLanguage()];
+  const conflicts = dates.flatMap(eventDate => restoreConflicts({ ...draft, eventDate, positions: rosters?.get(eventDate) },
     [-86400000, 0, 86400000].flatMap(offset => nearby.get(new Date(Date.parse(eventDate) + offset).toISOString().slice(0, 10)) ?? []))
     .map(match => ({ ...match, eventDate })));
-  const slots = visibleDutySlots(draft);
   const contactIds = [...new Set(slots.map(slot => slot.contactId))];
   const body = JSON.stringify({ dates, contactIds, allDay: Boolean(draft.isAllDay),
     ...(!draft.isAllDay && { startTime: draft.startTime, endTime: draft.endTime || undefined }) });
@@ -179,13 +202,31 @@ function SeriesConflicts({ review: { departmentId, csrfToken, staffNames, draft,
       </li>)}</ul>
   </details>
   {contactIds.length > 0 && <AbsenceReview key={departmentId + body} body={body} departmentId={departmentId}
-    csrfToken={csrfToken} staffNames={staffNames} slots={slots} />}
+    csrfToken={csrfToken} staffNames={staffNames} slots={slots} onChoose={setChosen} />}
+  {slots.length > 0 && <details className="series-open-duties">
+    <summary>{leave} ({open.length})</summary>
+    <label>{dateLabel}<select value={selected} onChange={event => setChosen(event.target.value)}>
+      {dates.map(date => <option key={date} value={date}>{formatUserDate(date)}</option>)}
+    </select></label>
+    <ul>{slots.map(slot => {
+      const key = keyFor(selected, slot);
+      return <li key={key}><label><input type="checkbox" checked={vacancies[key] === slot.role}
+        onChange={() => toggle(key, slot.role)} />
+        <span data-no-translate>{slot.roleNumber} · {slot.role} · {staffNames.get(slot.contactId)}</span>
+      </label></li>;
+    })}</ul>
+    <ul>{open.map(({ key, date, slot }) => <li key={key}>
+      <input type="hidden" name="recurrenceOpenDuty" value={key} />
+      <span data-no-translate>{formatUserDate(date)} · {slot.role} · {staffNames.get(slot.contactId)}</span>
+      <button type="button" className="button button-quiet" onClick={() => toggle(key, slot.role)}>{restore}</button>
+    </li>)}</ul>
+  </details>}
   </>;
 }
 
 type AbsenceResult = { incomplete: boolean; conflicts: { date: string; contactId: string }[] };
-function AbsenceReview({ departmentId, csrfToken, staffNames, slots, body }: Pick<ScheduleReview, "departmentId" | "csrfToken" | "staffNames"> & {
-  slots: ReturnType<typeof visibleDutySlots>; body: string;
+function AbsenceReview({ departmentId, csrfToken, staffNames, slots, body, onChoose }: Pick<ScheduleReview, "departmentId" | "csrfToken" | "staffNames"> & {
+  slots: ReturnType<typeof visibleDutySlots>; body: string; onChoose: (date: string) => void;
 }) {
   const [result, setResult] = useState<AbsenceResult | "busy" | "error">();
   const [check, unavailable, clear, partial, failed] = {
@@ -213,9 +254,15 @@ function AbsenceReview({ departmentId, csrfToken, staffNames, slots, body }: Pic
       {result.incomplete && <p>{partial}</p>}
       {!result.incomplete && !result.conflicts.length && <p>{clear}</p>}
       {result.conflicts.length > 0 && <><strong>{unavailable} ({result.conflicts.length})</strong>
-        <ul>{result.conflicts.map(({ date, contactId }) => <li key={date + contactId} data-no-translate>
+        <ul>{result.conflicts.map(({ date, contactId }) => <li key={date + contactId}>
+          <button type="button" className="button button-quiet" data-no-translate onClick={event => {
+            onChoose(date);
+            const panel = event.currentTarget.closest("section")?.querySelector<HTMLDetailsElement>(".series-open-duties");
+            if (panel) { panel.open = true; panel.querySelector("select")?.focus(); }
+          }}>
           {[formatUserDate(date), staffNames.get(contactId), ...slots.filter(slot => slot.contactId === contactId).map(slot => slot.role)]
             .filter(Boolean).join(" · ")}
+          </button>
         </li>)}</ul></>}
     </div>}
   </div>;

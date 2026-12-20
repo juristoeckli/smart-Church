@@ -36,7 +36,7 @@ const dates = () => [...form.querySelectorAll("time")].map(el => el.dateTime).jo
 if (dates() !== "2030-01-27,2030-02-24,2030-03-31") throw Error("Last weekday preview " + dates());
 if (!clashes().includes("Volunteer, Room, Equipment") || !clashes().includes("Morning") || /Adjacent|Cancelled|Declined|Overnight/.test(clashes()))
   throw Error("Incorrect conflict preview " + clashes());
-const checkboxes = () => [...form.querySelectorAll('input[type="checkbox"]')];
+const checkboxes = () => [...form.querySelectorAll('input[name="recurrenceExcludedDate"]')];
 const omitted = () => new FormData(form).getAll("recurrenceExcludedDate").join();
 if (checkboxes().length !== 2 || checkboxes()[0].value !== "2030-02-24") throw Error("Protected first date");
 flushSync(() => checkboxes()[0].click());
@@ -104,7 +104,19 @@ absence().querySelector("button").click();
 await new Promise(resolve => setTimeout(resolve, 150));
 if (request.contactIds.join() !== "a" || request.dates.join() !== dates() ||
   !absence().textContent.includes("Lee · Band · Audio")) throw Error("Missing linked roles");
+const open = form.querySelector(".series-open-duties");
+flushSync(() => absence().querySelector("li button").click());
+if (!open.open || open.querySelector("select").value !== "2030-02-24") throw Error("Wrong duty date");
+const options = open.querySelectorAll('input[type="checkbox"]');
+flushSync(() => options[0].click());
+const vacancies = () => new FormData(form).getAll("recurrenceOpenDuty").join();
+if (vacancies() !== "2030-02-24:0:a" || !clashes().includes("Volunteer,")) throw Error("Other duty dropped");
+flushSync(() => options[1].click());
+if (clashes().includes("Volunteer,") || !clashes().includes("Room, Equipment")) throw Error("Stale overlap");
+flushSync(() => open.querySelector("button").click());
+if (vacancies() !== "2030-02-24:1:a") throw Error("Incorrect assignment restored");
 flushSync(() => checkboxes()[0].click());
+if (vacancies()) throw Error("Skipped date submitted");
 if (absence().querySelector('[role="status"]')) throw Error("Stale absence result");
 window.fetch = async () => Response.json({ incomplete: true, conflicts: [] });
 absence().querySelector("button").click();

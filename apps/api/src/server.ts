@@ -1,6 +1,6 @@
 import { archivedResponsiblesSql, confirmedResponsibleChanges } from "./service-responsible-counts.js";
 import { serviceEventPastors } from "./service-event-pastors.js";
-import { serviceIntervals, serviceRecurrenceDates, validServicePlanDuration, validServicePlanHeading, validServicePlanTiming } from "@smart-church/contracts";
+import { serviceIntervals, serviceRecurrenceDates, seriesDutyRosters, validServicePlanDuration, validServicePlanHeading, validServicePlanTiming } from "@smart-church/contracts";
 import { Readable } from "node:stream";
 import { cleanContactInput, contactInputProperties } from "./contact-input.js";
 import { creationConsentProperties, csvCreationConsentProperties, creationConsentRequirements, normalizeCsvCreationConsent, prepareCreationConsent, writeCreationConsent, PrivacyConsentError, type CreationConsentInput } from "./person-creation-consent.js";
@@ -1023,6 +1023,11 @@ const serviceEventProperties = {
   registrationEnabled: { type: "boolean" },
   registrationCapacity: { type: ["integer", "null"], minimum: 1, maximum: 100000 },
   recurrence: { type: "object", additionalProperties: false, required: ["interval", "endDate"], properties: { interval: { type: "string", enum: [...serviceIntervals] },
+    openDuties: { type: "array", maxItems: 2120, items: { type: "object", additionalProperties: false,
+      required: ["date", "positionIndex", "contactId"], properties: {
+        date: { type: "string", format: "date" }, positionIndex: { type: "integer", minimum: 0, maximum: 39 },
+        contactId: { type: "string", format: "uuid" },
+      } } },
     movedDates: { type: "array", maxItems: 52, items: { type: "object", additionalProperties: false,
       required: ["from", "to"], properties: {
         from: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
@@ -4428,6 +4433,8 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
 
   const responsibles = localServiceResponsibles(event);
   const dates = event.recurrence ? serviceRecurrenceDates(event.eventDate, event.recurrence.endDate, event.recurrence.interval, event.recurrence.excludedDates, event.recurrence.movedDates) : [event.eventDate];
+  const rosters = seriesDutyRosters(dates, event.positions ?? [], event.recurrence?.openDuties);
+  if (!rosters) return reply.code(400).send({ error: "Check the dates and assigned volunteers for the duties left open." });
   const seriesId = event.recurrence ? randomUUID() : null;
   const timePlan = seriesId ? reusableServicePlan(event.timePlan ?? []) : event.timePlan ?? [];
   const client = await pool.connect();
@@ -4452,7 +4459,7 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
                    CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
                    location, description, description_markdown, room, asset_ids, positions, time_plan, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id,
                    registration_enabled, registration_capacity, registration_waitlist_mode, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, delegate_staffing, fact_definition_ids, built_in_fact_keys, 0::int AS registration_count`,
-        [randomUUID(), selectedDepartmentId, event.title, event.kind, date, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(event.positions)), JSON.stringify(timePlan), seriesId, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.additional, event.delegateStaffing ?? false, factSelection.factDefinitionIds ?? null, factSelection.builtInFactKeys ?? null, event.descriptionMarkdown ?? null],
+        [randomUUID(), selectedDepartmentId, event.title, event.kind, date, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(rosters.get(date))), JSON.stringify(timePlan), seriesId, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.additional, event.delegateStaffing ?? false, factSelection.factDefinitionIds ?? null, factSelection.builtInFactKeys ?? null, event.descriptionMarkdown ?? null],
       );
       rows.push(result.rows[0]);
       await syncEventPositionResponses(client, selectedDepartmentId, result.rows[0].id, result.rows[0].positions);

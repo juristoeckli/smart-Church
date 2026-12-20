@@ -426,11 +426,12 @@ export interface VisitorFollowUp {
   checkedInAt: string;
 }
 
-export { serviceIntervals, serviceRecurrenceDates } from "./service-recurrence.js";
+export { serviceIntervals, serviceRecurrenceDates, seriesDutyRosters } from "./service-recurrence.js";
 export interface EventRecurrence {
   interval: typeof import("./service-recurrence.js").serviceIntervals[number];
   excludedDates?: string[];
   movedDates?: { from: string; to: string }[];
+  openDuties?: { date: string; positionIndex: number; contactId: string }[];
   endDate: string;
 }
 
