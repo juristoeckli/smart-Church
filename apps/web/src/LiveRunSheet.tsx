@@ -6,7 +6,7 @@ import { staffingPlaceholder } from "./StaffingPerson";
 import { ServicePlanPeople } from "./ServicePlanPeople";
 import { effectiveServicePlanRoles, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { LiveRunSheetSession } from "./LiveRunSheetSession";
-import { runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } from "./live-run-sheet-schedule";
+import { nextTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } from "./live-run-sheet-schedule";
 import { useLiveTeamNotes } from "./use-live-team-notes";
 import { AgendaTeamPicker, AgendaTeamPreference, unavailableTeam } from "./AgendaTeamPreference";
 import { viewLabels, type NoteView } from "./agenda-note-view";
@@ -148,6 +148,19 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
   }[getActiveLanguage()];
   const cues = visible && teamNotes.choices.length ? event.timePlan.filter(item =>
     !item.songRestricted && !item.isSectionHeading && teamNotes.forItem(item.agendaItemId).length > 0) : [];
+  function upcomingCue(index: number, title: string, agendaItemId?: string) {
+    if (!event.timePlan || !teamNotes.active || teamNotes.missing || !cues.length) return null;
+    const cue = nextTeamCue(event.timePlan, index, title, agendaItemId, cues);
+    if (!cue) return null;
+    const row = rows.find(entry => entry.item === cue.anchor);
+    const label = { en: "Next team cue", de: "Nächster Teamhinweis", fr: "Prochaine consigne", it: "Prossima indicazione" }[getActiveLanguage()];
+    return <section aria-label={label}>
+      <p>{label}{row && scheduledLabel(row) && " · " + scheduledLabel(row)}</p>
+      <ul>{cue.items.map(item => <li key={item.agendaItemId}>
+        <strong data-no-translate>{item.title}</strong>{details(item)}
+      </li>)}</ul>
+    </section>;
+  }
   const session = visible && <>
     {teamNotes.choices.length > 0 && <label>{view}<select value={teamNotes.active} onChange={e => noteView.setFocus(e.target.value)}>
       {teamNotes.missing && <option value={teamNotes.active} disabled>{unavailableTeam()}</option>}
@@ -159,7 +172,7 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
     {teamNotes.choices.length > 0 && <AgendaTeamPreference view={noteView} missing={teamNotes.missing} />}
     {teamNotes.loaded && teamNotes.missing && !teamNotes.choices.length && <p role="status">{unavailableTeam()}</p>}
     {teamNotes.unavailable && <p role="status">Could not load run-sheet notes.</p>}
-    <LiveRunSheetSession eventId={event.id} departmentId={departmentId} csrfToken={csrfToken}
+    <LiveRunSheetSession renderNextCue={upcomingCue} eventId={event.id} departmentId={departmentId} csrfToken={csrfToken}
     renderItemDetails={(index, title, agendaItemId) => {
       const item = event.timePlan?.[index];
       return item && item.title === title && (!agendaItemId || item.agendaItemId === agendaItemId) ? details(item) : null;

@@ -22,7 +22,8 @@ function Countdown({ sample }: { sample: LiveSample }) {
   return <p role="timer">{display} {remaining >= 0 ? "remaining" : "over planned time"}</p>;
 }
 
-export function LiveRunSheetSession({ eventId, departmentId, csrfToken, canManage, renderItemDetails, children }: {
+export function LiveRunSheetSession({ eventId, departmentId, csrfToken, canManage, renderItemDetails, renderNextCue, children }: {
+  renderNextCue?: (index: number, title: string, agendaItemId?: string) => ReactNode;
   renderItemDetails?: (index: number, title: string, agendaItemId?: string) => ReactNode;
   eventId: string; departmentId: string; csrfToken: string; canManage: boolean; children: ReactNode;
 }) {
@@ -135,6 +136,7 @@ export function LiveRunSheetSession({ eventId, departmentId, csrfToken, canManag
       <p>{active.nextTitle ? <>Next · <strong>{active.nextTitle}</strong>
         {active.nextIndex !== undefined && renderItemDetails?.(active.nextIndex, active.nextTitle, active.nextAgendaItemId)}</> : "Last run-sheet item."}</p>
       {renderSongs(active.nextSongCues)}
+      {!connectionError && renderNextCue?.(active.index, active.title, active.agendaItemId)}
       {canControl && <div className="button-row" role="group" aria-label="Live run sheet controls">
         <button type="button" disabled={busy || !active.previous} onClick={() => void command("previous")}>Previous</button>
         <button type="button" disabled={busy || !active.nextTitle} onClick={() => void command("next")}>Next</button>

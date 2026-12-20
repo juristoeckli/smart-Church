@@ -13,7 +13,7 @@ const hooks = registerHooks({
   },
 });
 const { liveSegments, scheduleServicePlan, servicePlanHeadingDurations, validServicePlanHeading, validServicePlanTiming } = await import("../../../packages/contracts/src/index.ts");
-const { runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } = await import("../src/live-run-sheet-schedule.ts");
+const { nextTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } = await import("../src/live-run-sheet-schedule.ts");
 hooks.deregister();
 
 const segmentPlan = [
@@ -50,6 +50,20 @@ assert.deepEqual(liveSegments(phasePlan.slice(0,3)),[{start:0,anchor:0,end:1},{s
 assert.deepEqual(untimedRunSheetItems(phasePlan.slice(0,3),timedRunSheet({
   timePlan:phasePlan.slice(0,3),startTime:"10:00",
 })),[phasePlan[2]]);
+const cuePlan = [
+  {title:"Welcome", agendaItemId:"a",durationMinutes:3},
+  {title:"Current song",songId:"s",durationMinutes:0},
+  {title:"Reading",durationMinutes:5},
+  {title:"Private",songRestricted:true,durationMinutes:2},
+  {title:"Set",durationMinutes:10},
+  {title:"Song",songId:"b",durationMinutes:0},
+];
+const selectedCues = [cuePlan[1],cuePlan[3],cuePlan[4],cuePlan[5]];
+assert.deepEqual(nextTeamCue(cuePlan,0,"Welcome","a",selectedCues),{anchor:cuePlan[4],items:cuePlan.slice(4)});
+assert.equal(nextTeamCue(cuePlan,0,"Welcome","stale",selectedCues),undefined);
+assert.equal(nextTeamCue(cuePlan,4,"Set",undefined,selectedCues),undefined);
+assert.equal(nextTeamCue(cuePlan,0,"Welcome","a",[]),undefined);
+console.log("PASS next team cue skips current songs, unrelated items, restricted songs and stale anchors");
 const groups = scheduledSongGroups(segmentPlan);
 assert.deepEqual(groups.get(segmentPlan[1]), [segmentPlan[0], segmentPlan[2], segmentPlan[4]]);
 assert.deepEqual(groups.get(segmentPlan[5]), [segmentPlan[6]]);

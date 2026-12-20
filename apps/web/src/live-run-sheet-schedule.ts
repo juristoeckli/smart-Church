@@ -1,6 +1,20 @@
 import { liveSegments, isZeroDurationSong, type ServicePlanItem, type TimedRunSheetItem } from "@smart-church/contracts";
 export { timedRunSheet } from "@smart-church/contracts";
 
+export function nextTeamCue(plan: ServicePlanItem[], index: number, title: string, agendaItemId: string | undefined,
+  cues: readonly ServicePlanItem[]) {
+  const active = plan[index];
+  if (!active || active.title !== title || (agendaItemId && active.agendaItemId !== agendaItemId)) return;
+  const segments = liveSegments(plan);
+  const current = segments.findIndex(segment => segment.anchor === index);
+  if (current < 0) return;
+  const visible = new Set(cues);
+  for (const { start, end, anchor } of segments.slice(current + 1)) {
+    const items = plan.slice(start, end).filter(item => !item.songRestricted && !item.isSectionHeading && visible.has(item));
+    if (items.length) return { anchor: plan[anchor], items };
+  }
+}
+
 export function runSheetSections(plan: readonly ServicePlanItem[]) {
   const sections = new Map<ServicePlanItem, string>();
   let heading: string | undefined;
