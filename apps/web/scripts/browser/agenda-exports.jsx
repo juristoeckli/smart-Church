@@ -4,6 +4,7 @@ import { EventAgendaGroupNotes } from "../../src/EventAgendaGroupNotes";
 import { SongTimingReview, servicePlanArrangementPatch, servicePlanSongPatch } from "../../src/WorshipArrangementDuration";
 import { EventSongSequence } from "../../src/EventSongSequence";
 import { sectionItemTotals, ServicePlanHeadingEditor } from "../../src/ServicePlanHeadingEditor";
+import { CopyEventAgenda } from "../../src/CopyEventAgenda";
 import { servicePlanPrintHtml } from "../../src/service-plan-print";
 import { agendaPdfRows } from "../../src/print-agenda-view";
 
@@ -105,6 +106,36 @@ async function check() {
     throw Error("Automatic total must clear only the fixed duration");
   root.render(<ServicePlanHeadingEditor item={{ ...heading, ...patch }} duration={360} onChange={() => {}} />);
   await waitFor(() => document.body.innerText.includes("Displayed duration 6:00") && !button("Use automatic total"));
+  let copied;
+  const source = { id: "one", title: "Sunday", eventDate: "2026-12-20", startTime: "10:00", timePlan: [
+    heading, { ...cue, title: "Repeat", durationMinutes: 5, notes: "private" },
+    { ...cue, title: "Repeat", arrangementUnavailable: true, responsibleContactIds: ["private"] },
+    { ...cue, title: "Hidden song", songRestricted: true },
+  ] };
+  root.render(<CopyEventAgenda events={[source, { ...source, id: "two", title: "Next" }]}
+    date={source.eventDate} today={source.eventDate} formatTime={e => e.startTime} onCopy={items => { copied = items; }} />);
+  await waitFor(() => document.querySelector("select"));
+  const selectSource = id => {
+    const select = document.querySelector("select");
+    select.value = id;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  selectSource("one");
+  await waitFor(() => button("Replace draft agenda"));
+  document.querySelector("summary").click();
+  if (document.body.textContent.includes("Hidden song") || !document.body.textContent.includes("Selected arrangement unavailable"))
+    throw Error("Incorrect copied arrangement preview");
+  button("Clear selection").click();
+  await waitFor(() => button("Replace draft agenda").disabled);
+  button("Select all").click();
+  await waitFor(() => !button("Replace draft agenda").disabled);
+  document.querySelectorAll("input[type=checkbox]")[1].click();
+  await waitFor(() => document.querySelector("summary").textContent.includes("2/3"));
+  button("Replace draft agenda").click();
+  if (copied.length !== 2 || !copied[0].isSectionHeading || !copied[1].arrangementUnavailable ||
+      JSON.stringify(copied).includes("private")) throw Error("Selected plan did not preserve order and privacy");
+  selectSource("two");
+  await waitFor(() => document.querySelector("summary").textContent.includes("3/3"));
   root.render(<Fixture />);
   await waitFor(() => button("Export my view"));
   const filter = [...document.querySelectorAll("label")].find(el => el.textContent.includes("Only items with notes"));
