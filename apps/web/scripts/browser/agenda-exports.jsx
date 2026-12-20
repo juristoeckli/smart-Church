@@ -117,6 +117,26 @@ async function check() {
   filterSongs("");
   chooseRole("");
   await waitFor(() => document.querySelectorAll("ol li").length === 2);
+  const direct = viewerContactId => <EventSongSequence key={viewerContactId} viewerContactId={viewerContactId}
+    plan={[{ ...cue, title: "Other", responsibleContactIds: ["other"] },
+      { ...cue, responsibleContactIds: ["other", "self"] },
+      { ...cue, songRestricted: true, responsibleContactIds: ["self"] }]}
+    songs={[timedSong]} title="Sunday" context="Church" departmentId="demo"
+    responsibility={() => "Same Name"} timeAt={() => "10:00"} openSong={() => {}} />;
+  root.render(direct("self"));
+  await waitFor(() => !document.querySelector("details").open);
+  document.querySelector("summary").click();
+  await waitFor(() => document.querySelector("#event-detail-songs select"));
+  const personal = document.querySelector("#event-detail-songs select");
+  personal.value = "mine";
+  personal.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => document.querySelectorAll("ol li").length === 1);
+  if (document.querySelector("ol li").value !== 2) throw Error("Direct responsibility matched a name instead of ID");
+  root.render(direct(undefined));
+  await waitFor(() => !document.querySelector("details").open);
+  document.querySelector("summary").click();
+  await waitFor(() => document.querySelectorAll("ol li").length === 2);
+  if (document.querySelector("#event-detail-songs select")) throw Error("Unlinked viewer has personal duties");
   let change;
   const review = (minutes, disabled = false) => <SongTimingReview
     plan={[{ ...cue, title: "Opening", durationMinutes: minutes }, cue, { ...cue, songRestricted: true }]}

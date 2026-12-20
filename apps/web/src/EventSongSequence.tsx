@@ -22,10 +22,10 @@ const pdfLabels = {
 };
 
 const roleLabels = {
-  en: ["Song responsibility", "All roles", "My roles"],
-  de: ["Liedverantwortung", "Alle Dienste", "Meine Dienste"],
-  fr: ["Responsabilité musicale", "Tous les rôles", "Mes rôles"],
-  it: ["Responsabilità musicale", "Tutti i ruoli", "I miei ruoli"],
+  en: ["Song responsibility", "All roles", "My assignments"],
+  de: ["Liedverantwortung", "Alle Dienste", "Meine Einsätze"],
+  fr: ["Responsabilité musicale", "Tous les rôles", "Mes affectations"],
+  it: ["Responsabilità musicale", "Tutti i ruoli", "I miei incarichi"],
 };
 const roleKey = (name: string) => name.trim().normalize("NFC").toLocaleLowerCase();
 
@@ -43,7 +43,7 @@ const songListLabels = {
   it: ["Stampa scaletta", "Esporta canti (CSV)", "Sezione", "Elemento", "Consenti i popup per stampare la scaletta."],
 };
 
-export function EventSongSequence({ plan, positions = [], songs, timeAt, openSong, title, context, responsibility, departmentId, localFiles, importedFiles }: {
+export function EventSongSequence({ plan, viewerContactId, positions = [], songs, timeAt, openSong, title, context, responsibility, departmentId, localFiles, importedFiles }: {
   departmentId: string;
   localFiles: boolean;
   importedFiles: boolean;
@@ -52,6 +52,7 @@ export function EventSongSequence({ plan, positions = [], songs, timeAt, openSon
   context: string;
   plan: ServicePlanItem[];
   positions?: readonly ServicePosition[];
+  viewerContactId?: string;
   songs: WorshipSong[];
   timeAt: (item: ServicePlanItem, index: number) => string;
   openSong: (id: string, arrangementId?: string) => void;
@@ -87,13 +88,16 @@ export function EventSongSequence({ plan, positions = [], songs, timeAt, openSon
   }
   const mine = new Set(positions.filter(position => position.canRespond &&
     (position.responseStatus ?? position.sourceResponseStatus) !== "declined").map(position => roleKey(position.name)));
-  const hasMine = Array.from(roles.keys()).some(key => mine.has(key));
+  const isMine = (item: ServicePlanItem) =>
+    Boolean(viewerContactId && item.responsibleContactIds?.includes(viewerContactId)) ||
+    effectiveServicePlanRoles(item).some(role => mine.has(roleKey(role)));
+  const hasMine = selections.some(({ item }) => isMine(item));
   const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const entries = selections.map((entry, order) => ({
     ...entry, order, overrun: formatArrangementDuration(excess.get(entry.index)),
   })).filter(({ item, song, arrangement, people }) => {
-    if (roleFilter && !effectiveServicePlanRoles(item).some(role =>
-      roleFilter === "mine" ? mine.has(roleKey(role)) : roleFilter === "role:" + roleKey(role))) return false;
+    if (roleFilter === "mine" && !isMine(item)) return false;
+    if (roleFilter.startsWith("role:") && !effectiveServicePlanRoles(item).some(role => roleFilter === "role:" + roleKey(role))) return false;
     if (!terms.length) return true;
     const details = servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage());
     const text = [sections.get(item), item.title, details, people].join(" ").toLowerCase();
@@ -172,7 +176,7 @@ export function EventSongSequence({ plan, positions = [], songs, timeAt, openSon
   }
   return <details id="event-detail-songs" className="event-details-section" onToggle={e => setExpanded(e.currentTarget.open)}>
     <summary>{translate("events.agendaSongs")} ({terms.length || roleFilter ? entries.length + " / " : ""}{selections.length})</summary>
-    {expanded && (roles.size > 0 || roleFilter) && <label>{roleLabel}
+    {expanded && (roles.size > 0 || hasMine || roleFilter) && <label>{roleLabel}
       <select value={roleFilter} onChange={event => setRoleFilter(event.currentTarget.value)}>
         <option value="">{allRoles}</option>
         {(hasMine || roleFilter === "mine") && <option value="mine">{myRoles}</option>}

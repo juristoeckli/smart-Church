@@ -4242,13 +4242,17 @@ app.get<{ Querystring: { eventId?: string; openDuties?: boolean } }>("/api/event
     const canViewAttachments = !row.source_system && !row.cancelled_at && linkedContact.rows[0]?.active_contact
       && positions.some((position, index) => position.canRespond && position.responseStatus !== "declined"
         && identifiableAssignment(row.positions?.[index]));
+    const visiblePlan = staffingCategories && !canFillEventRoles
+      ? redactStaffingAgenda(visibleEvent.timePlan ?? [], visibleEvent.positions ?? [], visibleStaffing)
+      : visibleEvent.timePlan;
+    const viewerAgendaContactId = currentContactId && linkedContact.rows[0]?.active_contact &&
+      visiblePlan?.some(item => item.responsibleContactIds?.includes(currentContactId)) ? currentContactId : undefined;
     return { ...visibleEvent, ...(canManageRegistrations ? { rosterRevision: row.roster_revision } : {}), ...(canViewAttachments ? { canViewAttachments: true } : {}),
       ...(row.churchtools_attachment_source ? { churchToolsAttachmentSource: true } : {}),
       ...(churchToolsSavedFiles.has(event.id) ? { churchToolsSavedAttachmentSource: true } : {}),
       ...(canFillEventRoles ? { canFillEventRoles: true } : {}),
-      ...(staffingCategories && !canFillEventRoles ? {
-        timePlan: redactStaffingAgenda(visibleEvent.timePlan ?? [], visibleEvent.positions ?? [], visibleStaffing),
-      } : {}), pastorNames, positions };
+      ...(viewerAgendaContactId ? { viewerAgendaContactId } : {}),
+      timePlan: visiblePlan, pastorNames, positions };
   });
   if (request.query.openDuties) return visibleEvents.flatMap(event => {
     const roles = event.positions.filter(position => position.canClaim).map(position => position.name);

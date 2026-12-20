@@ -357,6 +357,8 @@ export interface ServicePlanTemplate {
 }
 
 export interface ServiceEvent extends ServiceEventFactSelection {
+  /** Signed-in member's active contact, only when directly assigned in the visible agenda. */
+  viewerAgendaContactId?: string;
   rosterRevision?: string;
   archivedResponsibles?: { local: number; synced: number };
   pastorNames?: string[];

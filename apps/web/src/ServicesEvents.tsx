@@ -2523,7 +2523,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       {canManage && eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && detailsEvent.eventDate <= today &&
         <EventSongUsageReview onSaved={refreshReviews} key={departmentId + ":" + detailsEvent.id} eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken}
           songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}
-      {hasSongSequence && <EventSongSequence positions={detailsEvent.positions} key={departmentId + ":" + detailsEvent.id} title={detailsEvent.title}
+      {hasSongSequence && <EventSongSequence viewerContactId={detailsEvent.viewerAgendaContactId} positions={detailsEvent.positions} key={departmentId + ":" + detailsEvent.id} title={detailsEvent.title}
         departmentId={departmentId} localFiles={Boolean(worshipFileAccess)} importedFiles={canViewChurchToolsArrangementFiles}
         context={[formatEventDate(detailsEvent.eventDate), eventTimeLabel(detailsEvent), departmentTimeZone, detailsEvent.location, detailsEvent.room].filter(Boolean).join(" · ")}
         plan={detailsEvent.timePlan ?? []}
