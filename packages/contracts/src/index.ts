@@ -232,15 +232,24 @@ export type LiveSegment = { start: number; anchor: number; end: number };
 
 export function liveSegments(plan: ServicePlanItem[]): LiveSegment[] {
   const segments: LiveSegment[] = [];
-  for (const [index, item] of plan.entries()) {
-    if (item.isSectionHeading || isZeroDurationSong(item)) continue;
-    const previous = segments.at(-1);
-    if (previous) previous.end = index;
-    segments.push({ start: previous ? index : 0, anchor: index, end: plan.length });
+  // A medley can span headings, but never a change of service phase.
+  for (let start = 0; start < plan.length;) {
+    let end = start + 1;
+    while (end < plan.length && plan[end].timing === plan[start].timing) end++;
+    let previous: LiveSegment | undefined;
+    let firstContent = -1;
+    for (let index = start; index < end; index++) {
+      const item = plan[index];
+      if (item.isSectionHeading) continue;
+      if (firstContent < 0) firstContent = index;
+      if (isZeroDurationSong(item)) continue;
+      if (previous) previous.end = index;
+      previous = { start: previous ? index : start, anchor: index, end };
+      segments.push(previous);
+    }
+    if (!previous && firstContent >= 0) segments.push({ start, anchor: firstContent, end });
+    start = end;
   }
-  // An all-zero-song agenda still has one untimed live segment.
-  const firstContent = plan.findIndex(item => !item.isSectionHeading);
-  if (firstContent >= 0 && !segments.length) segments.push({ start: 0, anchor: firstContent, end: plan.length });
   return segments;
 }
 

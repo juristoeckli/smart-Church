@@ -47,5 +47,16 @@ try {
   assert.equal(last.nextTitle, null);
   assert.equal(last.nextIndex, undefined);
   assert.equal(last.nextAgendaItemId, undefined);
+  active.index = 0;
+  plan.forEach((item, index) => { item.timing = index === 0 ? "before-service" : "service"; });
+  row.live_run_sheet.planHash = createHash("sha256").update(JSON.stringify(plan)).digest("hex");
+  const preparation = await read();
+  assert.deepEqual(preparation.includedSongs ?? [], []);
+  assert.equal(preparation.nextIndex, 3);
+  assert.deepEqual(preparation.nextSongCues.map(cue => cue.title), ["Restricted song", "Chorus"]);
+  active.index = 3;
+  const service = await read();
+  assert.deepEqual(service.songCues, preparation.nextSongCues);
+  console.log("PASS opening songs remain with the service and preserve access restrictions");
   console.log("PASS live agenda preview skips headings and included songs and preserves item identity");
 } finally { await app.close(); }
