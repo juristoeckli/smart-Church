@@ -91,6 +91,14 @@
 .qualification-review-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.6rem; border: 1px solid var(--line); border-radius: 6px; }
 .qualification-review-list li > div:first-child { display: grid; gap: 0.2rem; }
 .qualification-review-list li > div:last-child { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.template-arrangement { min-width: 0; overflow-wrap: anywhere; }
+.template-arrangement small { display: block; }
+.service-timeplan-row .template-arrangement select {
+  width: 100%; min-width: 0; height: 33px; padding: 6px 8px; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--panel); color: var(--ink); font-size: 10px;
+}
+.service-timeplan-row .template-arrangement label { display: block; font-size: 0; }
+.service-timeplan-row .template-arrangement small { margin-top: .25rem; font-size: .75rem; }
 #event-detail-facts { min-width: 0; overflow-x: auto; }
 #event-detail-facts table { margin-block: 1rem; }
 #event-detail-facts tfoot { font-weight: 650; }

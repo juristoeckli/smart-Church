@@ -25,7 +25,7 @@ function arrangementDuration(song: WorshipSong | undefined, arrangementId: strin
 
 export function servicePlanArrangementPatch(item: ServicePlanItem, song: WorshipSong | undefined, arrangementId: string | undefined): Partial<ServicePlanItem> {
   if (item.songRestricted) return {};
-  const duration = arrangementDuration(song, arrangementId);
+  const duration = arrangementDuration(song, arrangementId ?? activeDefaultArrangementId(song));
   return {
     arrangementId,
     ...(item.arrangementUnavailable ? { arrangementUnavailable: undefined } : {}),
