@@ -108,6 +108,12 @@ async function check() {
   actions()[2][1].click();
   await tick();
   if (actions()[3][0].disabled) throw Error("Limit must update after removing recipients");
+  root.render(<ServiceStaffEmail key="pending" event={events[1]} events={events} contacts={contacts}
+    pendingOnly initialEventIds={["Second"]} rosterMatches={(position, event, index) => event.id === "Second" && index === 1}
+    departmentId="site" csrfToken="" />);
+  await tick();
+  if (!document.body.innerText.includes("Only selected pending duties") || document.body.innerText.includes("Add another event")
+    || !document.body.innerText.includes("Lee Example · Band") || document.body.innerText.includes("Pat Example") || document.body.innerText.includes("Video")) throw Error("Pending scope " + document.body.innerText.slice(0, 300));
   document.body.textContent = "PASS staff mail dates";
 }
 check().catch(error => { document.body.textContent = String(error); });

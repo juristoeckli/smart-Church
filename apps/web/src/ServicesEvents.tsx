@@ -911,7 +911,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const [calendarMonth, setCalendarMonth] = useState(() => departmentDateString(departmentTimeZone).slice(0, 7));
   const [detailsRecord, setDetailsEvent] = useState<ServiceEvent | null>(null);
   const detailsEvent = useMemo(() => detailsRecord && withVisiblePastors(detailsRecord, staffNames, isPastorServiceRole), [detailsRecord, staffNames]);
-  const [rosterMail, setRosterMail] = useState<{ department: string; ids: string[]; matches: (position: ServicePosition) => boolean }>();
+  const [rosterMail, setRosterMail] = useState<{ department: string; ids: string[]; pendingOnly?: boolean; matches: (position: ServicePosition, event: ServiceEvent, index: number) => boolean }>();
   useEffect(() => {
     if (!detailsEvent || rosterMail?.department !== departmentId || rosterMail.ids[0] !== detailsEvent.id) {
       setRosterMail(undefined);
@@ -2435,7 +2435,17 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         {scheduleView === "roster" && canManage ? (!staffingMatrix || isLoading || loadError ? <p className="empty-state">{loadError ? translate("events.scheduleLoadFailed") : translate("events.loading")}</p> : <>
           {!detailsEvent && <EventStaffingSubscriptions positionRoles={dutyRosterEvents.flatMap(event => (event.positions ?? []).filter(dutyPositionMatches))}
             watch={staffingRoleWatches} />}
-          <StaffingRosterMatrix renderPlanner={(roleId, dates, fixedSlots) => {
+          <StaffingRosterMatrix onPendingDraft={canEmailStaff ? slots => {
+            const dates = [...new Map(slots.map(({ event }) => [event.id, event])).values()];
+            if (!dates.length || dates.length > 10) return onNotice(translate("events.markedMailLimit"));
+            const key = (position: ServicePosition, item: ServiceEvent, index: number) =>
+              JSON.stringify([item.id, index, position.contactId, position.name, position.staffingRoleId]);
+            const selected = new Set(slots.map(({ event, index }) => key(event.positions![index], event, index)));
+            setRosterMail({ department: departmentId, ids: dates.map(item => item.id), pendingOnly: true,
+              matches: (position, item, index) => selected.has(key(position, item, index))
+                && (position.responseStatus ?? position.sourceResponseStatus ?? "pending") === "pending" });
+            setDetailsEvent(dates[0]);
+          } : undefined} renderPlanner={(roleId, dates, fixedSlots) => {
             const role = staffingRoleCatalog.roles.find(item => !item.archivedAt && item.id.toLowerCase() === roleId);
             if (!role) return null;
             const ids = dates.map(item => item.id).sort();
@@ -2554,6 +2564,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           void loadEvents();
         }} />{onOpenCalendarAppointment && <ServiceEventCalendarLinks key={detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id} onOpen={onOpenCalendarAppointment} onOpenSignupGroup={onOpenSignupGroup} />}{canEmailStaff && eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <ServiceStaffEmail key={departmentId + ":" + detailsEvent.id}
         event={detailsEvent} events={events} contacts={contacts} departmentId={departmentId} csrfToken={csrfToken} agendaRequestId={staffAgendaRequestId}
+        pendingOnly={rosterMail?.department === departmentId && rosterMail.ids[0] === detailsEvent.id && rosterMail.pendingOnly}
         rosterMatches={rosterMail?.department === departmentId && rosterMail.ids[0] === detailsEvent.id ? rosterMail.matches : undefined}
         initialEventIds={rosterMail?.department === departmentId && rosterMail.ids[0] === detailsEvent.id ? rosterMail.ids : undefined} />}{onOpenEventChat && !detailsEvent.cancelledAt && !detailsEvent.importedFrom && <ServiceEventChat key={departmentId + ":" + detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id} csrfToken={csrfToken} canInvite={canInviteEventChat} onOpen={onOpenEventChat} />}{canManage && !detailsEvent.cancelledAt && <EventVolunteerAvailabilityWarning key={`${departmentId}:${detailsEvent.id}`} departmentId={departmentId} event={detailsEvent} onReload={signal => loadEvents(signal, true)} schedule={eventsDepartmentId === departmentId ? events : []} onOpenSlot={openRosterSlot} t={(message) => translateModuleText(message, eventTranslations, getActiveLanguage())} />}{canManage && <ServiceEventFactsPanel key={"facts:" + departmentId + ":" + detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} eventDate={detailsEvent.eventDate} />}{detailsEvent.cancelledAt && <p className="event-details-summary"><strong>Cancelled</strong> · {detailsEvent.cancellationReason || "No reason provided"} · {new Date(detailsEvent.cancelledAt).toLocaleString()}{detailsEvent.cancelledBy ? ` · by ${detailsEvent.cancelledBy}` : ""}</p>}{(detailsEvent.description || detailsEvent.descriptionMarkdown) && <EventDescription className="event-details-description"
         source={detailsEvent.descriptionMarkdown} fallback={detailsEvent.description} referenceLabels={detailReferenceLabels}

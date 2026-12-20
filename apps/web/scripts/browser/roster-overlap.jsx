@@ -25,8 +25,8 @@ window.fetch = async (path, options) => {
   return Response.json({ ...base, conflicts: [conflict, conflict, { ...conflict, positionIndex: 1, name: "Declined" }] });
 };
 const root = createRoot(document.getElementById("root"));
-function render(matrix, schedule) {
-  root.render(<StaffingRosterMatrix departmentId="dept" onReviewAbsences={origin => { reviewed = origin; }} matrix={matrix} schedule={schedule}
+function render(matrix, schedule, onPendingDraft) {
+  root.render(<StaffingRosterMatrix onPendingDraft={onPendingDraft} departmentId="dept" onReviewAbsences={origin => { reviewed = origin; }} matrix={matrix} schedule={schedule}
   markedEvents={new Set()} today="2026-11-20" onOpenSlot={(event, index) => { opened = [event.id, index]; }} />);
  }
 render(matrix, schedule);
@@ -137,6 +137,20 @@ async function check() {
   const reminderCsv = await csv.text();
   if (!reminderCsv.includes("Last unanswered request reminder") || !reminderCsv.includes("Early") || reminderCsv.includes("Late"))
     throw Error("Wrong reminder export");
+  let draft;
+  render(buildStaffingMatrix(requests, [{ id: "person", firstName: "Lee", lastName: "Example" }],
+    () => true, d => d, event => event.startTime), requests, slots => { draft = slots; });
+  await pause();
+  const reviewDraft = () => [...coveragePanel.querySelectorAll("button")].find(button => button.textContent.includes("Review email"));
+  if (!reviewDraft().disabled) throw Error("Draft without selection");
+  coveragePanel.querySelector("tbody input").click();
+  await pause();
+  reviewDraft().click();
+  if (draft.length !== 1 || draft[0].event.id !== "a" || draft[0].index !== 0) throw Error("Draft scope");
+  requestFilter.value = "missing";
+  requestFilter.dispatchEvent(new Event("change", { bubbles: true }));
+  await pause();
+  if (!reviewDraft().disabled) throw Error("Selection retained after filter change");
   document.body.textContent = "PASS roster overlaps";
 }
 check().catch(error => { document.body.textContent = String(error); });

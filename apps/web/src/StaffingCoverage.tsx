@@ -99,7 +99,10 @@ export function coverageGroups(gaps: { event: ServiceEvent; index: number }[]) {
   return [...groups].filter(([, events]) => events.size >= 2);
 }
 
-export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner }: {
+export type PendingDraft = (slots: { event: ServiceEvent; index: number }[]) => void;
+
+export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, onPendingDraft }: {
+  onPendingDraft?: PendingDraft;
   renderPlanner?: CoveragePlanner;
   matrix: StaffingMatrix; onOpenSlot: (event: ServiceEvent, index: number) => void; onNotice: (message: string) => void;
 }) {
@@ -132,6 +135,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner }
       } else if (filter === "gaps" ? role.status === "Requested" : role.status !== filter) return [];
       return [{
         event: row.event, index: role.index,
+        mailable: pendingReport && Boolean(onPendingDraft && role.contactId),
         roleId: role.status === "Requested" ? undefined : editableRole(row.event, role.index),
         token: JSON.stringify([role.index, role.name, role.status, row.event.positions?.[role.index]?.contactId]),
         cells: [row.date, row.time, row.event.title, row.location, category.name, role.name, role.index + 1, label,
@@ -144,8 +148,9 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner }
     fr: ["Choisir", "Sélectionnez un poste par événement pour le même rôle dans au moins deux événements pour obtenir un aperçu.", "Effacer la sélection"],
     it: ["Seleziona", "Seleziona una posizione per evento per lo stesso ruolo in almeno due eventi per vedere l’anteprima.", "Cancella selezione"],
   }[getActiveLanguage()];
-  const selectionKey = (item: typeof details[number]) => JSON.stringify([item.roleId, item.event.id]);
-  const selected = details.filter(item => item.roleId && choices.get(selectionKey(item)) === item.token);
+  const selectionKey = (item: typeof details[number]) => JSON.stringify([item.roleId ?? item.index, item.event.id]);
+  const selected = details.filter(item => (item.roleId || item.mailable) && choices.get(selectionKey(item)) === item.token);
+  const canDraft = details.some(row => row.mailable);
   const selectable = renderPlanner && details.some(item => item.roleId);
   const headings = byEvent ? [date, time, eventTitle, location, columns[0], columns[1], slot, status, ...(pendingReport ? [lastReminder] : [])]
     : eventTotals ? [date, time, eventTitle, location, ...columns.slice(2)] : columns;
@@ -189,6 +194,10 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner }
       <button type="button" className="button button-secondary" disabled={!report.length} onClick={exportCsv}>{byEvent ? exportDetails : download}</button>
       <button type="button" className="button button-secondary" disabled={!report.length} onClick={printReport}>{byEvent ? printDetails : print}</button>
     </div>
+    {canDraft && <button type="button" className="button button-secondary"
+      disabled={!selected.length} onClick={() => onPendingDraft?.(selected)}>
+      {({ en: "Review email for selected requests", de: "E-Mail für ausgewählte Anfragen prüfen", fr: "Vérifier le courriel pour les demandes sélectionnées", it: "Verifica email per le richieste selezionate" })[getActiveLanguage()]} ({selected.length})
+    </button>}
     {selectable && <>
       <p>{hint}</p>
       {!!selected.length && <button className="button button-secondary" type="button" onClick={() => setChoices(new Map())}>{clear} ({selected.length})</button>}
@@ -200,9 +209,9 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner }
     {byEvent ? !details.length ? <p role="status">{empty}</p> : <div className="table-scroll">
       <table className="people-table">
         <caption>{reportTitle} ({details.length})</caption>
-        <thead><tr>{selectable && <th scope="col">{choose}</th>}{headings.map((column, i) => <th key={i} scope="col">{column}</th>)}</tr></thead>
+        <thead><tr>{(selectable || canDraft) && <th scope="col">{choose}</th>}{headings.map((column, i) => <th key={i} scope="col">{column}</th>)}</tr></thead>
         <tbody>{details.map(row => <tr key={row.event.id + ":" + row.index}>
-          {selectable && <td>{row.roleId && <input type="checkbox"
+          {(selectable || canDraft) && <td>{(row.roleId || row.mailable) && <input type="checkbox"
             aria-label={[choose, row.cells[2], row.cells[0], row.cells[5], "#" + (row.index + 1)].join(" · ")}
             checked={choices.get(selectionKey(row)) === row.token}
             onChange={e => {

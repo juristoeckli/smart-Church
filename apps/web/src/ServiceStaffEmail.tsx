@@ -32,9 +32,9 @@ type Preview = {
 
 const maxStaffRecipients = 100;
 
-function staffAssignments(events: ServiceEvent[], matches?: (position: ServicePosition) => boolean) {
-  return events.filter(event => !event.cancelledAt).flatMap(event => (event.positions ?? []).flatMap(role =>
-    (!matches || matches(role)) && role.contactId && (role.responseStatus ?? role.sourceResponseStatus) !== "declined" && ![role.assigneeName, role.guestAssigneeName, role.sourceAssigneeName, role.sourcePastorName]
+function staffAssignments(events: ServiceEvent[], matches?: (position: ServicePosition, event: ServiceEvent, index: number) => boolean) {
+  return events.filter(event => !event.cancelledAt).flatMap(event => (event.positions ?? []).flatMap((role, index) =>
+    (!matches || matches(role, event, index)) && role.contactId && (role.responseStatus ?? role.sourceResponseStatus) !== "declined" && ![role.assigneeName, role.guestAssigneeName, role.sourceAssigneeName, role.sourcePastorName]
       .some(name => name?.trim() === "Name hidden in ChurchTools" || name?.trim() === "Assigned in ChurchTools (name unavailable)")
       ? [{ event, contactId: role.contactId, name: role.name, response: role.responseStatus ?? role.sourceResponseStatus ?? "pending", category: role.category?.trim() ?? "" }] : []));
 }
@@ -54,8 +54,9 @@ function eventLabel(event: ServiceEvent) {
   return `${event.eventDate} · ${event.title}${event.isAllDay ? " · All day" : ` · ${event.startTime}`}`;
 }
 
-export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfToken, agendaRequestId, initialEventIds, rosterMatches, fromEditor }: {
-  rosterMatches?: (position: ServicePosition) => boolean;
+export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfToken, agendaRequestId, initialEventIds, rosterMatches, pendingOnly, fromEditor }: {
+  rosterMatches?: (position: ServicePosition, event: ServiceEvent, index: number) => boolean;
+  pendingOnly?: boolean;
   event: ServiceEvent; events: ServiceEvent[]; contacts: Contact[]; departmentId: string; csrfToken: string; agendaRequestId?: number; initialEventIds?: readonly string[]; fromEditor?: boolean;
 }) {
   const [selectedEventIds, setSelectedEventIds] = useState<string[]>(() => initialEventIds ? [...initialEventIds] : [event.id]);
@@ -93,7 +94,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     return selectedEvent ? [selectedEvent] : [];
   });
   const [limitToRoster, setLimitToRoster] = useState(true);
-  const matchPosition = limitToRoster ? rosterMatches : undefined;
+  const matchPosition = pendingOnly || limitToRoster ? rosterMatches : undefined;
   const assignments = staffAssignments(selectedEvents, matchPosition);
   const assigned = new Set(assignments.map(role => role.contactId));
   const recipients = contacts.filter(person => assigned.has(person.id) && !person.archivedAt);
@@ -426,7 +427,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
               onChange={(change) => changeEvents(change.target.checked ? [...selectedEventIds, candidate.id] : selectedEventIds.filter((id) => id !== candidate.id))} />
             {eventLabel(candidate)}{candidate.id === event.id ? " · Opened event" : ""}
           </label>)}
-          {availableEvents.filter((candidate) => candidate.id !== event.id && !selectedEventIds.includes(candidate.id)).length > 0 && <details>
+          {!pendingOnly && availableEvents.filter((candidate) => candidate.id !== event.id && !selectedEventIds.includes(candidate.id)).length > 0 && <details>
             <summary>Add another event</summary>
             <div>{availableEvents.filter((candidate) => candidate.id !== event.id && !selectedEventIds.includes(candidate.id)).map((candidate) => <label key={candidate.id}>
               <input type="checkbox" disabled={selectedEventIds.length >= 10} onChange={() => changeEvents([...selectedEventIds, candidate.id])} />{eventLabel(candidate)}
@@ -434,7 +435,8 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
           </details>}
         </div>
         <small>{selectedEventIds.length} of 10 events selected. Recipients are assigned, non-declined staff on these events.</small>
-        {rosterMatches && <label>
+        {pendingOnly && <p>{({ en: "Only selected pending duties", de: "Nur ausgewählte offene Anfragen", fr: "Demandes en attente sélectionnées uniquement", it: "Solo richieste in attesa selezionate" })[getActiveLanguage()]}</p>}
+        {rosterMatches && !pendingOnly && <label>
           <input type="checkbox" checked={limitToRoster} onChange={change => {
             setLimitToRoster(change.target.checked);
             setDateChoices(new Map()); setSelected([]);
