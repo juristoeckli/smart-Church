@@ -1,3 +1,4 @@
+import { MarkedAvailabilityScan } from "./MarkedAvailabilityScan";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage } from "./i18n";
 import type { ServiceEvent } from "@smart-church/contracts";
@@ -202,6 +203,9 @@ export function MarkedAvailabilityReview({ marked, ...props }: ReviewProps & { m
     <summary>{title} · {selected.length}</summary>
     {open && <>
       {marked.size > selected.length && <p>{omitted} · {marked.size - selected.length}</p>}
+      {count > 1 && <MarkedAvailabilityScan departmentId={props.departmentId} selected={selected}
+        key={JSON.stringify(selected.map(event => [event.id, event.rosterRevision, event.eventDate, event.startTime, event.endTime]))}
+        review={index => { setPage(Math.floor(index / 5)); setRevision(n => n + 1); }} />}
       {count > 0 && <div className="event-actions">
         {count > 1 && <>
           <button className="button button-quiet" type="button" disabled={!active} onClick={() => setPage(active - 1)}>{previous}</button>
