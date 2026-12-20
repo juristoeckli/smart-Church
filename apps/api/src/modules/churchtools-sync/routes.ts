@@ -1274,14 +1274,25 @@ async function readChurchToolsEventDetails(config: Settings, token: string, id: 
   return { data, assignments: objectRows(assignments) };
 }
 
+// Use the same embedded metadata for catalog decisions and position creation.
+// Assignment titles may describe people, so only accept titles on the service and group objects.
+function inlineServiceName(item: JsonObject) {
+  return firstText(item.serviceName, item.service?.name, item.service?.title);
+}
+
+function inlineServiceCategory(item: JsonObject) {
+  return firstText(item.serviceGroupName, item.serviceGroup?.name, item.service?.serviceGroup?.name,
+    item.service?.serviceGroupName, item.serviceGroup?.title, item.service?.serviceGroup?.title);
+}
+
 type ChurchToolsEventRole = { name: string; category?: string };
 class ChurchToolsStaffingCatalogError extends Error {}
 
 async function churchToolsEventRoles(config: Settings, token: string, events: JsonObject[], allowPartial = false) {
   const assignments = events.flatMap(churchToolsAssignments).filter(item => item.isValid !== false);
-  const missingRoleNames = assignments.filter(item => (item.serviceId ?? item.service?.id) && !firstText(item.serviceName, item.service?.name));
+  const missingRoleNames = assignments.filter(item => (item.serviceId ?? item.service?.id) && !inlineServiceName(item));
   const needsRoleName = missingRoleNames.some(item => !isConcealedChurchToolsPerson(item.person));
-  const needsCategory = assignments.some(item => (item.serviceId ?? item.service?.id) && !firstText(item.serviceGroupName, item.serviceGroup?.name, item.service?.serviceGroup?.name));
+  const needsCategory = assignments.some(item => (item.serviceId ?? item.service?.id) && !inlineServiceCategory(item));
   if (!missingRoleNames.length && !needsCategory) return { roles: new Map<string, ChurchToolsEventRole>(), limited: false, unavailable: false };
   let catalog: Awaited<ReturnType<typeof listComplete>>;
   try {
@@ -1433,7 +1444,7 @@ function mapChurchToolsEventPositions(assignments: JsonObject[], serviceRoles: M
     // A ChurchTools shield is a privacy placeholder, including where legacy fields still contain identifiers.
     const concealed = isConcealedChurchToolsPerson(item.person);
     const serviceId = String(item.serviceId ?? item.service?.id ?? "");
-    const inlineRoleName = firstText(item.serviceName, item.service?.name);
+    const inlineRoleName = inlineServiceName(item);
     const visibleRoleName = inlineRoleName || firstText(serviceRoles.get(serviceId)?.name);
     const roleName = visibleRoleName || firstText(concealed || requireRoleMetadata ? undefined : item.title);
     const name = roleName || (!concealed && !serviceId && !requireRoleMetadata ? firstText(item.name) : "");
@@ -1444,7 +1455,7 @@ function mapChurchToolsEventPositions(assignments: JsonObject[], serviceRoles: M
       throw new Error(message);
     }
     const { id: personId, conflict } = staffingPersonIdentity(item);
-    const inlineCategory = firstText(item.serviceGroupName, item.serviceGroup?.name, item.service?.serviceGroup?.name);
+    const inlineCategory = inlineServiceCategory(item);
     const category = (inlineCategory || firstText(serviceRoles.get(serviceId)?.category)).slice(0, 80);
     const sourceAssigneeName = conflict ? "" : churchToolsAssigneeName(item, roleName);
     const sourceResponseStatus = (personId || sourceAssigneeName) && typeof item.isAccepted === "boolean"

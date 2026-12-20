@@ -100,7 +100,7 @@ try {
     const responses = {
       "/api/persons": [], "/api/groups": [], "/api/resources": [],
       "/api/events/101": events[0], "/api/events/102": events[1],
-      "/api/services": [{ id: 1, name: "Pastor" }, { id: 2, name: "Audio" }, { id: 3, name: "Video" }],
+      "/api/services": [{ id: 1, name: "Pastor" }, { id: 2, name: "Audio" }],
       "/api/servicegroups": [],
     };
     assert.ok(responses[pathname], url);
@@ -179,7 +179,7 @@ try {
   const priorPageCount = pages.length;
   events[1].eventServices[0].name = "Scheduled Pastor";
   events[1].eventServices[0].isAccepted = true;
-  events[1].eventServices.push({ id: 43, serviceId: 3, name: "Video volunteer", isValid: true });
+  events[1].eventServices.push({ id: 43, serviceId: 3, service: { id: 3, title: "Video", serviceGroup: { title: "Production" } }, name: "Video volunteer", isValid: true });
   await query("UPDATE churchtools_sync_settings SET last_sync_attempt_at=now()-interval '2 hours', last_staffing_summary=NULL");
   tick();
   for (let attempt = 0; attempt < 150; attempt++) {
@@ -196,6 +196,7 @@ try {
   const scheduledRoster = await roster(second);
   assert.equal(scheduledRoster.length,3);
   assert.equal(scheduledRoster[2].name,"Video");
+  assert.equal(scheduledRoster[2].category,"Production");
   assert.equal(scheduledRoster[2].sourceAssigneeName,"Video volunteer");
   assert.equal((await settings()).unmatchedPositions,1,"overlapping local Audio still needs review");
   const afterAddition = await settings();

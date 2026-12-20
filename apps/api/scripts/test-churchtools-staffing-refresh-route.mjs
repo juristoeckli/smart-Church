@@ -84,6 +84,20 @@ try {
   assert.equal(calls, 0);
   assert.equal((await refresh()).imported, 1);
   assert.equal((await roster())[1].contactId, undefined);
+  const initialRoster = await roster();
+  for (const service of [
+    { id: 1, title: "Pastor", serviceGroup: { title: "Team" } },
+    { id: 1, name: "Pastor", serviceGroupName: "Team" },
+  ]) {
+    assignment.service = service;
+    const before = calls;
+    const inline = await refresh();
+    assert.equal(inline.status, "current");
+    assert.equal(inline.catalog, "complete");
+    assert.equal(calls - before, 1, "complete nested service data needs only the event request");
+    assert.deepEqual(await roster(), initialRoster);
+  }
+  delete assignment.service;
   const serviceRef = (await roster())[1].churchToolsStaffingServiceRef;
   assert.ok(serviceRef);
   const role = randomUUID(), subscriber = randomUUID(), restricted = randomUUID();
