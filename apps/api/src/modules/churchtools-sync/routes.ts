@@ -10,7 +10,7 @@ import { churchToolsSongCrosswalkId, importChurchToolsSong, readChurchToolsSongC
 import { applyArrangementMedia, ArrangementMediaReviewError, buildArrangementMediaReview, loadArrangementMediaTarget, readChurchToolsArrangementMedia } from "./arrangement-media.js";
 import { agendaGroupProof, assignChurchToolsAgendaItemIds, churchToolsAgendaGroupCatalog, churchToolsAgendaGroupGrants,
   saveChurchToolsAgendaGroupNotes, verifiedAgendaGroupContacts, type AgendaGroupGrant, type StoredAgendaGroupNote } from "./agenda-group-notes.js";
-import { applyAgendaResponsibility, type AgendaItem, churchToolsAgendaSourceId, normalizeChurchToolsAgenda, normalizeChurchToolsAgendaHeading, resolveChurchToolsAgendaSongs } from "./event-agenda.js";
+import { agendaServiceBoundary, applyAgendaOffset, applyAgendaResponsibility, type AgendaItem, churchToolsAgendaSourceId, normalizeChurchToolsAgenda, normalizeChurchToolsAgendaHeading, resolveChurchToolsAgendaSongs } from "./event-agenda.js";
 import { validStoredAgendaTitle } from "../../event-agenda-status.js";
 import { churchToolsEventResponsibleIds, normalizeChurchToolsResponsibleIds, saveChurchToolsEventResponsibles } from "./event-responsibles.js";
 import { churchToolsAssigneeName, isConcealedChurchToolsPerson, staffingBreakdown, staffingPersonIdentity, unresolvedAssignment } from "./event-assignee.js";
@@ -1529,6 +1529,8 @@ function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRole
     const positions = mapChurchToolsEventPositions(assignments, serviceRoles, false, allowWatchIdentity, groups);
     const roleNames = positions.map(position => position.name);
     const agenda = objectRows(Array.isArray(row.agenda?.items) ? row.agenda.items : Array.isArray(row.agendaItems) ? row.agendaItems : []);
+    const boundary = embeddedSongs && !isAllDay
+      ? agendaServiceBoundary(agenda, row.agenda?.eventStartPosition) : null;
     const supportedPlanFields = new Set(["name", "title", "label", "startDateTime", "start", "time", "startTime", "durationMinutes", "duration", "description", "note", "notes", "song"]);
     const unmappedFields = [...new Set(agenda.flatMap((item) => {
       const song = item.song && typeof item.song === "object" ? item.song as JsonObject : {};
@@ -1546,7 +1548,8 @@ function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRole
       positions,
       sourceResponsiblePersonIds: normalizeChurchToolsResponsibleIds(row.sourceResponsiblePersonIds),
       hasEmbeddedAgenda: Array.isArray(row.agenda?.items) || Array.isArray(row.agendaItems),
-      timePlan: agenda.flatMap((item) => {
+      timePlan: agenda.flatMap((item, index) => {
+        const timing = boundary === null ? undefined : index < boundary ? "before-service" as const : "service" as const;
         const song = item.song && typeof item.song === "object" ? item.song as JsonObject : {};
         const sourceSongId = item.type === "song" && embeddedSongs ? churchToolsAgendaSourceId(song.songId) : null;
         const suppliedTitle = firstText(item.name, item.title, item.label, song.title, song.name);
@@ -1556,6 +1559,7 @@ function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRole
         if (hasEventTime && item.startTimes[sourceId] === null) return [];
         if (item.type === "header") {
           const heading = normalizeChurchToolsAgendaHeading(title, item.duration ?? (typeof item.durationMinutes === "number" ? item.durationMinutes * 60 : undefined));
+          if (heading && timing) heading.timing = timing;
           return heading ? [heading] : [];
         }
         const itemStart = hasEventTime ? item.startTimes[sourceId] : item.startDateTime ?? item.start ?? item.time;
@@ -1566,9 +1570,10 @@ function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRole
         const duration = Number(item.durationMinutes ?? ((item.type === "song" || item.type === "text") && embeddedSongs
           ? Math.ceil(Number(item.duration) / 60) : item.duration));
         const notes = firstText(item.description, item.note, item.notes);
-        const plan = { title, ...(when ? { startTime: when.time } : {}),
+        const plan = { title, ...(timing ? { timing } : {}), ...(when ? { startTime: when.time } : {}),
           ...(duration > 0 && Number.isFinite(duration) ? { durationMinutes: duration } : {}),
           ...(notes ? { notes: notes.slice(0, 500) } : {}) };
+        if (when) applyAgendaOffset(plan, start, when, undefined, !dated);
         if (embeddedSongs && item.responsible) applyAgendaResponsibility(plan, item.responsible, roleNames);
         if (sourceSongId) embeddedSongs?.push({ plan, sourceSongId, sourceArrangementId: churchToolsAgendaSourceId(song.arrangementId),
           ...(!suppliedTitle ? { needsCatalogTitle: true as const } : {}) });

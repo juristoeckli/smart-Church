@@ -22,7 +22,7 @@ type AgendaSourceItem = { sourceAgendaId: string; sourceItemId: string };
 type AgendaGroupNote = AgendaSourceItem & { sourceGroupId: string; note: string };
 type AgendaSnapshot = { locked: boolean; title?: string; items: AgendaItem[]; groupNotes: Array<AgendaGroupNote & { planIndex: number }>; sourceItemIds: Array<AgendaSourceItem & { planIndex: number }>; groupNotesSkipped: number; hidden: number; unsupported: number; unmappedFields: string[] };
 
-function agendaServiceBoundary(items: unknown[], declared: unknown, unmapped: Set<string>) {
+export function agendaServiceBoundary(items: unknown[], declared: unknown, unmapped = new Set<string>()) {
   const flags = items.map(item => object(item)?.isBeforeEvent);
   if (Number.isInteger(declared) && Number(declared) >= 0 && Number(declared) <= items.length) {
     const boundary = Number(declared);
@@ -40,6 +40,20 @@ function wallClockMinute(value?: { date: string; time: string }) {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value.date) || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value.time)) return null;
   const wall = Date.parse(value.date + "T" + value.time + ":00Z");
   return Number.isFinite(wall) ? wall / 60_000 : null;
+}
+
+export function applyAgendaOffset(plan: ServicePlanItem, eventStart?: { date: string; time: string },
+  when?: { date: string; time: string }, unmapped?: Set<string>, clockOnly = false) {
+  if (!plan.timing) return;
+  const eventMinute = wallClockMinute(eventStart);
+  const itemMinute = wallClockMinute(when);
+  if (eventMinute === null || itemMinute === null) return;
+  let offset = itemMinute - eventMinute;
+  // Without a date, use the nearest occurrence on the declared side of service start.
+  if (clockOnly && plan.timing === "before-service" && offset > 0) offset -= 1440;
+  if (clockOnly && plan.timing === "service" && offset < 0) offset += 1440;
+  if (Math.abs(offset) <= 144_000) plan.sourceOffsetMinutes = offset;
+  else unmapped?.add("agenda.sourceOffsetMinutes");
 }
 
 export function applyAgendaResponsibility(plan: ServicePlanItem, value: unknown, positionNames: string[], unmappedFields?: Set<string>) {
@@ -78,7 +92,6 @@ export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, ti
   const items: AgendaItem[] = [];
   const unmappedFields = new Set<string>();
   const serviceBoundary = agendaServiceBoundary(data.items, data.eventStartPosition, unmappedFields);
-  const eventWallMinute = wallClockMinute(eventStart);
   const sourceAgendaId = churchToolsAgendaSourceId(data.id);
   const itemIdCounts = new Map<string, number>();
   for (const value of data.items) {
@@ -174,13 +187,8 @@ export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, ti
     }
     const when = parseChurchToolsEventDateTime(start, undefined, undefined, timeZone);
     if (when && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(when.time)) plan.startTime = when.time;
-    if (plan.timing && eventWallMinute !== null && typeof start === "string" && /[T ]\d{2}:\d{2}/.test(start)) {
-      const itemWallMinute = wallClockMinute(when ?? undefined);
-      if (itemWallMinute !== null) {
-        const offset = itemWallMinute - eventWallMinute;
-        if (Math.abs(offset) <= 144_000) plan.sourceOffsetMinutes = offset;
-        else unmappedFields.add("agenda.sourceOffsetMinutes");
-      }
+    if (typeof start === "string" && /[T ]\d{2}:\d{2}/.test(start)) {
+      applyAgendaOffset(plan, eventStart, when ?? undefined, unmappedFields);
     }
     if (typeof item.duration === "number" && Number.isSafeInteger(item.duration) && item.duration > 0) {
       const minutes = Math.ceil(item.duration / 60);

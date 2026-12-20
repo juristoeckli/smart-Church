@@ -3,6 +3,7 @@
 import { staffingPersonIdentity, staffingBreakdown, churchToolsAssigneeName, concealedChurchToolsAssigneeLabel } from "../src/modules/churchtools-sync/event-assignee.ts";
 import { myServiceDutiesSql, staffingPrivacyLabels } from "../src/modules/church-calendar/my-service-duties.ts";
 import assert from "node:assert/strict";
+import { scheduleServicePlan } from "@smart-church/contracts";
 import { createCipheriv, randomBytes, randomUUID, scryptSync } from "node:crypto";
 import Fastify from "fastify";
 import pg from "pg";
@@ -556,6 +557,31 @@ try {
   delete fresh.agenda;
   await runRoster();
   assert.deepEqual(await readPlan(),detailPlan);
+  fresh.startDate = "2026-11-29T23:10:00Z";
+  fresh.endDate = "2026-11-30T00:30:00Z";
+  detailedAgenda.eventStartPosition = 3;
+  detailedAgenda.items = [
+    {type:"header",title:"Preparation"},
+    {type:"text",title:"Line check",duration:1200,startTimes:{"103":"2026-11-29T22:50:00Z"}},
+    {type:"text",title:"Hidden check",startTimes:{"103":null}},
+    {type:"header",title:"Service"},
+    {type:"song",song:{songId:17},duration:180},
+    {type:"text",title:"Welcome",start:"2026-11-29T23:15:00Z"},
+  ];
+  await runRoster();
+  const phased = await readPlan();
+  assert.deepEqual(phased.map(item=>item.timing),["before-service","before-service","service","service","service"]);
+  assert.deepEqual(phased.map(item=>item.sourceOffsetMinutes),[undefined,-20,undefined,undefined,5]);
+  assert.deepEqual(scheduleServicePlan(phased,"00:10").map(row=>[row.startTime,row.dayOffset]),
+    [["23:50",-1],["23:50",-1],["00:10",0],["00:10",0],["00:15",0]]);
+  assert.equal(scheduleServicePlan(phased,"09:00")[1].startTime,"08:40");
+  detailedAgenda.items[1].startTimes["103"]="23:50";
+  await runRoster();
+  assert.equal((await readPlan())[1].sourceOffsetMinutes,-20);
+  detailedAgenda.items[1].isBeforeEvent=false;
+  await runRoster();
+  assert.ok((await readPlan()).every(item=>!item.timing && item.sourceOffsetMinutes===undefined));
+  console.log("PASS scheduled preparation, hidden rows, midnight offsets, rescheduling and conflicting boundaries");
   detailedAgenda.items=[];
   await runRoster();
   assert.deepEqual(await readPlan(),[]);
