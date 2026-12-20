@@ -2305,7 +2305,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
                   onNotice(`Cancelled ${ids.length} gatherings.`);
                 }} />}
             {canManage && canViewChurchToolsAttachments && csrfToken && eventsDepartmentId === departmentId &&
-              <MarkedStaffingRefresh key={JSON.stringify([departmentId, ...markedStaffingEventIds])}
+              <MarkedStaffingRefresh key={departmentId}
                 onOpenPositions={(event, trigger, update) => {
                   reviewTrigger.current = { eventId: event.id, trigger, update,
                     fallback: trigger.closest("details")?.querySelector("summary") ?? null };

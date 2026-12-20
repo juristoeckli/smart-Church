@@ -35,6 +35,18 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   useEffect(() => () => running.current?.abort(), []);
   const targets = events.filter(event => !event.cancelledAt &&
     (event.importedFrom === "churchtools" || event.churchToolsAttachmentSource));
+  const selection = JSON.stringify(targets.map(event => event.id).sort());
+  const selected = useRef(new Set<string>());
+  useEffect(() => {
+    // Keep completed checks for the overlap. Finish any in-flight request, but
+    // never continue a queued batch after its selection has changed.
+    const ids = new Set<string>(JSON.parse(selection));
+    selected.current = ids;
+    if (running.current) stop.current = true;
+    setFilter("all");
+    setReports(previous => Object.keys(previous).every(id => ids.has(id))
+      ? previous : Object.fromEntries(Object.entries(previous).filter(([id]) => ids.has(id))));
+  }, [selection]);
   if (!targets.length) return null;
   const [title, start, halt, skipped, retry, resume, failedLabel] = labels[getActiveLanguage()];
   const [results, all, review, pending, checked, recheck] = resultLabels[getActiveLanguage()];
@@ -73,7 +85,9 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
           messages = [error instanceof Error ? error.message : t("Could not refresh ChurchTools staffing.")];
         }
         if (controller.signal.aborted) return;
-        setReports(previous => ({ ...previous, [event.id]: { messages, failed, needsReview } }));
+        if (selected.current.has(event.id)) {
+          setReports(previous => ({ ...previous, [event.id]: { messages, failed, needsReview } }));
+        }
       }
       if (!controller.signal.aborted) await onRefreshed?.(controller.signal);
     } finally {
@@ -95,7 +109,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
       {formatUserDate(event.eventDate)} · {event.startTime} · <span data-no-translate>{event.title}</span>
       {onOpenPositions && reports[event.id] && <button type="button" className="button button-quiet"
         disabled={Boolean(progress)} onClick={e => onOpenPositions(event, e.currentTarget, report => {
-          setReports(previous => ({ ...previous, [event.id]: { ...report, failed: false } }));
+          if (selected.current.has(event.id)) setReports(previous => ({ ...previous, [event.id]: { ...report, failed: false } }));
         })}>
         {{ en: "Open positions", de: "Dienste öffnen", fr: "Voir les postes", it: "Apri ruoli" }[getActiveLanguage()]}
         <span className="sr-only" data-no-translate> · {formatUserDate(event.eventDate)} · {event.startTime} · {event.title}</span>

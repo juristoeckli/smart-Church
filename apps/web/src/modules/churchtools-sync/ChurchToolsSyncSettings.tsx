@@ -90,7 +90,7 @@ function SkippedRosterList({ events, departmentId, csrfToken, disabled, onOpenEv
         eventLabel={[event.title, event.date, event.time].join(" ")} t={t}
         disabled={disabled || refreshing} onBusy={setRefreshing} />}
     </li>)}</ul>
-    {csrfToken && batch.length > 0 && <MarkedStaffingRefresh key={JSON.stringify(marked)} events={batch} departmentId={departmentId}
+    {csrfToken && batch.length > 0 && <MarkedStaffingRefresh events={batch} departmentId={departmentId}
       csrfToken={csrfToken} t={t} disabled={disabled || refreshing} onBusy={setRefreshing} />}
   </>;
 }
