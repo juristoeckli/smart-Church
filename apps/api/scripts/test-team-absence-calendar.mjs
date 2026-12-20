@@ -205,6 +205,11 @@ try {
     await db.query("DELETE FROM event_position_responses WHERE event_id=$1",[duty]);
     await db.query("UPDATE service_events SET positions=jsonb_set(positions,'{0,churchToolsStaffingConcealed}','true') WHERE id=$1",[duty]);
     assert.deepEqual(await overlaps(),[]);
+    await db.query("UPDATE service_events SET event_date='2026-12-31',start_time='23:00',end_time='00:00' WHERE id=$1",[service]);
+    await db.query("INSERT INTO event_volunteer_absences(department_id,contact_id,starts_on,ends_on) VALUES($1,$2,'2027-01-01','2027-01-01')",[dept,people[2]]);
+    assert.deepEqual(await overlaps(),[]);
+    await db.query("UPDATE service_events SET end_time='00:01' WHERE id=$1",[service]);
+    assert.deepEqual(await overlaps(),[{...expected[0],absent:true,overlap:false}]);
     console.log("PASS overnight volunteer overlaps, adjacent boundaries, open ends, all day, declined and hidden duties");
   } finally { await db.query("ROLLBACK"); await warnings.close(); }
   console.log("PASS event volunteer conflict slots, declined responses, local overrides and manager scope");
@@ -310,6 +315,14 @@ try {
     SELECT gen_random_uuid(),$1,'2027-01-31',$2::jsonb,false,start_at,end_at FROM
       (VALUES ('00:00'::time,'00:30'::time),('00:30','01:00'),('02:00','02:30')) AS services(start_at,end_at)`,
     [dept,JSON.stringify([{contactId:people[25],name:"Audio"}])]);
+  const overnightIds = await db.query(`INSERT INTO service_events (id,department_id,event_date,positions,is_all_day,start_time,end_time)
+    SELECT gen_random_uuid(),$1,'2027-01-30',$2::jsonb,false,'23:45',end_at FROM
+      (VALUES ('00:30'::time),('00:31'::time)) AS services(end_at) RETURNING id`,
+    [dept,JSON.stringify([{contactId:people[25],name:"Audio"}])]);
+  const overnightRows = await conflicts({calendar:"true",from:"2027-01-30",to:"2027-01-30"});
+  const ids = overnightIds.rows.map(row=>row.id);
+  assert.deepEqual(overnightRows.filter(row=>ids.includes(row.eventId)).map(row=>row.endTime),["00:31"]);
+  await db.query("DELETE FROM service_events WHERE id=ANY($1::uuid[])",[ids]);
   const localConflicts = await conflicts({calendar:"true",from:"2027-01-31",to:"2027-01-31"});
   assert.deepEqual(localConflicts.map(row=>row.startTime),["00:30"]);
   const eventDay={from:"2027-01-31",to:"2027-01-31",overlaps:"true"};

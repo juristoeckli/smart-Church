@@ -1,3 +1,4 @@
+import { lastDutyDate } from "./volunteer-availability-sql.js";
 import type { Pool, PoolClient } from "pg";
 import { identifiableAssignmentSql } from "./modules/churchtools-sync/visible-staffing.js";
 import { concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel } from "./modules/churchtools-sync/event-assignee.js";
@@ -22,7 +23,7 @@ export async function readDutyConflicts(db: Pool | PoolClient, departmentId: str
        AND ($4::uuid IS NULL OR event.id=$4)
        AND EXISTS (SELECT 1 FROM event_volunteer_absences absence WHERE absence.department_id=$1
          AND absence.starts_at IS NOT NULL
-         AND absence.starts_at < ((event.event_date + 1)::timestamp AT TIME ZONE location.time_zone)
+         AND absence.starts_at < ((${lastDutyDate("event")} + 1)::timestamp AT TIME ZONE location.time_zone)
          AND absence.ends_at > (event.event_date::timestamp AT TIME ZONE location.time_zone)
          AND EXISTS (SELECT 1 FROM jsonb_array_elements(event.positions) AS assigned(role)
            WHERE assigned.role->>'contactId'=absence.contact_id::text))`,
@@ -61,7 +62,7 @@ export async function readDutyConflicts(db: Pool | PoolClient, departmentId: str
          SELECT personal.id,personal.starts_on,personal.ends_on,personal.reason,NULL::timestamptz AS starts_at,NULL::timestamptz AS ends_at
            FROM event_person_absences personal
           WHERE personal.department_id=event.department_id AND personal.contact_id=person.id AND personal.status='active'
-            AND event.event_date BETWEEN personal.starts_on AND personal.ends_on
+            AND event.event_date <= personal.ends_on AND ${lastDutyDate("event")} >= personal.starts_on
          UNION ALL
          SELECT volunteer.id,
                 COALESCE((volunteer.starts_at AT TIME ZONE location.time_zone)::date,volunteer.starts_on),
@@ -69,7 +70,7 @@ export async function readDutyConflicts(db: Pool | PoolClient, departmentId: str
                 NULL::text,volunteer.starts_at,volunteer.ends_at
            FROM event_volunteer_absences volunteer
           WHERE volunteer.department_id=event.department_id AND volunteer.contact_id=person.id
-            AND ((volunteer.starts_at IS NULL AND event.event_date BETWEEN volunteer.starts_on AND volunteer.ends_on
+            AND ((volunteer.starts_at IS NULL AND event.event_date <= volunteer.ends_on AND ${lastDutyDate("event")} >= volunteer.starts_on
               AND NOT EXISTS (
               SELECT 1 FROM event_person_absences personal WHERE personal.department_id=volunteer.department_id
                 AND personal.contact_id=volunteer.contact_id AND personal.status='active'
