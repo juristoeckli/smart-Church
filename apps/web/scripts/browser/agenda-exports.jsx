@@ -139,13 +139,13 @@ async function check() {
   await waitFor(() => document.querySelectorAll("ol li").length === 2);
   if (document.querySelector("#event-detail-songs select")) throw Error("Unlinked viewer has personal duties");
   const previousFetch = window.fetch;
-  window.fetch = async () => Response.json({ active: { mode: "running", title: "Opening block", index: 0, remainingMs: null } });
-  root.render(<LiveRunSheet expanded event={{ id: "test", eventDate: "2099-01-01", startTime: "10:00",
+  window.fetch = async url => url.includes("agenda-group-notes") ? previousFetch(url) : Response.json({ active: { mode: "running", title: "Opening block", index: 0, remainingMs: null } });
+  root.render(<LiveRunSheet expanded event={{ id: "test", title: "Sunday", eventDate: "2099-01-01", startTime: "10:00",
     viewerAgendaContactId: "self", positions: [{ name: "Band", canRespond: true }, { name: "Audio", canRespond: true, responseStatus: "declined" }],
     timePlan: [
       { title: "Opening block", startTime: "10:00", durationMinutes: 5 },
       { ...cue, position: "Band" },
-      { title: "Talk", startTime: "10:05", durationMinutes: 10, responsibleContactIds: ["self"] },
+      { title: "Talk", agendaItemId: "item1", notes: "Bring water", startTime: "10:05", durationMinutes: 10, responsibleContactIds: ["self"] },
       { title: "Hidden", songRestricted: true, position: "Band" },
       { title: "Declined", position: "Audio" },
     ] }} noteView={{ focus: "" }} songs={[timedSong]} contacts={[]} timeZone="UTC" departmentId="demo" csrfToken="" canManage={false} />);
@@ -159,6 +159,22 @@ async function check() {
   if (items.length !== 2 || !items[0].textContent.includes("10:00") || !items[0].textContent.includes("Reprise") ||
       !items[1].textContent.includes("Talk") || !duties.querySelector("summary").textContent.includes("10:00"))
     throw Error("Incorrect live duties: " + duties.textContent);
+  duties.open = true;
+  await waitFor(() => duties.querySelector("input[type=checkbox]"));
+  const exportButton = name => [...duties.querySelectorAll("button")].find(el => el.textContent === name);
+  exportButton("CSV").click();
+  const privateCopy = await blob.text();
+  if (!privateCopy.includes("Bring water") || !privateCopy.includes("Band version") || !privateCopy.includes("Shared slot") ||
+      /Local mic|Imported mic|Declined|Hidden|Opening block/.test(privateCopy)) throw Error("Wrong personal CSV: " + privateCopy);
+  duties.querySelector("input").click();
+  await waitFor(() => duties.querySelector("input").checked);
+  exportButton("Print my duties").click();
+  if (!printed.includes("Local mic") || printed.includes("Imported mic") || !printed.includes("10:05"))
+    throw Error("Wrong team notes printed: " + printed);
+  blob = undefined;
+  exportButton("PDF").click();
+  await waitFor(() => blob?.type === "application/pdf");
+  if ((await blob.slice(0, 5).text()) !== "%PDF-") throw Error("Invalid personal PDF");
   let change;
   const review = (minutes, disabled = false) => <SongTimingReview
     plan={[{ ...cue, title: "Opening", durationMinutes: minutes }, cue, { ...cue, songRestricted: true }]}

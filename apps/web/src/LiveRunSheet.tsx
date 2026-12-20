@@ -5,6 +5,7 @@ import type { Contact, ServiceEvent, WorshipSong } from "@smart-church/contracts
 import { staffingPlaceholder } from "./StaffingPerson";
 import { ServicePlanPeople } from "./ServicePlanPeople";
 import { personalPlanMatcher, effectiveServicePlanRoles, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
+import { PersonalDutyExports } from "./PersonalDutyExports";
 import { LiveRunSheetSession } from "./LiveRunSheetSession";
 import { nextTeamCue, scheduledTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } from "./live-run-sheet-schedule";
 import { useLiveTeamNotes } from "./use-live-team-notes";
@@ -211,6 +212,26 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
     </div>}
     {personal.length > 0 && <details className="personal-run-sheet">
       <summary>{personalLabel} ({personal.length}){upcoming && " · " + scheduledLabel(upcoming)}</summary>
+      <PersonalDutyExports key={teamNotes.active} title={event.title + " · " + personalLabel}
+        context={[event.eventDate, timeZone, event.location, event.room].filter(Boolean).join(" · ")}
+        team={teamNotes.label} rows={personal.map(item => {
+          const slot = schedule.get(item);
+          const song = item.songId && songs.find(candidate => candidate.id === item.songId);
+          const version = item.arrangementUnavailable ? null : item.arrangementId;
+          const roleNames = (role: string) => servicePlanRoleAssignees({ title: item.title, position: role },
+            event.positions ?? [], contacts).map(name => staffingPlaceholder(name) ?? name);
+          return {
+            time: slot ? scheduledLabel(slot) : noTime,
+            duration: slot && slot.item !== item
+              ? { en: "Shared slot", de: "Gemeinsamer Zeitblock", fr: "Créneau partagé", it: "Tempo condiviso" }[getActiveLanguage()]
+              : item.durationMinutes,
+            title: [sections.get(item), item.title, song && servicePlanSongDetails(song, planArrangement(song, version), version, getActiveLanguage())].filter(Boolean).join("\n"),
+            responsibility: [...effectiveServicePlanRoles(item), ...servicePlanPeople(item, event.positions ?? [], contacts)
+              .map(person => staffingPlaceholder(person.name) ?? person.name), servicePlanResponsibilityText(item, roleNames)].filter(Boolean).join(" · "),
+            notes: item.notes ?? "",
+            teamNotes: teamNotes.forItem(item.agendaItemId).map(note => note.category + " · " + note.note),
+          };
+        })} />
       <ol>{personal.map((item, index) => {
         const slot = schedule.get(item);
         return <li key={item.agendaItemId ?? index}>
