@@ -4234,11 +4234,15 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       await pool!.query("INSERT INTO churchtools_sync_settings (department_id,instance_url,encrypted_login_token,enabled) VALUES ($1,$2,$3,$4) ON CONFLICT (department_id) DO UPDATE SET instance_url=EXCLUDED.instance_url,encrypted_login_token=EXCLUDED.encrypted_login_token,enabled=EXCLUDED.enabled,last_sync_error=NULL,last_staffing_summary=NULL,updated_at=now()", [dept, base, encrypted, enabled]);
       return { saved: true, instanceUrl: base, enabled };
     });
-    routes.post<{ Params: { id: string } }>("/api/modules/sync/churchtools/events/:id/staffing", {
-      schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } },
-    }, async (request, reply) => {
+    type StaffingRoute = { Params: { id: string } };
+    const staffingPath = "/api/modules/sync/churchtools/events/:id/staffing";
+    const staffingOptions = { schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } } };
+    routes.get<StaffingRoute>(staffingPath + "/comparison", staffingOptions, (request, reply) => eventStaffing(request, reply, true));
+    routes.post<StaffingRoute>(staffingPath, staffingOptions, (request, reply) => eventStaffing(request, reply, false));
+    async function eventStaffing(request: FastifyRequest<StaffingRoute>, reply: FastifyReply, compare: boolean) {
       const dept = await department(request, reply, true);
-      if (!dept || !deps.validateMutation(request, reply)) return reply;
+      if (!dept || (!compare && !deps.validateMutation(request, reply))) return reply;
+      reply.header("Cache-Control", "private, no-store");
       const config = await settings(dept);
       if (!config) return reply.code(404).send({ error: "ChurchTools is not configured for this location." });
       const eventId = request.params.id;
@@ -4283,18 +4287,18 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       }
       const db = await pool!.connect();
       try {
-        await db.query("BEGIN");
-        if (!await deps.lockDepartmentForWrite(db, dept)) {
+        await db.query(compare ? "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" : "BEGIN");
+        if (!compare && !await deps.lockDepartmentForWrite(db, dept)) {
           await db.query("ROLLBACK");
           return reply.code(423).send({ error: "This location is read-only." });
         }
-        const connection = await db.query("SELECT 1 FROM churchtools_sync_settings WHERE department_id=$1 AND instance_url=$2 AND encrypted_login_token=$3 FOR SHARE",
+        const connection = await db.query("SELECT 1 FROM churchtools_sync_settings WHERE department_id=$1 AND instance_url=$2 AND encrypted_login_token=$3" + (compare ? "" : " FOR SHARE"),
           [dept, config.instance_url, config.encrypted_login_token]);
         if (!connection.rowCount) {
           await db.query("ROLLBACK");
           return reply.code(409).send({ error: "The ChurchTools connection changed. Try again." });
         }
-        const { rows: [current] } = await db.query<StaffingEvent>(eventSql + " FOR UPDATE OF event", eventScope);
+        const { rows: [current] } = await db.query<StaffingEvent>(eventSql + (compare ? "" : " FOR UPDATE OF event"), eventScope);
         if (!current || current.source_id !== event.source_id || current.source_system !== event.source_system
           || current.verified_provenance !== event.verified_provenance) {
           await db.query("ROLLBACK");
@@ -4319,6 +4323,24 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           await db.query("ROLLBACK");
           return reply.code(502).send({ code: "role_catalog_unavailable",
             error: "ChurchTools service definitions are unavailable. Check the integration’s service permissions." });
+        }
+        if (compare) {
+          const counts = new Map<string, { role: string; category: string; source: number; saved: number; proposed: number }>();
+          function count(slot: StoredChurchToolsStaffingPosition, side: "source" | "saved" | "proposed") {
+            const role = slot.name.trim();
+            const category = slot.category?.trim() ?? "";
+            const key = JSON.stringify([category, role]);
+            const row = counts.get(key) ?? { role, category, source: 0, saved: 0, proposed: 0 };
+            row[side]++;
+            counts.set(key, row);
+          }
+          for (const candidate of incoming) if (candidate.position) count(candidate.position, "source");
+          for (const slot of previous) count(slot, "saved");
+          for (const slot of result.positions) count(slot, "proposed");
+          await db.query("ROLLBACK");
+          return { roles: [...counts.values()], sourcePositions: candidates.length, savedPositions: previous.length,
+            proposedPositions: result.positions.length, catalog, imported, filled, reviewRequired,
+            redacted: result.redacted, contactsLinked: result.contactsLinked, responsesUpdated: result.responsesUpdated };
         }
         let redacted = result.redacted;
         if (concealedIndexes.length) {
@@ -4347,7 +4369,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         await db.query("ROLLBACK");
         throw error;
       } finally { db.release(); }
-    });
+    }
     routes.post("/api/modules/sync/churchtools/run", async (request, reply) => {
       const dept = await department(request, reply, true); if (!dept) return reply;
       try { return await run(dept); } catch (error) { return reply.code(400).send({ error: error instanceof Error ? error.message : "Sync failed." }); }

@@ -320,6 +320,16 @@ try {
   assert.equal(missing.json().reviewReasons.unresolved,1);
   assert.equal((await roster(event))[pastorIndex].churchToolsUnresolvedAssignee,true);
   events[0].eventServices[0].person = {domainType:"person",domainAttributes:{firstName:"Recovered",lastName:"Pastor"}};
+  const compare = headers => app.inject({method:"GET",url:"/api/modules/sync/churchtools/events/"+event+"/staffing/comparison",headers});
+  assert.equal((await compare({})).statusCode,403);
+  const comparison = await compare({admin:"yes"});
+  assert.equal(comparison.statusCode,200,comparison.body);
+  assert.match(comparison.headers["cache-control"],/no-store/);
+  assert.equal(comparison.json().filled,1);
+  assert.equal(comparison.json().roles.find(row=>row.role==="Pastor").source,1);
+  assert.doesNotMatch(comparison.body,/Recovered|92401|contactId|staffingRef|sourceAssigneeName/i);
+  assert.deepEqual(await roster(event),unresolvedRoster);
+  console.log("PASS read-only roster comparison, projected fill, privacy and manager access");
   const recovered = await refreshEvent();
   assert.equal(recovered.json().filled,1,recovered.body);
   const resolvedSlot = (await roster(event))[pastorIndex];

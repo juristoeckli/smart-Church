@@ -1,5 +1,5 @@
 import { staffingPositionCounts, staffingReviewReasons } from "./staffing-review";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
 type StaffingRefreshResult = {
   sourcePositions?: number;
@@ -62,7 +62,17 @@ export async function refreshEventStaffing(eventId: string, departmentId: string
 
 export type StaffingRefreshReport = Awaited<ReturnType<typeof refreshEventStaffing>>;
 
-export function EventStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, t, disabled, eventLabel, onBusy, onMessages }: {
+type Comparison = {
+  roles: { role: string; category: string; source: number; saved: number; proposed: number }[];
+  sourcePositions: number; savedPositions: number; proposedPositions: number; catalog: string;
+  filled: number; imported: number; reviewRequired: number; contactsLinked: number; responsesUpdated: number; redacted: number;
+};
+
+export function EventStaffingRefresh(props: Parameters<typeof ScopedStaffingRefresh>[0]) {
+  return <ScopedStaffingRefresh key={props.departmentId + ":" + props.eventId} {...props} />;
+}
+
+function ScopedStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, t, disabled, eventLabel, onBusy, onMessages }: {
   disabled?: boolean; eventLabel?: string; onBusy?: (busy: boolean) => void; onMessages?: (messages: string[]) => void;
   eventId: string;
   departmentId: string;
@@ -71,11 +81,34 @@ export function EventStaffingRefresh({ eventId, departmentId, csrfToken, onRefre
   t: (key: string) => string;
 }) {
   const [busy, setBusy] = useState(false);
+  const [comparison, setComparison] = useState<Comparison>();
+  const [comparing, setComparing] = useState(false);
+  useEffect(() => {
+    if (!comparing) return;
+    const controller = new AbortController();
+    async function compare() {
+      try {
+        const response = await fetch("/api/modules/sync/churchtools/events/" + encodeURIComponent(eventId) + "/staffing/comparison", {
+          headers: { "x-department-id": departmentId }, cache: "no-store", signal: controller.signal,
+        });
+        const result = await response.json();
+        if (!response.ok || !Array.isArray(result?.roles)) throw new Error();
+        if (!controller.signal.aborted) setComparison(result);
+      } catch {
+        if (!controller.signal.aborted) setError("Could not compare ChurchTools staffing.");
+      } finally {
+        if (!controller.signal.aborted) setComparing(false);
+      }
+    }
+    void compare();
+    return () => controller.abort();
+  }, [comparing, departmentId, eventId]);
   const [messages, setMessages] = useState<string[]>([]);
   const [error, setError] = useState("");
 
   async function refresh() {
-    if (busy || disabled) return;
+    if (busy || disabled || comparing) return;
+    setComparison(undefined);
     onBusy?.(true);
     setBusy(true);
     setMessages([]);
@@ -95,9 +128,31 @@ export function EventStaffingRefresh({ eventId, departmentId, csrfToken, onRefre
   }
 
   return <div className="stack">
-    <button type="button" className="button button-secondary" disabled={busy || disabled} aria-label={eventLabel ? t("Refresh ChurchTools staffing") + " · " + eventLabel : undefined}
+    <button type="button" className="button button-secondary" disabled={busy || disabled || comparing}
+      aria-label={eventLabel ? t("Compare ChurchTools staffing") + " · " + eventLabel : undefined}
+      onClick={() => { setComparison(undefined); setError(""); setMessages([]); setComparing(true); }}>
+      {t(comparing ? "Comparing staffing…" : "Compare ChurchTools staffing")}
+    </button>
+    {comparison && <section>
+      <p role="status">{t("Staffing preview. No changes saved.")}</p>
+      {comparison.catalog === "limited" && <p>{t("Some ChurchTools role definitions are unavailable.")}</p>}
+      <div className="table-scroll"><table className="people-table">
+        <thead><tr><th>{t("Role")}</th><th>ChurchTools</th><th>{t("Saved")}</th><th>{t("After refresh")}</th></tr></thead>
+        <tbody>{comparison.roles.map((row, i) => <tr key={i}>
+          <th scope="row" data-no-translate>{[row.category, row.role].filter(Boolean).join(" · ")}</th>
+          <td>{row.source}</td><td>{row.saved}</td><td>{row.proposed}</td>
+        </tr>)}</tbody>
+        <tfoot><tr><th scope="row">{t("Total")}</th><td>{comparison.sourcePositions}</td>
+          <td>{comparison.savedPositions}</td><td>{comparison.proposedPositions}</td></tr></tfoot>
+      </table></div>
+      <p>{[[t("New positions"), comparison.imported], [t("Filled positions"), comparison.filled],
+        [t("Linked contacts"), comparison.contactsLinked], [t("Response changes"), comparison.responsesUpdated],
+        [t("Concealed assignments"), comparison.redacted], [t("Needs review"), comparison.reviewRequired]]
+        .map(([label, count]) => label + " " + count).join(" · ")}</p>
+    </section>}
+    <button type="button" className="button button-secondary" disabled={busy || disabled || comparing} aria-label={eventLabel ? t("Refresh ChurchTools staffing") + " · " + eventLabel : undefined}
       onClick={() => void refresh()}>{t(busy ? "Refreshing staffing…" : "Refresh ChurchTools staffing")}</button>
     {messages.length > 0 && <ul role="status">{messages.map(message => <li key={message}>{message}</li>)}</ul>}
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert">{t(error)}</p>}
   </div>;
 }
