@@ -74,6 +74,22 @@ async function check() {
   if (!document.body.innerText.includes("Over scheduled time by 0:30") ||
       (medleyCsv.match(/0:30/g) ?? []).length !== 1 || (medleyCsv.match(/2:45/g) ?? []).length !== 2)
     throw Error("Medley must show one combined overrun in the song list and CSV");
+  const search = document.querySelector("#event-detail-songs input[type=search]");
+  function filterSongs(value) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(search, value);
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  filterSongs("REPRISE band");
+  await waitFor(() => document.querySelectorAll("ol li").length === 1);
+  button("Export songs").click();
+  const filtered = await blob.text();
+  if (document.querySelector("ol li").value !== 2 || filtered.includes("Opening") || !filtered.includes("Reprise"))
+    throw Error("Filtered export lost the song position or included a hidden item");
+  filterSongs("missing song");
+  await waitFor(() => document.body.innerText.includes("No matching songs"));
+  if (button("Export songs")) throw Error("Empty song export");
+  filterSongs("");
+  await waitFor(() => document.querySelectorAll("ol li").length === 2);
   let change;
   const review = (minutes, disabled = false) => <SongTimingReview
     plan={[{ ...cue, title: "Opening", durationMinutes: minutes }, cue, { ...cue, songRestricted: true }]}

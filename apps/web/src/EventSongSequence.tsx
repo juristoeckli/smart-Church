@@ -20,6 +20,13 @@ const pdfLabels = {
   it: ["Scarica scaletta (PDF)", "Impossibile creare il PDF. Riprova."],
 };
 
+const searchLabels = {
+  en: ["Find a song, section, arrangement or person", "No matching songs"],
+  de: ["Lied, Abschnitt, Arrangement oder Person suchen", "Keine passenden Lieder"],
+  fr: ["Rechercher un chant, une section, un arrangement ou une personne", "Aucun chant correspondant"],
+  it: ["Cerca un canto, una sezione, un arrangiamento o una persona", "Nessun canto corrispondente"],
+};
+
 const songListLabels = {
   en: ["Print song list", "Export songs (CSV)", "Section", "Item", "Allow pop-ups to print this list."],
   de: ["Liedliste drucken", "Lieder exportieren (CSV)", "Abschnitt", "Punkt", "Zum Drucken bitte Pop-ups erlauben."],
@@ -39,6 +46,8 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
   timeAt: (item: ServicePlanItem, index: number) => string;
   openSong: (id: string, arrangementId?: string) => void;
 }) {
+  const [search, setSearch] = useState("");
+  const [placeholder, noResults] = searchLabels[getActiveLanguage()];
   const [expanded, setExpanded] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [print, download, section, itemLabel, warning] = songListLabels[getActiveLanguage()];
@@ -58,12 +67,20 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
   if (!selections.length) return null;
   const excess = songSegmentOverruns(plan, new Map(selections.map(({ index, arrangement }) =>
     [index, arrangement?.durationSeconds ?? 0] as const)));
-  const entries = selections.map(entry => ({ ...entry, overrun: formatArrangementDuration(excess.get(entry.index)) }));
+  const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const entries = selections.map((entry, order) => ({
+    ...entry, order, overrun: formatArrangementDuration(excess.get(entry.index)),
+  })).filter(({ item, song, arrangement, people }) => {
+    if (!terms.length) return true;
+    const details = servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage());
+    const text = [sections.get(item), item.title, details, people].join(" ").toLowerCase();
+    return terms.every(term => text.includes(term));
+  });
   async function exportPdf() {
     setPdfState("working");
     try {
       const label = translate("events.agendaSongs");
-      const rows = entries.map(({ item, index, song, arrangement, overrun, people, length }, order) => ({
+      const rows = entries.map(({ item, index, song, arrangement, overrun, people, length, order }) => ({
         cells: [
           String(order + 1), timeAt(item, index),
           { main: sections.get(item) || "", detail: item.title === song.title ? [] : [item.title] },
@@ -92,7 +109,7 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
       header.append(cell);
     }
     const body = table.createTBody();
-    entries.forEach(({ item, index, song, arrangement, overrun, people, length }, order) => {
+    entries.forEach(({ item, index, song, arrangement, overrun, people, length, order }) => {
       const row = body.insertRow();
       const fields = planSongFields(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage());
       for (const value of [order + 1, timeAt(item, index), sections.get(item), item.title, song.title,
@@ -103,8 +120,11 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
     return table;
   }
   return <details id="event-detail-songs" className="event-details-section" onToggle={e => setExpanded(e.currentTarget.open)}>
-    <summary>{translate("events.agendaSongs")} ({entries.length})</summary>
-    {expanded && <div className="form-actions">
+    <summary>{translate("events.agendaSongs")} ({terms.length ? entries.length + " / " : ""}{selections.length})</summary>
+    {expanded && <input type="search" aria-label={placeholder} placeholder={placeholder}
+      value={search} onChange={event => setSearch(event.currentTarget.value)} />}
+    {expanded && !entries.length && <p role="status">{noResults}</p>}
+    {expanded && entries.length > 0 && <div className="form-actions">
       <button className="button button-secondary" type="button" onClick={() => setBlocked(!printAgendaView(exportTable(), title, context))}>{print}</button>
       <button className="button button-secondary" type="button" onClick={() => downloadAgendaView(exportTable(), [title, context, translate("events.agendaSongs")].join("-"))}>{download}</button>
       <button className="button button-secondary" type="button" disabled={pdfState === "working"}
@@ -112,13 +132,13 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
       {pdfState === "failed" && <p role="alert">{failure}</p>}
       {blocked && <p role="alert">{warning}</p>}
     </div>}
-    {expanded && <ol>{entries.map(({ item, index, song, arrangement, overrun, people, length }) => {
+    {expanded && <ol>{entries.map(({ item, index, song, arrangement, overrun, people, length, order }) => {
       const context = [timeAt(item, index), item.durationMinutes != null && item.durationMinutes + " " + translate("events.minuteSuffix"),
         sections.get(item), item.title !== song.title && item.title].filter(Boolean);
       const active = song.active && arrangement?.active ? arrangement : undefined;
       const { chart, audio } = rehearsalLinks(song, active);
       const readOnly = { departmentId, csrfToken: "", canManage: false, canUpload: false };
-      return <li key={item.agendaItemId ?? index}>
+      return <li value={order + 1} key={item.agendaItemId ?? index}>
         {context.length > 0 && <div data-no-translate>{context.join(" · ")}</div>}
         <button type="button" className="staffing-person-link" data-no-translate
           disabled={item.arrangementUnavailable} onClick={() => openSong(song.id, arrangement?.id ?? item.arrangementId)}>{servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage())}</button>
