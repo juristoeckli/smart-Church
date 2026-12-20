@@ -4,10 +4,10 @@ import { getActiveLanguage } from "./i18n";
 import { unavailableArrangementLabels } from "./service-plan-song-details";
 
 const labels = {
-  en: ["Review song arrangements", "Keep unchanged", "Apply to draft", "Existing timings and notes are preserved.", "Song unavailable", "Archived arrangement"],
-  de: ["Liedarrangements prüfen", "Unverändert lassen", "In Entwurf übernehmen", "Zeiten und Notizen bleiben erhalten.", "Lied nicht verfügbar", "Archiviertes Arrangement"],
-  fr: ["Vérifier les arrangements", "Conserver", "Appliquer au brouillon", "Les horaires et les notes sont conservés.", "Chant indisponible", "Arrangement archivé"],
-  it: ["Verifica gli arrangiamenti", "Mantieni invariato", "Applica alla bozza", "Orari e note vengono mantenuti.", "Canto non disponibile", "Arrangiamento archiviato"],
+  en: ["Review song arrangements", "Keep unchanged", "Apply to draft", "Existing timings and notes are preserved.", "Song unavailable", "Archived arrangement", "Fill matching repeats"],
+  de: ["Liedarrangements prüfen", "Unverändert lassen", "In Entwurf übernehmen", "Zeiten und Notizen bleiben erhalten.", "Lied nicht verfügbar", "Archiviertes Arrangement", "Gleiche Wiederholungen ausfüllen"],
+  fr: ["Vérifier les arrangements", "Conserver", "Appliquer au brouillon", "Les horaires et les notes sont conservés.", "Chant indisponible", "Arrangement archivé", "Remplir les répétitions identiques"],
+  it: ["Verifica gli arrangiamenti", "Mantieni invariato", "Applica alla bozza", "Orari e note vengono mantenuti.", "Canto non disponibile", "Arrangiamento archiviato", "Compila le ripetizioni identiche"],
 };
 
 type Props = {
@@ -20,7 +20,7 @@ type Props = {
 export function ArrangementRepair({ plan, songs, disabled, onApply }: Props) {
   const catalog = new Map(songs.map(song => [song.id, song]));
   const language = getActiveLanguage();
-  const [heading, keep, apply, help, missing, archived] = labels[language];
+  const [heading, keep, apply, help, missing, archived, repeat] = labels[language];
   const issues = plan.flatMap((item, index) => {
     if (!item.songId || item.songRestricted || item.isSectionHeading) return [];
     const song = catalog.get(item.songId);
@@ -40,6 +40,26 @@ export function ArrangementRepair({ plan, songs, disabled, onApply }: Props) {
     const choice = choices[row.key];
     if (choice && row.options.some(option => option.id === choice)) replacements.set(row.index, choice);
   }
+  // Unknown source IDs cannot safely be grouped, even when titles match.
+  const sources = new Map<string, Set<string>>();
+  const groupKey = (item: ServicePlanItem) => JSON.stringify([item.songId, item.arrangementId]);
+  for (const [index, choice] of replacements) {
+    const item = plan[index];
+    if (!item.arrangementId) continue;
+    const key = groupKey(item);
+    const selected = sources.get(key) ?? new Set<string>();
+    selected.add(choice);
+    sources.set(key, selected);
+  }
+  const repeats: Record<string, string> = {};
+  for (const row of issues) {
+    if (replacements.has(row.index)) continue;
+    const selected = sources.get(groupKey(plan[row.index]));
+    if (selected?.size !== 1) continue;
+    const [choice] = selected;
+    if (row.options.some(option => option.id === choice)) repeats[row.key] = choice;
+  }
+  const repeatCount = Object.keys(repeats).length;
   return <details className="arrangement-repair directory-card">
     <summary>{heading} ({issues.length})</summary>
     <p>{help}</p>
@@ -56,7 +76,11 @@ export function ArrangementRepair({ plan, songs, disabled, onApply }: Props) {
         </option>)}
       </select>}
     </label>)}
-    <button type="button" className="button button-secondary" disabled={disabled || !replacements.size}
+    {repeatCount > 0 && <button type="button" className="button button-secondary" disabled={disabled}
+      onClick={() => setDraft({ plan, choices: { ...choices, ...repeats } })}>
+      {repeat} ({repeatCount})
+    </button>}
+    <button data-apply-repairs type="button" className="button button-secondary" disabled={disabled || !replacements.size}
       onClick={() => {
         onApply(plan.map((item, index) => {
           const arrangementId = replacements.get(index);

@@ -43,6 +43,7 @@ async function check() {
   const plan = [
     { songId: "song", title: "First", arrangementUnavailable: true, durationMinutes: 0, notes: "Preserve", agendaItemId: "one" },
     { songId: "song", title: "Second", arrangementId: "old", durationMinutes: 7 },
+    { songId: "song", title: "Repeat", arrangementId: "old", durationMinutes: 2 },
     { songId: "song", title: "Third", arrangementId: "gone" },
     { songId: "song", title: "Restricted", songRestricted: true, arrangementUnavailable: true },
     { songId: "song", title: "Default" }, { songId: "missing", title: "Unknown" },
@@ -55,7 +56,7 @@ async function check() {
   await review(plan);
   document.querySelector("summary").click();
   const panel = document.querySelector(".arrangement-repair");
-  if (panel.querySelectorAll("select").length !== 3 || panel.textContent.includes("Restricted") ||
+  if (panel.querySelectorAll("select").length !== 4 || panel.textContent.includes("Restricted") ||
       panel.textContent.includes("Default") || !panel.textContent.includes("Unknown")) throw Error("Invalid repair scope");
   async function choose(index) {
     const field = panel.querySelectorAll("select")[index];
@@ -68,10 +69,16 @@ async function check() {
   if (!panel.querySelector("button").disabled) throw Error("Stale selection carried over");
   await choose(0);
   await choose(1);
+  if (panel.querySelectorAll("button").length !== 2) throw Error("Missing repeat action");
   panel.querySelector("button").click();
+  await new Promise(resolve => setTimeout(resolve, 40));
+  if (applied || panel.querySelectorAll("select")[2].value !== "band" || panel.querySelectorAll("select")[3].value)
+    throw Error("Repeat changed the wrong rows");
+  panel.querySelector("[data-apply-repairs]").click();
   if (applied[0].arrangementId !== "band" || applied[0].arrangementUnavailable || applied[0].durationMinutes !== 0 ||
       applied[0].notes !== "Preserve" || applied[0].agendaItemId !== "one" || applied[1].arrangementId !== "band" ||
-      applied[1].durationMinutes !== 7 || applied.slice(2).some((item, index) => item !== plan[index + 2]))
+      applied[1].durationMinutes !== 7 || applied[2].durationMinutes !== 2 || applied[2].arrangementId !== "band" ||
+      applied.slice(3).some((item, index) => item !== plan[index + 3]))
     throw Error("Incorrect repair");
   document.body.textContent = "PASS template arrangement";
 }
