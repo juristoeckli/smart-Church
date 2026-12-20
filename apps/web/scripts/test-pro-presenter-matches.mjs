@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { presentationMatches, presentationKey } from "../src/pro-presenter-matches.ts";
+import { nativeArrangement, presentationMatches, presentationKey } from "../src/pro-presenter-matches.ts";
 
 const song = {id:"a",title:"Hymn",defaultArrangementId:"1",arrangements:[
   {id:"1",name:"Band",active:true},{id:"2",name:"Choir",active:true},{id:"3",name:"Old",active:false},
@@ -24,5 +24,16 @@ for (const extension of [".pro",".pro6"]) {
   files.delete(presentationKey(choir.name));
   const shared = presentationMatches(plan,[song],files,extension);
   assert.equal(shared.get(close).file,extension === ".pro" ? base : undefined);
+  if (extension === ".pro") {
+    const metadata = {selected:"a",arrangements:[{id:"a",name:"Band"}]};
+    assert.equal(nativeArrangement(shared.get(close),true,metadata),null);
+    assert.equal(nativeArrangement(shared.get(open),false,metadata).id,"a");
+    assert.equal(nativeArrangement(shared.get(close),true,{arrangements:[]}),null);
+    assert.equal(nativeArrangement(matches.get(close),true,metadata).id,"a");
+    metadata.arrangements.push({id:"b",name:" CHOIR "});
+    assert.equal(nativeArrangement(shared.get(close),true,metadata).id,"b");
+    metadata.arrangements.push({id:"c",name:"Choir"});
+    assert.equal(nativeArrangement(shared.get(close),true,metadata),null);
+  }
 }
 console.log("PASS ProPresenter file matching, unavailable selections, restricted cues and duplicate titles");

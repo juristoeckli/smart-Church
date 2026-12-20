@@ -1,5 +1,5 @@
 import { readProPresenter7Presentation, type ServiceEvent, type WorshipSong } from "@smart-church/contracts";
-import { presentationMatches, presentationKey as lookupKey } from "./pro-presenter-matches";
+import { nativeArrangement, presentationMatches, presentationKey as lookupKey } from "./pro-presenter-matches";
 import { storedZip } from "./stored-zip";
 
 type Bytes = Uint8Array<ArrayBuffer>;
@@ -55,6 +55,7 @@ export async function proPresenter7Playlist(event: PlanEvent, songs: readonly Li
   }
   const matches = presentationMatches(event.timePlan ?? [], songs, files, ".pro");
   const embedded = new Map<string, { bytes: Bytes; metadata: ReturnType<typeof readProPresenter7Presentation> }>();
+  const used = new Set<string>();
   const missing = new Set<string>();
   const items: Bytes[] = [];
   const headerColor = new Uint8Array(20);
@@ -78,9 +79,10 @@ export async function proPresenter7Playlist(event: PlanEvent, songs: readonly Li
       items.push(item(section, 3, field(1, headerColor)));
       lastSection = section;
     }
-    const { title, arrangement, file } = matches.get(entry) ?? {};
+    const match = matches.get(entry);
+    const file = match?.file;
     if (!file) {
-      if (entry.songId) missing.add(title || entry.title);
+      if (entry.songId) missing.add(match?.title || entry.title);
       items.push(item(entry.title, 8, new Uint8Array()));
       continue;
     }
@@ -94,9 +96,13 @@ export async function proPresenter7Playlist(event: PlanEvent, songs: readonly Li
         throw new Error(`“${file.name}” could not be read as a ProPresenter 7 presentation.`);
       }
     }
-    const choices = presentation.metadata.arrangements;
-    const selected = choices.find(candidate => arrangement && lookupKey(candidate.name) === lookupKey(arrangement))
-      ?? choices.find(candidate => candidate.id === presentation.metadata.selected);
+    const selected = nativeArrangement(match, Boolean(entry.arrangementId), presentation.metadata);
+    if (selected === null) {
+      missing.add(match.title + " - " + (match.arrangement || entry.title));
+      items.push(item(entry.title, 8, new Uint8Array()));
+      continue;
+    }
+    used.add(file.name);
     const path = "file:///Library/Application%20Support/RenewedVision/ProPresenter/Songs/" + encodeURIComponent(file.name);
     const presentationData = concat(field(1, textField(1, path)), ...(selected
       ? [uuidField(2, selected.id), textField(5, selected.name)] : []));
@@ -111,6 +117,6 @@ export async function proPresenter7Playlist(event: PlanEvent, songs: readonly Li
   const application = concat(numberField(1, 1), field(2, version), numberField(3, 1), field(4, version));
   const document = concat(field(1, application), numberField(2, 1), field(3, root));
   const bundle = new Map<string, Bytes>([["data", document]]);
-  for (const [name, entry] of embedded) bundle.set(name, entry.bytes);
-  return { blob: storedZip(bundle), missingSongs: [...missing], embeddedCount: embedded.size };
+  for (const [name, entry] of embedded) if (used.has(name)) bundle.set(name, entry.bytes);
+  return { blob: storedZip(bundle), missingSongs: [...missing], embeddedCount: used.size };
 }
