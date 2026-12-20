@@ -75,6 +75,13 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
   const includeLinked = !filters.link || filters.link === "linked";
   const previous = includeLinked && showPrevious ? previousVolunteers(history, events, contacts, matchesCategory, today, filters) : [];
   const [summary, setSummary] = useState(false);
+  const [minimumDaily, setMinimumDaily] = useState("");
+  const [peakLabel, minimumDailyLabel, peakHelp] = {
+    en: ["Busiest day", "Minimum events on one day", "Select the busiest day count to see every date with that many distinct events."],
+    de: ["Stärkster Tag", "Mindestens so viele Anlässe an einem Tag", "Die Zahl zeigt alle Tage mit der höchsten Anzahl verschiedener Anlässe."],
+    fr: ["Jour le plus chargé", "Minimum d’événements sur une journée", "Sélectionnez le maximum pour voir toutes les dates ayant ce nombre d’événements distincts."],
+    it: ["Giorno più intenso", "Minimo di eventi in un giorno", "Seleziona il massimo per vedere tutte le date con quel numero di eventi distinti."],
+  }[getActiveLanguage()];
   const [minimumWeeks, setMinimumWeeks] = useState("");
   const [weeksLabel, minimumLabel, weeksHelp] = {
     en: ["Consecutive weeks", "Minimum consecutive weeks", "Longest Monday–Sunday stretch. Select a count to see the most recent matching stretch."],
@@ -83,7 +90,7 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
     it: ["Settimane consecutive", "Minimo di settimane consecutive", "Settimane da lunedì a domenica. Seleziona il numero per vedere la serie più recente di questa durata."],
   }[getActiveLanguage()];
   const people = buildWorkload(events, contacts, matchesCategory, filters)
-    .filter(person => !summary || person.stretch.count >= Number(minimumWeeks));
+    .filter(person => !summary || (person.stretch.count >= Number(minimumWeeks) && person.peak >= Number(minimumDaily)));
   const [showConflicts, setShowConflicts] = useState(false);
   const [conflictTitle, conflictHelp, noConflicts] = {
     en: ["Overlapping duties", "Checks linked volunteers against other visible events, including those outside your filters. Declined duties are excluded.", "No overlapping duties found."],
@@ -122,16 +129,17 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
     it: ["Durata prevista (h:mm)", "Senza durata", "Le sovrapposizioni contano una volta. Sono esclusi gli eventi di un giorno intero e i turni senza fine precisa."],
   }[getActiveLanguage()];
   const hours = (minutes: number) => Math.floor(minutes / 60) + ":" + String(minutes % 60).padStart(2, "0");
-  const columns = summary ? [t.columns[0], dateLabel, eventLabel, weeksLabel, hoursLabel, unknownLabel, shareLabel + " (n=" + eventCount + ")", t.Confirmed, t.Requested, t.Assigned, t.Declined, linkTitle] : [...t.columns, linkTitle];
+  const columns = summary ? [t.columns[0], dateLabel, eventLabel, peakLabel, weeksLabel, hoursLabel, unknownLabel, shareLabel + " (n=" + eventCount + ")", t.Confirmed, t.Requested, t.Assigned, t.Declined, linkTitle] : [...t.columns, linkTitle];
   type Person = typeof people[number];
-  const metricLabels = { ...t, share: shareLabel, weeks: weeksLabel, hours: hoursLabel, untimed: unknownLabel };
-  type Metric = "share" | "weeks" | "hours" | "untimed" | typeof statuses[number];
+  const metricLabels = { ...t, peak: peakLabel, share: shareLabel, weeks: weeksLabel, hours: hoursLabel, untimed: unknownLabel };
+  type Metric = "peak" | "share" | "weeks" | "hours" | "untimed" | typeof statuses[number];
   const [expanded, setExpanded] = useState<{ id: string; metric: Metric }>();
   function matchesMetric(person: Person, row: Person["rows"][number], metric: Metric) {
     if (metric === "hours" || metric === "untimed") {
       const ids = metric === "hours" ? person.time.known : person.time.unknown;
       return row.status !== "Declined" && ids.has(row.event.id);
     }
+    if (metric === "peak") return row.status !== "Declined" && person.peakDates.has(row.event.eventDate);
     if (metric === "weeks") return row.status !== "Declined" && person.stretch.dates.has(row.event.eventDate);
     return metric === "share" ? row.status !== "Declined" : row.status === metric;
   }
@@ -151,7 +159,7 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
       onClick={() => setExpanded(open ? undefined : { id: person.id, metric })}>{value}</button> : value}</td>;
   }
   function reportRows(print: boolean) {
-    if (summary) return ranked.map(person => [person.name, person.dutyDates, person.dutyEvents, person.stretch.count, hours(person.time.minutes), person.time.unknown.size, workloadShare(person.dutyEvents, eventCount), person.confirmed,
+    if (summary) return ranked.map(person => [person.name, person.dutyDates, person.dutyEvents, person.peak, person.stretch.count, hours(person.time.minutes), person.time.unknown.size, workloadShare(person.dutyEvents, eventCount), person.confirmed,
       person.requested, person.assigned, person.declined, links[person.link]].map(String));
     return people.flatMap(person => person.rows.map(({event, role, category, status}) =>
       [person.name, print ? formatUserDate(event.eventDate) : event.eventDate, event.title, category, role, t[status], links[person.link]]));
@@ -180,7 +188,7 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
       th,td{text-align:left;vertical-align:top;padding:6px;border-bottom:1px solid #ccc;overflow-wrap:anywhere}
       tr{break-inside:avoid}th{border-bottom:2px solid #333}
       </style></head><body><h1>${printHtml(t.title)}</h1><p>${printHtml(t.count)} · ${total}</p>
-      ${summary ? "<p>" + printHtml([explanation, shareHelp, weeksHelp, hoursHelp].join(" ")) + "</p>" : ""}
+      ${summary ? "<p>" + printHtml([explanation, shareHelp, peakHelp, weeksHelp, hoursHelp].join(" ")) + "</p>" : ""}
       <table><thead><tr>${columns.map(label => "<th>" + printHtml(label) + "</th>").join("")}</tr></thead>
       <tbody>${reportRows(true).map(row => "<tr>" + row.map(value => "<td>" + printHtml(value) + "</td>").join("") + "</tr>").join("")}</tbody></table>
       </body></html>`);
@@ -209,10 +217,12 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
     {summary && <>
       <label>{minimumLabel}<input type="number" min={0} step={1} value={minimumWeeks}
         onChange={e => { setMinimumWeeks(e.target.value); setExpanded(undefined); }} /></label>
-      <p>{explanation} {shareHelp} {weeksHelp} {hoursHelp}</p>
+      <label>{minimumDailyLabel}<input type="number" min={0} step={1} value={minimumDaily}
+        onChange={e => { setMinimumDaily(e.target.value); setExpanded(undefined); }} /></label>
+      <p>{explanation} {shareHelp} {peakHelp} {weeksHelp} {hoursHelp}</p>
     </>}
     <div className="form-actions">
-      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setExpanded(undefined); }}>{t.reset}</button>
+      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setMinimumDaily(""); setExpanded(undefined); }}>{t.reset}</button>
       <button className="button button-secondary" type="button" onClick={exportWorkload} disabled={!total}><Download size={15} />{t.export}</button>
       <button className="button button-secondary" type="button" onClick={printWorkload} disabled={!total}><Printer size={15} />{t.print}</button>
     </div>
@@ -252,7 +262,7 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
           <th scope="row" data-no-translate>{person.contactId && openPerson
             ? <button type="button" className="staffing-person-link" onClick={() => openPerson(person.contactId!)}>{person.name}</button>
             : person.name}</th>
-          <td>{person.dutyDates}</td><td>{person.dutyEvents}</td>{metricCell(person, "weeks", person.stretch.count)}
+          <td>{person.dutyDates}</td><td>{person.dutyEvents}</td>{metricCell(person, "peak", person.peak)}{metricCell(person, "weeks", person.stretch.count)}
           {metricCell(person, "hours", person.time.minutes)}{metricCell(person, "untimed", person.time.unknown.size)}{metricCell(person, "share", person.dutyEvents)}
           {metricCell(person, "Confirmed", person.confirmed)}
           {metricCell(person, "Requested", person.requested)}

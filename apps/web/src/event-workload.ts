@@ -135,11 +135,21 @@ export function buildWorkload(
       : person.rows.filter(row => row.role.toLowerCase().includes(query) || row.category.toLowerCase().includes(query));
     if (!rows.length) return [];
     const active = rows.filter(row => row.status !== "Declined");
+    const daily = new Map<string, Set<string>>();
+    let peak = 0;
+    for (const { event } of active) {
+      const ids = daily.get(event.eventDate) ?? new Set<string>();
+      ids.add(event.id);
+      daily.set(event.eventDate, ids);
+      peak = Math.max(peak, ids.size);
+    }
     return [{
       ...person, rows,
       time: scheduledDutyTime(active.map(row => row.event)),
       stretch: consecutiveDutyWeeks(active.map(row => row.event.eventDate)),
-      dutyDates: new Set(active.map(row => row.event.eventDate)).size,
+      dutyDates: daily.size,
+      peak,
+      peakDates: new Set([...daily].filter(([, ids]) => ids.size === peak).map(([date]) => date)),
       dutyEvents: new Set(active.map(row => row.event.id)).size,
       confirmed: rows.filter(row => row.status === "Confirmed").length,
       requested: rows.filter(row => row.status === "Requested").length,

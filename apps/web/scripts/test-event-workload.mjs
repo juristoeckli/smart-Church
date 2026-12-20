@@ -78,6 +78,10 @@ const [multiple] = buildWorkload([event, { ...event, id: "second" },
   { ...event, id: "next", eventDate: "2026-12-06" }], contacts, p => p.contactId === "a",
   { fromDate: "", toDate: "", query: "", status: "" });
 assert.deepEqual([multiple.dutyDates, multiple.dutyEvents, multiple.confirmed], [2, 3, 3]);
+assert.equal(people[0].peak, 1);
+assert.equal(multiple.peak, 2);
+assert.deepEqual([...multiple.peakDates], [event.eventDate]);
+assert.equal(run({ status: "Declined" })[0].peak, 0);
 assert.equal(run({ status: "Declined" })[0].dutyDates, 0);
 assert.equal(run({ status: "Declined" })[0].stretch.count, 0);
 assert.equal(run({ status: "Declined" })[0].time.unknown.size, 0);

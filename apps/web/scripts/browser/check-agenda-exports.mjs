@@ -19,6 +19,7 @@ for (const [entry, expected] of [
   ["schedule-startup.jsx", "schedule startup"],
   ["staff-mail-dates.jsx", "staff mail dates"],
   ["event-facts.jsx", "event facts"],
+  ["workload-peak.jsx", "workload peak"],
   ["roster-overlap.jsx", "roster overlaps"],
   ["marked-availability.jsx", "marked availability"],
   ["template-arrangement.jsx", "template arrangement"],
