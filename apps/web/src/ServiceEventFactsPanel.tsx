@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { serviceEventBuiltInFactKeys, type ServiceEventFactSelection, type ServiceEventFactDefinition, type ServiceEventFacts, type ServiceEventFactsPeriod } from "@smart-church/contracts";
 import { builtInEventFactLabel } from "./EventFactSelectionFields";
-import { translate } from "./i18n";
+import { changeLabels, factChange, previousYearMonth } from "./event-fact-change";
+import { getActiveLanguage, translate } from "./i18n";
 import { ImportedEventFactsComparison } from "./modules/churchtools-sync/ImportedEventFactsComparison";
 
 const definitionsPath = "/api/events/recorded-fact-definitions";
@@ -266,6 +267,15 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
     finally { setSaving(false); }
   }
 
+  const current = summary?.find(row => row.period === period);
+  const prior = summary?.find(row => row.period === previousYearMonth(period));
+  const currencies = new Set(summary?.flatMap(row => row.collections.map(item => item.currency)));
+  const changeLabel = changeLabels[getActiveLanguage()];
+  function total(month: ServiceEventFactsPeriod | undefined, id: string) {
+    const field = month?.custom?.find(item => item.id === id);
+    return field && "total" in field ? field.total : undefined;
+  }
+
   return <details id="event-detail-facts" className="event-details-section directory-card" onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>Recorded event facts</summary>
     {open && <>
@@ -330,20 +340,29 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
       {error && <p role="alert">{error}</p>}
       <label>Compare month<input type="month" min="1910-01" max="2999-12" value={period} onChange={(event) => setPeriod(event.target.value)} /></label>
       {summaryError && <p role="alert">{summaryError}</p>}
-      {period && summary && <table><caption>Recorded facts compared with the same month last year</caption>
+      {period && summary && <table className="event-facts-summary"><caption>Recorded facts compared with the same month last year</caption>
         <thead><tr><th scope="col">Month</th><th scope="col">Visitors</th><th scope="col">First-time visitors</th><th scope="col">Collection</th></tr></thead>
         <tbody>{summary.map((row) => <tr key={row.period}><th scope="row">{row.period}</th><td>{row.visitors ?? "—"}</td><td>{row.firstTimeVisitors ?? "—"}</td>
           <td>{row.collections.length > 0 ? row.collections.map(({ amount, currency }) => currency + " " + amount).join(" · ") : "—"}</td></tr>)}</tbody>
+        <tfoot><tr><th scope="row">{changeLabel}</th>
+          <td>{factChange(current?.visitors, prior?.visitors)}</td>
+          <td>{factChange(current?.firstTimeVisitors, prior?.firstTimeVisitors)}</td>
+          <td>{[...currencies].map(currency => {
+            const amount = (month?: ServiceEventFactsPeriod) => month?.collections.find(item => item.currency === currency)?.amount;
+            return currency + " " + factChange(amount(current), amount(prior));
+          }).join(" · ") || "—"}</td>
+        </tr></tfoot>
       </table>}
-      {period && summary && definitions.some((field) => summary.some((row) => row.custom?.some(({ id }) => id === field.id))) && <table>
+      {period && summary && definitions.some((field) => summary.some((row) => row.custom?.some(({ id }) => id === field.id))) && <table className="event-facts-summary">
         <caption>Custom recorded facts by month</caption>
-        <thead><tr><th scope="col">Fact</th>{summary.map((row) => <th key={row.period} scope="col">{row.period}</th>)}</tr></thead>
+        <thead><tr><th scope="col">Fact</th>{summary.map((row) => <th key={row.period} scope="col">{row.period}</th>)}<th scope="col">{changeLabel}</th></tr></thead>
         <tbody>{definitions.filter((field) => summary.some((row) => row.custom?.some(({ id }) => id === field.id))).map((field) => <tr key={field.id}>
           <th scope="row">{field.label}{field.unit ? " (" + field.unit + ")" : ""}{field.archivedAt ? " (archived)" : ""}</th>
           {summary.map((row) => {
             const value = row.custom?.find(({ id }) => id === field.id);
             return <td key={row.period}>{value ? ("total" in value ? value.total : value.counts.map(({ value: option, count }) => option + " (" + count + ")").join(" · ")) : "—"}</td>;
           })}
+          <td>{factChange(total(current, field.id), total(prior, field.id))}</td>
         </tr>)}</tbody>
       </table>}
       {period && importedFacts !== null && <ImportedEventFactsComparison key={`${departmentId}:${period}`} departmentId={departmentId} period={period} />}

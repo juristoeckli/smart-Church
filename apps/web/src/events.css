@@ -91,11 +91,14 @@
 .qualification-review-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.6rem; border: 1px solid var(--line); border-radius: 6px; }
 .qualification-review-list li > div:first-child { display: grid; gap: 0.2rem; }
 .qualification-review-list li > div:last-child { display: flex; flex-wrap: wrap; gap: 0.35rem; }
-.imported-facts-comparison { width: 100%; border-collapse: collapse; }
-.imported-facts-comparison caption { margin-bottom: 0.65rem; text-align: left; font-weight: 650; }
-.imported-facts-comparison th, .imported-facts-comparison td { padding: 0.4rem 0.55rem; border-bottom: 1px solid var(--line); }
-.imported-facts-comparison th:first-child { text-align: left; overflow-wrap: anywhere; }
-.imported-facts-comparison td, .imported-facts-comparison th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+#event-detail-facts { min-width: 0; overflow-x: auto; }
+#event-detail-facts table { margin-block: 1rem; }
+#event-detail-facts tfoot { font-weight: 650; }
+:is(.imported-facts-comparison, .event-facts-summary) { width: 100%; border-collapse: collapse; }
+:is(.imported-facts-comparison, .event-facts-summary) caption { margin-bottom: 0.65rem; text-align: left; font-weight: 650; }
+:is(.imported-facts-comparison, .event-facts-summary) th, :is(.imported-facts-comparison, .event-facts-summary) td { padding: 0.4rem 0.55rem; border-bottom: 1px solid var(--line); }
+:is(.imported-facts-comparison, .event-facts-summary) th:first-child { text-align: left; overflow-wrap: anywhere; }
+:is(.imported-facts-comparison, .event-facts-summary) td, :is(.imported-facts-comparison, .event-facts-summary) th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
 .public-registration-capacity { margin: 1.1rem 0 0.6rem; font-size: 0.9rem; font-weight: 600; }
 .public-registration-form { display: grid; gap: 0.9rem; }
 .public-registration-form .form-row { margin: 0; }
