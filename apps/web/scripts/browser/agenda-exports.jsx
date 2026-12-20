@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { EventAgendaGroupNotes } from "../../src/EventAgendaGroupNotes";
 import { SongTimingReview, servicePlanArrangementPatch, servicePlanSongPatch } from "../../src/WorshipArrangementDuration";
 import { EventSongSequence } from "../../src/EventSongSequence";
+import { sectionItemTotals, ServicePlanHeadingEditor } from "../../src/ServicePlanHeadingEditor";
 import { servicePlanPrintHtml } from "../../src/service-plan-print";
 import { agendaPdfRows } from "../../src/print-agenda-view";
 
@@ -86,6 +87,24 @@ async function check() {
   if (JSON.stringify(change) !== "[0,6]") throw Error("Expected a change to the shared anchor only");
   root.render(review(6));
   await waitFor(() => !button("Extend slot"));
+  const heading = { isSectionHeading: true, title: "Worship", sectionDurationSeconds: 330, timing: "before-service" };
+  const totals = sectionItemTotals([heading, { ...cue, timing: "before-service", durationMinutes: 6 },
+    { ...cue, timing: "before-service" }, { title: "Welcome", timing: "service", durationMinutes: 4 },
+    { ...heading, timing: "service" }, { title: "Reading", timing: "service", durationMinutes: 3 }]);
+  if (totals.get(0) !== 360 || totals.get(4) !== 180 || heading.sectionDurationSeconds !== 330)
+    throw Error("Section totals must respect phase and heading boundaries and preserve the fixed duration");
+  let patch;
+  for (const [duration, label] of [[180, "Remaining 2:30"], [330, "Fits exactly"], [360, "Over by 0:30"]]) {
+    root.render(<ServicePlanHeadingEditor item={heading} duration={duration} onChange={value => { patch = value; }} />);
+    await waitFor(() => document.body.innerText.includes(label));
+    if (!document.body.innerText.includes("Displayed duration 5:30") || patch)
+      throw Error("Fixed duration changed during review");
+  }
+  button("Use automatic total").click();
+  if (Object.keys(patch).join() !== "sectionDurationSeconds" || patch.sectionDurationSeconds !== undefined)
+    throw Error("Automatic total must clear only the fixed duration");
+  root.render(<ServicePlanHeadingEditor item={{ ...heading, ...patch }} duration={360} onChange={() => {}} />);
+  await waitFor(() => document.body.innerText.includes("Displayed duration 6:00") && !button("Use automatic total"));
   root.render(<Fixture />);
   await waitFor(() => button("Export my view"));
   const filter = [...document.querySelectorAll("label")].find(el => el.textContent.includes("Only items with notes"));

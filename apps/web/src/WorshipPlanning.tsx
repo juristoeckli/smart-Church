@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowDown, ArrowUp, Bookmark, Music2, Plus, Search, Trash2, X } from "lucide-react";
-import { servicePlanHeadingDurations, type Contact, type ServiceEvent, type ServicePlanItem, type ServicePlanTemplate, type WorshipSong, type WorshipSongArrangement } from "@smart-church/contracts";
+import { type Contact, type ServiceEvent, type ServicePlanItem, type ServicePlanTemplate, type WorshipSong, type WorshipSongArrangement } from "@smart-church/contracts";
 import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEditor";
 import { WorshipProjectionFiles } from "./WorshipProjectionFiles";
 import { WorshipFiles } from "./WorshipFiles";
@@ -23,7 +23,7 @@ import { activeDefaultArrangementId, availableSongArrangements, collectAgendaSon
 import { openServicePlanPrint } from "./service-plan-print";
 import { useAgendaTemplateCalendars } from "./service-plan-template-metadata";
 import { RunSheetRowActions, useRunSheetOrdering } from "./RunSheetRowActions";
-import { ServicePlanHeadingEditor } from "./ServicePlanHeadingEditor";
+import { sectionItemTotals, ServicePlanHeadingEditor } from "./ServicePlanHeadingEditor";
 import { normalizeServicePlanTiming, ServicePlanTimingBoundary, withoutSourceOffsets } from "./ServicePlanTimingBoundary";
 import type { DirectorySearchNavigation } from "./module-registry";
 import { translateModuleMessage } from "./modules/translations";
@@ -173,7 +173,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
   const [qualifications, setQualifications] = useState<VolunteerQualification[]>([]);
   const [songDraft, setSongDraft] = useState<SongDraft | null>(null);
   const [planDraft, setPlanDraft] = useState<PlanDraft | null>(canManage ? initialTemplate ?? null : null);
-  const planHeadingDurations = servicePlanHeadingDurations(planDraft?.items ?? []);
+  const planHeadingDurations = sectionItemTotals(planDraft?.items ?? []);
   const runSheetOrdering = useRunSheetOrdering(planDraft?.items ?? [], (items) => setPlanDraft((current) => current ? { ...current, items: normalizeServicePlanTiming(current.items, items) } : current));
   const [search, setSearch] = useState("");
   const [songPagination, setSongPagination] = useState({ scope: "", index: 0 });

@@ -8,7 +8,7 @@ import { EventRegistrationWindow } from "./EventRegistrationWindow";
 import { EventRegistrationQr } from "./EventRegistrationQr";
 import { EventDescription, EventDescriptionEditor } from "./EventDescription";
 import { EventDescriptionReferencePicker, useEventDescriptionReferences } from "./EventDescriptionReferences";
-import { formatHeadingDuration, ServicePlanHeadingEditor } from "./ServicePlanHeadingEditor";
+import { formatHeadingDuration, sectionItemTotals, ServicePlanHeadingEditor } from "./ServicePlanHeadingEditor";
 import { EventOrganizerRegistration } from "./EventOrganizerRegistration";
 import { EventParticipantUpdates } from "./EventParticipantUpdates";
 import { ServiceEventChat } from "./ServiceEventChat";
@@ -1154,7 +1154,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       : translateEventText(item.timing === "before-service" ? "Before service" : "Service");
   }
   const detailsHeadingDurations = servicePlanHeadingDurations(detailsEvent?.timePlan ?? []);
-  const draftHeadingDurations = servicePlanHeadingDurations(timePlan);
+  const draftHeadingDurations = sectionItemTotals(timePlan);
   const detailsPlanSchedule = detailsEvent && !detailsEvent.isAllDay ? scheduleServicePlan(detailsEvent.timePlan ?? [], detailsEvent.startTime) : null;
   const upcomingEvents = useMemo(() => events.filter(event => !event.cancelledAt && event.eventDate >= today)
     .sort((a, b) => a.eventDate.localeCompare(b.eventDate) || a.startTime.localeCompare(b.startTime)), [events, today]);
