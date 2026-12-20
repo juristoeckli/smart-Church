@@ -29,7 +29,7 @@ const eligibleStaffSql = `SELECT DISTINCT person.id
  WHERE COALESCE(response.status,position.item->>'sourceResponseStatus','pending')<>'declined'
    AND ${identifiableAssignmentSql("position.item", "$3", "$4")}`;
 
-type EventStaffMail = { id: string; title: string; hasAgenda: boolean; staffIds: Set<string> };
+type EventStaffMail = { id: string; title: string; eventDate: string; startTime: string | null; hasAgenda: boolean; staffIds: Set<string> };
 
 export async function loadEventStaffMail(
   db: Pick<PoolClient, "query">,
@@ -49,7 +49,8 @@ export async function loadEventStaffMail(
     if (!eventIds.length) return new Map();
   }
   const { rows } = await db.query<Omit<EventStaffMail, "staffIds"> & { staffIds: string[] }>(`
-    SELECT event.id,event.title,
+    SELECT event.id,event.title,to_char(event.event_date,'DD.MM.YYYY') AS "eventDate",
+      CASE WHEN NOT event.is_all_day THEN to_char(event.start_time,'HH24:MI') END AS "startTime",
       CASE WHEN jsonb_typeof(event.time_plan)='array' THEN jsonb_array_length(event.time_plan)>0 ELSE false END AS "hasAgenda",
       ARRAY(
         ${eligibleStaffSql}
@@ -153,6 +154,11 @@ export async function loadStaffSongLists(
   return lists;
 }
 
+function staffEventLabel(event: EventStaffMail) {
+  return [[event.eventDate, event.startTime].filter(Boolean).join(" "), songListText(event.title, 120)]
+    .filter(Boolean).join(" · ");
+}
+
 export function staffSongSections(
   events: ReadonlyMap<string, EventStaffMail>,
   eventIds: readonly string[],
@@ -168,7 +174,7 @@ export function staffSongSections(
     if (!event?.staffIds.has(contactId.toLowerCase())) continue;
     const songs = recipientSongs?.get(id)?.slice(0, remaining);
     if (!songs?.length) continue;
-    sections.push({ eventId: id, eventTitle: songListText(event.title, 120), songs });
+    sections.push({ eventId: id, eventTitle: staffEventLabel(event), songs });
     remaining -= songs.length;
     if (!remaining) break;
   }
@@ -233,8 +239,8 @@ export function staffMailActions(
     if (!uuid.test(id) || !event?.staffIds.has(contactKey)) return [];
     const eventUrl = origin + "/#services-events/" + locationKey + "/" + id;
     return [
-      ...(includeAgendaLinks && event.hasAgenda ? [{ label: "View run sheet: " + event.title, url: eventUrl }] : []),
-      ...(attachmentEvents?.has(id) ? [{ label: "View event attachments: " + event.title, url: eventUrl + "/attachments" }] : []),
+      ...(includeAgendaLinks && event.hasAgenda ? [{ label: "View run sheet: " + staffEventLabel(event), url: eventUrl }] : []),
+      ...(attachmentEvents?.has(id) ? [{ label: "View event attachments: " + staffEventLabel(event), url: eventUrl + "/attachments" }] : []),
     ];
   });
 }

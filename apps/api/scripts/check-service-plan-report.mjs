@@ -10,9 +10,12 @@ import { randomUUID } from "node:crypto";
 export async function checkServicePlanReport(db, reports, dept, eventId, worksheet, people, reportMember) {
   const song = randomUUID(), arrangement = randomUUID(), foreign = randomUUID();
   const roster = new Map([eventId, foreign].map(id => [id, {
-    title: "Same service", hasAgenda: id === eventId, staffIds: new Set([song]),
+    title: "Same service", eventDate: "01.03.2027", startTime: id === eventId ? "00:05" : null, hasAgenda: id === eventId, staffIds: new Set([song]),
   }]));
   const links = staffMailActions(roster, [eventId, foreign], song, true, "https://example.org", dept, new Set([foreign]));
+  assert.deepEqual(links.map(link => link.label), [
+    "View run sheet: 01.03.2027 00:05 · Same service", "View event attachments: 01.03.2027 · Same service",
+  ]);
   assert.deepEqual(staffEventLinkPreview([eventId, foreign], links), [
     { eventId, agenda: true, attachments: false },
     { eventId: foreign, agenda: false, attachments: true },
@@ -79,10 +82,15 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
     {contactId:people[4],sourceResponseStatus:"declined"},
     {contactId:people[5],sourcePastorName:"Assigned in ChurchTools (name unavailable)"}
   ]),eventId]);
+  await db.query("UPDATE service_events SET start_time='00:05', is_all_day=true WHERE id=$1",[eventId]);
   for (const lock of [false,true]) {
+    if (lock) await db.query("UPDATE service_events SET is_all_day=false WHERE id=$1",[eventId]);
     const mail=await loadEventStaffMail(db,dept,[eventId],lock);
     assert.deepEqual([...mail.get(eventId).staffIds],[people[0]]);
+    assert.match(mail.get(eventId).eventDate, /^\d{2}\.\d{2}\.\d{4}$/);
+    assert.equal(mail.get(eventId).startTime,lock ? "00:05" : null);
   }
+  await db.query("UPDATE service_events SET start_time=NULL,is_all_day=true WHERE id=$1",[eventId]);
   const lists=await loadStaffSongLists(db,dept,[eventId]);
   assert.equal(lists.size,1);
   const lines = result => result.get(people[0]+":").get(eventId);

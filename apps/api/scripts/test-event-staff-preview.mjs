@@ -1,19 +1,37 @@
 import assert from "node:assert/strict";
 import { selectStaffSample, staffRecipientEvents, createStaffPreviewToken, matchesStaffPreviewToken, normalizeStaffEmailScope, staffPreviewReceipt } from "../src/modules/notifications/event-staff-preview.ts";
 
-import { staffEventLinkPreview, staffSongSections, staffSongListText } from "../src/modules/notifications/event-staff-mail.ts";
+import { renderNotificationEmail } from "../src/modules/notifications/email-templates.ts";
+import { staffMailActions, staffEventLinkPreview, staffSongSections, staffSongListText } from "../src/modules/notifications/event-staff-mail.ts";
 
 {
   const ids = ["a", "b", "c"];
-  const events = new Map(ids.map(id => [id, { title: "Sunday", staffIds: new Set(["lee"]) }]));
+  const events = new Map(ids.map(id => [id, { title: "Sunday", eventDate: "01.03.2027", startTime: id === "a" ? "09:00" : "11:00", staffIds: new Set(["lee"]) }]));
   const lists = new Map([["lee:user", new Map(ids.map(id => [id, Array(35).fill("Song " + id)]))]]);
   const sections = staffSongSections(events, ids, "lee", "user", lists);
+  const message = staffSongListText(sections, "de");
+  assert.ok(message.includes("01.03.2027 09:00 · Sunday\n• Song a"));
+  assert.ok(message.includes("01.03.2027 11:00 · Sunday\n• Song b"));
   const preview = staffEventLinkPreview(ids, [], sections);
   assert.deepEqual(preview.map(row => row.songCount), [35, 5, 0]);
   assert.equal(staffSongListText(sections, "en").split("• ").length - 1, 40);
   assert.deepEqual(staffEventLinkPreview(ids, [], staffSongSections(events, ids, "lee", "other", lists))
     .map(row => row.songCount), [0, 0, 0]);
   assert.ok(!("songCount" in staffEventLinkPreview(ids, [])[0]));
+}
+
+{
+  const id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  const dept = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+  const events = new Map([[id, { eventDate: "01.03.2027", startTime: "09:00", hasAgenda: true,
+    title: "Music & prayer\n" + "a".repeat(140), staffIds: new Set(["lee"]) }]]);
+  const actions = staffMailActions(events, [id], "lee", true, "https://example.org", dept, new Set([id]));
+  const email = renderNotificationEmail("Schedule", "Welcome", "https://example.org", "en", undefined, actions);
+  for (const prefix of ["View run sheet", "View event attachments"]) {
+    assert.ok(email.text.includes(prefix + ": 01.03.2027 09:00 · Music & prayer " + "a".repeat(105)));
+    assert.ok(email.html.includes(prefix + ": 01.03.2027 09:00 · Music &amp; prayer "));
+  }
+  assert.ok(!email.text.includes("a".repeat(106)));
 }
 
 const samples = [
