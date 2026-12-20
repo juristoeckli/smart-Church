@@ -18,7 +18,8 @@ const labels = {
   it: ["Aggiorna i turni ChurchTools selezionati", "Aggiorna i turni", "Ferma dopo questo evento", "Saltato", "Riprova gli eventi non riusciti", "Continua con gli eventi rimanenti", "Errore"],
 };
 
-export function MarkedStaffingRefresh({ events, departmentId, csrfToken, t, onRefreshed }: {
+export function MarkedStaffingRefresh({ events, departmentId, csrfToken, t, onRefreshed, onOpenPositions }: {
+  onOpenPositions?: (event: ServiceEvent, trigger: HTMLButtonElement) => void;
   events: ServiceEvent[]; departmentId: string; csrfToken: string;
   t: (key: string) => string; onRefreshed: (signal: AbortSignal) => Promise<void>;
 }) {
@@ -75,6 +76,11 @@ export function MarkedStaffingRefresh({ events, departmentId, csrfToken, t, onRe
     </label>}
     <ol aria-live="polite">{(filtered ? reviewEvents : targets).map(event => <li key={event.id}>
       {formatUserDate(event.eventDate)} · {event.startTime} · <span data-no-translate>{event.title}</span>
+      {onOpenPositions && reports[event.id] && <button type="button" className="button button-quiet"
+        disabled={Boolean(progress)} onClick={e => onOpenPositions(event, e.currentTarget)}>
+        {{ en: "Open positions", de: "Dienste öffnen", fr: "Voir les postes", it: "Apri ruoli" }[getActiveLanguage()]}
+        <span className="sr-only" data-no-translate> · {formatUserDate(event.eventDate)} · {event.startTime} · {event.title}</span>
+      </button>}
       {reports[event.id]?.failed && <strong> · {failedLabel}</strong>}
       {reports[event.id]?.messages.map((message, index) => <div key={index}>{message}</div>)}
     </li>)}</ol>

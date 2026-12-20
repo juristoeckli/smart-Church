@@ -919,16 +919,23 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   const [cancellationEvent, setCancellationEvent] = useState<ServiceEvent | null>(null);
   const [cancellationSaving, setCancellationSaving] = useState(false);
   const [cancellationError, setCancellationError] = useState("");
-  const [roleJump, setRoleJump] = useState<{ id: string; target: import("./module-registry").EventRoleTarget | { roleNumber: number; snapshot: ServicePosition } }>();
+  const reviewTrigger = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (detailsEvent || !reviewTrigger.current) return;
+    const trigger = reviewTrigger.current;
+    reviewTrigger.current = null;
+    if (trigger.isConnected) trigger.focus();
+  }, [detailsEvent]);
+  const [roleJump, setRoleJump] = useState<{ id: string; target?: import("./module-registry").EventRoleTarget | { roleNumber: number; snapshot: ServicePosition } }>();
   useEffect(() => {
     if (!roleJump) return;
     setRoleJump(undefined);
     if (detailsEvent?.id !== roleJump.id) return;
     const target = roleJump.target;
-    const index = target.roleNumber - 1;
+    const index = target ? target.roleNumber - 1 : -1;
     const slot = detailsEvent.positions?.[index];
-    const matching = "snapshot" in target ? slot === target.snapshot
-      : slot?.contactId === target.contactId && slot?.name === target.role;
+    const matching = target && ("snapshot" in target ? slot === target.snapshot
+      : slot?.contactId === target.contactId && slot?.name === target.role);
     const row = matching && document.getElementById("event-role-row-" + index);
     const destination = row || document.getElementById("event-detail-roles");
     destination?.focus({ preventScroll: true });
@@ -2294,6 +2301,11 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
                 }} />}
             {canManage && canViewChurchToolsAttachments && csrfToken && eventsDepartmentId === departmentId &&
               <MarkedStaffingRefresh key={JSON.stringify([departmentId, ...markedStaffingEventIds])}
+                onOpenPositions={(event, trigger) => {
+                  reviewTrigger.current = trigger;
+                  setRoleJump({ id: event.id });
+                  setDetailsEvent(event);
+                }}
                 events={events.filter(event => staffingComparison.marked.has(event.id))}
                 departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} onRefreshed={loadEvents} />}
             <button className="button button-secondary" type="button"
