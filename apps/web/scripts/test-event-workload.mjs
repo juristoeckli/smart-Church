@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
-import { consecutiveDutyWeeks, buildWorkload, previousVolunteers, workloadEventCount, workloadShare } from "../src/event-workload.ts";
+import { scheduledDutyTime, consecutiveDutyWeeks, buildWorkload, previousVolunteers, workloadEventCount, workloadShare } from "../src/event-workload.ts";
 
+const shift = (id, startTime, endTime, eventDate = "2026-03-29") => ({ id, eventDate, startTime, endTime });
+const time = scheduledDutyTime([
+  shift("next", "00:30", "02:00", "2026-03-30"), shift("night", "23:30", "01:00"),
+  shift("night", "23:30", "01:00"), shift("nested", "23:40", "23:45"),
+  shift("second", "09:00:00", "10:15:00"), shift("open", "09:00"), shift("open", "09:00"),
+  shift("zero", "10:00", "10:00"), { ...shift("day", "09:00", "17:00"), isAllDay: true },
+  { ...shift("cancelled", "10:00", "20:00"), cancelledAt: "2026-03-20" },
+]);
+assert.equal(time.minutes, 225);
+assert.deepEqual([...time.unknown], ["open", "zero", "day"]);
+assert.equal(time.known.size, 4);
 const stretch = consecutiveDutyWeeks(["2026-01-12", "2025-12-28", "2026-01-19", "2026-01-18", "2025-12-29", "2026-01-12"]);
 assert.equal(stretch.count, 2);
 assert.deepEqual([...stretch.dates].sort(), ["2026-01-12", "2026-01-18", "2026-01-19"]);
@@ -69,6 +80,7 @@ const [multiple] = buildWorkload([event, { ...event, id: "second" },
 assert.deepEqual([multiple.dutyDates, multiple.dutyEvents, multiple.confirmed], [2, 3, 3]);
 assert.equal(run({ status: "Declined" })[0].dutyDates, 0);
 assert.equal(run({ status: "Declined" })[0].stretch.count, 0);
+assert.equal(run({ status: "Declined" })[0].time.unknown.size, 0);
 assert.equal(new Set(people.map(p => p.id)).size, 6);
 assert.equal(people[0].contactId, "a");
 assert.deepEqual(people[0].rows.map(row => row.index), [0, 1, 2]);

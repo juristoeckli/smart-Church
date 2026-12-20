@@ -56,6 +56,36 @@ export function consecutiveDutyWeeks(dates: readonly string[]) {
   return { count: longest, dates: new Set(ordered.slice(end - longest, end).flatMap(week => [...weeks.get(week)!])) };
 }
 
+/** Use the local times printed on the rota. A missing end is not a one-minute shift. */
+export function scheduledDutyTime(events: readonly ServiceEvent[]) {
+  const known = new Set<string>();
+  const unknown = new Set<string>();
+  const intervals: [number, number][] = [];
+  function minute(time?: string) {
+    if (!time || !/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time)) return NaN;
+    return Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+  }
+  for (const event of events) {
+    if (known.has(event.id) || unknown.has(event.id) || event.cancelledAt) continue;
+    const day = Date.parse(event.eventDate + "T00:00:00Z") / 60000;
+    const start = minute(event.startTime);
+    const end = minute(event.endTime);
+    if (event.isAllDay || !Number.isFinite(day + start + end) || start === end) {
+      unknown.add(event.id);
+      continue;
+    }
+    known.add(event.id);
+    intervals.push([day + start, day + end + (end < start ? 1440 : 0)]);
+  }
+  let minutes = 0;
+  let through = -Infinity;
+  for (const [start, end] of intervals.sort(([a], [b]) => a - b)) {
+    minutes += Math.max(0, end - Math.max(start, through));
+    through = Math.max(through, end);
+  }
+  return { minutes, known, unknown };
+}
+
 export function workloadEventCount(events: readonly ServiceEvent[], from: string, to: string) {
   return new Set(events.filter(event => inWorkloadRange(event, from, to)).map(event => event.id)).size;
 }
@@ -107,6 +137,7 @@ export function buildWorkload(
     const active = rows.filter(row => row.status !== "Declined");
     return [{
       ...person, rows,
+      time: scheduledDutyTime(active.map(row => row.event)),
       stretch: consecutiveDutyWeeks(active.map(row => row.event.eventDate)),
       dutyDates: new Set(active.map(row => row.event.eventDate)).size,
       dutyEvents: new Set(active.map(row => row.event.id)).size,

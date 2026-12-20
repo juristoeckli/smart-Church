@@ -115,11 +115,23 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
     fr: ["Regrouper par bénévole", "Jours de service", "Événements", "Chaque jour et événement compte une seule fois, hors services refusés."],
     it: ["Raggruppa per volontario", "Giorni di servizio", "Eventi", "Ogni giorno ed evento conta una sola volta, esclusi i turni rifiutati."],
   }[getActiveLanguage()];
-  const columns = summary ? [t.columns[0], dateLabel, eventLabel, weeksLabel, shareLabel + " (n=" + eventCount + ")", t.Confirmed, t.Requested, t.Assigned, t.Declined, linkTitle] : [...t.columns, linkTitle];
+  const [hoursLabel, unknownLabel, hoursHelp] = {
+    en: ["Scheduled (h:mm)", "Untimed events", "Overlaps count once. All-day events and duties without a clear end time are excluded from hours."],
+    de: ["Geplant (h:mm)", "Ohne Zeitangabe", "Überschneidungen zählen einmal. Ganztägige Anlässe und Dienste ohne eindeutige Endzeit zählen nicht zur Stundensumme."],
+    fr: ["Durée prévue (h:mm)", "Sans durée", "Les chevauchements comptent une fois. Les journées entières et les services sans heure de fin précise sont exclus du total."],
+    it: ["Durata prevista (h:mm)", "Senza durata", "Le sovrapposizioni contano una volta. Sono esclusi gli eventi di un giorno intero e i turni senza fine precisa."],
+  }[getActiveLanguage()];
+  const hours = (minutes: number) => Math.floor(minutes / 60) + ":" + String(minutes % 60).padStart(2, "0");
+  const columns = summary ? [t.columns[0], dateLabel, eventLabel, weeksLabel, hoursLabel, unknownLabel, shareLabel + " (n=" + eventCount + ")", t.Confirmed, t.Requested, t.Assigned, t.Declined, linkTitle] : [...t.columns, linkTitle];
   type Person = typeof people[number];
-  type Metric = "share" | "weeks" | typeof statuses[number];
+  const metricLabels = { ...t, share: shareLabel, weeks: weeksLabel, hours: hoursLabel, untimed: unknownLabel };
+  type Metric = "share" | "weeks" | "hours" | "untimed" | typeof statuses[number];
   const [expanded, setExpanded] = useState<{ id: string; metric: Metric }>();
   function matchesMetric(person: Person, row: Person["rows"][number], metric: Metric) {
+    if (metric === "hours" || metric === "untimed") {
+      const ids = metric === "hours" ? person.time.known : person.time.unknown;
+      return row.status !== "Declined" && ids.has(row.event.id);
+    }
     if (metric === "weeks") return row.status !== "Declined" && person.stretch.dates.has(row.event.eventDate);
     return metric === "share" ? row.status !== "Declined" : row.status === metric;
   }
@@ -127,19 +139,19 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
     const rows = metric ? person.rows.filter(row => matchesMetric(person, row, metric)) : person.rows;
     return <ul>{rows.map(({ event, role, category, status, index }) => <li key={event.id + ":" + index}>
         <button type="button" className="button button-secondary" data-no-translate onClick={() => onOpenEvent(event, person.contactId ? { contactId: person.contactId, role, roleNumber: index + 1 } : undefined)}>{event.title}</button>
-        <span>{formatUserDate(event.eventDate)} · <span data-no-translate>{category && category + " · "}{role}</span> · {t[status]}</span>
+        <span>{formatUserDate(event.eventDate)}{metric === "hours" && " · " + event.startTime.slice(0, 5) + "–" + event.endTime?.slice(0, 5)} · <span data-no-translate>{category && category + " · "}{role}</span> · {t[status]}</span>
       </li>)}</ul>;
   }
   function metricCell(person: Person, metric: Metric, count: number) {
-    const value = metric === "share" ? workloadShare(count, eventCount) : count;
-    const label = metric === "share" ? shareLabel : metric === "weeks" ? weeksLabel : t[metric];
+    const value = metric === "share" ? workloadShare(count, eventCount) : metric === "hours" ? hours(count) : count;
+    const label = metricLabels[metric];
     const open = expanded?.id === person.id && expanded.metric === metric;
     return <td>{count ? <button type="button" className="staffing-person-link"
       aria-label={[person.name, label, value].join(" · ")} aria-expanded={open}
       onClick={() => setExpanded(open ? undefined : { id: person.id, metric })}>{value}</button> : value}</td>;
   }
   function reportRows(print: boolean) {
-    if (summary) return ranked.map(person => [person.name, person.dutyDates, person.dutyEvents, person.stretch.count, workloadShare(person.dutyEvents, eventCount), person.confirmed,
+    if (summary) return ranked.map(person => [person.name, person.dutyDates, person.dutyEvents, person.stretch.count, hours(person.time.minutes), person.time.unknown.size, workloadShare(person.dutyEvents, eventCount), person.confirmed,
       person.requested, person.assigned, person.declined, links[person.link]].map(String));
     return people.flatMap(person => person.rows.map(({event, role, category, status}) =>
       [person.name, print ? formatUserDate(event.eventDate) : event.eventDate, event.title, category, role, t[status], links[person.link]]));
@@ -168,7 +180,7 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
       th,td{text-align:left;vertical-align:top;padding:6px;border-bottom:1px solid #ccc;overflow-wrap:anywhere}
       tr{break-inside:avoid}th{border-bottom:2px solid #333}
       </style></head><body><h1>${printHtml(t.title)}</h1><p>${printHtml(t.count)} · ${total}</p>
-      ${summary ? "<p>" + printHtml(explanation + " " + shareHelp) + "</p>" : ""}
+      ${summary ? "<p>" + printHtml([explanation, shareHelp, weeksHelp, hoursHelp].join(" ")) + "</p>" : ""}
       <table><thead><tr>${columns.map(label => "<th>" + printHtml(label) + "</th>").join("")}</tr></thead>
       <tbody>${reportRows(true).map(row => "<tr>" + row.map(value => "<td>" + printHtml(value) + "</td>").join("") + "</tr>").join("")}</tbody></table>
       </body></html>`);
@@ -197,7 +209,7 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
     {summary && <>
       <label>{minimumLabel}<input type="number" min={0} step={1} value={minimumWeeks}
         onChange={e => { setMinimumWeeks(e.target.value); setExpanded(undefined); }} /></label>
-      <p>{explanation} {shareHelp} {weeksHelp}</p>
+      <p>{explanation} {shareHelp} {weeksHelp} {hoursHelp}</p>
     </>}
     <div className="form-actions">
       <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setExpanded(undefined); }}>{t.reset}</button>
@@ -240,7 +252,8 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
           <th scope="row" data-no-translate>{person.contactId && openPerson
             ? <button type="button" className="staffing-person-link" onClick={() => openPerson(person.contactId!)}>{person.name}</button>
             : person.name}</th>
-          <td>{person.dutyDates}</td><td>{person.dutyEvents}</td>{metricCell(person, "weeks", person.stretch.count)}{metricCell(person, "share", person.dutyEvents)}
+          <td>{person.dutyDates}</td><td>{person.dutyEvents}</td>{metricCell(person, "weeks", person.stretch.count)}
+          {metricCell(person, "hours", person.time.minutes)}{metricCell(person, "untimed", person.time.unknown.size)}{metricCell(person, "share", person.dutyEvents)}
           {metricCell(person, "Confirmed", person.confirmed)}
           {metricCell(person, "Requested", person.requested)}
           {metricCell(person, "Assigned", person.assigned)}
@@ -249,7 +262,7 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
         </tr>
         {expanded?.id === person.id && person.rows.some(row => matchesMetric(person, row, expanded.metric))
           && <tr><td colSpan={columns.length}>
-            <strong><span data-no-translate>{person.name}</span> · {expanded.metric === "share" ? shareLabel : expanded.metric === "weeks" ? weeksLabel : t[expanded.metric]}</strong>
+            <strong><span data-no-translate>{person.name}</span> · {metricLabels[expanded.metric]}</strong>
             {dutyList(person, expanded.metric)}
           </td></tr>}
         </Fragment>)}</tbody>
