@@ -430,6 +430,7 @@ export { serviceIntervals, serviceRecurrenceDates } from "./service-recurrence.j
 export interface EventRecurrence {
   interval: typeof import("./service-recurrence.js").serviceIntervals[number];
   excludedDates?: string[];
+  movedDates?: { from: string; to: string }[];
   endDate: string;
 }
 

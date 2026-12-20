@@ -4,7 +4,8 @@ import type { EventRecurrence } from "./index.js";
 export const serviceIntervals = ["weekly", "biweekly", "monthly", "monthly_weekday", "monthly_last"] as const;
 const day = 86400000;
 
-export function serviceRecurrenceDates(startDate: string, endDate: string, interval: EventRecurrence["interval"], excludedDates: readonly string[] = []) {
+export function serviceRecurrenceDates(startDate: string, endDate: string, interval: EventRecurrence["interval"], excludedDates: readonly string[] = [],
+  movedDates: EventRecurrence["movedDates"] = []) {
   const start = Date.parse(startDate + "T00:00:00Z");
   const end = Date.parse(endDate + "T00:00:00Z");
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 366 * day
@@ -25,8 +26,17 @@ export function serviceRecurrenceDates(startDate: string, endDate: string, inter
       dates.push(date.toISOString().slice(0, 10));
     }
   }
-  if (!excludedDates.length) return dates;
+  if (!excludedDates.length && !movedDates.length) return dates;
   const excluded = new Set(excludedDates);
   if (excluded.size !== excludedDates.length || excluded.has(startDate) || excludedDates.some(date => !dates.includes(date))) return [];
-  return dates.filter(date => !excluded.has(date));
+  const moves = new Map<string, string>();
+  for (const { from, to } of movedDates) {
+    const target = Date.parse(to + "T00:00:00Z");
+    if (from === startDate || !dates.includes(from) || moves.has(from) || excluded.has(from)
+      || !Number.isFinite(target) || new Date(target).toISOString().slice(0, 10) !== to
+      || target <= start || target - start > 366 * day) return [];
+    moves.set(from, to);
+  }
+  const scheduled = dates.filter(date => !excluded.has(date)).map(date => moves.get(date) ?? date);
+  return new Set(scheduled).size === scheduled.length ? scheduled.sort() : [];
 }

@@ -58,6 +58,13 @@ function SeriesDates({ start, interval, preview, end, min, max, onEnd, requested
     it: ["Fine della serie", "Numero di celebrazioni", "Disponibili in un anno", "Ultima celebrazione"],
   }[getActiveLanguage()];
   const [excluded, setExcluded] = useState<string[]>([]);
+  const [moves, setMoves] = useState<Record<string, string>>({});
+  const [move, undo, conflict, actual] = {
+    en: ["Move", "Undo move", "Choose a distinct date for each service within the next year.", "Final dates"],
+    de: ["Verschieben", "Zurücksetzen", "Wähle für jeden Anlass ein eigenes Datum innerhalb eines Jahres.", "Endgültige Termine"],
+    fr: ["Déplacer", "Annuler le déplacement", "Choisissez une date distincte pour chaque événement dans l’année.", "Dates finales"],
+    it: ["Sposta", "Annulla spostamento", "Scegli una data distinta per ogni evento entro un anno.", "Date definitive"],
+  }[getActiveLanguage()];
   const [skip, restore, first] = {
     en: ["Skip", "Restore all dates", "First service"],
     de: ["Auslassen", "Alle Termine wiederherstellen", "Erster Anlass"],
@@ -70,8 +77,19 @@ function SeriesDates({ start, interval, preview, end, min, max, onEnd, requested
   const last = byCount && Number.isInteger(amount) && amount >= 2 ? included[amount - 1] : undefined;
   const dates = last ? candidates.slice(0, candidates.indexOf(last) + 1) : candidates;
   const count = last ? amount : included.length;
+  const activeMoves = dates.flatMap(from => !excluded.includes(from) && moves[from] !== undefined ? [{ from, to: moves[from] }] : []);
+  const finalDates = activeMoves.length ? serviceRecurrenceDates(start, last ?? (byCount ? max : end), interval,
+    dates.filter(date => excluded.includes(date)), activeMoves) : [];
+  const invalidMove = activeMoves.length > 0 && finalDates.length === 0;
+  function resetMove(date: string) {
+    setMoves(current => {
+      const next = { ...current };
+      delete next[date];
+      return next;
+    });
+  }
   return <>
-    <label>{finish}<select name="recurrenceMode" value={byCount ? "count" : "date"}
+    <label>{finish}<select name="recurrenceMode" ref={node => { node?.setCustomValidity(invalidMove ? conflict : ""); }} value={byCount ? "count" : "date"}
       onChange={event => {
         const next = event.target.value === "count";
         if (next) setRequested(String(Math.max(2, included.length)));
@@ -87,12 +105,14 @@ function SeriesDates({ start, interval, preview, end, min, max, onEnd, requested
       <label>{number}<input name="recurrenceCount" type="number" min={2} max={included.length} required
         value={requested} onChange={event => setRequested(event.target.value)} /></label>
       <input type="hidden" name="recurrenceEndDate" value={last ?? ""} />
-      {last ? <p>{finalDate} · {formatUserDate(last)}</p> : <p role="alert">{available} · {included.length}</p>}
+      {last ? !invalidMove && <p>{finalDate} · {formatUserDate(finalDates.at(-1) ?? last)}</p> : <p role="alert">{available} · {included.length}</p>}
     </> : <label>{translate("events.repeatUntil")}<input type="date" name="recurrenceEndDate" required
       min={min} max={max} value={end} onChange={event => onEnd(event.target.value)} /></label>}
+    {invalidMove && <p role="alert">{conflict}</p>}
     {dates.length > 0 && <details>
     <summary>{preview} ({count}{count !== dates.length && " / " + dates.length})</summary>
-    {count !== dates.length && <button className="button button-secondary" type="button" onClick={() => setExcluded([])}>{restore}</button>}
+    {(count !== dates.length || activeMoves.length > 0) && <button className="button button-secondary" type="button"
+      onClick={() => { setExcluded([]); setMoves({}); }}>{restore}</button>}
     <ul>{dates.map((date, index) => {
       const time = <time dateTime={date}>{formatUserDate(date)}</time>;
       const omitted = excluded.includes(date);
@@ -100,8 +120,20 @@ function SeriesDates({ start, interval, preview, end, min, max, onEnd, requested
         <input type="checkbox" name="recurrenceExcludedDate" value={date} checked={omitted}
           onChange={() => setExcluded(current => current.includes(date) ? current.filter(item => item !== date) : [...current, date])} />
         {skip} {omitted ? <s>{time}</s> : time}
-      </label>}</li>;
+      </label>}
+      {index > 0 && !omitted && (moves[date] === undefined
+        ? <button className="button button-quiet" type="button" aria-label={move + " " + formatUserDate(date)}
+            onClick={() => setMoves(current => ({ ...current, [date]: date }))}>{move}</button>
+        : <>
+          <label>{move} · {formatUserDate(date)}
+            <input type="date" name={"recurrenceMove:" + date} required min={min} max={max} value={moves[date]}
+              onChange={event => { const value = event.target.value; setMoves(current => ({ ...current, [date]: value })); }} />
+          </label>
+          <button className="button button-quiet" type="button" onClick={() => resetMove(date)}>{undo}</button>
+        </>)}
+      </li>;
     })}</ul>
+    {finalDates.length > 0 && <p role="status">{actual} · {finalDates.map(date => formatUserDate(date)).join(", ")}</p>}
   </details>}
   </>;
 }

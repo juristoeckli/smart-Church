@@ -271,6 +271,8 @@ function eventPayload(form: HTMLFormElement, draft: EventDescriptionDraft): Crea
   const description = draft.formatted ? eventDescriptionPlainText(source) : source;
   const recurrenceInterval = String(values.get("recurrence") ?? "");
   const excludedDates = values.getAll("recurrenceExcludedDate").map(String);
+  const movedDates = Array.from(values.entries()).flatMap(([name, value]) =>
+    name.startsWith("recurrenceMove:") ? [{ from: name.slice("recurrenceMove:".length), to: String(value) }] : []);
   return {
     title: String(values.get("title")).trim(),
     kind: String(values.get("kind")) as ServiceEventKind,
@@ -284,7 +286,7 @@ function eventPayload(form: HTMLFormElement, draft: EventDescriptionDraft): Crea
     registrationEnabled: values.get("registrationEnabled") === "on",
     ...(values.get("registrationCapacity") ? { registrationCapacity: Number(values.get("registrationCapacity")) } : {}),
     delegateStaffing: values.get("delegateStaffing") === "on",
-    ...(recurrenceInterval ? { recurrence: { interval: recurrenceInterval as Exclude<RepeatInterval, "">, endDate: String(values.get("recurrenceEndDate")), ...(excludedDates.length ? { excludedDates } : {}) } } : {}),
+    ...(recurrenceInterval ? { recurrence: { interval: recurrenceInterval as Exclude<RepeatInterval, "">, endDate: String(values.get("recurrenceEndDate")), ...(excludedDates.length ? { excludedDates } : {}), ...(movedDates.length ? { movedDates } : {}) } } : {}),
   };
 }
 

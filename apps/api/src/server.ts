@@ -1023,6 +1023,11 @@ const serviceEventProperties = {
   registrationEnabled: { type: "boolean" },
   registrationCapacity: { type: ["integer", "null"], minimum: 1, maximum: 100000 },
   recurrence: { type: "object", additionalProperties: false, required: ["interval", "endDate"], properties: { interval: { type: "string", enum: [...serviceIntervals] },
+    movedDates: { type: "array", maxItems: 52, items: { type: "object", additionalProperties: false,
+      required: ["from", "to"], properties: {
+        from: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+        to: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+      } } },
     excludedDates: { type: "array", maxItems: 52, uniqueItems: true, items: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } },
     endDate: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } } },
 };
@@ -1164,7 +1169,7 @@ function validateServiceEvent(event: CreateServiceEvent) {
     const start = new Date(`${event.eventDate}T00:00:00Z`);
     if (!Number.isFinite(end.getTime()) || end.toISOString().slice(0, 10) !== event.recurrence.endDate || end <= start) return "Choose a valid recurrence end date after the first gathering.";
     if (end.getTime() - start.getTime() > 366 * 86400000) return "Recurring gatherings can be scheduled for up to one year at a time.";
-    if (!serviceRecurrenceDates(event.eventDate, event.recurrence.endDate, event.recurrence.interval, event.recurrence.excludedDates).length) return "Check the starting weekday and skip only later dates in this series.";
+    if (!serviceRecurrenceDates(event.eventDate, event.recurrence.endDate, event.recurrence.interval, event.recurrence.excludedDates, event.recurrence.movedDates).length) return "Check the starting weekday, skipped dates and replacement dates. Each service must have a distinct date within one year.";
   }
   return null;
 }
@@ -4422,7 +4427,7 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
   if (assignmentError) return reply.code(400).send({ error: assignmentError });
 
   const responsibles = localServiceResponsibles(event);
-  const dates = event.recurrence ? serviceRecurrenceDates(event.eventDate, event.recurrence.endDate, event.recurrence.interval, event.recurrence.excludedDates) : [event.eventDate];
+  const dates = event.recurrence ? serviceRecurrenceDates(event.eventDate, event.recurrence.endDate, event.recurrence.interval, event.recurrence.excludedDates, event.recurrence.movedDates) : [event.eventDate];
   const seriesId = event.recurrence ? randomUUID() : null;
   const timePlan = seriesId ? reusableServicePlan(event.timePlan ?? []) : event.timePlan ?? [];
   const client = await pool.connect();

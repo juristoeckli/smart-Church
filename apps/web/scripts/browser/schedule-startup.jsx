@@ -35,8 +35,15 @@ setTimeout(() => {
   flushSync(() => repeat.dispatchEvent(new Event("change", { bubbles: true })));
   const skip = form.querySelector('[name="recurrenceExcludedDate"]');
   flushSync(() => skip.click());
+  flushSync(() => form.querySelector(".event-recurrence-controls li button").click());
+  const moved = form.querySelector('[name^="recurrenceMove:"]');
+  const from = moved.value;
+  const to = new Date(Date.parse(from) - 86400000).toISOString().slice(0, 10);
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(moved, to);
+  flushSync(() => moved.dispatchEvent(new Event("input", { bubbles: true })));
   form.requestSubmit();
   if (submitted?.recurrence?.interval !== "weekly" ||
+      submitted.recurrence.movedDates?.[0]?.from !== from || submitted.recurrence.movedDates?.[0]?.to !== to ||
       submitted.recurrence.excludedDates?.join() !== skip.value ||
       submitted.recurrence.endDate !== form.elements.recurrenceEndDate.value)
     throw Error("Missing recurrence in event submission " + JSON.stringify(submitted) + form.querySelector(":invalid")?.name);

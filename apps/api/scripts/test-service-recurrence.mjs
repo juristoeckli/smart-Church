@@ -15,4 +15,15 @@ for (const invalid of [["2027-01-31"], ["2027-02-28","2027-02-28"], ["2027-03-21
   assert.deepEqual(except(invalid), []);
 }
 assert.deepEqual(dates("2027-01-03", "2027-01-17", "weekly", ["2027-01-10"]), ["2027-01-03", "2027-01-17"]);
+const move = (moves, excluded = []) => dates("2027-01-03","2027-01-17","weekly",excluded,moves);
+const reschedule = (from, to) => ({ from, to });
+const shifted = reschedule("2027-01-10", "2027-01-20");
+assert.deepEqual(move([shifted]), ["2027-01-03","2027-01-17","2027-01-20"]);
+assert.deepEqual(move([reschedule("2027-01-10", "2027-01-17")], ["2027-01-17"]), ["2027-01-03","2027-01-17"]);
+assert.deepEqual(move([shifted], ["2027-01-10"]), []);
+assert.deepEqual(move([shifted, shifted]), []);
+for (const target of ["2027-01-03","2027-01-17","2027-02-29","2028-01-05","2027-01-01"]) {
+  assert.deepEqual(move([reschedule("2027-01-10", target)]), []);
+}
+for (const from of ["2027-01-03", "2027-01-11"]) assert.deepEqual(move([reschedule(from, "2027-01-08")]), []);
 console.log("PASS service recurrence dates");

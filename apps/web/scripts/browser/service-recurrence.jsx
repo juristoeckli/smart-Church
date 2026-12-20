@@ -45,6 +45,19 @@ function quantity(value) {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, value);
   flushSync(() => field.dispatchEvent(new Event("input", { bubbles: true })));
 }
+flushSync(() => form.querySelector("li button").click());
+function replace(value) {
+  const field = form.querySelector('[name^="recurrenceMove:"]');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, value);
+  flushSync(() => field.dispatchEvent(new Event("input", { bubbles: true })));
+}
+replace("2030-03-24");
+if (form.checkValidity() || !form.querySelector('[role="alert"]')) throw Error("Duplicate move allowed");
+replace("2030-02-20");
+if (!form.checkValidity() || !form.querySelector('[role="status"]') ||
+  new FormData(form).get("recurrenceMove:2030-02-24") !== "2030-02-20") throw Error("Move missing");
+flushSync(() => form.querySelector("li button").click());
+if (form.querySelector('[name^="recurrenceMove:"]')) throw Error("Undo move");
 mode("count");
 if (form.elements.recurrenceCount.value !== "3") throw Error("Initial count");
 quantity("4");
