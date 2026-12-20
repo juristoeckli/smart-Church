@@ -151,10 +151,26 @@ try {
   await db.query("ALTER TABLE departments ADD enabled_modules text[]");
   const warnings = Fastify();
   warnings.addHook("onRequest",async request=>{request.authenticatedUser={id:reportMember};});
-  registerEventVolunteerAbsenceRoutes(warnings,{pool:db,available:()=>true,resolveScope:async (req,reply,manage)=>{
+  registerEventVolunteerAbsenceRoutes(warnings,{pool:db,available:()=>true,validateMutation:()=>true,resolveScope:async (req,reply,manage)=>{
     if (!manage || !req.headers.manager) { reply.code(403).send(); return null; }
     return req.headers.other ? other : dept;
   }});
+  const draft = (overrides={},headers={manager:"yes"}) => warnings.inject({
+    method:"POST",url:"/api/events/series-availability",headers,payload:{
+      dates:["2027-01-01","2027-01-04"],contactIds:[people[0],people[25]],allDay:false,startTime:"00:00",endTime:"01:00",...overrides
+    }
+  });
+  assert.equal((await draft({},{})).statusCode,403);
+  const preview = await draft();
+  assert.equal(preview.statusCode,200,preview.body);
+  assert.deepEqual(preview.json(),{incomplete:false,conflicts:[
+    {date:"2027-01-01",contactId:people[0]},{date:"2027-01-04",contactId:people[25]}]});
+  assert.deepEqual((await draft({dates:["2027-01-03"],startTime:"23:00",endTime:"01:00"})).json().conflicts,
+    [{date:"2027-01-03",contactId:people[25]}]);
+  assert.deepEqual((await draft({dates:["2027-01-04"],startTime:"02:00",endTime:"03:00"})).json().conflicts,[]);
+  assert.deepEqual((await draft({contactIds:[people[28],people[29]]})).json(),{incomplete:true,conflicts:[]});
+  assert.equal((await draft({dates:["2027-01-01","2028-01-03"]})).statusCode,400);
+  assert.equal((await draft({dates:["2027-01-01","2027-01-01"]})).statusCode,400);
   const warning = headers=>warnings.inject({url:"/api/events/"+service+"/volunteer-conflicts",headers});
   assert.equal((await warning({})).statusCode,403);
   assert.deepEqual((await warning({manager:"yes",other:"yes"})).json(),{conflicts:[],incomplete:true});
@@ -197,6 +213,8 @@ try {
       setServerModuleEnabled("event-absences",true);
       assert.deepEqual((await warning({manager:"yes"})).json().conflicts,own);
       await db.query("UPDATE departments SET enabled_modules=ARRAY['event-absences'] WHERE id=$1",[dept]);
+      assert.deepEqual((await draft({allDay:true,contactIds:[people[1]]})).json(),
+        {incomplete:false,conflicts:[{date:"2027-01-01",contactId:people[1]}]});
       assert.deepEqual((await warning({manager:"yes"})).json().conflicts,
         [...own,{positionIndex:4,name:"Pastor",contactId:people[2],absent:true,overlap:false}]);
       setServerModuleEnabled("event-absences",false);

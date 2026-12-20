@@ -6,7 +6,7 @@ export function lastDutyDate(alias: "event" | "bounds" | "e") {
   return `(${alias}.event_date + CASE WHEN NOT ${allDay} AND ${end}<${start} AND ${end}>TIME '00:00' THEN 1 ELSE 0 END)`;
 }
 
-export function unavailableSql(contact: "person.id", start: "$5" | "$7" | "$8", end: "$6" | "$8" | "$9", useReasonedAbsences: boolean) {
+export function unavailableSql(contact: "person.id", start: "$5" | "$7" | "$8" | "bounds.starts", end: "$6" | "$8" | "$9" | "bounds.ends", useReasonedAbsences: boolean) {
   const reasoned = useReasonedAbsences ? `
     OR EXISTS (SELECT 1 FROM event_person_absences personal
       WHERE personal.department_id=$1 AND personal.contact_id=${contact} AND personal.status='active'

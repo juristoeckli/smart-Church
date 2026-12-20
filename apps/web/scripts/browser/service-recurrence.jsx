@@ -3,9 +3,9 @@ import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { ServiceRecurrence } from "../../src/ServiceRecurrence";
 
-const draft = { location: "Hall", room: "Main", startTime: "10:00", endTime: "11:00", assetIds: ["mic"], positions: [{ contactId: "a" }] };
+const draft = { location: "Hall", room: "Main", startTime: "10:00", endTime: "11:00", assetIds: ["mic"], positions: [{ contactId: "a", name: "Band" }, { contactId: "a", name: "Audio" }] };
 const existing = { ...draft, id: "event", title: "Morning", eventDate: "2030-02-24" };
-const review = { draft, events: [
+const review = { departmentId: "site", csrfToken: "demo", staffNames: new Map([["a", "Lee"]]), draft, events: [
   existing,
   { ...existing, id: "adjacent", title: "Adjacent", startTime: "11:00", endTime: "12:00" },
   { ...existing, id: "cancelled", title: "Cancelled", cancelledAt: "2030-01-01" },
@@ -93,6 +93,23 @@ choose("monthly_weekday");
 render("2030-01-27");
 mode("date");
 if (end() !== "2030-03-24" || !form.checkValidity()) throw Error("Round trip to date");
+const absence = () => form.querySelector(".series-absence-review");
+let request;
+window.fetch = async (url, options) => {
+  if (url !== "/api/events/series-availability" || options.headers["x-department-id"] !== "site") throw Error("Wrong endpoint");
+  request = JSON.parse(options.body);
+  return Response.json({ incomplete: false, conflicts: [{ date: "2030-02-24", contactId: "a" }] });
+};
+absence().querySelector("button").click();
+await new Promise(resolve => setTimeout(resolve, 150));
+if (request.contactIds.join() !== "a" || request.dates.join() !== dates() ||
+  !absence().textContent.includes("Lee · Band · Audio")) throw Error("Missing linked roles");
+flushSync(() => checkboxes()[0].click());
+if (absence().querySelector('[role="status"]')) throw Error("Stale absence result");
+window.fetch = async () => Response.json({ incomplete: true, conflicts: [] });
+absence().querySelector("button").click();
+await new Promise(resolve => setTimeout(resolve, 150));
+if (!absence().textContent.includes("could not be checked") || absence().textContent.includes("No recorded")) throw Error("Incomplete check");
 choose("");
 if (form.elements.recurrenceEndDate || dates()) throw Error("Stale recurrence");
 root.unmount();

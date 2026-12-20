@@ -1,4 +1,4 @@
-import { restoreConflicts, type ScheduleDraft } from "./staffing-directory";
+import { restoreConflicts, visibleDutySlots, type ScheduleDraft } from "./staffing-directory";
 import type { ServiceEvent } from "@smart-church/contracts";
 import { useState } from "react";
 import { serviceRecurrenceDates, type EventRecurrence } from "@smart-church/contracts";
@@ -7,7 +7,7 @@ import { formatUserDate } from "./date-format";
 
 export type RepeatInterval = "" | EventRecurrence["interval"];
 
-type ScheduleReview = { events: readonly ServiceEvent[]; draft: Omit<ScheduleDraft, "eventDate"> };
+type ScheduleReview = { departmentId: string; csrfToken: string; staffNames: ReadonlyMap<string, string>; events: readonly ServiceEvent[]; draft: Omit<ScheduleDraft, "eventDate"> };
 
 export function ServiceRecurrence({ start, interval, onInterval, review }: {
   review?: ScheduleReview;
@@ -146,7 +146,7 @@ function SeriesDates({ start, interval, preview, end, min, max, onEnd, requested
   </>;
 }
 
-function SeriesConflicts({ review: { draft, events }, dates }: { review: ScheduleReview; dates: string[] }) {
+function SeriesConflicts({ review: { departmentId, csrfToken, staffNames, draft, events }, dates }: { review: ScheduleReview; dates: string[] }) {
   if (!dates.length || (!draft.isAllDay && !draft.startTime) ||
     (!draft.room?.trim() && !draft.assetIds?.length && !draft.positions?.some(role => role.contactId))) return null;
   const [title, person, room, asset, note] = {
@@ -165,7 +165,11 @@ function SeriesConflicts({ review: { draft, events }, dates }: { review: Schedul
   const conflicts = dates.flatMap(eventDate => restoreConflicts({ ...draft, eventDate },
     [-86400000, 0, 86400000].flatMap(offset => nearby.get(new Date(Date.parse(eventDate) + offset).toISOString().slice(0, 10)) ?? []))
     .map(match => ({ ...match, eventDate })));
-  return <details className="series-conflicts">
+  const slots = visibleDutySlots(draft);
+  const contactIds = [...new Set(slots.map(slot => slot.contactId))];
+  const body = JSON.stringify({ dates, contactIds, allDay: Boolean(draft.isAllDay),
+    ...(!draft.isAllDay && { startTime: draft.startTime, endTime: draft.endTime || undefined }) });
+  return <><details className="series-conflicts">
     <summary>{title} ({conflicts.length})</summary>
     <p>{note}</p>
     <ul>{conflicts.map(({ eventDate, event, sameRoom, volunteer, asset: shared }) =>
@@ -173,5 +177,46 @@ function SeriesConflicts({ review: { draft, events }, dates }: { review: Schedul
         <strong>{formatUserDate(eventDate)}</strong> · {[volunteer && person, sameRoom && room, shared && asset].filter(Boolean).join(", ")}
         <br /><span data-no-translate>{event.title} · {formatUserDate(event.eventDate)}{!event.isAllDay && " " + event.startTime}</span>
       </li>)}</ul>
-  </details>;
+  </details>
+  {contactIds.length > 0 && <AbsenceReview key={departmentId + body} body={body} departmentId={departmentId}
+    csrfToken={csrfToken} staffNames={staffNames} slots={slots} />}
+  </>;
+}
+
+type AbsenceResult = { incomplete: boolean; conflicts: { date: string; contactId: string }[] };
+function AbsenceReview({ departmentId, csrfToken, staffNames, slots, body }: Pick<ScheduleReview, "departmentId" | "csrfToken" | "staffNames"> & {
+  slots: ReturnType<typeof visibleDutySlots>; body: string;
+}) {
+  const [result, setResult] = useState<AbsenceResult | "busy" | "error">();
+  const [check, unavailable, clear, partial, failed] = {
+    en: ["Check personal absences", "Unavailable", "No recorded absences for linked volunteers.", "Some volunteers or times could not be checked.", "Absence check failed. Try again."],
+    de: ["Persönliche Abwesenheiten prüfen", "Abwesend", "Keine Abwesenheiten für verknüpfte Personen erfasst.", "Einige Personen oder Zeiten konnten nicht geprüft werden.", "Prüfung fehlgeschlagen. Bitte erneut versuchen."],
+    fr: ["Vérifier les absences personnelles", "Indisponible", "Aucune absence enregistrée pour les bénévoles liés.", "Certaines personnes ou heures n’ont pas pu être vérifiées.", "Échec de la vérification. Réessayez."],
+    it: ["Controlla le assenze personali", "Assente", "Nessuna assenza registrata per i volontari collegati.", "Alcune persone o orari non sono stati verificati.", "Verifica non riuscita. Riprova."],
+  }[getActiveLanguage()];
+  async function load() {
+    setResult("busy");
+    try {
+      const response = await fetch("/api/events/series-availability", { method: "POST", body,
+        headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken } });
+      if (!response.ok) throw Error();
+      const data = await response.json() as AbsenceResult;
+      if (!Array.isArray(data?.conflicts) || typeof data.incomplete !== "boolean") throw Error();
+      setResult(data);
+    } catch { setResult("error"); }
+  }
+  return <div className="series-absence-review">
+    <button type="button" className="button button-secondary" disabled={result === "busy"} onClick={load}>
+      {check}{result === "busy" && "…"}</button>
+    {result === "error" && <p role="alert">{failed}</p>}
+    {typeof result === "object" && <div role="status">
+      {result.incomplete && <p>{partial}</p>}
+      {!result.incomplete && !result.conflicts.length && <p>{clear}</p>}
+      {result.conflicts.length > 0 && <><strong>{unavailable} ({result.conflicts.length})</strong>
+        <ul>{result.conflicts.map(({ date, contactId }) => <li key={date + contactId} data-no-translate>
+          {[formatUserDate(date), staffNames.get(contactId), ...slots.filter(slot => slot.contactId === contactId).map(slot => slot.role)]
+            .filter(Boolean).join(" · ")}
+        </li>)}</ul></>}
+    </div>}
+  </div>;
 }

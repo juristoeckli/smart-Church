@@ -198,6 +198,47 @@ export function registerEventVolunteerAbsenceRoutes(app: FastifyInstance, deps: 
   } } }, (request, reply) => mutateConsent(request, reply, request.body));
   app.delete(consentPath, (request, reply) => mutateConsent(request, reply));
 
+  const clock = { type: "string", pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" };
+  app.post<{ Body: { dates: string[]; contactIds: string[]; allDay: boolean; startTime?: string; endTime?: string } }>(
+    "/api/events/series-availability", { schema: { body: {
+      type: "object", additionalProperties: false, required: ["dates", "contactIds", "allDay"], properties: {
+        dates: { type: "array", minItems: 1, maxItems: 53, uniqueItems: true, items: { type: "string", format: "date" } },
+        contactIds: { type: "array", minItems: 1, maxItems: 40, uniqueItems: true, items: { type: "string", format: "uuid" } },
+        allDay: { type: "boolean" }, startTime: clock, endTime: clock,
+      },
+    } } }, async (request, reply) => {
+      const departmentId = await scope(request, reply, true);
+      if (!departmentId || !deps.validateMutation(request, reply)) return reply;
+      const { dates, contactIds, allDay, startTime, endTime } = request.body;
+      const ordered = [...dates].sort();
+      if ((!allDay && !startTime) || !ordered.every(volunteerAbsenceDay)
+        || Date.parse(ordered[ordered.length - 1]) - Date.parse(ordered[0]) > 366 * 86400000)
+        return reply.code(400).send({ error: "Invalid service dates or time." });
+      const { rows: [site] } = await pool!.query<{ zone: string; team: boolean }>(`
+        SELECT time_zone AS zone, 'event-absences'=ANY(enabled_modules)
+          AND to_regclass('event_person_absences') IS NOT NULL AS team FROM departments WHERE id=$1`, [departmentId]);
+      const zone = site && canonicalTimeZone(site.zone);
+      if (!zone) return reply.code(409).send({ error: "Location time zone unavailable." });
+      const from = !allDay && startTime ? startTime + ":00" : null;
+      const to = !allDay && endTime ? endTime + ":00" : null;
+      const windows = ordered.map(event_date => {
+        const window = volunteerEventWindow(event_date, allDay, from, to, zone);
+        return { event_date, event_start: from, event_end: to, starts: window.startsAtUtc, ends: window.endsAtUtc };
+      });
+      const { rows } = await pool!.query<{ date: string; contactId: string; absent: boolean }>(`
+        WITH bounds AS (SELECT *, $4::boolean AS all_day FROM jsonb_to_recordset($2::jsonb)
+          AS dates(event_date date, event_start time, event_end time, starts timestamptz, ends timestamptz))
+        SELECT bounds.event_date::text AS date, person.id AS "contactId",
+          ${unavailableSql("person.id", "bounds.starts", "bounds.ends", Boolean(site.team && isServerModuleEnabled("event-absences")))} AS absent
+        FROM bounds CROSS JOIN contacts person
+        WHERE person.department_id=$1 AND person.id=ANY($3::uuid[]) AND person.archived_at IS NULL
+        ORDER BY bounds.event_date,person.id`, [departmentId, JSON.stringify(windows), contactIds, allDay]);
+      const incomplete = rows.length !== ordered.length * contactIds.length ||
+        windows.some(w => !w.starts || ((allDay || (to && to !== from)) && !w.ends));
+      return reply.header("Cache-Control", "private, no-store").send({
+        incomplete, conflicts: rows.filter(row => row.absent).map(({ date, contactId }) => ({ date, contactId })),
+      });
+    });
   app.get<{ Params: { id: string } }>("/api/events/:id/volunteer-conflicts", { schema: { params } }, async (request, reply) => {
     const departmentId = await scope(request, reply, true);
     if (!departmentId) return reply;
