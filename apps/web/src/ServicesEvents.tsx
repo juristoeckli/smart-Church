@@ -88,7 +88,7 @@ import { OpenDutyDigestSettings } from "./OpenDutyDigestSettings";
 import { DutyEmailSettings } from "./DutyEmailSettings";
 import { MarkedEventCancellation } from "./MarkedEventCancellation";
 import { MarkedStaffingRefresh } from "./modules/churchtools-sync/MarkedStaffingRefresh";
-import { EventStaffingRefresh } from "./modules/churchtools-sync/EventStaffingRefresh";
+import { EventStaffingRefresh, type StaffingRefreshReport } from "./modules/churchtools-sync/EventStaffingRefresh";
 
 import { templateFromEventDraft, templateFromServiceAgenda } from "./service-plan-template";
 import { SaveEventDraftTemplate } from "./SaveEventDraftTemplate";
@@ -668,7 +668,7 @@ function EventSectionLinks({ facts, agenda, songs, absences }: { absences?: () =
   </nav>;
 }
 
-function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilter" | "directRoleIndex"> & { csrfToken: string; onRefreshed: () => Promise<void>; openDuties?: boolean; mayRefreshChurchToolsStaffing?: boolean; onRespondPosition: RespondToDuty;
+function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilter" | "directRoleIndex"> & { csrfToken: string; onRefreshed: (report: StaffingRefreshReport) => Promise<void>; openDuties?: boolean; mayRefreshChurchToolsStaffing?: boolean; onRespondPosition: RespondToDuty;
   onOpenStaffProfile?: (id: string) => void;
   roleWatches: ReturnType<typeof useEventStaffingSubscriptions>;
   renderClaim: (position: ServicePosition, index: number) => ReactNode;
@@ -919,12 +919,16 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   const [cancellationEvent, setCancellationEvent] = useState<ServiceEvent | null>(null);
   const [cancellationSaving, setCancellationSaving] = useState(false);
   const [cancellationError, setCancellationError] = useState("");
-  const reviewTrigger = useRef<HTMLButtonElement | null>(null);
+  const reviewTrigger = useRef<{
+    eventId: string; trigger: HTMLButtonElement; fallback: HTMLElement | null;
+    update: (report: StaffingRefreshReport) => void;
+  } | null>(null);
   useEffect(() => {
     if (detailsEvent || !reviewTrigger.current) return;
-    const trigger = reviewTrigger.current;
+    const { trigger, fallback } = reviewTrigger.current;
     reviewTrigger.current = null;
     if (trigger.isConnected) trigger.focus();
+    else if (fallback?.isConnected) fallback.focus();
   }, [detailsEvent]);
   const [roleJump, setRoleJump] = useState<{ id: string; target?: import("./module-registry").EventRoleTarget | { roleNumber: number; snapshot: ServicePosition } }>();
   useEffect(() => {
@@ -2302,8 +2306,9 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
                 }} />}
             {canManage && canViewChurchToolsAttachments && csrfToken && eventsDepartmentId === departmentId &&
               <MarkedStaffingRefresh key={JSON.stringify([departmentId, ...markedStaffingEventIds])}
-                onOpenPositions={(event, trigger) => {
-                  reviewTrigger.current = trigger;
+                onOpenPositions={(event, trigger, update) => {
+                  reviewTrigger.current = { eventId: event.id, trigger, update,
+                    fallback: trigger.closest("details")?.querySelector("summary") ?? null };
                   setRoleJump({ id: event.id });
                   setDetailsEvent(event);
                 }}
@@ -2453,7 +2458,11 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
         {!detailsEvent.cancelledAt && (detailsEvent.canViewAttachments || (canManage && detailsEvent.canManageAttachments)) && <ServiceEventFilesPanel key={`files:${departmentId}:${detailsEvent.id}:${attachmentNavigation?.eventId === detailsEvent.id ? attachmentNavigation.requestId : 0}`} initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} canManage={Boolean(canManage && detailsEvent.canManageAttachments)} />}{detailsEvent.cancelledAt && <span className="event-cancelled-badge">Cancelled</span>}</div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}><X size={19} /></button></div><dl className="event-details-grid"><div><dt>{translate("events.date")}</dt><dd>{formatEventDate(detailsEvent.eventDate)}</dd></div><div><dt>{translate("events.time")}</dt><dd>{eventTimeLabel(detailsEvent)}</dd></div><div><dt>{translate("events.location")}</dt><dd>{detailsEvent.location}{detailsEvent.room ? ` · ${detailsEvent.room}` : ""}</dd></div>{Boolean(detailsEvent.pastorNames?.length) && <div><dt>{detailsEvent.pastorNames!.length === 1 ? "Pastor" : "Pastors"}</dt><dd data-no-translate>{detailsEvent.pastorNames?.join(", ")}</dd></div>}{preachingNames(detailsEvent) && <div><dt>{preachingLabel}</dt><dd data-no-translate>{preachingNames(detailsEvent)}</dd></div>}{responsibleName(detailsEvent) && <div><dt>Responsible person</dt><dd><ResponsiblePeople people={responsiblePeople(detailsEvent, staffNames, unavailableLabel)} openPerson={onOpenStaffProfile} /></dd></div>}</dl><EventSectionLinks absences={onOpenAbsenceConflicts && !detailsEvent.cancelledAt && eventsDepartmentId === departmentId
         ? () => onOpenAbsenceConflicts({ id: detailsEvent.id, title: detailsEvent.title, eventDate: detailsEvent.eventDate }) : undefined}
         songs={hasSongSequence} facts={canManage} agenda={Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle)} /><EventDetailStaffing onOpenStaffProfile={onOpenStaffProfile} roleWatches={staffingRoleWatches} key={detailsEvent.id} event={detailsEvent} rosterEvents={events} contacts={contacts}
-        qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} onRefreshed={() => loadEvents(undefined, true)} mayRefreshChurchToolsStaffing={canViewChurchToolsAttachments} openDuties={myDutiesEventId === detailsEvent.id} onRespondPosition={respondToPosition}
+        qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} onRefreshed={report => {
+          const review = reviewTrigger.current;
+          if (review?.eventId === detailsEvent.id) review.update(report);
+          return loadEvents(undefined, true);
+        }} mayRefreshChurchToolsStaffing={canViewChurchToolsAttachments} openDuties={myDutiesEventId === detailsEvent.id} onRespondPosition={respondToPosition}
         renderClaim={(position, index) => claimButton(detailsEvent, position, index)}
         renderUndo={(position, index) => responseUndoButton(detailsEvent, position, index)}
         onAssigned={(updated) => {

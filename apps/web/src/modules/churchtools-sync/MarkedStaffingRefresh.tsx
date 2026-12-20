@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ServiceEvent } from "@smart-church/contracts";
 import { getActiveLanguage } from "../../i18n";
 import { formatUserDate } from "../../date-format";
-import { refreshEventStaffing } from "./EventStaffingRefresh";
+import { refreshEventStaffing, type StaffingRefreshReport } from "./EventStaffingRefresh";
 
 const reviewLabels = {
   en: ["Show only events needing review", "Recheck events needing review"],
@@ -19,7 +19,7 @@ const labels = {
 };
 
 export function MarkedStaffingRefresh({ events, departmentId, csrfToken, t, onRefreshed, onOpenPositions }: {
-  onOpenPositions?: (event: ServiceEvent, trigger: HTMLButtonElement) => void;
+  onOpenPositions?: (event: ServiceEvent, trigger: HTMLButtonElement, update: (report: StaffingRefreshReport) => void) => void;
   events: ServiceEvent[]; departmentId: string; csrfToken: string;
   t: (key: string) => string; onRefreshed: (signal: AbortSignal) => Promise<void>;
 }) {
@@ -77,7 +77,9 @@ export function MarkedStaffingRefresh({ events, departmentId, csrfToken, t, onRe
     <ol aria-live="polite">{(filtered ? reviewEvents : targets).map(event => <li key={event.id}>
       {formatUserDate(event.eventDate)} · {event.startTime} · <span data-no-translate>{event.title}</span>
       {onOpenPositions && reports[event.id] && <button type="button" className="button button-quiet"
-        disabled={Boolean(progress)} onClick={e => onOpenPositions(event, e.currentTarget)}>
+        disabled={Boolean(progress)} onClick={e => onOpenPositions(event, e.currentTarget, report => {
+          setReports(previous => ({ ...previous, [event.id]: { ...report, failed: false } }));
+        })}>
         {{ en: "Open positions", de: "Dienste öffnen", fr: "Voir les postes", it: "Apri ruoli" }[getActiveLanguage()]}
         <span className="sr-only" data-no-translate> · {formatUserDate(event.eventDate)} · {event.startTime} · {event.title}</span>
       </button>}

@@ -60,12 +60,14 @@ export async function refreshEventStaffing(eventId: string, departmentId: string
   };
 }
 
+export type StaffingRefreshReport = Awaited<ReturnType<typeof refreshEventStaffing>>;
+
 export function EventStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, t, disabled, eventLabel, onBusy, onMessages }: {
   disabled?: boolean; eventLabel?: string; onBusy?: (busy: boolean) => void; onMessages?: (messages: string[]) => void;
   eventId: string;
   departmentId: string;
   csrfToken: string;
-  onRefreshed: () => Promise<void>;
+  onRefreshed: (report: StaffingRefreshReport) => Promise<void>;
   t: (key: string) => string;
 }) {
   const [busy, setBusy] = useState(false);
@@ -79,11 +81,11 @@ export function EventStaffingRefresh({ eventId, departmentId, csrfToken, onRefre
     setMessages([]);
     setError("");
     try {
-      const { messages: updates } = await refreshEventStaffing(eventId, departmentId, csrfToken, t);
+      const report = await refreshEventStaffing(eventId, departmentId, csrfToken, t);
       // A scheduled sync or another administrator may have updated this event already.
-      onMessages?.(updates);
-      await onRefreshed();
-      if (!onMessages) setMessages(updates);
+      onMessages?.(report.messages);
+      await onRefreshed(report);
+      if (!onMessages) setMessages(report.messages);
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : t("Could not refresh ChurchTools staffing."));
     } finally {
