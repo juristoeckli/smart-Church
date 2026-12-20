@@ -1,6 +1,6 @@
 import { identifiableAssignmentSql, staffingPrivacyLabels } from "./modules/churchtools-sync/visible-staffing.js";
 import { isServerModuleEnabled } from "./modules/module-sdk.js";
-import { unavailableSql } from "./volunteer-availability-sql.js";
+import { overlappingDuty, unavailableSql } from "./volunteer-availability-sql.js";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
@@ -209,8 +209,19 @@ export function registerEventVolunteerAbsenceRoutes(app: FastifyInstance, deps: 
       WHERE e.department_id=$1 AND e.id=$2 AND e.cancelled_at IS NULL`, [departmentId, request.params.id]);
     const zone = event && canonicalTimeZone(event.zone);
     const window = event && zone ? volunteerEventWindow(event.date, event.allDay, event.from, event.to, zone) : null;
-    const result = await pool!.query<{ positionIndex: number; name: string; contactId: string }>(`SELECT (position.ordinality - 1)::int AS "positionIndex",position.item->>'name' AS name, person.id AS "contactId"
-      FROM service_events bounds CROSS JOIN LATERAL jsonb_array_elements(bounds.positions) WITH ORDINALITY position(item,ordinality)
+    const result = await pool!.query<{ positionIndex: number; name: string; contactId: string; absent: boolean; overlap: boolean }>(`WITH conflicts AS (
+      SELECT (position.ordinality - 1)::int AS "positionIndex",position.item->>'name' AS name, person.id AS "contactId",
+        ${unavailableSql("person.id", "$5", "$6", Boolean(event?.teamEnabled && isServerModuleEnabled("event-absences")))} AS absent,
+        EXISTS (SELECT 1 FROM service_events duty
+          CROSS JOIN LATERAL jsonb_array_elements(duty.positions) WITH ORDINALITY slot(item, ordinal)
+          LEFT JOIN event_position_responses other ON other.event_id=duty.id
+            AND other.position_index=slot.ordinal-1 AND other.contact_id=person.id
+          WHERE duty.department_id=$1 AND duty.id<>$2 AND duty.cancelled_at IS NULL
+            AND ${overlappingDuty} AND LOWER(slot.item->>'contactId')=person.id::text
+            AND ${identifiableAssignmentSql("slot.item", "$3", "$4")}
+            AND COALESCE(other.status,slot.item->>'sourceResponseStatus','pending')<>'declined') AS overlap
+      FROM (SELECT e.*,e.is_all_day AS all_day,e.start_time AS event_start,e.end_time AS event_end
+        FROM service_events e WHERE e.department_id=$1 AND e.id=$2) bounds CROSS JOIN LATERAL jsonb_array_elements(bounds.positions) WITH ORDINALITY position(item,ordinality)
       JOIN contacts person ON person.department_id=bounds.department_id AND person.archived_at IS NULL
         AND person.id::text=position.item->>'contactId'
       LEFT JOIN event_position_responses response ON response.event_id=bounds.id
@@ -218,8 +229,8 @@ export function registerEventVolunteerAbsenceRoutes(app: FastifyInstance, deps: 
       WHERE bounds.department_id=$1 AND bounds.id=$2 AND bounds.cancelled_at IS NULL
         AND ${identifiableAssignmentSql("position.item", "$3", "$4")}
         AND COALESCE(response.status,position.item->>'sourceResponseStatus','pending') <> 'declined'
-        AND ${unavailableSql("person.id", "$5", "$6", Boolean(event?.teamEnabled && isServerModuleEnabled("event-absences")))}
-      ORDER BY position.ordinality`, [departmentId, request.params.id, ...staffingPrivacyLabels, window?.startsAtUtc ?? null, window?.endsAtUtc ?? null]);
+    ) SELECT * FROM conflicts WHERE absent OR overlap
+      ORDER BY "positionIndex"`, [departmentId, request.params.id, ...staffingPrivacyLabels, window?.startsAtUtc ?? null, window?.endsAtUtc ?? null]);
     return reply.header("Cache-Control", "private, no-store").send({ conflicts: result.rows });
   });
 }

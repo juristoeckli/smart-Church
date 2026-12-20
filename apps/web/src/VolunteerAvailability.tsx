@@ -1,3 +1,4 @@
+import { getActiveLanguage } from "./i18n";
 import type { ServiceEvent } from "@smart-church/contracts";
 import { useEffect, useState, type FormEvent } from "react";
 
@@ -178,7 +179,7 @@ export function EventVolunteerAvailabilityWarning({ departmentId, event, onOpenS
   departmentId: string; event: ServiceEvent; onOpenSlot: (event: ServiceEvent, index: number) => void; t: Translate;
 }) {
   const eventId = event.id;
-  const [conflicts, setConflicts] = useState<Array<{ positionIndex: number; name: string; contactId?: string }>>([]);
+  const [conflicts, setConflicts] = useState<Array<{ positionIndex: number; name: string; contactId?: string; absent?: boolean; overlap?: boolean }>>([]);
   useEffect(() => {
     const controller = new AbortController();
     setConflicts([]);
@@ -193,11 +194,18 @@ export function EventVolunteerAvailabilityWarning({ departmentId, event, onOpenS
       }).catch(() => {});
     return () => controller.abort();
   }, [departmentId, eventId, event]);
+  const [away, overlap] = {
+    en: ["Absent", "Overlapping duty"],
+    de: ["Abwesend", "Überschneidung mit anderem Dienst"],
+    fr: ["Absence", "Autre service en même temps"],
+    it: ["Assenza", "Turno sovrapposto"],
+  }[getActiveLanguage()];
   return conflicts.length ? <section className="event-details-section">
     <h3>{t("Volunteer availability conflicts")}</h3>
-    <ul>{conflicts.map(({ positionIndex, name, contactId }) => {
+    <ul>{conflicts.map(({ positionIndex, name, contactId, absent: isAway, overlap: doubleBooked }) => {
       const slot = event.positions?.[positionIndex];
-      const label = <><span data-no-translate>{name}</span> · {t("slot")} {positionIndex + 1}</>;
+      const label = <><span data-no-translate>{name}</span> · {t("slot")} {positionIndex + 1}
+        {isAway === true && <> · {away}</>}{doubleBooked === true && <> · {overlap}</>}</>;
       return <li key={positionIndex}>{contactId && slot?.contactId === contactId && slot.name === name
         ? <button type="button" className="button button-quiet" onClick={() => onOpenSlot(event, positionIndex)}>{label}</button>
         : label}</li>;
