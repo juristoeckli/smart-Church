@@ -422,6 +422,25 @@ try {
   assert.equal(reads,2);
   assert.deepEqual(await roster(event),beforeEmpty);
   reads=0;
+  const emptySource = globalThis.fetch;
+  globalThis.fetch=async url=>{
+    if(new URL(url).pathname!=="/api/events/101") return normalSource(url);
+    reads++;
+    return Response.json({data:{id:101}});
+  };
+  assert.equal((await refreshEvent()).statusCode,502);
+  assert.equal(reads,2);
+  assert.deepEqual(await roster(event),beforeEmpty);
+  reads=0;
+  events[1].eventServices[0].name="Updated despite omitted roster";
+  await runRoster();
+  assert.equal(reads,2);
+  assert.deepEqual(await roster(event),beforeEmpty);
+  assert.equal((await settings()).emptyRosterConflicts,1);
+  assert.ok(JSON.stringify(await roster(second)).includes("Updated despite omitted roster"));
+  console.log("PASS omitted staffing retries once, protects saved roles and allows independent event updates");
+  globalThis.fetch=emptySource;
+  reads=0;
   events[1].eventServices[0].name="Updated during conflict";
   await runRoster();
   assert.equal(reads,2);
@@ -453,7 +472,7 @@ try {
   reads=0;
   globalThis.fetch=async url=>{
     if(new URL(url).pathname==="/api/events/101" && ++reads===1)
-      return Response.json({data:{...events[0],eventServices:[]}});
+      return Response.json({data:{id:101}});
     return normalSource(url);
   };
   const retryResult=await refreshEvent();

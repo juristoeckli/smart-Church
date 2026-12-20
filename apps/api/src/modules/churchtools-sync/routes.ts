@@ -1246,17 +1246,13 @@ async function readChurchToolsEventAssignments(config: Settings, token: string, 
     // The event index can contain just part of the roster even when eventServices is present.
     const id = idOf(row);
     if (!id) return row;
-    let detail = await readChurchToolsEventDetails(config, token, id);
-    const active = (item: JsonObject) => item.isValid !== false;
     // Never reconstruct names from a potentially stale or differently permissioned index.
-    if (row.isCanceled !== true && detail.data.isCanceled !== true && churchToolsAssignments(row).some(active)
-      && detail.assignments.length === 0) {
-      detail = await readChurchToolsEventDetails(config, token, id);
-      if (detail.data.isCanceled !== true && detail.assignments.length === 0) {
-        if (!skipped) throw new Error("ChurchTools lists assignments but returned an empty event roster. Check event permissions and retry the migration preview.");
-        skipped.add(id);
-        return row;
-      }
+    const expectsRoster = row.isCanceled !== true && churchToolsAssignments(row).some(item => item.isValid !== false);
+    const detail = await readChurchToolsEventDetails(config, token, id, expectsRoster, Boolean(skipped && expectsRoster));
+    if (expectsRoster && detail.data.isCanceled !== true && detail.assignments.length === 0) {
+      if (!skipped) throw new Error("ChurchTools lists assignments but returned an empty event roster. Check event permissions and retry the migration preview.");
+      skipped.add(id);
+      return row;
     }
     // An explicitly empty detail agenda clears stale index items. An omitted one leaves the index intact.
     const detailAgenda = Array.isArray(detail.data.agenda?.items) ? detail.data.agenda
@@ -1270,14 +1266,22 @@ async function readChurchToolsEventAssignments(config: Settings, token: string, 
   return skipped?.size ? results.filter(row => !skipped.has(idOf(row))) : results;
 }
 
-async function readChurchToolsEventDetails(config: Settings, token: string, id: string) {
-  const { data } = await get(config.instance_url, token, `events/${encodeURIComponent(id)}`);
-  const assignments = data?.eventServices ?? data?.event_services ?? data?.services;
-  if (!data || idOf(data) !== id || !Array.isArray(assignments)
-    || assignments.some(item => !item || typeof item !== "object" || Array.isArray(item))) {
-    throw new Error("ChurchTools did not return event staffing. Check the integration account's event access.");
+async function readChurchToolsEventDetails(config: Settings, token: string, id: string, retryEmpty: boolean, skipMissing = false) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { data } = await get(config.instance_url, token, `events/${encodeURIComponent(id)}`);
+    if (!data || idOf(data) !== id) break;
+    const assignments = data.eventServices ?? data.event_services ?? data.services;
+    if (assignments == null) {
+      if (!attempt) continue;
+      // Only a scheduled conflict can use this result, and the caller skips the whole event.
+      if (skipMissing && data.isCanceled !== true) return { data, assignments: [] as JsonObject[] };
+      break;
+    }
+    if (!Array.isArray(assignments) || assignments.some(item => !item || typeof item !== "object" || Array.isArray(item))) break;
+    if (!attempt && retryEmpty && data.isCanceled !== true && assignments.length === 0) continue;
+    return { data, assignments: objectRows(assignments) };
   }
-  return { data, assignments: objectRows(assignments) };
+  throw new Error("ChurchTools did not return event staffing. Check the integration account's event access.");
 }
 
 // Use the same embedded metadata for catalog decisions and position creation.
@@ -4254,13 +4258,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       let candidates: Array<{ ref?: string; concealed: boolean; position?: ReturnType<typeof mapChurchToolsEventPositions>[number] }>;
       try {
         const token = decrypt(config.encrypted_login_token);
-        let detail = await readChurchToolsEventDetails(config, token, event.source_id);
-        // A targeted refresh has no event index to compare against. Retry an empty
-        // response once, including when recovering a service with no local roles.
-        if (detail.data.isCanceled !== true && detail.assignments.length === 0) {
-          detail = await readChurchToolsEventDetails(config, token, event.source_id);
-        }
-        const { data, assignments } = detail;
+        const { data, assignments } = await readChurchToolsEventDetails(config, token, event.source_id, true);
         if (data.isCanceled === true) return reply.code(409).send({ error: "This event was cancelled in ChurchTools." });
         const { roles, groups, limited, missingReferences, unavailable } = await churchToolsEventRoles(config, token, [{ eventServices: assignments }], true);
         catalogUnavailable = unavailable;
