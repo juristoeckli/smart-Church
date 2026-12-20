@@ -180,6 +180,8 @@ try {
   events[1].eventServices[0].name = "Scheduled Pastor";
   events[1].eventServices[0].isAccepted = true;
   events[0].eventServices[0].serviceGroupId = 404;
+  events[0].eventServices.push({ id: 44, serviceId: 999, person: { icon: "user-shield" },
+    name: "Never display this name", isValid: true });
   events[1].eventServices.push({ id: 43, serviceId: 3, service: { id: 3, title: "Video" }, serviceGroupId: 27, name: "Video volunteer", isValid: true });
   await query("UPDATE churchtools_sync_settings SET last_sync_attempt_at=now()-interval '2 hours', last_staffing_summary=NULL");
   tick();
@@ -200,6 +202,8 @@ try {
   assert.equal(scheduledRoster[2].category,"Production");
   assert.ok(scheduledRoster[2].churchToolsStaffingServiceRef, "missing group on a different event must not disable Video watches");
   delete events[0].eventServices[0].serviceGroupId;
+  events[0].eventServices.pop();
+  assert.doesNotMatch(JSON.stringify(await roster(event)), /Never display this name/);
   assert.equal(scheduledRoster[2].sourceAssigneeName,"Video volunteer");
   assert.equal((await settings()).unmatchedPositions,1,"overlapping local Audio still needs review");
   const afterAddition = await settings();
