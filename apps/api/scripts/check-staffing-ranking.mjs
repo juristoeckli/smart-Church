@@ -71,6 +71,20 @@ export async function checkStaffingRanking(db, dept, target, overlapping) {
     assert.deepEqual(both.rows[1].reasons,["batch-overlap"]);
     assert.deepEqual(both.rows[1].overlappingEventIds,[target]);
     assert.equal(both.rows[0].overlappingEventIds,undefined);
+    await db.query("CREATE TEMP TABLE original_times AS SELECT id,event_date,start_time,end_time,is_all_day FROM service_events WHERE id=ANY($1::uuid[])",[[target,overlapping]]);
+    await db.query("UPDATE service_events SET event_date=event_date-1,start_time='23:30',end_time='00:16' WHERE id=$1",[target]);
+    const overnight=await preview([overlapping,target]);
+    assert.deepEqual(overnight.rows[1].overlappingEventIds,[target]);
+    assert.deepEqual(overnight.rows[1].reasons,["batch-overlap"]);
+    await db.query("UPDATE service_events SET end_time='00:15' WHERE id=$1",[target]);
+    assert.equal((await preview([target,overlapping])).readyCount,2);
+    await db.query("UPDATE service_events SET is_all_day=true WHERE id=$1",[overlapping]);
+    assert.equal((await preview([target,overlapping])).readyCount,1);
+    await db.query("UPDATE service_events SET end_time='00:00' WHERE id=$1",[target]);
+    assert.equal((await preview([target,overlapping])).readyCount,2);
+    await db.query(`UPDATE service_events e SET event_date=t.event_date,start_time=t.start_time,end_time=t.end_time,
+      is_all_day=t.is_all_day FROM original_times t WHERE e.id=t.id; DROP TABLE original_times`);
+    console.log("PASS overnight bulk staffing, adjacent shifts and midnight all-day boundaries");
     const later=await preview([overlapping]);
     assert.equal(later.rows[0].overlappingEventIds,undefined);
     assert.equal(later.readyCount,1);

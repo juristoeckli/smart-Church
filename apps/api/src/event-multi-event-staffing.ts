@@ -75,13 +75,20 @@ export async function cancelReplacedPositionSwaps(client: PoolClient, eventId: s
     )`, [eventId, JSON.stringify(replacements)]);
 }
 
+// Compare site wall times on a common date axis, as in volunteer-availability-sql.
+function selectionWindow(event: MarkedEvent) {
+  const day = Date.parse(event.event_date + "T00:00:00Z");
+  if (event.is_all_day) return [day, day + 86_400_000];
+  const start = Date.parse(event.event_date + "T" + event.start_time + "Z");
+  const end = event.end_time ? Date.parse(event.event_date + "T" + event.end_time + "Z") : start;
+  return [start, end < start ? end + 86_400_000 : end];
+}
+
 function overlapsSelection(left: MarkedEvent, right: MarkedEvent) {
-  if (left.event_date !== right.event_date) return false;
-  if (left.is_all_day || right.is_all_day) return true;
-  if (!left.end_time && !right.end_time) return left.start_time === right.start_time;
-  if (!left.end_time) return left.start_time >= right.start_time && left.start_time < right.end_time!;
-  if (!right.end_time) return right.start_time >= left.start_time && right.start_time < left.end_time;
-  return left.start_time < right.end_time && right.start_time < left.end_time;
+  const [a, b] = selectionWindow(left);
+  const [c, d] = selectionWindow(right);
+  if (a === c) return true;
+  return a < d && c < b;
 }
 
 async function readPreview(client: PoolClient, deps: Dependencies, departmentId: string, userId: string, selection: Selection, lock: boolean) {
