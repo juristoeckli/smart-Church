@@ -1,4 +1,5 @@
 import { OmittedEventEnds, type OmittedEventEnd } from "./OmittedEventEnds";
+import { MarkedStaffingRefresh } from "./MarkedStaffingRefresh";
 import { EventStaffingRefresh } from "./EventStaffingRefresh";
 import { StaffingReviewEvents, ReviewServiceLink, type ReviewService, type ReviewEvent } from "./StaffingReviewEvents";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -59,7 +60,15 @@ function SkippedRosterList({ events, departmentId, csrfToken, disabled, onOpenEv
   onOpenEvent?: (id: string) => void; t: (message: string) => string;
 }) {
   const [refreshing, setRefreshing] = useState(false);
+  const [marked, setMarked] = useState<string[]>([]);
   if (!events?.length) return null;
+  const batch = events.filter(event => marked.includes(event.id)).map(event => ({
+    id: event.id, title: event.title, eventDate: event.date, startTime: event.time, importedFrom: "churchtools" as const,
+  }));
+  const selectAll = {
+    en: "Select all listed rosters", de: "Alle aufgeführten Dienstpläne auswählen",
+    fr: "Sélectionner tous les plannings affichés", it: "Seleziona tutti i turni elencati",
+  }[getActiveLanguage()];
   return <>
     <small>{{
       en: "Last full sync. Refreshing staffing here updates only the selected roster.",
@@ -67,12 +76,22 @@ function SkippedRosterList({ events, departmentId, csrfToken, disabled, onOpenEv
       fr: "Dernière synchronisation complète. Seul le planning sélectionné sera actualisé ici.",
       it: "Ultima sincronizzazione completa. Qui si aggiorna solo il turno selezionato.",
     }[getActiveLanguage()]}</small>
+    {csrfToken && events.length > 1 && <label className="event-all-day-toggle">
+      <input type="checkbox" disabled={disabled || refreshing} checked={batch.length === events.length}
+        onChange={e => setMarked(e.currentTarget.checked ? events.map(event => event.id) : [])} />
+      {selectAll} ({batch.length}/{events.length})
+    </label>}
     <ul>{events.map(event => <li key={event.id}>
+      {csrfToken && events.length > 1 && <input type="checkbox" checked={marked.includes(event.id)}
+        disabled={disabled || refreshing} aria-label={[event.title, event.date, event.time].join(" ")}
+        onChange={() => setMarked(ids => ids.includes(event.id) ? ids.filter(id => id !== event.id) : [...ids, event.id])} />}
       <ReviewServiceLink event={event} onOpenEvent={onOpenEvent} />
-      {csrfToken && <EventStaffingRefresh eventId={event.id} departmentId={departmentId} csrfToken={csrfToken}
+      {csrfToken && !marked.includes(event.id) && <EventStaffingRefresh eventId={event.id} departmentId={departmentId} csrfToken={csrfToken}
         eventLabel={[event.title, event.date, event.time].join(" ")} t={t}
         disabled={disabled || refreshing} onBusy={setRefreshing} />}
     </li>)}</ul>
+    {csrfToken && batch.length > 0 && <MarkedStaffingRefresh key={JSON.stringify(marked)} events={batch} departmentId={departmentId}
+      csrfToken={csrfToken} t={t} disabled={disabled || refreshing} onBusy={setRefreshing} />}
   </>;
 }
 

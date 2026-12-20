@@ -18,10 +18,14 @@ const labels = {
   it: ["Aggiorna i turni ChurchTools selezionati", "Aggiorna i turni", "Ferma dopo questo evento", "Saltato", "Riprova gli eventi non riusciti", "Continua con gli eventi rimanenti", "Errore"],
 };
 
-export function MarkedStaffingRefresh({ events, departmentId, csrfToken, t, onRefreshed, onOpenPositions }: {
-  onOpenPositions?: (event: ServiceEvent, trigger: HTMLButtonElement, update: (report: StaffingRefreshReport) => void) => void;
-  events: ServiceEvent[]; departmentId: string; csrfToken: string;
-  t: (key: string) => string; onRefreshed: (signal: AbortSignal) => Promise<void>;
+type RosterTarget = Pick<ServiceEvent, "id" | "title" | "eventDate" | "startTime" | "cancelledAt" | "importedFrom" | "churchToolsAttachmentSource">;
+
+export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departmentId, csrfToken, t, onRefreshed, onOpenPositions, disabled, onBusy }: {
+  disabled?: boolean;
+  onBusy?: (busy: boolean) => void;
+  onOpenPositions?: (event: T, trigger: HTMLButtonElement, update: (report: StaffingRefreshReport) => void) => void;
+  events: T[]; departmentId: string; csrfToken: string;
+  t: (key: string) => string; onRefreshed?: (signal: AbortSignal) => Promise<void>;
 }) {
   const [progress, setProgress] = useState<{ current: number; total: number }>();
   const [reviewOnly, setReviewOnly] = useState(false);
@@ -38,8 +42,9 @@ export function MarkedStaffingRefresh({ events, departmentId, csrfToken, t, onRe
   const filtered = reviewOnly && reviewEvents.length > 0;
   const failedEvents = targets.filter(event => reports[event.id]?.failed);
   const remaining = targets.filter(event => !reports[event.id]);
-  async function run(batch: ServiceEvent[], restart = false) {
-    if (running.current) return;
+  async function run(batch: T[], restart = false) {
+    if (running.current || disabled || !csrfToken) return;
+    onBusy?.(true);
     const controller = new AbortController();
     running.current = controller;
     stop.current = false;
@@ -61,9 +66,10 @@ export function MarkedStaffingRefresh({ events, departmentId, csrfToken, t, onRe
         if (controller.signal.aborted) return;
         setReports(previous => ({ ...previous, [event.id]: { messages, failed, needsReview } }));
       }
-      if (!controller.signal.aborted) await onRefreshed(controller.signal);
+      if (!controller.signal.aborted) await onRefreshed?.(controller.signal);
     } finally {
       running.current = null;
+      onBusy?.(false);
       setProgress(undefined);
     }
   }
@@ -90,12 +96,12 @@ export function MarkedStaffingRefresh({ events, departmentId, csrfToken, t, onRe
       {halt} ({progress.current}/{progress.total})
     </button> : <>
       {reviewEvents.length > 0 && <button type="button" className="button button-secondary"
-        onClick={() => void run(reviewEvents)}>{recheck} ({reviewEvents.length})</button>}
-      {!filtered && <button type="button" className="button button-secondary" onClick={() => void run(targets, true)}>{start}</button>}
+        disabled={disabled} onClick={() => void run(reviewEvents)}>{recheck} ({reviewEvents.length})</button>}
+      {!filtered && <button type="button" className="button button-secondary" disabled={disabled} onClick={() => void run(targets, true)}>{start}</button>}
       {!filtered && failedEvents.length > 0 && <button type="button" className="button button-secondary"
-        onClick={() => void run(failedEvents)}>{retry} ({failedEvents.length})</button>}
+        disabled={disabled} onClick={() => void run(failedEvents)}>{retry} ({failedEvents.length})</button>}
       {!filtered && remaining.length > 0 && remaining.length < targets.length && <button type="button" className="button button-secondary"
-        onClick={() => void run(remaining)}>{resume} ({remaining.length})</button>}
+        disabled={disabled} onClick={() => void run(remaining)}>{resume} ({remaining.length})</button>}
     </>}
   </details>;
 }
