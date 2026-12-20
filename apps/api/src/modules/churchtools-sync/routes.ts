@@ -1306,7 +1306,7 @@ async function churchToolsEventRoles(config: Settings, token: string, events: Js
     catalog = needsServices ? await listComplete(config.instance_url, token, "services") : { items: [], complete: true };
   } catch (error) {
     if ((!needsRoleName || allowPartial) && error instanceof ChurchToolsReadError && [403, 404].includes(error.status)) {
-      return { roles: new Map<string, ChurchToolsEventRole>(), groups, limited: true, unavailable: true };
+      return { roles: new Map<string, ChurchToolsEventRole>(), groups, limited: true, missingGroups: false, unavailable: true };
     }
     throw new ChurchToolsStaffingCatalogError("ChurchTools service definitions are unavailable.", { cause: error });
   }
@@ -1338,8 +1338,9 @@ async function churchToolsEventRoles(config: Settings, token: string, events: Js
     return id && name ? [[id, { name, ...(category ? { category } : {}) }] as const] : [];
   }));
   limited ||= missingRoleNames.some(item => !roles.has(String(item.serviceId ?? item.service?.id)));
-  limited ||= [...requestedGroups].some(id => !groups.has(id));
-  return { roles, groups, limited, unavailable: false };
+  // A missing group affects that assignment only. Do not suppress verified roles on other events.
+  const missingGroups = [...requestedGroups].some(id => !groups.has(id));
+  return { roles, groups, limited, missingGroups, unavailable: false };
 }
 
 async function readChurchToolsAgendaGroupCatalog(config: Settings, token: string) {
@@ -1475,7 +1476,7 @@ function mapChurchToolsEventPositions(assignments: JsonObject[], serviceRoles: M
     const invalidServiceId = (item.serviceId != null && !scalarServiceId) || (item.service?.id != null && !nestedServiceId);
     const conflictingServiceIds = scalarServiceId && nestedServiceId && scalarServiceId !== nestedServiceId;
     const stableServiceId = invalidServiceId || conflictingServiceIds ? null : scalarServiceId ?? nestedServiceId;
-    const watchMetadataVerified = allowWatchIdentity || (inlineRoleName && inlineCategory);
+    const watchMetadataVerified = (allowWatchIdentity && (!group || category)) || (inlineRoleName && inlineCategory);
     const sourceServiceId = watchMetadataVerified && visibleRoleName && !concealed && !conflict ? stableServiceId : null;
     return [{ name, sourceAssignmentId, ...(conflict ? { churchToolsUnresolvedAssignee: true as const } : {}), ...(sourceServiceId ? { sourceServiceId } : {}), ...(concealed ? { sourceConcealed: true } : {}),
       ...(category ? { category } : {}), ...(personId ? { personId: String(personId) } : {}),
@@ -4164,14 +4165,14 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         }
         const { data, assignments } = detail;
         if (data.isCanceled === true) return reply.code(409).send({ error: "This event was cancelled in ChurchTools." });
-        const { roles, groups, limited, unavailable } = await churchToolsEventRoles(config, token, [{ eventServices: assignments }], true);
+        const { roles, groups, limited, missingGroups, unavailable } = await churchToolsEventRoles(config, token, [{ eventServices: assignments }], true);
         catalogUnavailable = unavailable;
         candidates = assignments.filter(item => item.isValid !== false).map(item => ({
           ref: churchToolsStaffingRef(config.instance_url, event.source_id!, item.id),
           concealed: isConcealedChurchToolsPerson(item.person),
           position: mapChurchToolsEventPositions([item], roles, true, !limited, groups)[0],
         }));
-        catalog = limited || candidates.some(item => !item.position) ? "limited" : "complete";
+        catalog = limited || missingGroups || candidates.some(item => !item.position) ? "limited" : "complete";
       } catch (error) {
         if (error instanceof ChurchToolsStaffingCatalogError) {
           return reply.code(502).send({ code: "role_catalog_unavailable",
