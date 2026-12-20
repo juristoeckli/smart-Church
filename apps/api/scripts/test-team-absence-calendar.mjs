@@ -16,6 +16,8 @@ import { registerModuleRoutes } from "../src/modules/event-absences/routes.ts";
 
 assert.ok(process.env.ABSENCE_TEST_DATABASE_URL);
 const db = new pg.Client({ connectionString: process.env.ABSENCE_TEST_DATABASE_URL });
+import { isServerModuleEnabled, setServerModuleEnabled } from "../src/modules/module-sdk.ts";
+import { registerEventVolunteerAbsenceRoutes } from "../src/event-volunteer-absences.ts";
 const app = Fastify();
 const reportMember = randomUUID(), dept = randomUUID(), other = randomUUID(), service = randomUUID();
 await db.connect();
@@ -146,6 +148,72 @@ try {
   await db.query(`ALTER TABLE service_events ADD title text DEFAULT 'Staff15 event', ADD is_all_day boolean DEFAULT true,
     ADD start_time time, ADD end_time time, ADD location text DEFAULT 'Central', ADD room text DEFAULT 'Chapel';
     UPDATE service_events SET event_date='2027-01-01' WHERE event_date='2027-01-18'`);
+  await db.query("ALTER TABLE departments ADD enabled_modules text[]");
+  const warnings = Fastify();
+  warnings.addHook("onRequest",async request=>{request.authenticatedUser={id:reportMember};});
+  registerEventVolunteerAbsenceRoutes(warnings,{pool:db,available:()=>true,resolveScope:async (req,reply,manage)=>{
+    if (!manage || !req.headers.manager) { reply.code(403).send(); return null; }
+    return req.headers.other ? other : dept;
+  }});
+  const warning = headers=>warnings.inject({url:"/api/events/"+service+"/volunteer-conflicts",headers});
+  assert.equal((await warning({})).statusCode,403);
+  assert.deepEqual((await warning({manager:"yes",other:"yes"})).json().conflicts,[]);
+  await db.query("BEGIN");
+  try {
+    const slots = [{name:"Audio",contactId:people[0]},{name:"Audio",contactId:people[0],sourceResponseStatus:"declined"},
+      {name:"Audio",contactId:people[0]},{name:"Audio",contactId:people[0],sourceResponseStatus:"declined"}];
+    await db.query("UPDATE service_events SET positions=$1 WHERE id=$2",[JSON.stringify(slots),service]);
+    await db.query("INSERT INTO event_position_responses VALUES ($1,2,$2,'declined'),($1,3,$2,'accepted')",[service,people[0]]);
+    const response = await warning({manager:"yes"});
+    assert.equal(response.statusCode,200,response.body);
+    const own = [0,3].map(positionIndex=>({positionIndex,name:"Audio",contactId:people[0],absent:true,overlap:false}));
+    assert.deepEqual(response.json().conflicts,own);
+    const enabled = isServerModuleEnabled("event-absences");
+    try {
+      slots.push({name:"Pastor",contactId:people[2]}, {name:"Band",contactId:people[27]},
+        {name:"Video",contactId:people[28]}, {name:"Other",contactId:people[29]},
+        {name:"Private",contactId:people[0],churchToolsStaffingConcealed:true},
+        {name:"Unresolved",contactId:people[2],churchToolsUnresolvedAssignee:true});
+      await db.query("UPDATE service_events SET positions=$1 WHERE id=$2",[JSON.stringify(slots),service]);
+      setServerModuleEnabled("event-absences",true);
+      assert.deepEqual((await warning({manager:"yes"})).json().conflicts,own);
+      await db.query("UPDATE departments SET enabled_modules=ARRAY['event-absences'] WHERE id=$1",[dept]);
+      assert.deepEqual((await warning({manager:"yes"})).json().conflicts,
+        [...own,{positionIndex:4,name:"Pastor",contactId:people[2],absent:true,overlap:false}]);
+      setServerModuleEnabled("event-absences",false);
+      assert.deepEqual((await warning({manager:"yes"})).json().conflicts,own);
+    } finally { setServerModuleEnabled("event-absences",enabled); }
+    console.log("PASS team conflicts gated by site and server, merged with volunteer availability and privacy filtered");
+    const duty = randomUUID();
+    const roster = JSON.stringify([{name:"Audio",contactId:people[2]}]);
+    await db.query("UPDATE service_events SET is_all_day=false,start_time='00:15',end_time='01:00',positions=$2 WHERE id=$1",[service,roster]);
+    await db.query(`INSERT INTO service_events(id,department_id,event_date,is_all_day,start_time,end_time,positions)
+      VALUES ($1,$2,'2026-12-31',false,'23:45','00:30',$3)`,[duty,dept,roster]);
+    const overlaps = async () => (await warning({manager:"yes"})).json().conflicts;
+    const expected = [{positionIndex:0,name:"Audio",contactId:people[2],absent:false,overlap:true,
+      duties:[{eventId:duty,positionIndex:0,name:"Audio"}]}];
+    assert.deepEqual(await overlaps(),expected);
+    await db.query("UPDATE service_events SET end_time='00:15' WHERE id=$1",[duty]);
+    assert.deepEqual(await overlaps(),[]);
+    await db.query("UPDATE service_events SET event_date='2027-01-01',start_time='00:15',end_time=null WHERE id=$1",[duty]);
+    assert.deepEqual(await overlaps(),expected);
+    await db.query("UPDATE service_events SET start_time='01:00' WHERE id=$1",[duty]);
+    assert.deepEqual(await overlaps(),[]);
+    await db.query("UPDATE service_events SET is_all_day=true WHERE id=$1",[duty]);
+    assert.deepEqual(await overlaps(),expected);
+    await db.query("INSERT INTO event_position_responses VALUES ($1,0,$2,'declined')",[duty,people[2]]);
+    assert.deepEqual(await overlaps(),[]);
+    await db.query("DELETE FROM event_position_responses WHERE event_id=$1",[duty]);
+    await db.query("UPDATE service_events SET positions=jsonb_set(positions,'{0,churchToolsStaffingConcealed}','true') WHERE id=$1",[duty]);
+    assert.deepEqual(await overlaps(),[]);
+    await db.query("UPDATE service_events SET event_date='2026-12-31',start_time='23:00',end_time='00:00' WHERE id=$1",[service]);
+    await db.query("INSERT INTO event_volunteer_absences(department_id,contact_id,starts_on,ends_on) VALUES($1,$2,'2027-01-01','2027-01-01')",[dept,people[2]]);
+    assert.deepEqual(await overlaps(),[]);
+    await db.query("UPDATE service_events SET end_time='00:01' WHERE id=$1",[service]);
+    assert.deepEqual(await overlaps(),[{positionIndex:0,name:"Audio",contactId:people[2],absent:true,overlap:false}]);
+    console.log("PASS overnight volunteer overlaps, adjacent boundaries, open ends, all day, declined and hidden duties");
+  } finally { await db.query("ROLLBACK"); await warnings.close(); }
+  console.log("PASS event volunteer conflict slots, declined responses, local overrides and manager scope");
   const conflicts = async (filters, manager=true) => {
     const query = new URLSearchParams({from:"2027-01-01",to:"2027-01-01",page:"1",...filters});
     const result = await app.inject({method:"GET",url:"/api/modules/event-absences/role-conflicts?"+query,headers:manager?{manager:"yes"}:{}});
@@ -248,6 +316,23 @@ try {
     SELECT gen_random_uuid(),$1,'2027-01-31',$2::jsonb,false,start_at,end_at FROM
       (VALUES ('00:00'::time,'00:30'::time),('00:30','01:00'),('02:00','02:30')) AS services(start_at,end_at)`,
     [dept,JSON.stringify([{contactId:people[25],name:"Audio"}])]);
+  const overnightIds = await db.query(`INSERT INTO service_events (id,department_id,event_date,positions,is_all_day,start_time,end_time)
+    SELECT gen_random_uuid(),$1,'2027-01-30',$2::jsonb,false,'23:45',end_at FROM
+      (VALUES ('00:30'::time),('00:31'::time)) AS services(end_at) RETURNING id`,
+    [dept,JSON.stringify([{contactId:people[25],name:"Audio"}])]);
+  const overnightRows = await conflicts({calendar:"true",from:"2027-01-30",to:"2027-01-30"});
+  const ids = overnightIds.rows.map(row=>row.id);
+  assert.deepEqual(overnightRows.filter(row=>ids.includes(row.eventId)).map(row=>row.endTime),["00:31"]);
+  const overnightQuery = {from:"2027-01-30",to:"2027-01-30",awayOn:"2027-01-30",overlaps:"true",conflicts:"true"};
+  const overnightId = overnightRows.find(row=>ids.includes(row.eventId)).eventId;
+  assert.equal((await read({...overnightQuery,eventId:ids.find(id=>id!==overnightId)})).total,0);
+  const overnightCalendar = await read({...overnightQuery,eventId:overnightId});
+  assert.equal(overnightCalendar.overnightDate,"2027-01-31");
+  assert.deepEqual(overnightCalendar.daily,{"2027-01-30":1});
+  assert.equal(overnightCalendar.people[0].absences[0].startsOn,"2027-01-31");
+  const dutyKey = overnightCalendar.people[0].dayKeys["2027-01-30"];
+  assert.equal(overnightCalendar.conflicts[dutyKey][0].role,"Audio");
+  await db.query("DELETE FROM service_events WHERE id=ANY($1::uuid[])",[ids]);
   const localConflicts = await conflicts({calendar:"true",from:"2027-01-31",to:"2027-01-31"});
   assert.deepEqual(localConflicts.map(row=>row.startTime),["00:30"]);
   const eventDay={from:"2027-01-31",to:"2027-01-31",overlaps:"true"};
@@ -428,7 +513,7 @@ try {
   assert.equal(localConflicts[0].absenceStartsOn,"2027-01-31");
   assert.equal(localConflicts[0].periods[0].absenceEndsOn,"2027-01-31");
   assert.equal((await read({awayOn:"2027-01-31"})).people.length,1);
-  await db.query("ALTER TABLE departments ADD enabled_modules text[]; ALTER TABLE service_events ADD source_system text");
+  await db.query("ALTER TABLE service_events ADD source_system text");
   const duties = await db.query("SELECT id FROM service_events WHERE event_date='2027-01-31' ORDER BY start_time");
   for (const [i, duty] of duties.rows.entries()) {
     const candidate = await staffingAssignmentAvailability(db,dept,duty.id,people[25]);

@@ -1,5 +1,6 @@
 import { identifiableAssignmentSql, staffingPrivacyLabels } from "../churchtools-sync/visible-staffing.js";
 import { canonicalTimeZone } from "../../calendar-time.js";
+import { lastDutyDate } from "../../volunteer-availability-sql.js";
 import { volunteerEventWindow } from "../../volunteer-absence-time.js";
 import { readDutyConflicts } from "../../event-absence-conflicts.js";
 import { randomUUID } from "node:crypto";
@@ -294,15 +295,17 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (awayOn !== undefined && (!isIsoDate(awayOn) || awayOn < from || awayOn > to))
       return reply.code(400).send({ error: "Select a day within the calendar period." });
 
+    let through = to;
     let window: ReturnType<typeof volunteerEventWindow> | undefined;
     if (request.query.overlaps) {
       if (!request.query.eventId || from !== to) return reply.code(400).send({ error: "Select one event and its date." });
-      const { rows: [service] } = await pool!.query(`SELECT e.is_all_day, d.time_zone,
+      const { rows: [service] } = await pool!.query(`SELECT e.is_all_day, d.time_zone, ${lastDutyDate("e")}::text AS through,
           to_char(e.start_time,'HH24:MI:SS') AS start, to_char(e.end_time,'HH24:MI:SS') AS finish
         FROM service_events e JOIN departments d ON d.id=e.department_id
         WHERE e.department_id=$1 AND e.id=$2 AND e.event_date=$3::date AND e.cancelled_at IS NULL`,
         [departmentId, request.query.eventId, from]);
       if (!service) return reply.code(404).send({ error: "Event not found for this date." });
+      through = service.through;
       const zone = canonicalTimeZone(service.time_zone);
       if (zone) window = volunteerEventWindow(from, service.is_all_day, service.start, service.finish, zone);
       if (!window?.startsAtUtc) return reply.code(409).send({ error: "Service time is unavailable." });
@@ -311,10 +314,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     // UNION collapses duplicate all-day records across the two absence sources.
     // Timed absences use a half-open window in the location's time zone.
     const { rows: [result] } = await pool!.query<{ people: { dayKeys: Record<string, string> }[]; roles: string[]; categories: string[]; daily: Record<string, number>; total: number }>(`
-      WITH ranges AS (
+      WITH periods AS (
         SELECT contact_id, starts_on, ends_on, NULL::timestamptz AS starts_at, NULL::timestamptz AS ends_at
           FROM event_person_absences
-         WHERE department_id=$1 AND status='active' AND starts_on <= $3::date AND ends_on >= $2::date
+         WHERE department_id=$1 AND status='active' AND starts_on <= $16::date AND ends_on >= $2::date
         UNION
         SELECT a.contact_id,
                COALESCE((a.starts_at AT TIME ZONE d.time_zone)::date,a.starts_on),
@@ -322,11 +325,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                a.starts_at, a.ends_at
           FROM event_volunteer_absences a JOIN departments d ON d.id=a.department_id
          WHERE a.department_id=$1 AND (
-           (a.starts_at IS NULL AND a.starts_on <= $3::date AND a.ends_on >= $2::date)
+           (a.starts_at IS NULL AND a.starts_on <= $16::date AND a.ends_on >= $2::date)
            OR (a.ends_at > ($2::date::timestamp AT TIME ZONE d.time_zone)
-             AND a.starts_at < (($3::date + 1)::timestamp AT TIME ZONE d.time_zone)
+             AND a.starts_at < (($16::date + 1)::timestamp AT TIME ZONE d.time_zone)
              AND ($12::timestamptz IS NULL OR (a.ends_at > $12 AND
                CASE WHEN $13::timestamptz IS NULL THEN a.starts_at <= $12 ELSE a.starts_at < $13 END))))
+      ), ranges AS (
+        -- Index overnight conflicts by service date while retaining actual absence dates.
+        SELECT periods.*, least(starts_on,$3::date) AS display_start FROM periods
       ), duties AS (
         SELECT person.id, lower(trim(slot.item->>'category')) AS key, trim(slot.item->>'category') AS label,
                slot.num, trim(slot.item->>'name') AS role,
@@ -356,12 +362,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       ), selected AS (
         SELECT * FROM matching person
          WHERE $8::date IS NULL OR EXISTS (SELECT 1 FROM ranges r
-           WHERE r.contact_id=person.id AND $8::date BETWEEN r.starts_on AND r.ends_on)
+           WHERE r.contact_id=person.id AND $8::date BETWEEN r.display_start AND r.ends_on)
          ORDER BY last_name, first_name, id LIMIT $6 OFFSET $7
       ), daily AS (
         SELECT ($2::date + day_offset)::text AS day, count(DISTINCT person.id)::int AS away
           FROM matching person JOIN ranges r ON r.contact_id=person.id
-          CROSS JOIN LATERAL generate_series(greatest(0,r.starts_on-$2::date),
+          CROSS JOIN LATERAL generate_series(greatest(0,r.display_start-$2::date),
             least($3::date,r.ends_on)-$2::date) AS day_offset
          GROUP BY day_offset
       )
@@ -374,7 +380,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           'displayName',concat_ws(' ',person.first_name,person.last_name),
           'dayKeys',(SELECT json_object_agg(day::text,encode(sha256(convert_to($1::uuid::text || ':' || person.id::text || ':' || day::text,'UTF8')),'hex'))
             FROM (SELECT $2::date + n AS day FROM generate_series(0,$3::date-$2::date) n) days
-            WHERE EXISTS (SELECT 1 FROM ranges r WHERE r.contact_id=person.id AND day BETWEEN r.starts_on AND r.ends_on)),
+            WHERE EXISTS (SELECT 1 FROM ranges r WHERE r.contact_id=person.id AND day BETWEEN r.display_start AND r.ends_on)),
           'duties',ARRAY(SELECT json_build_object('role',role,'category',label,'accepted',status='accepted')
             FROM duties WHERE $9::uuid IS NOT NULL AND id=person.id AND role <> ''
               AND ($4::text IS NULL OR key=lower($4)) AND ($14::text IS NULL OR lower(role)=lower($14)) AND ($15::text IS NULL OR status=$15) ORDER BY num),
@@ -384,9 +390,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             ORDER BY starts_on,ends_on,starts_at,ends_at)
         ) FROM selected person ORDER BY person.last_name,person.first_name,person.id) AS people`,
       [departmentId, from, to, category?.trim() || null, q?.trim() || null, calendarPageSize + 1, (page - 1) * calendarPageSize, awayOn ?? null,
-        request.query.eventId ?? null, ...staffingPrivacyLabels, window?.startsAtUtc ?? null, window?.endsAtUtc ?? null, request.query.role?.trim() || null, request.query.response ?? null]);
+        request.query.eventId ?? null, ...staffingPrivacyLabels, window?.startsAtUtc ?? null, window?.endsAtUtc ?? null, request.query.role?.trim() || null, request.query.response ?? null, through]);
     const people = result.people.slice(0, calendarPageSize);
-    const calendar = { daily: result.daily, total: result.total, roles: result.roles, categories: result.categories,
+    const calendar = { ...(through !== to ? { overnightDate: through } : {}), daily: result.daily, total: result.total, roles: result.roles, categories: result.categories,
       people, hasMore: result.people.length > calendarPageSize };
     if (!request.query.conflicts || !people.length) return calendar;
     const calendarKeys = people.flatMap(person => Object.values(person.dayKeys));

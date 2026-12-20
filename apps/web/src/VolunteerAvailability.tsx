@@ -1,3 +1,6 @@
+import { formatUserDate } from "./date-format";
+import { getActiveLanguage } from "./i18n";
+import type { ServiceEvent } from "@smart-church/contracts";
 import { useEffect, useState, type FormEvent } from "react";
 
 type Range = { startsOn: string; endsOn: string };
@@ -173,18 +176,55 @@ export function VolunteerAvailability({ departmentId, csrfToken, t, onChanged }:
   </details>;
 }
 
-export function EventVolunteerAvailabilityWarning({ departmentId, eventId, t }: { departmentId: string; eventId: string; t: Translate }) {
-  const [conflicts, setConflicts] = useState<Array<{ positionIndex: number; name: string }>>([]);
+export function EventVolunteerAvailabilityWarning({ departmentId, event, schedule, onOpenSlot, t }: {
+  departmentId: string; event: ServiceEvent; schedule: readonly ServiceEvent[]; onOpenSlot: (event: ServiceEvent, index: number) => void; t: Translate;
+}) {
+  const eventId = event.id;
+  const [conflicts, setConflicts] = useState<Array<{ positionIndex: number; name: string; contactId?: string; absent?: boolean; overlap?: boolean;
+    duties?: { eventId: string; positionIndex: number; name: string }[] }>>([]);
   useEffect(() => {
     const controller = new AbortController();
+    setConflicts([]);
     void fetch(`/api/events/${eventId}/volunteer-conflicts`, { signal: controller.signal, headers: { "x-department-id": departmentId } })
       .then(async (response) => {
-        if (response.ok && !controller.signal.aborted) setConflicts((await response.json() as { conflicts: typeof conflicts }).conflicts);
+        if (!response.ok || controller.signal.aborted) return;
+        const data = await response.json();
+        if (controller.signal.aborted || !Array.isArray(data?.conflicts)) return;
+        setConflicts(data.conflicts.filter((item: { positionIndex?: number; name?: string } | null) =>
+          item && typeof item.name === "string" && typeof item.positionIndex === "number"
+          && Number.isSafeInteger(item.positionIndex) && item.positionIndex >= 0));
       }).catch(() => {});
     return () => controller.abort();
-  }, [departmentId, eventId]);
+  }, [departmentId, eventId, event]);
+  const [away, overlap] = {
+    en: ["Absent", "Overlapping duty"],
+    de: ["Abwesend", "Überschneidung mit anderem Dienst"],
+    fr: ["Absence", "Autre service en même temps"],
+    it: ["Assenza", "Turno sovrapposto"],
+  }[getActiveLanguage()];
   return conflicts.length ? <section className="event-details-section">
     <h3>{t("Volunteer availability conflicts")}</h3>
-    <ul>{conflicts.map(({ positionIndex, name }) => <li key={positionIndex}>{name} · {t("slot")} {positionIndex + 1}</li>)}</ul>
+    <ul>{conflicts.map(({ positionIndex, name, contactId, absent: isAway, overlap: doubleBooked, duties }) => {
+      const slot = event.positions?.[positionIndex];
+      const label = <><span data-no-translate>{name}</span> · {t("slot")} {positionIndex + 1}
+        {isAway === true && <> · {away}</>}{doubleBooked === true && <> · {overlap}</>}</>;
+      const current = contactId && slot?.contactId === contactId && slot.name === name;
+      return <li key={positionIndex}>{current
+        ? <button type="button" className="button button-quiet" onClick={() => onOpenSlot(event, positionIndex)}>{label}</button>
+        : label}
+        {current && doubleBooked === true && Array.isArray(duties) && duties.map(duty => {
+          if (!duty || !Number.isSafeInteger(duty.positionIndex) || duty.positionIndex < 0 || duty.eventId === eventId) return null;
+          const other = schedule.find(item => item.id === duty.eventId && !item.cancelledAt);
+          const role = other?.positions?.[duty.positionIndex];
+          if (!other || !role || role.contactId !== contactId || role.name !== duty.name) return null;
+          return <div key={other.id + ":" + duty.positionIndex}>
+            <button type="button" className="button button-quiet" onClick={() => onOpenSlot(other, duty.positionIndex)}>
+              {formatUserDate(other.eventDate)} {other.isAllDay ? t("All day") : other.startTime?.slice(0, 5)}
+              {" · "}<span data-no-translate>{other.title} · {role.name}</span> · {t("slot")} {duty.positionIndex + 1}
+            </button>
+          </div>;
+        })}
+      </li>;
+    })}</ul>
   </section> : null;
 }

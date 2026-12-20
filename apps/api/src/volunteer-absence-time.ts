@@ -37,7 +37,7 @@ export function volunteerEventWindow(date: string, allDay: boolean, from: string
   const next = new Date(Date.parse(date) + 86_400_000).toISOString().slice(0, 10);
   const start = resolveAppointmentWallTime(`${date}T${allDay ? "00:00:00" : from ?? "00:00:00"}`, timeZone);
   const end = allDay ? resolveAppointmentWallTime(`${next}T00:00:00`, timeZone)
-    : to ? resolveAppointmentWallTime(`${date}T${to}`, timeZone) : null;
+    : to ? resolveAppointmentWallTime(`${from && to < from ? next : date}T${to}`, timeZone) : null;
   return {
     startsAtUtc: start ? instant(start.instant) : null,
     endsAtUtc: start && end && end.instant > start.instant ? instant(end.instant) : null,

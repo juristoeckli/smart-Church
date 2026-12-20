@@ -5,7 +5,7 @@ import { SyncModule } from "./ChurchToolsSyncSettings";
 import "../sync/federation.css";
 
 function ChurchToolsSettings({ departmentId, csrfToken, onOpenEvent }: ModuleSettingsContext) {
-  return <ChurchToolsModule departmentId={departmentId} csrfToken={csrfToken} onOpenEvent={onOpenEvent} settingsPanel />;
+  return <ChurchToolsModule departmentId={departmentId} csrfToken={csrfToken} onOpenEvent={onOpenEvent && (id => onOpenEvent(id, "positions"))} settingsPanel />;
 }
 
 export const moduleRegistration: ModuleRegistration = {
