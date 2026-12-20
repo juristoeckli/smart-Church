@@ -4324,10 +4324,20 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           return reply.code(502).send({ code: "role_catalog_unavailable",
             error: "ChurchTools service definitions are unavailable. Check the integration’s service permissions." });
         }
+        const expected = request.headers["x-staffing-revision"];
+        const revision = compare || expected !== undefined ? createHash("sha256").update(JSON.stringify([
+          dept, eventId, config.instance_url, config.encrypted_login_token, current.source_id, current.source_system,
+          current.verified_provenance, catalog, previous, incoming, result.positions, result.reviewReasons,
+        ])).digest("hex") : undefined;
+        if (!compare && expected !== undefined && expected !== revision) {
+          await db.query("ROLLBACK");
+          return reply.code(409).send({ code: "staffing_changed",
+            error: "The roster changed. Compare ChurchTools staffing again before refreshing." });
+        }
         if (compare) {
           const roles = compareStaffingRoles(incoming, previous, result.positions);
           await db.query("ROLLBACK");
-          return { roles, sourcePositions: candidates.length, savedPositions: previous.length,
+          return { revision, roles, sourcePositions: candidates.length, savedPositions: previous.length,
             proposedPositions: result.positions.length, catalog, imported, filled, reviewRequired,
             redacted: result.redacted, contactsLinked: result.contactsLinked, responsesUpdated: result.responsesUpdated };
         }

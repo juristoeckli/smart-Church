@@ -19,13 +19,19 @@ type StaffingRefreshResult = {
   code?: string;
 };
 
-export async function refreshEventStaffing(eventId: string, departmentId: string, csrfToken: string, t: (key: string) => string) {
+export async function refreshEventStaffing(eventId: string, departmentId: string, csrfToken: string, t: (key: string) => string, revision?: string) {
   const response = await fetch("/api/modules/sync/churchtools/events/" + encodeURIComponent(eventId) + "/staffing", {
     method: "POST",
-    headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken },
+    headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken, ...(revision ? { "x-staffing-revision": revision } : {}) },
   });
   const result = await response.json().catch(() => null) as StaffingRefreshResult | null;
   if (!response.ok || !result) {
+    if (result?.code === "staffing_changed") throw new Error({
+      en: "The roster changed. Compare again before refreshing.",
+      de: "Der Dienstplan wurde geändert. Vor dem Aktualisieren erneut vergleichen.",
+      fr: "Le planning a changé. Comparez à nouveau avant la mise à jour.",
+      it: "I turni sono cambiati. Confrontali di nuovo prima di aggiornare.",
+    }[getActiveLanguage()]);
     throw new Error(result?.code === "role_catalog_unavailable"
       ? t("The ChurchTools role catalog is unavailable. Check the integration account’s service permissions.")
       : result?.error ?? t("Could not refresh ChurchTools staffing."));
@@ -81,6 +87,7 @@ function coverageCell(total: number, coverage?: Coverage) {
 }
 
 type Comparison = {
+  revision?: string;
   roles: { role: string; category: string; source: number; saved: number; proposed: number;
     coverage?: Record<"source" | "saved" | "proposed", Coverage> }[];
   sourcePositions: number; savedPositions: number; proposedPositions: number; catalog: string;
@@ -101,6 +108,7 @@ function ScopedStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, 
 }) {
   const [busy, setBusy] = useState(false);
   const [comparison, setComparison] = useState<Comparison>();
+  const [reviewRequired, setReviewRequired] = useState(false);
   const [comparing, setComparing] = useState(false);
   useEffect(() => {
     if (!comparing) return;
@@ -126,14 +134,15 @@ function ScopedStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, 
   const [error, setError] = useState("");
 
   async function refresh() {
-    if (busy || disabled || comparing) return;
+    if (busy || disabled || comparing || (reviewRequired && !comparison?.revision)) return;
     setComparison(undefined);
     onBusy?.(true);
     setBusy(true);
     setMessages([]);
     setError("");
     try {
-      const report = await refreshEventStaffing(eventId, departmentId, csrfToken, t);
+      const report = await refreshEventStaffing(eventId, departmentId, csrfToken, t, comparison?.revision);
+      setReviewRequired(false);
       // A scheduled sync or another administrator may have updated this event already.
       onMessages?.(report.messages);
       await onRefreshed?.(report);
@@ -149,9 +158,10 @@ function ScopedStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, 
   return <div className="stack">
     <button type="button" className="button button-secondary" disabled={busy || disabled || comparing}
       aria-label={eventLabel ? t("Compare ChurchTools staffing") + " · " + eventLabel : undefined}
-      onClick={() => { setComparison(undefined); setError(""); setMessages([]); setComparing(true); }}>
+      onClick={() => { setComparison(undefined); setError(""); setMessages([]); setReviewRequired(true); setComparing(true); }}>
       {t(comparing ? "Comparing staffing…" : "Compare ChurchTools staffing")}
     </button>
+    {comparison && !comparison.revision && <p role="alert">{t("Refresh unavailable. Compare again after updating the server.")}</p>}
     {comparison && <section>
       <p role="status">{t("Staffing preview. No changes saved.")}</p>
       {comparison.catalog === "limited" && <p>{t("Some ChurchTools role definitions are unavailable.")}</p>}
@@ -171,7 +181,7 @@ function ScopedStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, 
         [t("Concealed assignments"), comparison.redacted], [t("Needs review"), comparison.reviewRequired]]
         .map(([label, count]) => label + " " + count).join(" · ")}</p>
     </section>}
-    <button type="button" className="button button-secondary" disabled={busy || disabled || comparing} aria-label={eventLabel ? t("Refresh ChurchTools staffing") + " · " + eventLabel : undefined}
+    <button type="button" className="button button-secondary" disabled={busy || disabled || comparing || (reviewRequired && !comparison?.revision)} aria-label={eventLabel ? t("Refresh ChurchTools staffing") + " · " + eventLabel : undefined}
       onClick={() => void refresh()}>{t(busy ? "Refreshing staffing…" : "Refresh ChurchTools staffing")}</button>
     {messages.length > 0 && <ul role="status">{messages.map(message => <li key={message}>{message}</li>)}</ul>}
     {error && <p role="alert">{t(error)}</p>}
