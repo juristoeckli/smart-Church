@@ -43,6 +43,7 @@ export function normalizeStaffEmailScope(value: unknown): EventStaffMailScope | 
   if (!Array.isArray(scope.eventIds) || !scope.eventIds.length || scope.eventIds.length > maxEvents
     || scope.eventIds.some(id => typeof id !== "string" || !uuid.test(id)) || typeof scope.includeAgendaLinks !== "boolean"
     || (scope.includeAttachmentLinks !== undefined && typeof scope.includeAttachmentLinks !== "boolean")
+    || (scope.includeDutyLinks !== undefined && typeof scope.includeDutyLinks !== "boolean")
     || (scope.includeDuties !== undefined && typeof scope.includeDuties !== "boolean")
     || (scope.includeSongList !== undefined && typeof scope.includeSongList !== "boolean")
     || (scope.format !== undefined && scope.format !== "rich")) return null;
@@ -50,6 +51,7 @@ export function normalizeStaffEmailScope(value: unknown): EventStaffMailScope | 
   return eventIds.length === scope.eventIds.length ? {
     eventIds, includeAgendaLinks: scope.includeAgendaLinks,
     ...(scope.includeAttachmentLinks ? { includeAttachmentLinks: true } : {}),
+    ...(scope.includeDutyLinks ? { includeDutyLinks: true } : {}),
     ...(scope.includeDuties ? { includeDuties: true } : {}),
     ...(scope.includeSongList ? { includeSongList: true } : {}),
     ...(scope.format ? { format: scope.format } : {}),

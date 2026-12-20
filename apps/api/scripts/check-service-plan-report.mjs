@@ -91,12 +91,18 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
     assert.deepEqual([...mail.get(eventId).staffIds],[people[0]]);
     assert.match(mail.get(eventId).eventDate, /^\d{2}\.\d{2}\.\d{4}$/);
     assert.equal(mail.get(eventId).startTime,lock ? "00:05" : null);
+    const responses = staffMailActions(mail,[eventId],people[0],false,"https://example.org",dept,undefined,"de",true);
+    assert.deepEqual(responses.map(action => action.url),["https://example.org/#services-events/"+dept+"/"+eventId+"/duties"]);
+    assert.equal(staffEventLinkPreview([eventId],responses)[0].duties,true);
     const duties = staffDutyText(mail,[eventId],people[0],"en");
     assert.deepEqual(duties.split("\n").filter(line => line.startsWith("•")), ["• Band · Awaiting response","• Second duty · Confirmed"]);
     assert.equal(staffDutyText(mail,[eventId],people[1],"en"),"");
     assert.equal(staffDutyText(mail,[foreign],people[0],"en"),"");
   }
-  await db.query("UPDATE service_events SET start_time=NULL,is_all_day=true WHERE id=$1",[eventId]);
+  await db.query("UPDATE service_events SET source_system='churchtools' WHERE id=$1",[eventId]);
+  const importedMail = await loadEventStaffMail(db,dept,[eventId]);
+  assert.deepEqual(staffMailActions(importedMail,[eventId],people[0],false,"https://example.org",dept,undefined,"en",true),[]);
+  await db.query("UPDATE service_events SET source_system=NULL,start_time=NULL,is_all_day=true WHERE id=$1",[eventId]);
   const lists=await loadStaffSongLists(db,dept,[eventId]);
   assert.equal(lists.size,1);
   const lines = result => result.get(people[0]+":").get(eventId);

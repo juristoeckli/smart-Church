@@ -508,6 +508,7 @@ try {
     assert.deepEqual(summary.months.find(m=>m.month===summary.selectedMonth),{month:summary.selectedMonth,confirmed:1,requested:1,declined:1});
     await db.query("ROLLBACK");
     console.log("PASS profile workload permissions, imported responses, overrides and hidden roles");
+    await db.query("ALTER TABLE service_events ADD source_system text");
     await checkServicePlanReport(db,reports,dept,rosterId,worksheet,people,reportMember);
     const staffingBook=await reports.inject({url:"/api/modules/reports/run?reportKey=event-staffing&from=2027-03-01&to=2027-03-01&format=xlsx",headers:{manager:"yes"}});
     assert.equal(staffingBook.statusCode,200);
@@ -532,7 +533,7 @@ try {
   assert.equal(localConflicts[0].absenceStartsOn,"2027-01-31");
   assert.equal(localConflicts[0].periods[0].absenceEndsOn,"2027-01-31");
   assert.equal((await read({awayOn:"2027-01-31"})).people.length,1);
-  await db.query("ALTER TABLE service_events ADD source_system text");
+
   const duties = await db.query("SELECT id FROM service_events WHERE event_date='2027-01-31' ORDER BY start_time");
   for (const [i, duty] of duties.rows.entries()) {
     const candidate = await staffingAssignmentAvailability(db,dept,duty.id,people[25]);

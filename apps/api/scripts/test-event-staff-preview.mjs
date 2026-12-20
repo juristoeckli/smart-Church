@@ -25,6 +25,14 @@ import { staffMailActions, staffEventLinkPreview, staffSongSections, staffSongLi
   const dept = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
   const events = new Map([[id, { eventDate: "01.03.2027", startTime: "09:00", hasAgenda: true,
     title: "Music & prayer\n" + "a".repeat(140), staffIds: new Set(["lee"]) }]]);
+  const pending = { contactId: "lee", canRespond: true };
+  events.get(id).duties = [pending, pending];
+  const dutyActions = () => staffMailActions(events, [id], "lee", false, "https://example.org", dept, undefined, "fr", true);
+  assert.equal(dutyActions().length, 1);
+  const response = renderNotificationEmail("Schedule", "Welcome", "https://example.org", "fr", undefined, dutyActions());
+  assert.ok(response.text.includes("Consulter et répondre") && response.html.includes(id + "/duties"));
+  events.get(id).duties = [{ ...pending, canRespond: false }, { ...pending, contactId: "other" }];
+  assert.deepEqual(dutyActions(), []);
   const actions = staffMailActions(events, [id], "lee", true, "https://example.org", dept, new Set([id]));
   const email = renderNotificationEmail("Schedule", "Welcome", "https://example.org", "en", undefined, actions);
   for (const prefix of ["View run sheet", "View event attachments"]) {
@@ -123,6 +131,8 @@ const id = "7b6d2ab0-aab0-4bd2-83ae-16859991caaa";
 assert.deepEqual(normalizeStaffEmailScope({ eventIds: [id.toUpperCase()], includeAgendaLinks: true }), { eventIds: [id], includeAgendaLinks: true });
 assert.equal(normalizeStaffEmailScope({ eventIds: [id, id.toUpperCase()], includeAgendaLinks: true }), null);
 assert.equal(normalizeStaffEmailScope({ eventIds: [id], includeAgendaLinks: "true" }), null);
+assert.equal(normalizeStaffEmailScope({ eventIds: [id], includeAgendaLinks: false, includeDutyLinks: 1 }), null);
+assert.equal(normalizeStaffEmailScope({ eventIds: [id], includeAgendaLinks: false, includeDutyLinks: true }).includeDutyLinks, true);
 assert.equal(normalizeStaffEmailScope({ eventIds: [id], includeAgendaLinks: false, includeDuties: "true" }), null);
 assert.deepEqual(normalizeStaffEmailScope({ eventIds: [id], includeAgendaLinks: false, includeDuties: true }), { eventIds: [id], includeAgendaLinks: false, includeDuties: true });
 assert.deepEqual(normalizeStaffEmailScope({ eventIds: [id], includeAgendaLinks: false, includeAttachmentLinks: true }), { eventIds: [id], includeAgendaLinks: false, includeAttachmentLinks: true });

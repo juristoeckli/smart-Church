@@ -20,7 +20,7 @@ const filterLabels = {
 type Preview = {
   sampleContactId?: string;
   staffDeliveries?: { contactId: string; eventIds?: string[];
-    eventLinks?: { eventId: string; agenda: boolean; attachments: boolean; songCount?: number }[]; agendaLinkCount: number; attachmentLinkCount: number; songListCount: number }[];
+    eventLinks?: { eventId: string; agenda: boolean; attachments: boolean; duties?: boolean; songCount?: number }[]; agendaLinkCount: number; attachmentLinkCount: number; songListCount: number }[];
   emailEligibleCount: number;
   emailConfigured: boolean;
   sampleEmail: { subject: string; text: string; html?: string };
@@ -68,6 +68,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   const [roleCategory, setRoleCategory] = useState("");
   const [includeAgendaLinks, setIncludeAgendaLinks] = useState(false);
   const [includeAttachmentLinks, setIncludeAttachmentLinks] = useState(false);
+  const [includeDutyLinks, setIncludeDutyLinks] = useState(false);
   const [includeDuties, setIncludeDuties] = useState(false);
   const [includeSongList, setIncludeSongList] = useState(false);
   const [title, setTitle] = useState(() => event.title.slice(0, 120));
@@ -187,6 +188,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     includeAgendaLinks,
     includeSongList,
     includeDuties,
+    includeDutyLinks,
     title: title.trim(),
     body: body.trim(),
   });
@@ -202,7 +204,11 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     const links = row?.eventLinks?.find(entry => entry.eventId === eventId);
     if (!links) return null;
     const songs = { en: "Songs", de: "Lieder", fr: "Chants", it: "Canti" }[getActiveLanguage()];
-    const text = [includeAgendaLinks && (links.agenda ? agendaYes : agendaNo),
+    const dutyStatus = {
+      en: ["Response link included", "No response link"], de: ["Antwortlink enthalten", "Kein Antwortlink"],
+      fr: ["Lien de réponse inclus", "Sans lien de réponse"], it: ["Link di risposta incluso", "Nessun link di risposta"],
+    }[getActiveLanguage()];
+    const text = [includeDutyLinks && dutyStatus[links.duties ? 0 : 1], includeAgendaLinks && (links.agenda ? agendaYes : agendaNo),
       includeAttachmentLinks && (links.attachments ? filesYes : filesNo),
       includeSongList && links.songCount !== undefined && songs + " (" + links.songCount + ")"].filter(Boolean).join(" · ");
     return text ? <small> · {text}</small> : null;
@@ -376,6 +382,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
             includeAgendaLinks,
             includeAttachmentLinks,
             format: "rich",
+            ...(includeDutyLinks ? { includeDutyLinks: true } : {}),
             ...(includeDuties ? { includeDuties: true } : {}),
             ...(includeSongList ? { includeSongList: true } : {}),
             ...(send && confirmedPreview ? { previewToken: confirmedPreview.previewToken } : {}),
@@ -570,6 +577,14 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
         </div>
         <label><input type="checkbox" checked={includeAgendaLinks} onChange={(change) => { setIncludeAgendaLinks(change.target.checked); setPreview(undefined); }} /> Include signed-in run-sheet links</label>
         <label><input type="checkbox" checked={includeAttachmentLinks} onChange={(change) => { setIncludeAttachmentLinks(change.target.checked); setPreview(undefined); }} /> Include signed-in event attachment links</label>
+        <label><input type="checkbox" checked={includeDutyLinks} onChange={change => {
+          setIncludeDutyLinks(change.currentTarget.checked); setPreview(undefined);
+        }} /> {({
+          en: "Include response links for pending Smart-Church duties",
+          de: "Antwortlinks für offene Dienstanfragen in Smart-Church einfügen",
+          fr: "Inclure les liens de réponse aux demandes de service en attente dans Smart-Church",
+          it: "Includi i link per rispondere alle richieste di servizio in sospeso in Smart-Church",
+        })[getActiveLanguage()]}</label>
         <label><input type="checkbox" checked={includeDuties} onChange={change => {
           setIncludeDuties(change.currentTarget.checked); setPreview(undefined);
         }} /> {({

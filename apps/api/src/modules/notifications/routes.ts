@@ -138,6 +138,7 @@ const announcementSchema = {
         } },
         includeAgendaLinks: { type: "boolean" },
         includeAttachmentLinks: { type: "boolean" },
+        includeDutyLinks: { type: "boolean" },
         includeDuties: { type: "boolean" },
         includeSongList: { type: "boolean" },
         format: { type: "string", enum: ["rich"] },
@@ -640,13 +641,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
               await client.query("COMMIT");
               continue;
             }
-            if ((scope.includeAgendaLinks || scope.includeAttachmentLinks) && !eventStaffMailOrigin(process.env.SMART_CHURCH_WEB_ORIGIN)) {
+            if ((scope.includeDutyLinks || scope.includeAgendaLinks || scope.includeAttachmentLinks) && !eventStaffMailOrigin(process.env.SMART_CHURCH_WEB_ORIGIN)) {
               throw new Error("Configure the public Smart-Church origin to send event links.");
             }
             const attachmentEvents = scope.includeAttachmentLinks
               ? await loadStaffAttachmentEvents(client, delivery.department_id, scope.eventIds, [delivery.recipient_user_id]) : null;
             actions = staffMailActions(events, scope.eventIds, contactId, scope.includeAgendaLinks,
-              process.env.SMART_CHURCH_WEB_ORIGIN, delivery.department_id, attachmentEvents?.get(delivery.recipient_user_id), delivery.recipient_language);
+              process.env.SMART_CHURCH_WEB_ORIGIN, delivery.department_id, attachmentEvents?.get(delivery.recipient_user_id), delivery.recipient_language, scope.includeDutyLinks);
             if (scope.format === "rich") {
               staffRecipient = (await loadStaffEmailRecipients(client, delivery.department_id, [contactId])).get(contactId);
               if (!staffRecipient) {
@@ -1364,7 +1365,7 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
         reply.code(403).send({ error: "A site administrator browser session is required for staff email." });
         return null;
       }
-      if ((eventStaff?.includeAgendaLinks || eventStaff?.includeAttachmentLinks) && !eventStaffMailOrigin(process.env.SMART_CHURCH_WEB_ORIGIN)) {
+      if ((eventStaff?.includeDutyLinks || eventStaff?.includeAgendaLinks || eventStaff?.includeAttachmentLinks) && !eventStaffMailOrigin(process.env.SMART_CHURCH_WEB_ORIGIN)) {
         reply.code(503).send({ error: "Configure the public Smart-Church origin before including event links." });
         return null;
       }
@@ -1422,7 +1423,7 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
           ...recipient, scope: { ...eventStaff, eventIds },
           ...(staffNames ? { staffName: staffNames.get(contactId) } : {}),
           actions: staffMailActions(events, eventIds, contactId, eventStaff.includeAgendaLinks,
-            process.env.SMART_CHURCH_WEB_ORIGIN, departmentId, attachmentEvents?.get(recipient.user_id), recipient.recipient_language),
+            process.env.SMART_CHURCH_WEB_ORIGIN, departmentId, attachmentEvents?.get(recipient.user_id), recipient.recipient_language, eventStaff.includeDutyLinks),
           ...(eventStaff.includeDuties ? { dutyText: staffDutyText(events, eventIds, contactId, recipient.recipient_language) } : {}),
           ...(songLists ? { songSections: staffSongSections(events, eventIds, contactId, recipient.user_id, songLists) } : {}),
         }] : [];
@@ -1481,11 +1482,12 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
         const songCount = songSections?.reduce((sum, section) => sum + section.songs.length, 0) ?? 0;
         countsByRecipient.songListCount = Math.max(countsByRecipient.songListCount, songCount);
         const attachmentLinks = actions.filter(({ url }) => url.endsWith("/attachments")).length;
+        const agendaLinks = actions.length - attachmentLinks - actions.filter(({ url }) => url.endsWith("/duties")).length;
         if (recipient.contact_id) staffDeliveries.push({ contactId: recipient.contact_id, eventIds: recipient.scope.eventIds,
-          eventLinks: staffEventLinkPreview(recipient.scope.eventIds, actions, songSections), agendaLinkCount: actions.length - attachmentLinks,
+          eventLinks: staffEventLinkPreview(recipient.scope.eventIds, actions, songSections), agendaLinkCount: agendaLinks,
           attachmentLinkCount: attachmentLinks, songListCount: songCount });
         countsByRecipient.attachmentLinkCount = Math.max(countsByRecipient.attachmentLinkCount, attachmentLinks);
-        countsByRecipient.agendaLinkCount = Math.max(countsByRecipient.agendaLinkCount, actions.length - attachmentLinks);
+        countsByRecipient.agendaLinkCount = Math.max(countsByRecipient.agendaLinkCount, agendaLinks);
       }
       const language = sampleRecipient?.recipient_language ?? request.authenticatedUser?.language ?? "en";
       const { subject, text, html } = renderNotificationEmail(title, body, process.env.SMART_CHURCH_WEB_ORIGIN,

@@ -13,7 +13,7 @@ window.fetch = async (url, options) => {
   if (!url.endsWith("/preview")) throw Error("Only previews are permitted");
   requests.push(JSON.parse(options.body));
   return Response.json({ emailConfigured: true, emailEligibleCount: 1,
-    staffDeliveries: [{ contactId: "Lee", eventIds: ["Second"], eventLinks: [{ eventId: "Second", agenda: true, attachments: false, songCount: 3 }], agendaLinkCount: 1, attachmentLinkCount: 0, songListCount: 3 }],
+    staffDeliveries: [{ contactId: "Lee", eventIds: ["Second"], eventLinks: [{ eventId: "Second", agenda: true, attachments: false, duties: true, songCount: 3 }], agendaLinkCount: 1, attachmentLinkCount: 0, songListCount: 3 }],
     previewToken: "example",
     sampleEmail: { subject: "Example", text: "Test" } });
 };
@@ -44,14 +44,14 @@ async function check() {
   if (!coverage.innerText.includes("No recipients selected") || !coverage.innerText.includes("Preview to check eligibility"))
     throw Error("Before preview, show empty events without assuming eligibility");
   for (const label of document.querySelectorAll("label")) {
-    if (label.textContent.includes("Include signed-in") || label.textContent.includes("Include songs from") || label.textContent.includes("Include each recipient")) label.querySelector("input").click();
+    if (label.textContent.includes("Include signed-in") || label.textContent.includes("Include songs from") || label.textContent.includes("Include each recipient") || label.textContent.includes("Include response links")) label.querySelector("input").click();
   }
   await tick();
   for (const field of document.querySelectorAll("input[required],textarea[required]")) input(field, "Test");
   await tick();
   document.querySelector('button[type="submit"]').click();
   await tick();
-  if (requests[0]?.eventStaff.includeDuties !== true) throw Error("Missing duties in preview request");
+  if (!requests[0]?.eventStaff.includeDutyLinks || requests[0]?.eventStaff.includeDuties !== true) throw Error("Missing duties in preview request");
   const choices = requests[0]?.eventStaff.recipientEvents;
   if (requests.length !== 1 || choices?.length !== 2 || choices.some(row => row.eventIds.join() !== "Second"))
     throw Error("Preview must keep hidden Pat and include only Lee's matching date");
@@ -60,7 +60,7 @@ async function check() {
       !rows[1].innerText.includes("Selected (2) · Can receive email (1)") ||
       !rows[1].innerText.includes("Cannot receive this email") || !rows[1].innerText.includes("Video"))
     throw Error("Event coverage must count recipients once across roles and distinguish undeliverable contacts");
-  if (!rows[1].innerText.includes("Run sheet included · No attachment link · Songs (3)") ||
+  if (!rows[1].innerText.includes("Response link included · Run sheet included · No attachment link · Songs (3)") ||
       rows[0].innerText.includes("Run sheet included")) throw Error("Incorrect link preview for selected date");
   button("All dates for selected people shown").click();
   await tick();

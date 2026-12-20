@@ -8,7 +8,7 @@ import { worshipSongCategoryAccessSql } from "../../worship-song-category-access
 
 import type { StaffEmailRecipient } from "./staff-email-format.js";
 
-export type EventStaffMailScope = { eventIds: string[]; includeAgendaLinks: boolean; includeAttachmentLinks?: boolean; includeSongList?: boolean; includeDuties?: boolean; format?: "rich" };
+export type EventStaffMailScope = { eventIds: string[]; includeAgendaLinks: boolean; includeAttachmentLinks?: boolean; includeSongList?: boolean; includeDuties?: boolean; includeDutyLinks?: boolean; format?: "rich" };
 
 export async function loadStaffEmailRecipients(db: Pick<PoolClient, "query">, departmentId: string, contactIds: readonly string[]) {
   const { rows } = await db.query<StaffEmailRecipient & { id: string }>(
@@ -30,7 +30,7 @@ const eligiblePositions = `
    AND ${identifiableAssignmentSql("position.item", "$3", "$4")}`;
 
 const eligibleStaffSql = `SELECT DISTINCT person.id ${eligiblePositions}`;
-type StaffDuty = { contactId: string; name: string | null; accepted: boolean };
+type StaffDuty = { contactId: string; name: string | null; accepted: boolean; canRespond: boolean };
 type EventStaffMail = { duties: StaffDuty[]; id: string; title: string; eventDate: string; startTime: string | null; hasAgenda: boolean; staffIds: Set<string> };
 
 export async function loadEventStaffMail(
@@ -56,6 +56,8 @@ export async function loadEventStaffMail(
       CASE WHEN jsonb_typeof(event.time_plan)='array' THEN jsonb_array_length(event.time_plan)>0 ELSE false END AS "hasAgenda",
       (SELECT COALESCE(jsonb_agg(jsonb_build_object(
         'contactId',person.id,'name',position.item->>'name',
+        'canRespond',event.source_system IS NULL AND COALESCE(position.item->>'churchToolsManaged','false')='false'
+          AND COALESCE(response.status,position.item->>'sourceResponseStatus','pending')='pending',
         'accepted',COALESCE(response.status,position.item->>'sourceResponseStatus','pending')='accepted'
       ) ORDER BY position.ordinal),'[]'::jsonb) ${eligiblePositions}) AS duties
       FROM service_events event
@@ -237,6 +239,7 @@ export function staffEventLinkPreview(eventIds: readonly string[], actions: read
     return {
       eventId,
       ...(sections && { songCount: sections.find(section => section.eventId === eventId)?.songs.length ?? 0 }),
+      ...(actions.some(action => action.url.endsWith(suffix + "/duties")) && { duties: true }),
       agenda: actions.some(action => action.url.endsWith(suffix)),
       attachments: actions.some(action => action.url.endsWith(suffix + "/attachments")),
     };
@@ -252,12 +255,14 @@ export function staffMailActions(
   departmentId: string,
   attachmentEvents?: ReadonlySet<string>,
   language: UserLanguage = "en",
+  includeDutyLinks = false,
 ): Array<{ label: string; url: string }> {
-  if ((!includeAgendaLinks && !attachmentEvents?.size) || !uuid.test(departmentId)) return [];
+  if ((!includeAgendaLinks && !attachmentEvents?.size && !includeDutyLinks) || !uuid.test(departmentId)) return [];
   const origin = eventStaffMailOrigin(configuredOrigin);
   if (!origin) return [];
   const contactKey = contactId.toLowerCase();
   const locationKey = departmentId.toLowerCase();
+  const respond = { en: "Review and respond", de: "Dienste prüfen und beantworten", fr: "Consulter et répondre", it: "Controlla e rispondi" }[language];
   const [agenda, attachments] = {
     en: ["View run sheet", "View event attachments"],
     de: ["Ablaufplan öffnen", "Anhänge zum Anlass öffnen"],
@@ -269,6 +274,8 @@ export function staffMailActions(
     if (!uuid.test(id) || !event?.staffIds.has(contactKey)) return [];
     const eventUrl = origin + "/#services-events/" + locationKey + "/" + id;
     return [
+      ...(includeDutyLinks && event.duties.some(duty => duty.contactId === contactKey && duty.canRespond)
+        ? [{ label: respond + ": " + staffEventLabel(event), url: eventUrl + "/duties" }] : []),
       ...(includeAgendaLinks && event.hasAgenda ? [{ label: agenda + ": " + staffEventLabel(event), url: eventUrl }] : []),
       ...(attachmentEvents?.has(id) ? [{ label: attachments + ": " + staffEventLabel(event), url: eventUrl + "/attachments" }] : []),
     ];
