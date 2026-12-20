@@ -4,7 +4,7 @@ import { EventAgendaGroupNotes } from "../../src/EventAgendaGroupNotes";
 import { SongTimingReview, servicePlanArrangementPatch, servicePlanSongPatch } from "../../src/WorshipArrangementDuration";
 import { EventSongSequence } from "../../src/EventSongSequence";
 import { sectionItemTotals, ServicePlanHeadingEditor } from "../../src/ServicePlanHeadingEditor";
-import { CopyEventAgenda } from "../../src/CopyEventAgenda";
+import { CopyEventAgenda, insertAgendaItems } from "../../src/CopyEventAgenda";
 import { servicePlanPrintHtml } from "../../src/service-plan-print";
 import { agendaPdfRows } from "../../src/print-agenda-view";
 
@@ -112,7 +112,16 @@ async function check() {
     { ...cue, title: "Repeat", arrangementUnavailable: true, responsibleContactIds: ["private"] },
     { ...cue, title: "Hidden song", songRestricted: true },
   ] };
-  root.render(<CopyEventAgenda events={[source, { ...source, id: "two", title: "Next" }]}
+  const draft = [
+    { title: "Check", agendaItemId: "first", timing: "before-service", sourceOffsetMinutes: -5, notes: "Keep" },
+    { title: "Start", timing: "service", sourceOffsetMinutes: 0 },
+  ];
+  if (insertAgendaItems(Array(100).fill(cue), [cue], 0) ||
+      insertAgendaItems(Array(99).fill(cue), [cue], 0)?.length !== 100 ||
+      insertAgendaItems(draft, [cue], 3) ||
+      insertAgendaItems([{ title: "Manual" }], [{ ...cue, startTime: "10:10" }], 0)[0].startTime !== "10:10")
+    throw Error("Draft limits, insert bounds or manual timing failed");
+  root.render(<CopyEventAgenda draft={draft} events={[source, { ...source, id: "two", title: "Next" }]}
     date={source.eventDate} today={source.eventDate} formatTime={e => e.startTime} onCopy={items => { copied = items; }} />);
   await waitFor(() => document.querySelector("select"));
   const selectSource = id => {
@@ -131,6 +140,15 @@ async function check() {
   await waitFor(() => !button("Replace draft agenda").disabled);
   document.querySelectorAll("input[type=checkbox]")[1].click();
   await waitFor(() => document.querySelector("summary").textContent.includes("2/3"));
+  const position = document.querySelectorAll("select")[1];
+  position.value = "1";
+  position.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => position.value === "1");
+  button("Insert selected items").click();
+  if (copied?.length !== 4 || copied.map(item => item.timing).join() !== "before-service,before-service,before-service,service" ||
+      copied.some(item => item.sourceOffsetMinutes !== undefined) || copied[0].agendaItemId !== "first" ||
+      copied[0].notes !== "Keep" || !copied[2].arrangementUnavailable || draft[0].sourceOffsetMinutes !== -5)
+    throw Error("Inserted items must keep the draft and follow the chosen service phase");
   button("Replace draft agenda").click();
   if (copied.length !== 2 || !copied[0].isSectionHeading || !copied[1].arrangementUnavailable ||
       JSON.stringify(copied).includes("private")) throw Error("Selected plan did not preserve order and privacy");

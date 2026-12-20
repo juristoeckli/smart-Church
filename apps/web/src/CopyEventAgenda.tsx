@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ServiceEvent, ServicePlanItem } from "@smart-church/contracts";
 import { unavailableArrangementLabels } from "./service-plan-song-details";
 import { getActiveLanguage, translate } from "./i18n";
+import { withoutSourceOffsets } from "./ServicePlanTimingBoundary";
 import { formatUserDate } from "./date-format";
 
 const recentAgendaLimit = 20;
@@ -24,7 +25,16 @@ export function copiedEventAgenda(items: readonly ServicePlanItem[]): ServicePla
             ...(arrangementUnavailable && songId ? { arrangementUnavailable: true as const } : { arrangementId }) });
 }
 
-export function CopyEventAgenda({ events, targetId, date, today, formatTime, onCopy }: {
+export function insertAgendaItems(draft: ServicePlanItem[], selected: ServicePlanItem[], at: number) {
+  if (!selected.length || draft.length + selected.length > 100 || !Number.isInteger(at) || at < 0 || at > draft.length) return;
+  const timing = draft[at - 1]?.timing ?? draft[0]?.timing;
+  const additions = selected.map(({ timing: _timing, startTime, ...item }) =>
+    timing ? { ...item, timing } : { ...item, ...(startTime ? { startTime } : {}) });
+  return withoutSourceOffsets([...draft.slice(0, at), ...additions, ...draft.slice(at)]);
+}
+
+export function CopyEventAgenda({ events, targetId, date, today, formatTime, onCopy, draft = [] }: {
+  draft?: ServicePlanItem[];
   events: readonly ServiceEvent[]; targetId?: string; date: string; today: string; formatTime: (event: ServiceEvent) => string;
   onCopy: (plan: ServicePlanItem[]) => void;
 }) {
@@ -39,19 +49,25 @@ export function CopyEventAgenda({ events, targetId, date, today, formatTime, onC
   return <div className="service-agenda-copy">
     <label>{translate("events.copyAgendaFrom")}<select value={source?.id ?? ""} onChange={(event) => {
       setSourceId(event.target.value);
-
     }}>
       <option value="">{translate("events.copyAgendaChoose")}</option>
       {sameDay.length > 0 && <optgroup label={translate("events.copyAgendaSameDay")}>{options(sameDay)}</optgroup>}
       {recent.length > 0 && <optgroup label={translate("events.copyAgendaRecent")}>{options(recent)}</optgroup>}
     </select></label>
     {source?.timePlan && <AgendaSelection key={JSON.stringify([source.id, copiedEventAgenda(source.timePlan)])}
-      items={copiedEventAgenda(source.timePlan)} onCopy={onCopy} />}
+      items={copiedEventAgenda(source.timePlan)} draft={draft} onCopy={onCopy} />}
     <p>{translate("events.copyAgendaHelp")}</p>
   </div>;
 }
 
-function AgendaSelection({ items, onCopy }: { items: ServicePlanItem[]; onCopy: (plan: ServicePlanItem[]) => void }) {
+function AgendaSelection({ items, draft, onCopy }: { draft: ServicePlanItem[]; items: ServicePlanItem[]; onCopy: (plan: ServicePlanItem[]) => void }) {
+  const [position, setPosition] = useState("end");
+  const [insert, after, beginning, end, limit, timingHelp] = {
+    en: ["Insert selected items", "Insert after", "At the beginning", "At the end", "Maximum 100 items", "Inserted items follow the draft’s timing."],
+    de: ["Auswahl einfügen", "Einfügen nach", "Am Anfang", "Am Ende", "Maximal 100 Punkte", "Eingefügte Punkte folgen der Zeitplanung des Entwurfs."],
+    fr: ["Insérer la sélection", "Insérer après", "Au début", "À la fin", "100 éléments maximum", "Les éléments insérés suivent les horaires du brouillon."],
+    it: ["Inserisci selezione", "Inserisci dopo", "All’inizio", "Alla fine", "Massimo 100 voci", "Le voci inserite seguono gli orari della bozza."],
+  }[getActiveLanguage()];
   const [omitted, setOmitted] = useState(new Set<number>());
   const [copied, setCopied] = useState(false);
   const [choose, all, none, help] = {
@@ -61,6 +77,8 @@ function AgendaSelection({ items, onCopy }: { items: ServicePlanItem[]; onCopy: 
     it: ["Scegli le voci", "Seleziona tutto", "Deseleziona tutto", "Le note e le assegnazioni restano nell’evento originale."],
   }[getActiveLanguage()];
   const selected = items.filter((_, index) => !omitted.has(index));
+  const at = position === "end" ? draft.length : Number(position);
+  const merged = insertAgendaItems(draft, selected, at);
   const unavailable = selected.filter(item => item.arrangementUnavailable).length;
   function change(next: Set<number>) {
     setOmitted(next);
@@ -86,7 +104,21 @@ function AgendaSelection({ items, onCopy }: { items: ServicePlanItem[]; onCopy: 
     </details>
     <small>{help}</small>
     {unavailable > 0 && <p role="status">{unavailableArrangementLabels[getActiveLanguage()]} ({unavailable})</p>}
-    <button className="button button-secondary" type="button" disabled={!selected.length} onClick={() => {
+    {draft.length > 0 && <>
+      <label>{after}<select value={at > draft.length ? "" : position} onChange={e => { setPosition(e.target.value); setCopied(false); }}>
+        {at > draft.length && <option value="" disabled>—</option>}
+        <option value="0">{beginning}</option>
+        {draft.map((item, index) => <option key={index} value={index + 1} data-no-translate>
+          {index + 1} · {item.songRestricted ? "—" : item.title}
+        </option>)}
+        <option value="end">{end}</option>
+      </select></label>
+      <small>{timingHelp}</small>
+      {draft.length + selected.length > 100 && <small role="alert">{limit} ({draft.length + selected.length}/100)</small>}
+      <button className="button button-secondary" type="button" disabled={!merged}
+        onClick={() => { if (merged) { onCopy(merged); setCopied(true); } }}>{insert} ({selected.length})</button>
+    </>}
+    <button className="button button-secondary" type="button" disabled={!selected.length || selected.length > 100} onClick={() => {
       onCopy(selected);
       setCopied(true);
     }}>{translate("events.copyAgendaDraft")}</button>

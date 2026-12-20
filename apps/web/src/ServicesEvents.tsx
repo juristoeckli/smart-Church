@@ -2699,7 +2699,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
             <Plus size={14} />{translate("events.addHeading")}
           </button></div>
           {canManage && eventsDepartmentId === departmentId && !editingEvent?.cancelledAt && !editingEvent?.importedFrom &&
-            <CopyEventAgenda key={`${departmentId}:${editingEvent?.id ?? "new"}:${draftEventDate}`} events={events}
+            <CopyEventAgenda draft={timePlan} key={`${departmentId}:${editingEvent?.id ?? "new"}:${draftEventDate}`} events={events}
               targetId={editingEvent?.id} date={draftEventDate} today={today} formatTime={eventTimeLabel}
               onCopy={(plan) => { setTimePlanRaw(plan); setSelectedPlanTemplateId(""); }} />}
           {canManage && eventsDepartmentId === departmentId && worshipSongsDepartment === departmentId &&
