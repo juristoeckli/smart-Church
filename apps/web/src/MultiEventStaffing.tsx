@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Contact, ServiceEvent } from "@smart-church/contracts";
 import { conflictingVolunteerSlots, reviewedStaffingSlot } from "./staffing-directory";
+import { csvCell } from "./service-exports";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage, translate } from "./i18n";
 import type { ServiceStaffingRole } from "./StaffingRoleCatalog";
@@ -187,6 +188,35 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
     setError("");
   }
   const filteredReview = issuesOnly && needsReview.length > 0;
+  const displayedRows = filteredReview ? needsReview : previewRows;
+  const [exportLabel, detailsLabel, reasonsLabel] = {
+    en: ["Export visible preview", "Date, time and place", "Reasons"],
+    de: ["Sichtbare Vorschau exportieren", "Datum, Zeit und Ort", "Gründe"],
+    fr: ["Exporter l’aperçu visible", "Date, heure et lieu", "Motifs"],
+    it: ["Esporta anteprima visibile", "Data, ora e luogo", "Motivi"],
+  }[getActiveLanguage()];
+  function exportPreview() {
+    if (!canReview || busy || review?.key !== key || !displayedRows.length) return;
+    const rows = [
+      [translate("events.gathering"), detailsLabel, translate("events.multiStaffRole"), translate("events.multiStaffPosition"),
+        translate("events.multiStaffResult"), reasonsLabel, swapWarnings[getActiveLanguage()]],
+      ...displayedRows.map(row => {
+        const selected = row.positions?.find(position => position.positionIndex === row.positionIndex);
+        const reasons = (row.reasons ?? []).map(reason => reasonKey[reason as keyof typeof reasonKey])
+          .filter(Boolean).map(label => translate(label)).join(" · ");
+        return [row.title ?? translate("events.multiStaffUnavailable"), eventDetails(row),
+          roleOptions.find(role => role.id === staffingRoleId)?.name ?? "",
+          selected ? selected.name + " #" + (selected.positionIndex + 1) : "",
+          translate(statusKey[row.status]), reasons, row.pendingSwaps ?? 0];
+      }),
+    ];
+    const csv = "\uFEFF" + rows.map(row => row.map(csvCell).join(",")).join("\r\n");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    link.download = filteredReview ? "staffing-exceptions.csv" : "staffing-preview.csv";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
   const canApply = !filteredReview && canReview && review?.key === key && review.result.readyCount > 0;
 
   function clearReview() {
@@ -354,10 +384,12 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
           onChange={e => setIssuesOnly(e.target.checked)} />
           {({ en: "Show only exceptions and pending swaps", de: "Nur Ausnahmen und offene Tauschanfragen", fr: "Exceptions et échanges en attente uniquement", it: "Solo eccezioni e scambi in sospeso" })[getActiveLanguage()]} ({needsReview.length}/{previewRows.length})
         </label>}
+        {review.key === key && displayedRows.length > 0 && <button className="button button-secondary" type="button"
+          disabled={Boolean(busy) || !canReview} onClick={exportPreview}>{exportLabel} · CSV ({displayedRows.length})</button>}
         {filteredReview && <p role="status">Show all dates to apply assignments.</p>}
         <div className="table-scroll"><table className="people-table">
           <thead><tr><th scope="col">{translate("events.gathering")}</th><th scope="col">{translate("events.multiStaffPosition")}</th><th scope="col">{translate("events.multiStaffResult")}</th></tr></thead>
-          <tbody>{(filteredReview ? needsReview : previewRows).map(row => <tr key={row.eventId}>
+          <tbody>{displayedRows.map(row => <tr key={row.eventId}>
             <th scope="row">{review.changed?.has(row.eventId) && <strong>{({ en: "Changed", de: "Geändert", fr: "Modifié", it: "Modificato" })[getActiveLanguage()]} · </strong>}{row.title ?? translate("events.multiStaffUnavailable")}{row.eventDate && <small data-no-translate>{eventDetails(row)}</small>}</th>
             <td>{row.positions && (row.positions.length > 1 || row.status === "choose-slot")
               ? <select aria-label={translate("events.multiStaffPosition") + " · " + (row.title ?? "")}
