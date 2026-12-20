@@ -115,9 +115,12 @@ export async function loadStaffSongLists(
     ) staff
     CROSS JOIN LATERAL (
       SELECT song.title, arrangement.name AS arrangement,
-             CASE WHEN item.value->>'arrangementUnavailable' IS DISTINCT FROM 'true' THEN COALESCE(NULLIF(arrangement.musical_key,''),song.default_key) END AS key,
-             CASE WHEN item.value->>'arrangementUnavailable' IS DISTINCT FROM 'true' THEN COALESCE(arrangement.bpm,song.bpm) END AS bpm,
-             CASE WHEN item.value->>'arrangementUnavailable' IS DISTINCT FROM 'true' THEN COALESCE(NULLIF(arrangement.time_signature,''),song.time_signature) END AS meter, item.ordinal
+             CASE WHEN item.value->>'arrangementUnavailable' IS DISTINCT FROM 'true'
+                  AND (item.value->>'arrangementId' IS NULL OR arrangement.id IS NOT NULL) THEN COALESCE(NULLIF(arrangement.musical_key,''),song.default_key) END AS key,
+             CASE WHEN item.value->>'arrangementUnavailable' IS DISTINCT FROM 'true'
+                  AND (item.value->>'arrangementId' IS NULL OR arrangement.id IS NOT NULL) THEN COALESCE(arrangement.bpm,song.bpm) END AS bpm,
+             CASE WHEN item.value->>'arrangementUnavailable' IS DISTINCT FROM 'true'
+                  AND (item.value->>'arrangementId' IS NULL OR arrangement.id IS NOT NULL) THEN COALESCE(NULLIF(arrangement.time_signature,''),song.time_signature) END AS meter, item.ordinal
       FROM jsonb_array_elements(CASE WHEN jsonb_typeof(event.time_plan)='array' THEN event.time_plan ELSE '[]'::jsonb END)
            WITH ORDINALITY item(value,ordinal)
       JOIN worship_songs song ON song.department_id=event.department_id AND song.active

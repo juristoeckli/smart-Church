@@ -165,9 +165,12 @@ export const servicePlanReportSql = `WITH policy AS (
       ELSE COALESCE(song.title,plan.value->>'title') END AS "songTitle",
     CASE WHEN NOT scope.restricted THEN song.id END AS "songRef",
     CASE WHEN NOT scope.restricted THEN arrangement.name END AS arrangement,
-    CASE WHEN NOT scope.restricted AND plan.value->>'arrangementUnavailable' IS DISTINCT FROM 'true' THEN COALESCE(NULLIF(trim(arrangement.musical_key),''),song.default_key) END AS "musicalKey",
-    CASE WHEN NOT scope.restricted AND plan.value->>'arrangementUnavailable' IS DISTINCT FROM 'true' THEN COALESCE(arrangement.bpm,song.bpm) END AS bpm,
-    CASE WHEN NOT scope.restricted AND plan.value->>'arrangementUnavailable' IS DISTINCT FROM 'true' THEN COALESCE(NULLIF(trim(arrangement.time_signature),''),song.time_signature) END AS meter,
+    CASE WHEN NOT scope.restricted AND plan.value->>'arrangementUnavailable' IS DISTINCT FROM 'true'
+                  AND (plan.value->>'arrangementId' IS NULL OR arrangement.id IS NOT NULL) THEN COALESCE(NULLIF(trim(arrangement.musical_key),''),song.default_key) END AS "musicalKey",
+    CASE WHEN NOT scope.restricted AND plan.value->>'arrangementUnavailable' IS DISTINCT FROM 'true'
+                  AND (plan.value->>'arrangementId' IS NULL OR arrangement.id IS NOT NULL) THEN COALESCE(arrangement.bpm,song.bpm) END AS bpm,
+    CASE WHEN NOT scope.restricted AND plan.value->>'arrangementUnavailable' IS DISTINCT FROM 'true'
+                  AND (plan.value->>'arrangementId' IS NULL OR arrangement.id IS NOT NULL) THEN COALESCE(NULLIF(trim(arrangement.time_signature),''),song.time_signature) END AS meter,
     CASE WHEN NOT scope.restricted THEN plan.value->>'responsibilityText' END AS instructions,
     CASE WHEN NOT scope.restricted AND plan.value ? 'responsibilityText' THEN team.names END AS "roleNames",
     CASE WHEN scope.restricted THEN '' ELSE COALESCE(team.roles,'') END AS position,

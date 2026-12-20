@@ -76,7 +76,7 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   const lists=await loadStaffSongLists(db,dept,[eventId]);
   assert.equal(lists.size,1);
   const lines = result => result.get(people[0]+":").get(eventId);
-  assert.deepEqual(lines(lists),["Hymn · Acoustic · G · 105 BPM · 6/8","Hymn · D · 90 BPM · 6/8"]);
+  assert.deepEqual(lines(lists),["Hymn · Acoustic · G · 105 BPM · 6/8","Hymn"]);
   const unavailable = {title:"Imported cue",songId:song,arrangementUnavailable:true};
   const hidden = sanitizeWorshipAgendaSongs([unavailable],new Set(),eventId);
   assert.equal(hidden[0].songRestricted,true);
@@ -102,9 +102,9 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   await db.query("UPDATE service_events SET time_plan=$1 WHERE id=$2",[JSON.stringify([
     {songId:song},{songId:song,arrangementId:foreign},{songId:song,songRestricted:true},{songId:song,isSectionHeading:true}
   ]),eventId]);
-  assert.deepEqual(lines(await loadStaffSongLists(db,dept,[eventId])),["Hymn · Acoustic · G · 105 BPM · 3/4","Hymn · D · 90 BPM · 6/8"]);
+  assert.deepEqual(lines(await loadStaffSongLists(db,dept,[eventId])),["Hymn · Acoustic · G · 105 BPM · 3/4","Hymn"]);
   await db.query("UPDATE worship_song_arrangements SET active=false WHERE id=$1",[arrangement]);
-  assert.deepEqual(lines(await loadStaffSongLists(db,dept,[eventId])),Array(2).fill("Hymn · D · 90 BPM · 6/8"));
+  assert.deepEqual(lines(await loadStaffSongLists(db,dept,[eventId])),["Hymn · D · 90 BPM · 6/8","Hymn"]);
   await db.query("ROLLBACK TO SAVEPOINT song_email_defaults");
   console.log("PASS staff email keys, BPM, meter, default and foreign arrangements, restricted songs and headings");
   // Recheck the current roster under the delivery lock after a preview.
@@ -125,7 +125,7 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   assert.ok(!JSON.stringify(result.rows).includes(song));
   assert.equal(result.rows[0].songTitle,"");
   assert.deepEqual(result.rows.slice(1).map(r=>[r.songTitle,r.arrangement,r.musicalKey,r.bpm,r.meter]),
-    [["Hymn","Acoustic","G",105,"6/8"],["Hymn",null,"D",90,"6/8"]]);
+    [["Hymn","Acoustic","G",105,"6/8"],["Hymn",null,null,null,null]]);
   const excel=async()=>worksheet((await run("&format=xlsx")).rawPayload);
   assert.equal(result.rows[0].instructions,"Alex Guest opens with Taylor and Name hidden in ChurchTools. [Other] follows.");
   assert.ok(!("roleNames" in result.rows[0]));
