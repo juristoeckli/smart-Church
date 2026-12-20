@@ -1616,7 +1616,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       ...(!editingEvent?.agendaStatus?.locked ? { timePlan: timePlan.filter((item) => item.title.trim()).map((item) => ({ ...item, section: item.section?.trim() || undefined })) } : {}) };
     setIsSaving(true);
     try {
-      const seriesPath = editingEvent?.seriesId && seriesEditScope !== "single" ? `/series?scope=${seriesEditScope}` : "";
+      const staffing = new FormData(form).has("replaceSeriesStaffing") ? "replace" : "selected";
+      const seriesPath = editingEvent?.seriesId && seriesEditScope !== "single" ? `/series?scope=${seriesEditScope}&staffing=${staffing}` : "";
       const response = await fetch(editingEvent ? `/api/events/${editingEvent.id}${seriesPath}` : "/api/events", {
         method: editingEvent ? "PUT" : "POST",
         headers: { "content-type": "application/json", "x-department-id": departmentId },
@@ -2721,6 +2722,24 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             <option value="all">{translateModuleText("All gatherings in this series", eventTranslations, getActiveLanguage())}</option>
           </select>
         </label>}
+        {editingEvent?.seriesId && seriesEditScope !== "single" && <fieldset key={editingEvent.id + seriesEditScope}>
+          <legend>{translate("events.positionsHeading")}</legend>
+          <label className="event-series-update">
+            <input type="checkbox" name="replaceSeriesStaffing" />
+            {({
+              en: "Replace staffing on all selected dates with this roster",
+              de: "Diensteinteilung an allen ausgewählten Terminen durch diesen Plan ersetzen",
+              fr: "Remplacer les affectations de toutes les dates sélectionnées par cette équipe",
+              it: "Sostituisci gli incarichi di tutte le date selezionate con questa squadra",
+            })[getActiveLanguage()]}
+          </label>
+          <small>{({
+            en: "Leave unchecked to change staffing only for this gathering. Replacing can overwrite individual assignments and open roles on other dates.",
+            de: "Ohne Häkchen änderst du die Dienste nur für diesen Anlass. Beim Ersetzen können individuelle Zuteilungen und offene Dienste an anderen Terminen überschrieben werden.",
+            fr: "Sans cette option, seules les affectations de cet événement changent. Le remplacement peut écraser les affectations et les postes libres des autres dates.",
+            it: "Se non selezioni questa opzione, cambiano solo gli incarichi di questo evento. La sostituzione può sovrascrivere incarichi e posti liberi nelle altre date.",
+          })[getActiveLanguage()]}</small>
+        </fieldset>}
         <section className="service-planning-section"><div className="service-planning-heading"><div><h3>{translate("events.assetsHeading")}</h3><p>{translate("events.assetsDescription")}</p></div></div>{resources.length ? <div className="service-asset-list">{resources.map((resource) => <label key={resource.id}><input type="checkbox" checked={assetIds.includes(resource.id)} onChange={(event) => setAssetIds((current) => event.target.checked ? [...current, resource.id] : current.filter((id) => id !== resource.id))} /><span>{resource.name}<small>{resource.category}{resource.location ? " · " + resource.location : ""}</small></span></label>)}</div> : <p className="service-planning-empty">{translate("events.noAssets")}</p>}</section>
         <section className="service-planning-section"><div className="service-planning-heading"><div><h3>{translate("events.positionsHeading")}</h3><p>{translate("events.positionsDescription")}</p></div><button className="button button-secondary" type="button" disabled={positions.length >= 40} onClick={() => setPositions((current) => [...current, { name: "" }])}><Plus size={14} />{translate("events.addPosition")}</button></div>
           <StaffingRoleSlotCounts roles={staffingRoleCatalog.roles} positions={positions} onApply={setEventStaffingCount} />

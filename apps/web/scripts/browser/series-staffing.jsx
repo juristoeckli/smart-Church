@@ -1,0 +1,53 @@
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { ServicesEvents } from "../../src/ServicesEvents";
+
+const event = { id: "anchor", seriesId: "series", title: "Sunday", eventDate: "2099-03-09", kind: "service",
+  startTime: "10:00", endTime: "11:15", location: "Hall", isAllDay: false, assetIds: [], timePlan: [], positions: [] };
+const writes = [];
+window.fetch = async (url, options) => {
+  if (options?.method === "PUT") {
+    writes.push(String(url));
+    return Response.json({ error: "Test submission captured" }, { status: 409 });
+  }
+  const path = String(url).split("?")[0];
+  if (path === "/api/events") return Response.json([event, { ...event, id: "other", eventDate: "2099-03-16" }]);
+  if (path === "/api/events/anchor") return Response.json(event);
+  return ["/api/resources", "/api/service-plan-templates", "/api/worship/songs", "/api/event-position-swaps",
+    "/api/events/volunteer-qualifications"].includes(path) ? Response.json([]) : Response.json({}, { status: 404 });
+};
+const root = createRoot(document.getElementById("root"));
+root.render(<ServicesEvents accountId="manager" departmentId="site" departmentLocation="Test"
+  departmentTimeZone="Europe/Zurich" contacts={[]} canManage csrfToken="test" onNotice={() => {}} />);
+const tick = () => new Promise(resolve => setTimeout(resolve, 100));
+async function waitFor(find) {
+  for (let i = 0; i < 20; i++) {
+    const result = find();
+    if (result) return result;
+    await tick();
+  }
+  throw Error("Control missing " + find + " " + document.body.innerText.slice(-200));
+}
+(await waitFor(() => document.querySelector('button[aria-label="Edit Sunday"]'))).click();
+const select = await waitFor(() => document.querySelector('option[value="following"]')?.parentElement);
+const toggle = () => select.form.elements.replaceSeriesStaffing;
+async function choose(scope) {
+  select.value = scope;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+  await tick();
+}
+await choose("following");
+if (toggle().checked) throw Error("Should preserve other dates");
+select.form.requestSubmit();
+await tick();
+toggle().click();
+select.form.requestSubmit();
+await tick();
+if (writes.join() !== "/api/events/anchor/series?scope=following&staffing=selected,/api/events/anchor/series?scope=following&staffing=replace")
+  throw Error("Unexpected staffing request " + writes.join());
+await choose("all");
+if (toggle().checked) throw Error("Scope change retained replacement");
+await choose("single");
+if (toggle()) throw Error("Series option in single edit");
+root.unmount();
+document.body.textContent = "PASS series staffing";

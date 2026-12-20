@@ -1,3 +1,4 @@
+import { seriesStaffingTargets } from "./service-series-staffing.js";
 import { archivedResponsiblesSql, confirmedResponsibleChanges } from "./service-responsible-counts.js";
 import { serviceEventPastors } from "./service-event-pastors.js";
 import { serviceIntervals, serviceRecurrenceDates, seriesDutyRosters, lastDutyDates, validServicePlanDuration, validServicePlanHeading, validServicePlanTiming } from "@smart-church/contracts";
@@ -4595,10 +4596,10 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
   finally { client.release(); }
 });
 
-app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; Body: CreateServiceEvent }>("/api/events/:id/series", {
+app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following"; staffing?: "selected" | "replace" }; Body: CreateServiceEvent }>("/api/events/:id/series", {
   schema: {
     params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
-    querystring: { type: "object", properties: { scope: { type: "string", enum: ["all", "following"] } } },
+    querystring: { type: "object", properties: { scope: { type: "string", enum: ["all", "following"] }, staffing: { type: "string", enum: ["selected", "replace"] } } },
     body: { ...serviceEventBodySchema, properties: Object.fromEntries(Object.entries(serviceEventProperties).filter(([key]) => key !== "recurrence")) },
   },
 }, async (request, reply): Promise<ServiceEvent[] | { error: string }> => {
@@ -4641,16 +4642,22 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; 
       await client.query("ROLLBACK");
       return reply.code(409).send({ error: "The selected gatherings include cancelled or imported events. Restore cancelled gatherings or choose a different scope." });
     }
-    if (affected.some(row => event.positions?.some((position, index) => position.guestAssigneeName != null
+    const utcDate = (date: string) => Date.parse(date + "T00:00:00Z");
+    const dateShift = utcDate(event.eventDate) - utcDate(series[selectedIndex].event_date);
+    const staffing = seriesStaffingTargets(affected, series[selectedIndex], request.query.staffing ?? "selected", dateShift);
+    if (staffing.targets.some(row => event.positions?.some((position, index) => position.guestAssigneeName != null
       && isSourceManagedServicePosition(row.positions?.[index])))) {
       await client.query("ROLLBACK");
       return reply.code(409).send({ error: "Imported service assignments are read-only." });
     }
-    const utcDate = (date: string) => Date.parse(`${date}T00:00:00Z`);
-    const dateShift = utcDate(event.eventDate) - utcDate(series[selectedIndex].event_date);
     const dayDelta = dateShift / 86400000;
-    const lastDate = new Date(utcDate(affected.at(-1)!.event_date) + dateShift).toISOString().slice(0, 10);
-    const currentAssignmentError = await validateServiceAssignments(selectedDepartmentId, event, request, client, lastDate);
+    for (const { row, date } of staffing.recheck) {
+      const qualifiedSlots = row.positions?.filter(slot => slot.contactId && slot.qualificationIds?.length);
+      if (!qualifiedSlots?.length) continue;
+      const error = await validatePositionRequirements(selectedDepartmentId, qualifiedSlots, client, date);
+      if (error) { await client.query("ROLLBACK"); return reply.code(409).send({ error: date + " · " + error }); }
+    }
+    const currentAssignmentError = await validateServiceAssignments(selectedDepartmentId, event, request, client, staffing.requiredThrough);
     if (currentAssignmentError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: currentAssignmentError }); }
     if (!await confirmedResponsibleChanges(client, selectedDepartmentId, affected.map(row => row.id), event)) {
       await client.query("ROLLBACK");
@@ -4665,9 +4672,9 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; 
       reusableServicePlan(event.timePlan), affected.map(row => ({ id: row.id, items: row.time_plan ?? [] })), series[selectedIndex].id);
     if (songPlan?.error) { await client.query("ROLLBACK"); return reply.code(400).send({ error: songPlan.error }); }
     const plansByEvent = songPlan?.plans && Object.fromEntries(affected.map((row, index) => [row.id, songPlan.plans![index]]));
-    const positionsByEvent = Object.fromEntries(affected.map(row => [row.id, preserveUnchangedChurchToolsStaffing(
+    const positionsByEvent = Object.fromEntries(staffing.targets.map(row => [row.id, preserveUnchangedChurchToolsStaffing(
       row.positions ?? [], preserveGuestAssignments(row.positions ?? [], event.positions ?? []))]));
-    const newlyAssigned = affected.flatMap(row => newCatalogStaffingAssignments(row.positions ?? [], positionsByEvent[row.id]));
+    const newlyAssigned = staffing.targets.flatMap(row => newCatalogStaffingAssignments(row.positions ?? [], positionsByEvent[row.id]));
     const groupError = await validateStaffingGroupAssignments(client, selectedDepartmentId, newlyAssigned, true);
     if (groupError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: groupError }); }
     const responsibles = localServiceResponsibles(event);
@@ -4678,7 +4685,7 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; 
               JOIN bookable_resources resource ON resource.id=saved.asset_id AND resource.department_id=$1
               WHERE NOT (saved.asset_id=ANY($12::uuid[]))
                 AND NOT can_view_bookable_resource(resource.department_id,resource.visibility_group_id,$19,$20)
-            ), positions=($13::jsonb)->(service_events.id::text), time_plan=COALESCE(($14::jsonb)->(service_events.id::text),time_plan),
+            ), positions=COALESCE(($13::jsonb)->(service_events.id::text), service_events.positions), time_plan=COALESCE(($14::jsonb)->(service_events.id::text),time_plan),
        registration_enabled=$15, registration_capacity=$16,
        registration_token=CASE WHEN $15 THEN COALESCE(registration_token, gen_random_uuid()) ELSE NULL END,
        responsible_contact_id=CASE WHEN $18::boolean THEN $17::uuid ELSE responsible_contact_id END,
@@ -4702,8 +4709,7 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; 
       && registrationCapacityIncreased(row.registration_capacity, event.registrationCapacity));
     const promoted = await promoteAutomaticEventWaitlist(client, expanded.map(row => row.id));
     for (const row of result.rows) row.registration_count = (row.registration_count ?? 0) + (promoted.get(row.id)?.length ?? 0);
-    const previousPositionsByEvent = new Map(affected.map((row) => [row.id, row.positions]));
-    for (const row of result.rows) await syncEventPositionResponses(client, selectedDepartmentId, row.id, positionsByEvent[row.id], previousPositionsByEvent.get(row.id));
+    for (const row of staffing.targets) await syncEventPositionResponses(client, selectedDepartmentId, row.id, positionsByEvent[row.id], row.positions);
     const access = await readWorshipAgendaSongAccess(client, selectedDepartmentId, request.authenticatedUser!.id, result.rows.map(row => row.time_plan ?? []));
     await client.query("COMMIT");
     return result.rows.map((row) => mapServiceEvent({ ...row, time_plan: sanitizeWorshipAgendaSongs(row.time_plan ?? [], access, row.id),
