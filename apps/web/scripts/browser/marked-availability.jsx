@@ -7,7 +7,7 @@ const schedule = Array.from({ length: 8 }, (_, i) => ({
   cancelledAt: i === 7 ? "2026-11-01" : null, positions: [{ name: "Audio", contactId: "person" }],
 }));
 const calls = [];
-let active = 0, peak = 0, aborted = 0;
+let active = 0, peak = 0, aborted = 0, recovered = false;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 window.fetch = async (path, { signal }) => {
   const id = path.split("/")[3];
@@ -16,9 +16,9 @@ window.fetch = async (path, { signal }) => {
   await delay(30);
   active--;
   if (signal.aborted) aborted++;
-  if (id === "2") return Response.json({}, { status: 403 });
+  if (!recovered && id === "2") return Response.json({}, { status: 403 });
   const item = { positionIndex: 0, contactId: "person", name: "Audio", absent: true };
-  return Response.json({ incomplete: false, unverified: id === "4", rosterRevision: id === "3" ? "2" : "1",
+  return Response.json({ incomplete: false, unverified: !recovered && id === "4", rosterRevision: !recovered && id === "3" ? "2" : "1",
     conflicts: id === "6" ? [item] : [] });
 };
 createRoot(document.getElementById("root")).render(<MarkedAvailabilityReview marked={new Set(schedule.map(e => e.id))}
@@ -35,15 +35,29 @@ async function check() {
   const status = panel.querySelector("p").textContent;
   if (!status.includes("7 / 7") || !status.includes("conflicts · 1") || !status.includes("checks · 3") ||
       panel.querySelectorAll("li").length !== 4 || peak > 3 || calls.includes("7")) throw Error(status);
+  for (const label of ["Access denied", "Roster changed", "Missing linked contact"]) {
+    if (!panel.textContent.includes(label)) throw Error("Missing reason " + label);
+  }
+  const beforeRetry = calls.length;
+  recovered = true;
+  panel.querySelector("button:nth-of-type(2)").click();
+  await delay(120);
+  if (calls.slice(beforeRetry).join() !== "2,3,4" || panel.querySelectorAll("li").length !== 1 ||
+      !panel.querySelector("p").textContent.includes("checks · 0")) throw Error("Wrong retry scope");
   panel.querySelector("li:last-child button").click();
   await delay(120);
   if (calls.filter(id => id === "6").length !== 2 || !document.querySelector("article").textContent.includes("Service 5"))
     throw Error("Page not rechecked");
   panel.querySelector("button").click();
-  await delay(10);
+  await delay(45);
   panel.querySelector("button").click();
   await delay(100);
-  if (!aborted || panel.querySelector("li")) throw Error("Stop failed");
+  if (!aborted || panel.querySelector("li") || !panel.textContent.includes("Resume unchecked events (4)")) throw Error("Stop failed " + panel.textContent);
+  const beforeResume = calls.length;
+  panel.querySelector("button:nth-of-type(2)").click();
+  await delay(150);
+  if (calls.slice(beforeResume).join() !== "3,4,5,6" || !panel.textContent.includes("7 / 7") ||
+      panel.querySelectorAll("li").length !== 1) throw Error("Resume lost progress");
   document.body.textContent = "PASS marked availability";
 }
 check().catch(error => { document.body.textContent = String(error); });

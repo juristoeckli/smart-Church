@@ -3,7 +3,13 @@ import type { ServiceEvent } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage } from "./i18n";
 
-type Result = { event: ServiceEvent; conflicts: number; incomplete: boolean };
+type Result = { conflicts: number; issue?: "stale" | "unlinked" | "denied" | "failed" | "partial" };
+const followUp = {
+  en: { resume: "Resume unchecked events", retry: "Retry incomplete checks", stale: "Roster changed. Reload the roster.", unlinked: "Missing linked contact", denied: "Access denied", failed: "Check failed", partial: "Some duties could not be checked" },
+  de: { resume: "Ungeprüfte Veranstaltungen prüfen", retry: "Unvollständige Prüfungen wiederholen", stale: "Dienstplan geändert. Bitte neu laden.", unlinked: "Kontaktverknüpfung fehlt", denied: "Zugriff verweigert", failed: "Prüfung fehlgeschlagen", partial: "Einige Dienste konnten nicht geprüft werden" },
+  fr: { resume: "Reprendre les vérifications restantes", retry: "Réessayer les vérifications incomplètes", stale: "Planning modifié. Rechargez-le.", unlinked: "Contact non lié", denied: "Accès refusé", failed: "Échec de la vérification", partial: "Certains services n’ont pas pu être vérifiés" },
+  it: { resume: "Riprendi le verifiche rimanenti", retry: "Riprova le verifiche incomplete", stale: "Turni modificati. Ricarica i turni.", unlinked: "Contatto non collegato", denied: "Accesso negato", failed: "Verifica non riuscita", partial: "Alcuni servizi non sono stati verificati" },
+};
 const labels = {
   en: ["Check all marked events", "Stop", "Last scan", "Events with conflicts", "Incomplete checks", "Review page"],
   de: ["Alle markierten Veranstaltungen prüfen", "Stoppen", "Letzte Prüfung", "Veranstaltungen mit Konflikten", "Unvollständige Prüfungen", "Seite prüfen"],
@@ -16,23 +22,25 @@ async function checkEvent(event: ServiceEvent, departmentId: string, signal: Abo
     const response = await fetch("/api/events/" + event.id + "/volunteer-conflicts", {
       headers: { "x-department-id": departmentId }, signal,
     });
+    if (response.status === 403) return { conflicts: 0, issue: "denied" };
     if (!response.ok) throw Error();
     const data = await response.json();
-    if (!Array.isArray(data.conflicts) || (event.rosterRevision && event.rosterRevision !== data.rosterRevision)) throw Error();
+    if (!Array.isArray(data.conflicts)) throw Error();
+    if (event.rosterRevision && event.rosterRevision !== data.rosterRevision) return { conflicts: 0, issue: "stale" };
     const affected = new Set<number>();
-    let incomplete = data.incomplete !== false || data.unverified === true;
+    let issue: Result["issue"] = data.incomplete !== false ? "partial" : data.unverified === true ? "unlinked" : undefined;
     for (const item of data.conflicts) {
       const index = item?.positionIndex;
       const slot = event.positions?.[index];
       if (!Number.isSafeInteger(index) || !slot?.contactId || slot.contactId !== item.contactId ||
           slot.name !== item.name || (slot.responseStatus ?? slot.sourceResponseStatus) === "declined" ||
           !(item.absent === true || item.overlap === true)) {
-        incomplete = true;
+        issue = "partial";
       } else affected.add(index);
     }
-    return { event, conflicts: affected.size, incomplete };
+    return { conflicts: affected.size, issue };
   } catch {
-    return { event, conflicts: 0, incomplete: true };
+    return { conflicts: 0, issue: "failed" };
   }
 }
 
@@ -44,16 +52,23 @@ export function MarkedAvailabilityScan({ selected, departmentId, review }: {
   const [running, setRunning] = useState(false);
   const [results, setResults] = useState(new Map<string, Result>());
   useEffect(() => () => controller.current?.abort(), []);
-  async function scan() {
+  const text = followUp[getActiveLanguage()];
+  const unchecked = selected.filter(event => !results.has(event.id));
+  const unfinished = selected.filter(event => results.get(event.id)?.issue);
+  async function scan(queue: ServiceEvent[]) {
     controller.current?.abort();
     const request = new AbortController();
     controller.current = request;
     setRunning(true);
-    setResults(new Map());
+    setResults(previous => {
+      const retained = new Map(previous);
+      for (const event of queue) retained.delete(event.id);
+      return retained;
+    });
     let cursor = 0;
     async function worker() {
-      while (!request.signal.aborted && cursor < selected.length) {
-        const event = selected[cursor++];
+      while (!request.signal.aborted && cursor < queue.length) {
+        const event = queue[cursor++];
         const result = await checkEvent(event, departmentId, request.signal);
         if (!request.signal.aborted) setResults(previous => new Map(previous).set(event.id, result));
       }
@@ -66,18 +81,22 @@ export function MarkedAvailabilityScan({ selected, departmentId, review }: {
   return <section className="marked-availability-scan">
     <button className="button button-secondary" type="button" onClick={() => {
       if (running) { controller.current?.abort(); setRunning(false); }
-      else void scan();
+      else void scan(selected);
     }}>{running ? stop : start}</button>
+    {!running && results.size > 0 && unchecked.length > 0 &&
+      <button className="button button-quiet" type="button" onClick={() => void scan(unchecked)}>{text.resume} ({unchecked.length})</button>}
+    {!running && unfinished.length > 0 &&
+      <button className="button button-quiet" type="button" onClick={() => void scan(unfinished)}>{text.retry} ({unfinished.length})</button>}
     {(running || results.size > 0) && <p role="status">{last} · {results.size} / {selected.length}
       {" · "}{conflicts} · {rows.filter(row => row.conflicts).length}
-      {" · "}{incomplete} · {rows.filter(row => row.incomplete).length}</p>}
+      {" · "}{incomplete} · {unfinished.length}</p>}
     <ul>{selected.map((event, index) => {
       const row = results.get(event.id);
-      if (!row || (!row.conflicts && !row.incomplete)) return null;
+      if (!row || (!row.conflicts && !row.issue)) return null;
       return <li key={event.id}>
         <button type="button" className="button button-quiet" onClick={() => review(index)}>
           {formatUserDate(event.eventDate)} {event.startTime?.slice(0, 5)} · <span data-no-translate>{event.title}</span>
-          {row.conflicts > 0 && " · " + row.conflicts}{row.incomplete && " · " + incomplete} · {page}
+          {row.conflicts > 0 && " · " + row.conflicts}{row.issue && " · " + text[row.issue]} · {page}
         </button>
       </li>;
     })}</ul>
