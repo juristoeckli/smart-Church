@@ -12,6 +12,7 @@ for (const [entry, expected] of [
   ["agenda-exports.jsx", "agenda exports"],
   ["staffing-comparison.jsx", "staffing comparison"],
   ["staff-mail-dates.jsx", "staff mail dates"],
+  ["event-facts.jsx", "event facts"],
 ]) await checkFixture(entry, expected);
 
 async function checkFixture(entry, expected) {
