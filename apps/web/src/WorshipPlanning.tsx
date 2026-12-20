@@ -114,10 +114,16 @@ function SongArrangementDetails({ song, initialArrangementId, arrangements, file
 }) {
   const [selectedId, setSelectedId] = useState(initialArrangementId);
   const defaultId = activeDefaultArrangementId(song);
+  const missingLink = Boolean(initialArrangementId && !song.arrangements.some(option => option.id === initialArrangementId));
   const selected = arrangements.find(arrangement => arrangement.id === selectedId)
-    ?? arrangements.find(arrangement => arrangement.id === defaultId) ?? arrangements[0];
+    ?? (missingLink ? undefined : arrangements.find(arrangement => arrangement.id === defaultId) ?? arrangements[0]);
+  const needsChoice = missingLink && !selected;
+  const previewLabel = {
+    en: "Choose an arrangement to preview", de: "Arrangement für die Vorschau wählen",
+    fr: "Choisir un arrangement à prévisualiser", it: "Scegli un arrangiamento da visualizzare",
+  }[getActiveLanguage()];
   const listArrangements = showAll && arrangements.length > 1;
-  const metadata = listArrangements ? "" : arrangementMetadata(song, selected, showAll && arrangements.length === 1);
+  const metadata = needsChoice || listArrangements ? "" : arrangementMetadata(song, selected, showAll && arrangements.length === 1);
   const arrangementLabel = `${translate("events.arrangement")} · ${song.title}`;
 
   return <>
@@ -127,10 +133,11 @@ function SongArrangementDetails({ song, initialArrangementId, arrangements, file
           onClick={() => setSelectedId(arrangement.id)}>{arrangementMetadata(song, arrangement, true)}
           {arrangement.id === defaultId ? " · " + translate("events.worshipDefaultArrangement") : ""}</button>
       </li>)}
-    </ul> : arrangements.length > 1 && <details>
-      <summary>{translate("events.arrangement")}</summary>
-      <select aria-label={arrangementLabel} value={selected?.id}
+    </ul> : (arrangements.length > 1 || (missingLink && arrangements.length > 0)) && <details open={missingLink || undefined}>
+      <summary>{missingLink ? previewLabel : translate("events.arrangement")}</summary>
+      <select aria-label={arrangementLabel} value={selected?.id ?? ""}
         onChange={event => setSelectedId(event.currentTarget.value)}>
+        {needsChoice && <option value="" disabled>{previewLabel}</option>}
         {arrangements.map(arrangement => <option key={arrangement.id} value={arrangement.id}>{arrangement.name}
           {arrangement.id === defaultId ? " · " + translate("events.worshipDefaultArrangement") : ""}</option>)}
       </select>
