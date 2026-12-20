@@ -20,12 +20,12 @@ window.fetch = async () => Response.json({
 });
 
 // Capture the download and the popup document before Chrome opens a print dialog.
-let blob, printed;
+let blob, printed, printedTime;
 URL.createObjectURL = value => { blob = value; return "blob:test"; };
 HTMLAnchorElement.prototype.click = () => {};
 window.open = () => {
   const doc = document.implementation.createHTMLDocument("");
-  return { document: doc, focus() {}, print() { printed = doc.body.textContent; } };
+  return { document: doc, focus() {}, print() { printed = doc.body.textContent; printedTime = doc.querySelector("tbody td:nth-child(2)"); } };
 };
 function Fixture() {
   const [focus, setFocus] = React.useState("import:Audio");
@@ -85,6 +85,15 @@ async function check() {
   const filtered = await blob.text();
   if (document.querySelector("ol li").value !== 2 || filtered.includes("Opening") || !filtered.includes("Reprise"))
     throw Error("Filtered export lost the song position or included a hidden item");
+  button("Print song list").click();
+  if (!printed.includes("1 / 2") || !printed.includes("Reprise") || printed.includes("Opening"))
+    throw Error("Incorrect printed subset");
+  if (printedTime.textContent !== "10:00" || printedTime.style.whiteSpace !== "nowrap")
+    throw Error("Song time must print without wrapping");
+  blob = undefined;
+  button("Download song list").click();
+  await waitFor(() => blob?.type === "application/pdf");
+  if ((await blob.slice(0, 5).text()) !== "%PDF-") throw Error("Invalid song PDF");
   filterSongs("missing song");
   await waitFor(() => document.body.innerText.includes("No matching songs"));
   if (button("Export songs")) throw Error("Empty song export");

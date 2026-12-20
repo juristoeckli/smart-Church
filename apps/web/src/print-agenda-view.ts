@@ -117,6 +117,7 @@ export function printAgendaView(table: HTMLTableElement, title: string, context:
       for (const cell of row.cells) {
         const copy = doc.createElement(cell.tagName === "TH" ? "th" : "td");
         copy.colSpan = cell.colSpan;
+        if (cell.dataset.printNoWrap === "true") copy.style.whiteSpace = "nowrap";
         copy.textContent = cell.innerText.trim();
         line.append(copy);
       }

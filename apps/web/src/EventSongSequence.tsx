@@ -76,23 +76,51 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
     const text = [sections.get(item), item.title, details, people].join(" ").toLowerCase();
     return terms.every(term => text.includes(term));
   });
+  const subset = entries.length < selections.length;
+  const scope = subset ? [translate("events.agendaSongs"), entries.length + " / " + selections.length].join(" ") : "";
+  const fileLabel = subset ? translate("events.agendaSongs") + "-" + entries.length + "-of-" + selections.length : translate("events.agendaSongs");
+  function songTable() {
+    const rows = entries.map(({ item, index, song, arrangement, overrun, people, length, order }) => ({
+      cells: [
+        String(order + 1), timeAt(item, index),
+        { main: sections.get(item) || "", detail: item.title === song.title ? [] : [item.title] },
+        servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage()),
+        item.durationMinutes == null ? "" : String(item.durationMinutes), overrun ? { main: length, detail: [overrunLabel + " " + overrun] } : length, people,
+      ],
+    }));
+    const headings = ["#", translate("events.time"), section + " / " + itemLabel, translate("events.songTitle"),
+      translate("events.durationInMinutes"), translate("events.arrangementDuration"), translate("events.responsiblePeople")];
+    return { headings, rows };
+  }
+  function printTable() {
+    const { headings, rows } = songTable();
+    const table = document.createElement("table");
+    const header = table.createTHead().insertRow();
+    for (const [column, text] of headings.entries()) {
+      const cell = document.createElement("th");
+      cell.textContent = text;
+      if (column < 2) cell.dataset.printNoWrap = "true";
+      header.append(cell);
+    }
+    const body = table.createTBody();
+    for (const { cells } of rows) {
+      const row = body.insertRow();
+      for (const [column, value] of cells.entries()) {
+        const cell = row.insertCell();
+        if (column < 2) cell.dataset.printNoWrap = "true";
+        cell.textContent = typeof value === "string" ? value : [value.main, ...value.detail].filter(Boolean).join("\n");
+      }
+    }
+    return table;
+  }
   async function exportPdf() {
     setPdfState("working");
     try {
-      const label = translate("events.agendaSongs");
-      const rows = entries.map(({ item, index, song, arrangement, overrun, people, length, order }) => ({
-        cells: [
-          String(order + 1), timeAt(item, index),
-          { main: sections.get(item) || "", detail: item.title === song.title ? [] : [item.title] },
-          servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage()),
-          item.durationMinutes == null ? "" : String(item.durationMinutes), overrun ? { main: length, detail: [overrunLabel + " " + overrun] } : length, people,
-        ],
-      }));
-      const headings = ["#", translate("events.time"), section + " / " + itemLabel, translate("events.songTitle"),
-        translate("events.durationInMinutes"), translate("events.arrangementDuration"), translate("events.responsiblePeople")];
+      const label = scope || translate("events.agendaSongs");
+      const { headings, rows } = songTable();
       const { downloadServiceTablePdf } = await import("./service-table-pdf");
       await downloadServiceTablePdf({ title, context: [context, label], headings, rows,
-        widths: ["5%", "9%", "17%", "28%", "10%", "12%", "19%"] }, [title, context, label].join("-"));
+        widths: ["5%", "9%", "17%", "28%", "10%", "12%", "19%"] }, [title, context, fileLabel].join("-"));
       setPdfState("idle");
     } catch {
       setPdfState("failed");
@@ -125,8 +153,8 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
       value={search} onChange={event => setSearch(event.currentTarget.value)} />}
     {expanded && !entries.length && <p role="status">{noResults}</p>}
     {expanded && entries.length > 0 && <div className="form-actions">
-      <button className="button button-secondary" type="button" onClick={() => setBlocked(!printAgendaView(exportTable(), title, context))}>{print}</button>
-      <button className="button button-secondary" type="button" onClick={() => downloadAgendaView(exportTable(), [title, context, translate("events.agendaSongs")].join("-"))}>{download}</button>
+      <button className="button button-secondary" type="button" onClick={() => setBlocked(!printAgendaView(printTable(), title, [context, scope].filter(Boolean).join(" · ")))}>{print}</button>
+      <button className="button button-secondary" type="button" onClick={() => downloadAgendaView(exportTable(), [title, context, fileLabel].join("-"))}>{download}</button>
       <button className="button button-secondary" type="button" disabled={pdfState === "working"}
         onClick={exportPdf}>{pdf}</button>
       {pdfState === "failed" && <p role="alert">{failure}</p>}
