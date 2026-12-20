@@ -1,5 +1,6 @@
 import type { ServicePlanItem, WorshipSong } from "@smart-church/contracts";
 import { getActiveLanguage, translate } from "./i18n";
+import { songTimingWarnings } from "./live-run-sheet-schedule";
 import { activeDefaultArrangementId } from "./worship-song-filters";
 
 export function formatArrangementDuration(seconds: number | null | undefined) {
@@ -57,6 +58,36 @@ export function fillMissingSongDurations(plan: ServicePlanItem[], songs: readonl
     const duration = item.arrangementUnavailable ? undefined : arrangementDuration(song, item.arrangementId ?? activeDefaultArrangementId(song));
     return duration?.minutes ? { ...item, durationMinutes: duration.minutes } : item;
   });
+}
+
+export function SongTimingReview({ plan, songs, disabled, onExtend }: {
+  plan: ServicePlanItem[];
+  songs: readonly WorshipSong[];
+  disabled?: boolean;
+  onExtend: (index: number, minutes: number) => void;
+}) {
+  const catalog = new Map(songs.map(song => [song.id, song]));
+  const durations = new Map<number, number>();
+  plan.forEach((item, index) => {
+    if (!item.songId || item.songRestricted || item.arrangementUnavailable || item.isSectionHeading) return;
+    const song = catalog.get(item.songId);
+    const duration = arrangementDuration(song, item.arrangementId ?? activeDefaultArrangementId(song));
+    if (duration) durations.set(index, duration.seconds);
+  });
+  const warnings = songTimingWarnings(plan, durations);
+  if (!warnings.length) return null;
+  const [label, action] = {
+    en: ["Songs exceed the slot by", "Extend slot to"],
+    de: ["Lieder überschreiten die geplante Zeit um", "Zeitfenster verlängern auf"],
+    fr: ["Les chants dépassent le créneau de", "Prolonger le créneau à"],
+    it: ["I canti superano il tempo previsto di", "Estendi il tempo a"],
+  }[getActiveLanguage()];
+  return <ul className="stack">{warnings.map(({ anchor, excess, minutesNeeded }) =>
+    <li key={anchor}>
+      <strong data-no-translate>#{anchor + 1} · {plan[anchor].title}</strong> · {label} {formatArrangementDuration(excess)}{" "}
+      {minutesNeeded <= 1440 && <button type="button" className="button button-secondary" disabled={disabled}
+        onClick={() => onExtend(anchor, minutesNeeded)}>{action} {minutesNeeded} min</button>}
+    </li>)}</ul>;
 }
 
 export function FillSongDurations({ plan, songs, onFill }: {

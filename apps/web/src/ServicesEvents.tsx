@@ -77,7 +77,7 @@ import { EventAgendaDelete } from "./EventAgendaDelete";
 import { useSongReviewFilter } from "./useSongReviewFilter";
 import { EventSongUsageReview } from "./EventSongUsageReview";
 import { CalendarStaffing, OwnCalendarDuty } from "./OwnCalendarDuty";
-import { FillSongDurations, fillMissingSongDurations, servicePlanArrangementPatch, servicePlanSongPatch, UseArrangementDuration } from "./WorshipArrangementDuration";
+import { SongTimingReview, FillSongDurations, fillMissingSongDurations, servicePlanArrangementPatch, servicePlanSongPatch, UseArrangementDuration } from "./WorshipArrangementDuration";
 import { ServiceProjectionExports } from "./ServiceProjectionExports";
 import { ownCalendarAbsenceForDate, useOwnCalendarAbsences } from "./own-calendar-absences";
 import { servicePlanLinkUrl } from "./service-plan-link";
@@ -2704,8 +2704,11 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
               onCopy={(plan) => { setTimePlanRaw(plan); setSelectedPlanTemplateId(""); }} />}
           {canManage && eventsDepartmentId === departmentId && worshipSongsDepartment === departmentId &&
             !editingEvent?.cancelledAt && !editingEvent?.importedFrom && !editingEvent?.agendaStatus?.locked &&
+            <><SongTimingReview plan={timePlan} songs={worshipSongs}
+              onExtend={(index, durationMinutes) => setTimePlan(current => current.map((item, i) =>
+                i === index ? { ...item, durationMinutes } : item))} />
             <FillSongDurations plan={timePlan} songs={worshipSongs}
-              onFill={() => setTimePlan(current => fillMissingSongDurations(current, worshipSongs))} />}
+              onFill={() => setTimePlan(current => fillMissingSongDurations(current, worshipSongs))} /></>}
           {timePlan.length ? <div className="service-timeplan-list">{timePlan.map((item, index) => item.isSectionHeading
             ? <div className="service-timeplan-item service-timeplan-heading" key={item.agendaItemId ?? index} {...runSheetOrdering.row(index)}>
                 <ServicePlanHeadingEditor item={item} duration={draftHeadingDurations.get(index) ?? 0}

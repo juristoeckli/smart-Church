@@ -1,7 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { EventAgendaGroupNotes } from "../../src/EventAgendaGroupNotes";
-import { servicePlanArrangementPatch, servicePlanSongPatch } from "../../src/WorshipArrangementDuration";
+import { SongTimingReview, servicePlanArrangementPatch, servicePlanSongPatch } from "../../src/WorshipArrangementDuration";
 import { EventSongSequence } from "../../src/EventSongSequence";
 import { servicePlanPrintHtml } from "../../src/service-plan-print";
 import { agendaPdfRows } from "../../src/print-agenda-view";
@@ -72,6 +72,20 @@ async function check() {
   if (!document.body.innerText.includes("Over scheduled time by 0:30") ||
       (medleyCsv.match(/0:30/g) ?? []).length !== 1 || (medleyCsv.match(/2:45/g) ?? []).length !== 2)
     throw Error("Medley must show one combined overrun in the song list and CSV");
+  let change;
+  const review = (minutes, disabled = false) => <SongTimingReview
+    plan={[{ ...cue, title: "Opening", durationMinutes: minutes }, cue, { ...cue, songRestricted: true }]}
+    songs={[timedSong]} disabled={disabled} onExtend={(index, next) => { change = [index, next]; }} />;
+  root.render(review(5, true));
+  await waitFor(() => button("Extend slot to 6 min"));
+  if (change || !button("Extend slot").disabled || !document.body.innerText.includes("0:30"))
+    throw Error("Timing review should ignore restricted songs and respect disabled editing");
+  root.render(review(5));
+  await waitFor(() => !button("Extend slot").disabled);
+  button("Extend slot").click();
+  if (JSON.stringify(change) !== "[0,6]") throw Error("Expected a change to the shared anchor only");
+  root.render(review(6));
+  await waitFor(() => !button("Extend slot"));
   root.render(<Fixture />);
   await waitFor(() => button("Export my view"));
   const filter = [...document.querySelectorAll("label")].find(el => el.textContent.includes("Only items with notes"));

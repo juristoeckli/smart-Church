@@ -10,7 +10,7 @@ import { songCategoryPath, WorshipSongCategories, type SongCategories } from "./
 import { songSourcePath, WorshipSongSources, type SongSources } from "./WorshipSongSources";
 import { SongSelectLookup } from "./modules/churchtools-sync/SongSelectLookup";
 import { ChurchToolsArrangementFiles } from "./modules/churchtools-sync/ChurchToolsArrangementFiles";
-import { formatArrangementDuration, parseArrangementDuration, servicePlanArrangementPatch, servicePlanSongPatch, UseArrangementDuration } from "./WorshipArrangementDuration";
+import { formatArrangementDuration, parseArrangementDuration, servicePlanArrangementPatch, servicePlanSongPatch, SongTimingReview, UseArrangementDuration } from "./WorshipArrangementDuration";
 import { AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, type EventCalendarIndex } from "./EventCalendarFilter";
 import { StaffingRolePicker, type ServiceStaffingRole } from "./StaffingRoleCatalog";
 import { servicePlanContactNames } from "./service-plan-responsibility-ui";
@@ -921,6 +921,8 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
               onClick={() => setPlanDraft(current => current ? { ...current,
                 items: normalizeServicePlanTiming(current.items, [...current.items, { title: "", isSectionHeading: true }]),
               } : current)}><Plus size={14} />{translate("events.addHeading")}</button></div>
+          <SongTimingReview plan={planDraft.items} songs={songs} disabled={busy}
+            onExtend={(index, durationMinutes) => updatePlanItem(index, { durationMinutes })} />
           {planDraft.items.map((item, index) => {
             const selectedSong = songs.find((song) => song.id === item.songId);
             return <div className="worship-plan-item" key={index} {...runSheetOrdering.row(index)}><div className="worship-plan-item-heading"><strong>{translate(item.isSectionHeading ? "events.headingTitle" : "events.planItems")} {index + 1}</strong><div><RunSheetRowActions index={index} item={item} ordering={runSheetOrdering} /><button className="community-row-action" type="button" aria-label={`${translate("events.planItems")} ${translate("events.add")}`} disabled={index === 0} onClick={() => movePlanItem(index, index - 1)}><ArrowUp size={14} /></button><button className="community-row-action" type="button" aria-label={`${translate("events.planItems")} ${translate("events.add")}`} disabled={index === planDraft.items.length - 1} onClick={() => movePlanItem(index, index + 1)}><ArrowDown size={14} /></button><button className="community-row-action community-row-delete" type="button" aria-label={translate("events.remove")} disabled={item.songRestricted} onClick={() => removePlanItem(index)}><Trash2 size={14} /></button></div></div>
