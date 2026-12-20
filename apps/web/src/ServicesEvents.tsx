@@ -1064,8 +1064,9 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
     } catch { /* Keep event planning available when the optional qualifications panel is offline. */ }
   }
 
-  async function loadEvents(signal?: AbortSignal) {
-    setIsLoading(true);
+  async function loadEvents(signal?: AbortSignal, background = false) {
+    // Keep the marked roster panel mounted while it reloads. Unmounting aborts its own request.
+    if (!background) setIsLoading(true);
     setLoadError("");
     try {
       const response = await fetch("/api/events", { headers: { "x-department-id": departmentId }, signal });
@@ -1086,7 +1087,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
     } catch (error) {
       if (!signal?.aborted) setLoadError(error instanceof Error ? error.message : "Could not load services and events.");
     } finally {
-      if (!signal?.aborted) setIsLoading(false);
+      if (!background && !signal?.aborted) setIsLoading(false);
     }
   }
 
@@ -2307,7 +2308,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
                   setDetailsEvent(event);
                 }}
                 events={events.filter(event => staffingComparison.marked.has(event.id))}
-                departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} onRefreshed={loadEvents} />}
+                departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} onRefreshed={signal => loadEvents(signal, true)} />}
             <button className="button button-secondary" type="button"
               onClick={() => setStaffingComparison(current => ({ ...current, onlyMarked: !current.onlyMarked }))}>
               {translate(comparingStaffing ? "events.showAllStaffingEvents" : "events.showMarkedStaffingEvents").replace("{count}", String(staffingComparison.marked.size))}
@@ -2452,7 +2453,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
         {!detailsEvent.cancelledAt && (detailsEvent.canViewAttachments || (canManage && detailsEvent.canManageAttachments)) && <ServiceEventFilesPanel key={`files:${departmentId}:${detailsEvent.id}:${attachmentNavigation?.eventId === detailsEvent.id ? attachmentNavigation.requestId : 0}`} initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} canManage={Boolean(canManage && detailsEvent.canManageAttachments)} />}{detailsEvent.cancelledAt && <span className="event-cancelled-badge">Cancelled</span>}</div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}><X size={19} /></button></div><dl className="event-details-grid"><div><dt>{translate("events.date")}</dt><dd>{formatEventDate(detailsEvent.eventDate)}</dd></div><div><dt>{translate("events.time")}</dt><dd>{eventTimeLabel(detailsEvent)}</dd></div><div><dt>{translate("events.location")}</dt><dd>{detailsEvent.location}{detailsEvent.room ? ` · ${detailsEvent.room}` : ""}</dd></div>{Boolean(detailsEvent.pastorNames?.length) && <div><dt>{detailsEvent.pastorNames!.length === 1 ? "Pastor" : "Pastors"}</dt><dd data-no-translate>{detailsEvent.pastorNames?.join(", ")}</dd></div>}{preachingNames(detailsEvent) && <div><dt>{preachingLabel}</dt><dd data-no-translate>{preachingNames(detailsEvent)}</dd></div>}{responsibleName(detailsEvent) && <div><dt>Responsible person</dt><dd><ResponsiblePeople people={responsiblePeople(detailsEvent, staffNames, unavailableLabel)} openPerson={onOpenStaffProfile} /></dd></div>}</dl><EventSectionLinks absences={onOpenAbsenceConflicts && !detailsEvent.cancelledAt && eventsDepartmentId === departmentId
         ? () => onOpenAbsenceConflicts({ id: detailsEvent.id, title: detailsEvent.title, eventDate: detailsEvent.eventDate }) : undefined}
         songs={hasSongSequence} facts={canManage} agenda={Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle)} /><EventDetailStaffing onOpenStaffProfile={onOpenStaffProfile} roleWatches={staffingRoleWatches} key={detailsEvent.id} event={detailsEvent} rosterEvents={events} contacts={contacts}
-        qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} onRefreshed={async () => { await loadEvents(); }} mayRefreshChurchToolsStaffing={canViewChurchToolsAttachments} openDuties={myDutiesEventId === detailsEvent.id} onRespondPosition={respondToPosition}
+        qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} onRefreshed={() => loadEvents(undefined, true)} mayRefreshChurchToolsStaffing={canViewChurchToolsAttachments} openDuties={myDutiesEventId === detailsEvent.id} onRespondPosition={respondToPosition}
         renderClaim={(position, index) => claimButton(detailsEvent, position, index)}
         renderUndo={(position, index) => responseUndoButton(detailsEvent, position, index)}
         onAssigned={(updated) => {
