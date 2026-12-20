@@ -180,30 +180,45 @@ export function EventVolunteerAvailabilityWarning({ departmentId, event, schedul
   departmentId: string; event: ServiceEvent; schedule: readonly ServiceEvent[]; onOpenSlot: (event: ServiceEvent, index: number) => void; t: Translate;
 }) {
   const eventId = event.id;
+  const [retry, setRetry] = useState(0);
+  const [incomplete, setIncomplete] = useState(false);
   const [conflicts, setConflicts] = useState<Array<{ positionIndex: number; name: string; contactId?: string; absent?: boolean; overlap?: boolean;
     duties?: { eventId: string; positionIndex: number; name: string }[] }>>([]);
   useEffect(() => {
     const controller = new AbortController();
     setConflicts([]);
+    setIncomplete(false);
     void fetch(`/api/events/${eventId}/volunteer-conflicts`, { signal: controller.signal, headers: { "x-department-id": departmentId } })
       .then(async (response) => {
-        if (!response.ok || controller.signal.aborted) return;
+        if (controller.signal.aborted) return;
+        if (!response.ok) return setIncomplete(true);
         const data = await response.json();
-        if (controller.signal.aborted || !Array.isArray(data?.conflicts)) return;
-        setConflicts(data.conflicts.filter((item: { positionIndex?: number; name?: string } | null) =>
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(data?.conflicts)) return setIncomplete(true);
+        const valid = data.conflicts.filter((item: { positionIndex?: number; name?: string } | null) =>
           item && typeof item.name === "string" && typeof item.positionIndex === "number"
-          && Number.isSafeInteger(item.positionIndex) && item.positionIndex >= 0));
-      }).catch(() => {});
+          && Number.isSafeInteger(item.positionIndex) && item.positionIndex >= 0);
+        setConflicts(valid);
+        setIncomplete(valid.length !== data.conflicts.length);
+      }).catch(() => { if (!controller.signal.aborted) setIncomplete(true); });
     return () => controller.abort();
-  }, [departmentId, eventId, event]);
+  }, [departmentId, eventId, event, retry]);
+  const [warning, tryAgain] = {
+    en: ["Some availability checks could not be completed.", "Check availability again"],
+    de: ["Die Verfügbarkeit konnte nicht vollständig geprüft werden.", "Verfügbarkeit erneut prüfen"],
+    fr: ["La disponibilité n’a pas pu être entièrement vérifiée.", "Revérifier la disponibilité"],
+    it: ["Non è stato possibile verificare tutte le disponibilità.", "Ricontrolla disponibilità"],
+  }[getActiveLanguage()];
   const [away, overlap] = {
     en: ["Absent", "Overlapping duty"],
     de: ["Abwesend", "Überschneidung mit anderem Dienst"],
     fr: ["Absence", "Autre service en même temps"],
     it: ["Assenza", "Turno sovrapposto"],
   }[getActiveLanguage()];
-  return conflicts.length ? <section className="event-details-section">
+  return incomplete || conflicts.length ? <section className="event-details-section">
     <h3>{t("Volunteer availability conflicts")}</h3>
+    {incomplete && <p role="status">{warning} <button type="button" className="button button-quiet"
+      onClick={() => { setIncomplete(false); setRetry(value => value + 1); }}>{tryAgain}</button></p>}
     <ul>{conflicts.map(({ positionIndex, name, contactId, absent: isAway, overlap: doubleBooked, duties }) => {
       const slot = event.positions?.[positionIndex];
       const label = <><span data-no-translate>{name}</span> · {t("slot")} {positionIndex + 1}
