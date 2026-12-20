@@ -9,6 +9,7 @@ export function ServiceRecurrence({ start, interval, onInterval }: {
   start: string; interval: RepeatInterval; onInterval: (value: RepeatInterval) => void;
 }) {
   const [until, setUntil] = useState<string>();
+  const [requested, setRequested] = useState<string>();
   const language = getActiveLanguage();
   const [monthly, last, preview, mismatch, skipped] = {
     en: ["Monthly by weekday", "Last weekday of each month", "Scheduled dates", "Choose the last occurrence of this weekday as the first date.", "Months without a fifth occurrence are skipped."],
@@ -24,7 +25,7 @@ export function ServiceRecurrence({ start, interval, onInterval }: {
   const lastInMonth = valid && offset(7).slice(0, 7) !== start.slice(0, 7);
   const invalidLast = interval === "monthly_last" && !lastInMonth;
   const end = until ?? offset(90);
-  const dates = interval ? serviceRecurrenceDates(start, end, interval) : [];
+
   return <section className="event-recurrence-controls">
     <label>{translate("events.repeat")}<select name="recurrence" value={interval}
       ref={node => { node?.setCustomValidity(invalidLast ? mismatch : ""); }}
@@ -36,16 +37,26 @@ export function ServiceRecurrence({ start, interval, onInterval }: {
       <option value="monthly_weekday">{monthly}{valid && " · " + weekday + " #" + ordinal}</option>
       <option value="monthly_last">{last}{valid && " · " + weekday}</option>
     </select></label>
-    {interval && <label>{translate("events.repeatUntil")}<input type="date" name="recurrenceEndDate" required
-      min={offset(1)} max={offset(366)} value={end} onChange={event => setUntil(event.target.value)} /></label>}
+    {interval && <SeriesDates key={start + interval} start={start} interval={interval} preview={preview}
+      requested={requested} setRequested={setRequested} end={end} min={offset(1)} max={offset(366)} onEnd={setUntil} />}
     <p>{translate("events.recurrenceHelp")}</p>
     {invalidLast && <p role="alert">{mismatch}</p>}
     {interval === "monthly_weekday" && ordinal === 5 && <p>{skipped}</p>}
-    {dates.length > 0 && <SeriesDates key={start + interval} dates={dates} preview={preview} />}
   </section>;
 }
 
-function SeriesDates({ dates, preview }: { dates: string[]; preview: string }) {
+function SeriesDates({ start, interval, preview, end, min, max, onEnd, requested, setRequested }: {
+  requested?: string; setRequested: (value: string | undefined) => void;
+  start: string; interval: EventRecurrence["interval"]; preview: string;
+  end: string; min: string; max: string; onEnd: (value: string) => void;
+}) {
+  const byCount = requested !== undefined;
+  const [finish, number, available, finalDate] = {
+    en: ["End series", "Number of services", "Available within one year", "Last service"],
+    de: ["Serienende", "Anzahl Anlässe", "Innerhalb eines Jahres möglich", "Letzter Anlass"],
+    fr: ["Fin de la série", "Nombre de célébrations", "Disponibles sur un an", "Dernière célébration"],
+    it: ["Fine della serie", "Numero di celebrazioni", "Disponibili in un anno", "Ultima celebrazione"],
+  }[getActiveLanguage()];
   const [excluded, setExcluded] = useState<string[]>([]);
   const [skip, restore, first] = {
     en: ["Skip", "Restore all dates", "First service"],
@@ -53,8 +64,33 @@ function SeriesDates({ dates, preview }: { dates: string[]; preview: string }) {
     fr: ["Ignorer", "Rétablir toutes les dates", "Premier événement"],
     it: ["Salta", "Ripristina tutte le date", "Primo evento"],
   }[getActiveLanguage()];
-  const count = dates.filter(date => !excluded.includes(date)).length;
-  return <details>
+  const candidates = serviceRecurrenceDates(start, byCount ? max : end, interval);
+  const included = candidates.filter(date => !excluded.includes(date));
+  const amount = Number(requested);
+  const last = byCount && Number.isInteger(amount) && amount >= 2 ? included[amount - 1] : undefined;
+  const dates = last ? candidates.slice(0, candidates.indexOf(last) + 1) : candidates;
+  const count = last ? amount : included.length;
+  return <>
+    <label>{finish}<select name="recurrenceMode" value={byCount ? "count" : "date"}
+      onChange={event => {
+        const next = event.target.value === "count";
+        if (next) setRequested(String(Math.max(2, included.length)));
+        else {
+          if (last) onEnd(last);
+          setRequested(undefined);
+        }
+      }}>
+      <option value="date">{translate("events.repeatUntil")}</option>
+      <option value="count">{number}</option>
+    </select></label>
+    {byCount ? <>
+      <label>{number}<input name="recurrenceCount" type="number" min={2} max={included.length} required
+        value={requested} onChange={event => setRequested(event.target.value)} /></label>
+      <input type="hidden" name="recurrenceEndDate" value={last ?? ""} />
+      {last ? <p>{finalDate} · {formatUserDate(last)}</p> : <p role="alert">{available} · {included.length}</p>}
+    </> : <label>{translate("events.repeatUntil")}<input type="date" name="recurrenceEndDate" required
+      min={min} max={max} value={end} onChange={event => onEnd(event.target.value)} /></label>}
+    {dates.length > 0 && <details>
     <summary>{preview} ({count}{count !== dates.length && " / " + dates.length})</summary>
     {count !== dates.length && <button className="button button-secondary" type="button" onClick={() => setExcluded([])}>{restore}</button>}
     <ul>{dates.map((date, index) => {
@@ -66,5 +102,6 @@ function SeriesDates({ dates, preview }: { dates: string[]; preview: string }) {
         {skip} {omitted ? <s>{time}</s> : time}
       </label>}</li>;
     })}</ul>
-  </details>;
+  </details>}
+  </>;
 }

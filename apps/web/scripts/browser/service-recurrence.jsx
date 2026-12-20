@@ -35,6 +35,38 @@ flushSync(() => checkboxes()[1].click());
 choose("monthly_weekday");
 if (omitted()) throw Error("Exception leaked across intervals");
 if (dates() !== "2030-01-27,2030-02-24,2030-03-24") throw Error("Fourth Sunday preview");
+function mode(value) {
+  const field = form.elements.recurrenceMode;
+  field.value = value;
+  flushSync(() => field.dispatchEvent(new Event("change", { bubbles: true })));
+}
+function quantity(value) {
+  const field = form.elements.recurrenceCount;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, value);
+  flushSync(() => field.dispatchEvent(new Event("input", { bubbles: true })));
+}
+mode("count");
+if (form.elements.recurrenceCount.value !== "3") throw Error("Initial count");
+quantity("4");
+const end = () => new FormData(form).get("recurrenceEndDate");
+if (!form.checkValidity() || end() !== "2030-04-28") throw Error("Count end date");
+flushSync(() => checkboxes()[2].click());
+if (end() !== "2030-05-26" || omitted() !== "2030-04-28" ||
+    !form.querySelector("summary").textContent.includes("4 / 5")) throw Error("Did not compensate for skipped date");
+flushSync(() => form.querySelector("button").click());
+if (end() !== "2030-04-28" || omitted()) throw Error("Restore failed");
+quantity("14");
+if (form.checkValidity() || end() || !form.querySelector('[role="alert"]')) throw Error("Exceeded year");
+quantity("3");
+flushSync(() => checkboxes()[0].click());
+render("2030-02-24");
+if (end() !== "2030-04-28" || omitted() || form.elements.recurrenceCount.value !== "3") throw Error("Moving start");
+choose("weekly");
+if (end() !== "2030-03-10") throw Error("Count lost on pattern change");
+choose("monthly_weekday");
+render("2030-01-27");
+mode("date");
+if (end() !== "2030-03-24" || !form.checkValidity()) throw Error("Round trip to date");
 choose("");
 if (form.elements.recurrenceEndDate || dates()) throw Error("Stale recurrence");
 root.unmount();
