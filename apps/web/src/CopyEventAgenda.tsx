@@ -37,7 +37,39 @@ export function insertAgendaItems(draft: ServicePlanItem[], selected: ServicePla
   return withoutSourceOffsets([...draft.slice(0, at), ...additions, ...draft.slice(at)]);
 }
 
-function EventAgendaMapping({ source, targets, draft, onCopy }: {
+type AgendaClock = { startTime: string; endTime?: string | null };
+
+function clockMinute(value?: string | null) {
+  return value && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
+    ? Number(value.slice(0, 2)) * 60 + Number(value.slice(3)) : undefined;
+}
+
+function absoluteMinute(time: number, start: number, end: number | undefined) {
+  return end !== undefined && end < start && time <= end ? time + 1440 : time;
+}
+
+export function shiftedAgendaTimes(items: ServicePlanItem[], source?: AgendaClock, destination?: AgendaClock) {
+  const start = clockMinute(source?.startTime);
+  const target = clockMinute(destination?.startTime);
+  if (start === undefined || target === undefined || !items.some(item => item.startTime && !item.timing)) return;
+  const end = clockMinute(source?.endTime);
+  const finish = clockMinute(destination?.endTime);
+  const invalid = new Set<number>();
+  const shifted = items.map((item, index) => {
+    const time = clockMinute(item.startTime);
+    if (time === undefined || item.timing || item.isSectionHeading) return item;
+    const minute = absoluteMinute(time, start, end) - start + target;
+    const clock = ((minute % 1440) + 1440) % 1440;
+    if (absoluteMinute(clock, target, finish) !== minute) invalid.add(index);
+    const startTime = String(Math.floor(clock / 60)).padStart(2, "0") + ":" + String(clock % 60).padStart(2, "0");
+    return { ...item, startTime };
+  });
+  if (!invalid.size && target === start) return;
+  return { shifted, invalid };
+}
+
+function EventAgendaMapping({ source, targets, draft, onCopy, from, to }: {
+  from?: AgendaClock; to?: AgendaClock;
   source: ServicePlanItem[]; targets: string[]; draft: ServicePlanItem[]; onCopy: (items: ServicePlanItem[]) => void;
 }) {
   const [mapping, setMapping] = useState(new Map<string, string>());
@@ -90,11 +122,12 @@ function EventAgendaMapping({ source, targets, draft, onCopy }: {
         </select>
       </label>)}
     </details>}
-    <AgendaSelection items={items} draft={draft} onCopy={onCopy} />
+    <AgendaSelection items={items} draft={draft} onCopy={onCopy} from={from} to={to} />
   </>;
 }
 
-export function CopyEventAgenda({ events, positions = [], targetId, date, today, formatTime, onCopy, draft = [], templateId = "" }: {
+export function CopyEventAgenda({ events, positions = [], destination, targetId, date, today, formatTime, onCopy, draft = [], templateId = "" }: {
+  destination?: AgendaClock;
   positions?: ServicePosition[];
   draft?: ServicePlanItem[];
   templateId?: string;
@@ -172,6 +205,7 @@ export function CopyEventAgenda({ events, positions = [], targetId, date, today,
     </select></label>
     {source?.timePlan && <EventAgendaMapping key={JSON.stringify([source.id, copiedEventAgenda(source.timePlan),
       source.timePlan.map(item => item.songRestricted ? [] : effectiveServicePlanRoles(item)), targets])}
+      from={source.isAllDay ? undefined : source} to={destination}
       source={source.timePlan} targets={targets} draft={draft} onCopy={copy} />}
     {history && canRestore && <div className="form-actions">
       {!history.undone && <p role="status">{translate("events.copyAgendaDone")}</p>}
@@ -252,12 +286,22 @@ export function changedSongSlots(draft: ServicePlanItem[], items: ServicePlanIte
   return changes;
 }
 
-function AgendaSelection({ items, draft, onCopy, template }: {
+function AgendaSelection({ items: original, draft, onCopy, template, from, to }: {
+  from?: AgendaClock; to?: AgendaClock;
   draft: ServicePlanItem[]; items: ServicePlanItem[];
   onCopy: (plan: ServicePlanItem[], slots?: ServicePosition[]) => void;
   template?: { source: ServicePlanTemplate; positions: ServicePosition[]; help: string; added: string };
 }) {
   const [position, setPosition] = useState("end");
+  const [adjust, setAdjust] = useState(false);
+  const shift = shiftedAgendaTimes(original, from, to);
+  const items = adjust && shift ? shift.shifted : original;
+  const [shiftLabel, dayWarning] = {
+    en: ["Shift fixed times to the new start", "These cues would fall on a different day. Deselect them or change the event times."],
+    de: ["Feste Zeiten an den neuen Beginn anpassen", "Diese Punkte würden auf einen anderen Tag fallen. Abwählen oder die Anlasszeiten ändern."],
+    fr: ["Décaler les horaires fixes selon le nouveau début", "Ces éléments changeraient de jour. Désélectionnez-les ou modifiez les horaires."],
+    it: ["Sposta gli orari fissi al nuovo inizio", "Queste voci cambierebbero giorno. Deselezionale o modifica gli orari."],
+  }[getActiveLanguage()];
   const [insert, after, beginning, end, limit, timingHelp] = {
     en: ["Insert selected items", "Insert after", "At the beginning", "At the end", "Maximum 100 items", "Inserted items follow the draft’s timing."],
     de: ["Auswahl einfügen", "Einfügen nach", "Am Anfang", "Am Ende", "Maximal 100 Punkte", "Eingefügte Punkte folgen der Zeitplanung des Entwurfs."],
@@ -271,6 +315,7 @@ function AgendaSelection({ items, draft, onCopy, template }: {
     fr: ["Choisir les éléments", "Tout sélectionner", "Tout désélectionner", "Les notes et les affectations restent dans l’événement d’origine."],
     it: ["Scegli le voci", "Seleziona tutto", "Deseleziona tutto", "Le note e le assegnazioni restano nell’evento originale."],
   }[getActiveLanguage()];
+  const wrongDay = adjust && shift ? [...shift.invalid].filter(index => !omitted.has(index)) : [];
   const selected = items.filter((_, index) => !omitted.has(index));
   const at = position === "end" ? draft.length : Number(position);
   const merged = insertAgendaItems(draft, selected, at);
@@ -329,7 +374,7 @@ function AgendaSelection({ items, draft, onCopy, template }: {
           else next.add(index);
           change(next);
         }} /> <span data-no-translate>{item.isSectionHeading ? <strong>{item.title}</strong> : item.title}</span>
-          {item.startTime && " · " + item.startTime}
+          {item.startTime && " · " + (item.startTime !== original[index].startTime ? original[index].startTime + " → " : "") + item.startTime}
           {item.responsiblePositions?.length ? <span data-no-translate> · {item.responsiblePositions.join(", ")}</span> : null}
           {item.durationMinutes != null && " · " + item.durationMinutes + " min"}
           {item.arrangementUnavailable && " · " + unavailableArrangementLabels[getActiveLanguage()]}
@@ -337,6 +382,9 @@ function AgendaSelection({ items, draft, onCopy, template }: {
         {groupControl(index)}
       </li>)}</ol>
     </details>
+    {shift && <label><input type="checkbox" checked={adjust} onChange={e => setAdjust(e.target.checked)} />
+      {shiftLabel} · {from?.startTime} → {to?.startTime}</label>}
+    {wrongDay.length > 0 && <p role="alert">{dayWarning} <span data-no-translate>{wrongDay.map(i => items[i].title).join(", ")}</span></p>}
     <small>{template?.help ?? help}</small>
     {template && added.length > 0 && <small>{template.added} ({added.length}) · {added.map(slot => slot.name).join(", ")}</small>}
     {slots && slots.length > 40 && <small role="alert">{slots.length}/40</small>}
@@ -353,11 +401,11 @@ function AgendaSelection({ items, draft, onCopy, template }: {
       <small>{timingHelp}</small>
       {timingWarning(changes, insert)}
       {draft.length + selected.length > 100 && <small role="alert">{limit} ({draft.length + selected.length}/100)</small>}
-      <button className="button button-secondary" type="button" disabled={!merged || Boolean(slots && slots.length > 40)}
+      <button className="button button-secondary" type="button" disabled={!merged || (wrongDay.length > 0 && !draft.some(row => row.timing)) || Boolean(slots && slots.length > 40)}
         onClick={() => { if (merged) onCopy(merged, slots); }}>{insert} ({selected.length})</button>
     </>}
     {timingWarning(replacementChanges, translate("events.copyAgendaDraft"))}
-    {!template && <button className="button button-secondary" type="button" disabled={!selected.length || selected.length > 100} onClick={() => {
+    {!template && <button className="button button-secondary" type="button" disabled={!selected.length || selected.length > 100 || wrongDay.length > 0} onClick={() => {
       onCopy(selected);
     }}>{translate("events.copyAgendaDraft")}</button>}
   </div>;

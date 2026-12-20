@@ -954,6 +954,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   const [myDutiesEventId, setMyDutiesEventId] = useState<string | null>(null);
   const [attachmentNavigation, setAttachmentNavigation] = useState<{ eventId: string; requestId: number } | null>(null);
   const [query, setQuery] = useState("");
+  const [draftClock, setDraftClock] = useState({ startTime: "10:00", endTime: "" });
   const [draftEventDate, setDraftEventDate] = useState("");
   const [descriptionDraft, setDescriptionDraft] = useState<EventDescriptionDraft>({ value: "", formatted: false });
   const [editingEvent, setEditingEvent] = useState<ServiceEvent | null>(null);
@@ -1436,6 +1437,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   function openCreateModal() {
     setFactSelection({});
     setDraftEventDate(departmentDateString(departmentTimeZone));
+    setDraftClock({ startTime: "10:00", endTime: "" });
     setDescriptionDraft({ value: "", formatted: false });
     setEditingEvent(null);
     setSelectedPlanTemplateId("");
@@ -1449,6 +1451,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
     setFactSelection({ factDefinitionIds: event.factDefinitionIds, builtInFactKeys: event.builtInFactKeys });
     setEditingEvent(event);
     setDraftEventDate(event.eventDate);
+    setDraftClock({ startTime: event.startTime ?? "10:00", endTime: event.endTime ?? "" });
     setDescriptionDraft({ value: event.descriptionMarkdown ?? event.description ?? "", formatted: event.descriptionMarkdown != null });
     setSelectedPlanTemplateId("");
     setIsAllDay(Boolean(event.isAllDay));
@@ -1476,7 +1479,13 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
     }
     setSelectedPlanTemplateId(templateId);
     if (!editingEvent) {
-      if (form && template.eventDefaults) applyServiceEventDefaults(form, template.eventDefaults, isAllDay);
+      if (form && template.eventDefaults) {
+        applyServiceEventDefaults(form, template.eventDefaults, isAllDay);
+        if (!isAllDay) setDraftClock(current => ({
+          startTime: template.eventDefaults?.startTime || current.startTime,
+          endTime: template.eventDefaults?.endTime || current.endTime,
+        }));
+      }
       if (template.eventDefaults?.descriptionMarkdown || template.eventDefaults?.description) {
         setDescriptionDraft({ value: template.eventDefaults.descriptionMarkdown ?? template.eventDefaults.description ?? "",
           formatted: template.eventDefaults.descriptionMarkdown != null });
@@ -2669,7 +2678,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
         </ServiceResponsiblePeopleFields>
         <ServiceStaffingDelegationField value={delegateStaffingByDefault} onChange={setDelegateStaffingByDefault} />
         <div className="form-row event-time-row"><label>{translate("events.dateField")}<input type="date" name="eventDate" required value={draftEventDate}
-          onChange={(event) => setDraftEventDate(event.target.value)} /></label>{!isAllDay && <><label>{translate("events.startsAt")}<input type="time" name="startTime" required defaultValue={editingEvent?.startTime ?? "10:00"} /></label><label>{translate("events.endsAt")} <span className="optional-label">{translate("events.optional")}</span><input type="time" name="endTime" defaultValue={editingEvent?.endTime ?? ""} /></label></>}</div>
+          onChange={(event) => setDraftEventDate(event.target.value)} /></label>{!isAllDay && <><label>{translate("events.startsAt")}<input type="time" name="startTime" required value={draftClock.startTime} onChange={e => setDraftClock({ ...draftClock, startTime: e.target.value })} /></label><label>{translate("events.endsAt")} <span className="optional-label">{translate("events.optional")}</span><input type="time" name="endTime" value={draftClock.endTime} onChange={e => setDraftClock({ ...draftClock, endTime: e.target.value })} /></label></>}</div>
         <label className="event-all-day-toggle"><input type="checkbox" name="isAllDay" checked={isAllDay} onChange={(event) => setIsAllDay(event.target.checked)} />{translate("events.allDay")}</label>
         <EventDescriptionEditor name="description" label={translate("events.descriptionField")}
           placeholder={translate("events.descriptionPlaceholder")} value={descriptionDraft.value} formatted={descriptionDraft.formatted}
@@ -2714,7 +2723,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
             <><InsertTemplateItems templates={availablePlanTemplates} draft={timePlan} positions={positions}
               key={departmentId + ":" + (editingEvent?.id ?? "new")}
               onApply={(plan, slots) => { setTimePlanRaw(plan); setPositions(slots); }} />
-            <CopyEventAgenda positions={positions} draft={timePlan} templateId={selectedPlanTemplateId} key={`${departmentId}:${editingEvent?.id ?? "new"}:${draftEventDate}`} events={events}
+            <CopyEventAgenda destination={isAllDay ? undefined : draftClock} positions={positions} draft={timePlan} templateId={selectedPlanTemplateId} key={`${departmentId}:${editingEvent?.id ?? "new"}:${draftEventDate}`} events={events}
               targetId={editingEvent?.id} date={draftEventDate} today={today} formatTime={eventTimeLabel}
               onCopy={(plan, templateId) => { setTimePlanRaw(plan); setSelectedPlanTemplateId(templateId); }} /></>}
           {canManage && eventsDepartmentId === departmentId && worshipSongsDepartment === departmentId &&

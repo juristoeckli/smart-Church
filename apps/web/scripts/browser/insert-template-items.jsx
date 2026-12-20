@@ -1,6 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { CopyEventAgenda, InsertTemplateItems, changedSongSlots, insertAgendaItems } from "../../src/CopyEventAgenda";
+import { shiftedAgendaTimes, CopyEventAgenda, InsertTemplateItems, changedSongSlots, insertAgendaItems } from "../../src/CopyEventAgenda";
 
 const button = text => [...document.querySelectorAll("button")].find(el => el.textContent.includes(text));
 async function waitFor(condition) {
@@ -108,6 +108,11 @@ async function check() {
   await waitFor(() => document.querySelector(".agenda-role-mapping summary").textContent.includes("0/2"));
   button("Insert selected").click();
   if (copied.length !== 5 || copied.some(row => row.position || row.responsiblePositions)) throw Error("Stale role link");
+  const overnight = shiftedAgendaTimes([{ title: "Intro", startTime: "23:55" }, { title: "Next", startTime: "00:15" }],
+    { startTime: "23:45", endTime: "00:30" }, { startTime: "09:00" });
+  if (overnight.invalid.size || overnight.shifted.map(i => i.startTime).join() !== "09:10,09:30") throw Error("Overnight shift");
+  const early = shiftedAgendaTimes([{ title: "Warmup", startTime: "09:30" }], { startTime: "10:00" }, { startTime: "00:10" });
+  if (!early.invalid.has(0)) throw Error("Missed previous day");
   const archive = { ...source, id: "old", eventDate: "2024-12-24", title: "Christmas", agendaTitle: "Carols" };
   const future = { ...source, id: "future", eventDate: "2027-12-24", title: "Christmas" };
   const history = Array.from({ length: 24 }, (_, i) => ({ ...source, id: String(i), eventDate: "2025-12-24" }));
@@ -142,6 +147,23 @@ async function check() {
   await waitFor(() => chosen.options[1]?.value === "future");
   button("Show recent services").click();
   await waitFor(() => chosen.options.length === 21 && !chosen.value);
+  const timed = { ...source, startTime: "10:00", timePlan: [
+    { title: "Talk", startTime: "10:05", durationMinutes: 10 }, { title: "Prayer", startTime: "10:45" }] };
+  root.render(<CopyEventAgenda key="times" events={[timed]} destination={{ startTime: "23:30" }} draft={original}
+    today={source.eventDate} date={source.eventDate} formatTime={e => e.startTime} onCopy={plan => { copied = plan; }} />);
+  await waitFor(() => document.querySelector("select").options.length === 2);
+  const timeSource = document.querySelector("select");
+  timeSource.value = "previous";
+  timeSource.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => document.body.textContent.includes("Shift fixed times"));
+  document.querySelector(".stack > label input").click();
+  await waitFor(() => button("Replace draft agenda").disabled);
+  if (!document.body.textContent.includes("10:05 → 23:35")) throw Error("Missing shift preview");
+  document.querySelectorAll("li input")[1].click();
+  await waitFor(() => !button("Replace draft agenda").disabled);
+  button("Replace draft agenda").click();
+  if (copied.length !== 1 || copied[0].startTime !== "23:35" || copied[0].durationMinutes !== 10 ||
+      timed.timePlan[0].startTime !== "10:05") throw Error("Shift changed source or duration");
 }
 check().then(() => { document.body.textContent = "PASS template insertion"; })
   .catch(error => { document.body.textContent = "FAIL " + error; });
