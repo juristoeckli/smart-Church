@@ -63,13 +63,17 @@ export function applyAgendaResponsibility(plan: ServicePlanItem, value: unknown,
   const roleNames = new Set<string>();
   const matchRole = (label: unknown) => {
     if (typeof label !== "string") return undefined;
-    const role = /^\[([^\[\]]+)\]\??$/.exec(label.trim())?.[1].trim().toLowerCase();
+    const role = /^\[([^\[\]]+)\]\??$/.exec(label.trim())?.[1].trim().normalize("NFC").toLowerCase();
     if (!role) return undefined;
-    const matches = [...new Set(positionNames.filter((name) => name.trim().toLowerCase() === role))];
+    const matches = [...new Set(positionNames.filter((name) => name.trim().normalize("NFC").toLowerCase() === role))];
     return matches.length === 1 ? matches[0] : undefined;
   };
   const placeholders = responsibilityText.match(/\[[^\[\]]+\]\??/g) ?? [];
-  const labels = [...placeholders, ...persons.map((person) => object(person)?.service)];
+  // Only the structured service field may name a role without brackets.
+  const labels = [...placeholders, ...persons.map((person) => {
+    const service = object(person)?.service;
+    return typeof service === "string" && !/[\[\]]/.test(service) ? "[" + service.trim() + "]" : service;
+  })];
   for (const label of labels) {
     const name = matchRole(label);
     if (!name || (roleNames.size >= 20 && !roleNames.has(name))) {

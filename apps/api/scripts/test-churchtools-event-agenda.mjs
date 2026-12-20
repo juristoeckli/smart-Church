@@ -126,6 +126,23 @@ assert.equal(responsibilityOnly.items[2].plan.responsibilityText.length, 1000);
 assert.ok(responsibilityOnly.items[2].plan.responsibilityText.startsWith("Guest\n  speaker "));
 assert.deepEqual(responsibilityOnly.unmappedFields, ["agenda.responsible"]);
 
+const plainServices = normalizeChurchToolsAgenda({ data: { items: [
+  { type: "text", title: "Music", responsible: { persons: [{ service: " band " }, { service: "[Band]" }, { service: "Ton" }] } },
+  { type: "text", title: "Talk", responsible: { persons: [{ service: "U\u0308bersetzung" }] } },
+  { type: "text", title: "Free text", responsible: { text: "Band" } },
+] } }, "1", "Europe/Zurich", ["Band", "Ton", "Übersetzung"]);
+assert.deepEqual(plainServices.items.map(row => row.plan), [
+  { title: "Music", responsiblePositions: ["Band", "Ton"] },
+  { title: "Talk", position: "Übersetzung", responsiblePositions: ["Übersetzung"] },
+  { title: "Free text", responsibilityText: "Band" },
+]);
+assert.deepEqual(plainServices.unmappedFields, []);
+const ambiguousServices = normalizeChurchToolsAgenda({ data: { items: [
+  { type: "text", title: "Talk", responsible: { persons: [{ service: "audio" }, { service: "Band leader" }, { service: "[Band" }] } },
+] } }, "1", "Europe/Zurich", ["Audio", "AUDIO", "Band"]);
+assert.deepEqual(ambiguousServices.items[0].plan, { title: "Talk" });
+assert.deepEqual(ambiguousServices.unmappedFields, ["agenda.responsible"]);
+
 const restrictedAgenda = normalizeChurchToolsAgenda({ data: { id: 52, items: [
   { id: 1, type: "text", title: "Visible", serviceGroupNotes: [
     { serviceGroupId: 14, note: "  Run monitor check\n" },
