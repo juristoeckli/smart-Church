@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { affectedSongTemplates, buildWorshipSongUsage, matchingArrangementUsage, songUsageRows } from "../src/worship-song-usage.ts";
+import { songTemplateIndex, affectedSongTemplates, buildWorshipSongUsage, matchingArrangementUsage, songUsageRows } from "../src/worship-song-usage.ts";
 import { csvCell } from "../src/service-exports.ts";
 
 const song = { id: "a", title: "Song", authors: "Writer", ccliNumber: "123", arrangements: [
@@ -57,6 +57,9 @@ const template = { id: "plan", name: "Weekly", active: true, items: [
   { songId: "a", arrangementId: "1", title: "Finale" }, { songId: "a", arrangementUnavailable: true },
   { songId: "a", songRestricted: true }, { songId: "b" }, { songId: "a", arrangementId: "2" },
 ] };
+const references = songTemplateIndex([template, { ...template, active: false }]);
+assert.deepEqual(references.get("a").map(entry => entry.indices), [[1, 2, 3, 6]]);
+assert.deepEqual(references.get("b")[0].indices, [5]);
 const affected = (changed, ids) => affectedSongTemplates([template, { ...template, active: false }], "a", changed, new Set(ids));
 assert.deepEqual(affected(true, []).map(plan => plan.items.map(item => item.number)), [[2]]);
 assert.deepEqual(affected(false, ["1"]).map(plan => plan.items.map(item => item.number)), [[3]]);

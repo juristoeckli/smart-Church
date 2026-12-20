@@ -2,6 +2,26 @@ import type { ServiceEvent, ServicePlanTemplate, WorshipSong } from "@smart-chur
 
 type SongUsageEvent = Pick<ServiceEvent, "id" | "title" | "eventDate" | "startTime"> & { arrangements: (string | undefined)[] };
 
+export function songTemplateIndex(plans: readonly ServicePlanTemplate[]) {
+  const index = new Map<string, { plan: ServicePlanTemplate; indices: number[] }[]>();
+  for (const plan of plans) {
+    if (!plan.active) continue;
+    const references = new Map<string, number[]>();
+    plan.items.forEach((item, position) => {
+      if (!item.songId || item.songRestricted || item.isSectionHeading) return;
+      const indices = references.get(item.songId) ?? [];
+      indices.push(position);
+      references.set(item.songId, indices);
+    });
+    for (const [id, indices] of references) {
+      const matches = index.get(id) ?? [];
+      matches.push({ plan, indices });
+      index.set(id, matches);
+    }
+  }
+  return index;
+}
+
 export function affectedSongTemplates(plans: readonly ServicePlanTemplate[], songId: string,
   defaultChanged: boolean, removed: ReadonlySet<string>) {
   return plans.flatMap(plan => {
