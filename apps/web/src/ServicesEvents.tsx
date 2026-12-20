@@ -1048,6 +1048,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   }, [detailsEvent]);
   const [selectedPlanTemplateId, setSelectedPlanTemplateId] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  const [eventSaveError, setEventSaveError] = useState("");
   const [agendaStatusSaving, setAgendaStatusSaving] = useState(false);
   const [isAllDay, setIsAllDay] = useState(false);
   const [room, setRoom] = useState("");
@@ -1466,6 +1467,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
 
   function openCreateModal() {
     setFactSelection({});
+    setEventSaveError("");
     setDraftEventDate(departmentDateString(departmentTimeZone));
     setDraftLocation(departmentLocation);
     setDraftClock({ startTime: "10:00", endTime: "" });
@@ -1483,6 +1485,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     setFactSelection({ factDefinitionIds: event.factDefinitionIds, builtInFactKeys: event.builtInFactKeys });
     setSeriesAtOpen(event.seriesId
       ? [event, ...events.filter(item => item.id !== event.id && item.seriesId === event.seriesId)] : []);
+    setEventSaveError("");
     setEditingEvent(event);
     setDraftEventDate(event.eventDate);
     setDraftLocation(event.location ?? departmentLocation);
@@ -1626,6 +1629,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     const payload: CreateServiceEvent = { ...formPayload, ...changedFacts, ...(includeDelegation ? { delegateStaffing } : {}), ...(removeArchived ? { confirmedArchivedRemovals: archivedRemovals } : {}), ...(responsibleIdsChanged ? { localResponsibleContactIds: safeResponsibleIds } : {}), room, assetIds, positions: positions.filter((position) => position.name.trim()).map(({ name, category, contactId, guestAssigneeName, qualificationIds, swapAllowed, staffingRoleId }) => ({
       name, staffingRoleId, ...(guestAssigneeName !== undefined ? { guestAssigneeName: guestAssigneeName.trim() || null } : {}), ...(swapAllowed === false ? { swapAllowed: false } : {}), ...(category?.trim() ? { category: category.trim() } : {}), ...(contactId ? { contactId } : {}), ...(qualificationIds?.length ? { qualificationIds } : {}) })),
       ...(!editingEvent?.agendaStatus?.locked ? { timePlan: timePlan.filter((item) => item.title.trim()).map((item) => ({ ...item, section: item.section?.trim() || undefined })) } : {}) };
+    setEventSaveError("");
     setIsSaving(true);
     try {
       const options = new FormData(form);
@@ -1638,9 +1642,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         body: JSON.stringify(seriesPath ? { ...payload, expectedSeries: {
           seriesId: editingEvent?.seriesId,
           dates: seriesPreview.map(({ item: { id, eventDate, startTime, rosterRevision } }) => ({ id, eventDate, startTime, rosterRevision })),
-        } } : payload),
+        } } : editingEvent ? { ...payload, expectedRevision: editingEvent.rosterRevision } : payload),
       });
       const result = await response.json() as ServiceEvent | { seriesId: string; events: ServiceEvent[] } | ServiceEvent[] | { error?: string };
+      if (response.status === 409 && editingEvent) setScheduleRevision(current => current + 1);
       if (!response.ok) throw new Error(!Array.isArray(result) && "error" in result ? result.error ?? "Could not save this event." : "Could not save this event.");
       if (Array.isArray(result)) {
         const updated = new Map(result.map((item) => [item.id, item]));
@@ -1664,7 +1669,9 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       setSeriesAtOpen([]);
       form.reset();
     } catch (error) {
-      onNotice(error instanceof Error ? error.message : "Could not save this event.");
+      const message = error instanceof Error ? error.message : "Could not save this event.";
+      setEventSaveError(message);
+      onNotice(message);
     } finally {
       setIsSaving(false);
     }
@@ -2844,6 +2851,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
               positions: positions.filter(position => position.name.trim()), timePlan: timePlan.filter(item => item.title.trim()),
             }, name, calendarId);
           }} />}
+        {eventSaveError && <p role="alert" className="event-save-error">{eventSaveError}</p>}
         <div className="form-actions"><button className="button button-secondary" type="button" onClick={closeEventEditor}>{translate("events.cancel")}</button><button className="button button-primary" type="submit" disabled={isSaving}><Check size={16} /> {isSaving ? translate("events.saving") : translate(editingEvent ? "events.saveChanges" : "events.addToSchedule")}</button></div>
       </form></section></div>}
       {attendanceEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setAttendanceEvent(null)}><section className="modal attendance-modal" role="dialog" aria-modal="true" aria-labelledby="attendance-modal-title"><div className="modal-heading"><div><span className="eyebrow">{translate("events.serviceRecord")}</span><h2 id="attendance-modal-title">{translate("events.recordAttendanceTitle")}</h2><p>{attendanceEvent.title} · {formatEventDate(attendanceEvent.eventDate)}</p></div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => setAttendanceEvent(null)}><X size={19} /></button></div><form onSubmit={(event) => void saveAttendance(event)}><div className="form-row"><label>{translate("events.adults")}<input type="number" min="0" max="100000" step="1" required value={attendanceAdults} onChange={(event) => setAttendanceAdults(event.target.value)} /></label><label>{translate("events.children")}<input type="number" min="0" max="100000" step="1" required value={attendanceChildren} onChange={(event) => setAttendanceChildren(event.target.value)} /></label></div><p className="service-planning-empty">{translate("events.attendancePrompt")}</p><div className="form-actions"><button className="button button-secondary" type="button" onClick={() => setAttendanceEvent(null)}>{translate("events.cancel")}</button><button className="button button-primary" type="submit" disabled={attendanceSaving}><Check size={16} />{attendanceSaving ? translate("events.savingAttendance") : translate("events.saveAttendance")}</button></div></form></section></div>}

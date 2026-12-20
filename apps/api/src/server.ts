@@ -4479,10 +4479,12 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
   finally { client.release(); }
 });
 
-app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id", {
+app.put<{ Params: { id: string }; Body: CreateServiceEvent & { expectedRevision?: string } }>("/api/events/:id", {
   schema: {
     params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
-    body: serviceEventBodySchema,
+    body: { ...serviceEventBodySchema, properties: { ...serviceEventProperties,
+      expectedRevision: { type: "string", minLength: 1, maxLength: 64 },
+    } },
   },
 }, async (request, reply): Promise<ServiceEvent | { error: string }> => {
   if (!databaseReady || !pool) {
@@ -4505,11 +4507,15 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const previousPositionsResult = await client.query<{ id: string; positions: ServiceEvent["positions"]; source_system: string | null; time_plan: ServiceEvent["timePlan"]; cancelled_at: Date | null; fact_definition_ids: string[] | null; registration_capacity: number | null; registration_waitlist_mode: EventWaitlistMode }>(
-      "SELECT id,positions,source_system,time_plan,cancelled_at,fact_definition_ids,registration_capacity,registration_waitlist_mode FROM service_events WHERE id=$1 AND department_id=$2 FOR UPDATE",
+    const previousPositionsResult = await client.query<{ id: string; roster_revision: string; positions: ServiceEvent["positions"]; source_system: string | null; time_plan: ServiceEvent["timePlan"]; cancelled_at: Date | null; fact_definition_ids: string[] | null; registration_capacity: number | null; registration_waitlist_mode: EventWaitlistMode }>(
+      "SELECT id,extract(epoch FROM updated_at)::text AS roster_revision,positions,source_system,time_plan,cancelled_at,fact_definition_ids,registration_capacity,registration_waitlist_mode FROM service_events WHERE id=$1 AND department_id=$2 FOR UPDATE",
       [request.params.id, selectedDepartmentId],
     );
     if (!previousPositionsResult.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This event could not be found." }); }
+    if (request.body.expectedRevision !== undefined && request.body.expectedRevision !== previousPositionsResult.rows[0].roster_revision) {
+      await client.query("ROLLBACK");
+      return reply.code(409).send({ error: "This event changed while you were editing. Reopen it from the refreshed schedule before saving." });
+    }
     if (previousPositionsResult.rows[0].cancelled_at) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This event has been cancelled. Restore it before editing assignments." }); }
     const currentAssignmentError = await validateServiceAssignments(selectedDepartmentId, event, request, client);
     if (currentAssignmentError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: currentAssignmentError }); }
@@ -5213,7 +5219,7 @@ app.post<{ Params: { id: string }; Body: StaffingBulkAssignment }>("/api/events/
     const updated = await client.query<ServiceEventRow>(
       `UPDATE service_events SET positions=$3::jsonb,updated_at=now()
        WHERE id=$1 AND department_id=$2
-       RETURNING id,title,kind,event_date::text,is_all_day,to_char(start_time,'HH24:MI') AS start_time,
+       RETURNING id,title,kind,event_date::text,is_all_day,extract(epoch FROM updated_at)::text AS roster_revision,to_char(start_time,'HH24:MI') AS start_time,
                  CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time,'HH24:MI') END AS end_time,
                  location,description,description_markdown,room,asset_ids,positions,time_plan,attendance_adults,attendance_children,
                  attendance_recorded_at,recurrence_id,source_system,registration_enabled,registration_capacity,registration_waitlist_mode,
@@ -5234,7 +5240,7 @@ app.post<{ Params: { id: string }; Body: StaffingBulkAssignment }>("/api/events/
       asset_ids: (updated.rows[0].asset_ids ?? []).filter((id) => visibleAssets.has(id)) });
     if (confirmedPositions && updatedEvent.positions) updatedEvent.positions = updatedEvent.positions.map((position, index) =>
       confirmedPositions.has(index) ? { ...position, responseStatus: "accepted" } : position);
-    return canManage ? updatedEvent : { ...serviceEventMemberView(updatedEvent), canFillEventRoles: true };
+    return canManage ? { ...updatedEvent, rosterRevision: updated.rows[0].roster_revision } : { ...serviceEventMemberView(updatedEvent), canFillEventRoles: true };
   } catch (error) { await client.query("ROLLBACK"); throw error; }
   finally { client.release(); }
 });

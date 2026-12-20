@@ -5,9 +5,14 @@ import { ServicesEvents } from "../../src/ServicesEvents";
 const event = { id: "anchor", rosterRevision: "123.000001", seriesId: "series", title: "Sunday", eventDate: "2099-03-09", kind: "service",
   startTime: "10:00", endTime: "11:15", location: "Hall", isAllDay: false, assetIds: [], timePlan: [], positions: [] };
 const writes = [];
+let reads = 0;
 window.fetch = async (url, options) => {
   if (options?.method === "PUT") {
-    const { expectedSeries, eventDate } = JSON.parse(options.body);
+    const { expectedSeries, eventDate, expectedRevision } = JSON.parse(options.body);
+    if (String(url) === "/api/events/anchor") {
+      if (expectedSeries || expectedRevision !== event.rosterRevision) throw Error("Incorrect single revision");
+      return Response.json({ error: "Concurrent edit" }, { status: 409 });
+    }
     if (eventDate !== "2099-03-10" || expectedSeries?.seriesId !== "series" ||
       expectedSeries.dates.map(row => row.rosterRevision).join() !== "123.000001,123.000002" ||
       expectedSeries.dates.map(row => [row.id, row.eventDate, row.startTime].join("/")).join() !==
@@ -16,6 +21,7 @@ window.fetch = async (url, options) => {
     return Response.json({ error: "Test submission captured" }, { status: 409 });
   }
   const path = String(url).split("?")[0];
+  if (path === "/api/events") reads++;
   if (path === "/api/events") return Response.json([event, { ...event, id: "other", rosterRevision: "123.000002", eventDate: "2099-03-16", agendaStatus: { locked: true } }, { ...event, id: "past", eventDate: "2099-03-02" }]);
   if (path === "/api/events/anchor") return Response.json(event);
   return ["/api/resources", "/api/service-plan-templates", "/api/worship/songs", "/api/event-position-swaps",
@@ -70,5 +76,9 @@ if (preview().length !== 3 || !preview()[0].includes("2099-03-02 → 2099-03-03"
 if (toggle().checked || agenda().checked) throw Error("Scope change retained replacement");
 await choose("single");
 if (toggle() || agenda()) throw Error("Series option in single edit");
+const before = reads;
+select.form.requestSubmit();
+await waitFor(() => reads > before && select.form.querySelector('[role="alert"]')?.textContent === "Concurrent edit");
+if (select.form.elements.eventDate.value !== "2099-03-10") throw Error("Conflict lost the unsaved draft");
 root.unmount();
 document.body.textContent = "PASS series staffing";
