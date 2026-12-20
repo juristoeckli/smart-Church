@@ -139,6 +139,7 @@ export interface ServicePlanItem {
   notes?: string;
   songId?: string;
   arrangementId?: string;
+  arrangementUnavailable?: true;
   position?: string;
   responsiblePositions?: string[];
   responsibleContactIds?: string[];

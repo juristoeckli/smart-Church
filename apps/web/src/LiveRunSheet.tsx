@@ -15,7 +15,7 @@ import { getActiveLanguage, translate } from "./i18n";
 function servicePlanDetails(item: NonNullable<ServiceEvent["timePlan"]>[number], event: ServiceEvent, contacts: Contact[], songs: WorshipSong[], teamNotes: ReturnType<typeof useLiveTeamNotes>, openPerson?: (id: string) => void, openSong?: LiveRunSheetProps["openSong"]) {
   if (item.isSectionHeading || item.songRestricted) return null;
   const song = item.songId ? songs.find(candidate => candidate.id === item.songId) : undefined;
-  const arrangement = planArrangement(song, item.arrangementId);
+  const arrangement = planArrangement(song, item.arrangementUnavailable ? null : item.arrangementId);
   const { chart, audio } = rehearsalLinks(song, arrangement);
   const notes = teamNotes.forItem(item.agendaItemId);
   const roles = effectiveServicePlanRoles(item);
@@ -23,9 +23,9 @@ function servicePlanDetails(item: NonNullable<ServiceEvent["timePlan"]>[number],
   const text = servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, event.positions ?? [], contacts).map(name => staffingPlaceholder(name) ?? name));
   return notes.length || roles.length || people.length || text || song || item.notes?.trim() ? <small>
     {song && <span style={{ display: "block" }}>
-      {openSong ? <button type="button" className="staffing-person-link" data-no-translate
-        onClick={() => openSong(song.id, arrangement?.id ?? item.arrangementId)}>{servicePlanSongDetails(song, arrangement, item.arrangementId, getActiveLanguage())}</button>
-        : <span data-no-translate>{servicePlanSongDetails(song, arrangement, item.arrangementId, getActiveLanguage())}</span>}
+      {openSong && !item.arrangementUnavailable ? <button type="button" className="staffing-person-link" data-no-translate
+        onClick={() => openSong(song.id, arrangement?.id ?? item.arrangementId)}>{servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage())}</button>
+        : <span data-no-translate>{servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage())}</span>}
       {chart && <> · <a href={chart} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}
       {audio && <> · <a href={audio} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}
     </span>}

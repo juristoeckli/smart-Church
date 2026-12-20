@@ -8,8 +8,9 @@ function rehearsalUrl(value?: string) {
   } catch { return undefined; }
 }
 
-export function planArrangement(song?: WorshipSong, selectedId?: string) {
+export function planArrangement(song?: WorshipSong, selectedId?: string | null) {
   // A missing explicit selection must never silently switch musicians to another arrangement.
+  if (selectedId === null) return undefined;
   const id = selectedId ?? song?.defaultArrangementId;
   return id ? song?.arrangements.find(candidate => candidate.id === id && (Boolean(selectedId) || candidate.active)) : undefined;
 }
@@ -24,16 +25,16 @@ const unavailable = {
   fr: "Arrangement sélectionné indisponible", it: "Arrangiamento selezionato non disponibile",
 };
 
-export function planSongFields(song: WorshipSong, arrangement?: WorshipSongArrangement, selectedId?: string,
+export function planSongFields(song: WorshipSong, arrangement?: WorshipSongArrangement, selectedId?: string | null,
   language: keyof typeof unavailable = "en") {
-  if (selectedId && arrangement?.id !== selectedId) {
+  if (selectedId === null || (selectedId && arrangement?.id !== selectedId)) {
     return { name: unavailable[language], key: undefined, bpm: undefined, meter: undefined };
   }
   return { name: arrangement?.name, key: arrangement?.key || song.defaultKey,
     bpm: arrangement?.bpm ?? song.bpm, meter: arrangement?.timeSignature || song.timeSignature };
 }
 
-export function servicePlanSongDetails(song: WorshipSong, arrangement?: WorshipSongArrangement, selectedId?: string,
+export function servicePlanSongDetails(song: WorshipSong, arrangement?: WorshipSongArrangement, selectedId?: string | null,
   language: keyof typeof unavailable = "en"): string {
   const { name, key, bpm, meter } = planSongFields(song, arrangement, selectedId, language);
   return [song.title, name, key && `Key: ${key}`, bpm && `${bpm} BPM`, meter].filter(Boolean).join(" · ");

@@ -165,9 +165,9 @@ export const servicePlanReportSql = `WITH policy AS (
       ELSE COALESCE(song.title,plan.value->>'title') END AS "songTitle",
     CASE WHEN NOT scope.restricted THEN song.id END AS "songRef",
     CASE WHEN NOT scope.restricted THEN arrangement.name END AS arrangement,
-    CASE WHEN NOT scope.restricted THEN COALESCE(NULLIF(trim(arrangement.musical_key),''),song.default_key) END AS "musicalKey",
-    CASE WHEN NOT scope.restricted THEN COALESCE(arrangement.bpm,song.bpm) END AS bpm,
-    CASE WHEN NOT scope.restricted THEN COALESCE(NULLIF(trim(arrangement.time_signature),''),song.time_signature) END AS meter,
+    CASE WHEN NOT scope.restricted AND plan.value->>'arrangementUnavailable' IS DISTINCT FROM 'true' THEN COALESCE(NULLIF(trim(arrangement.musical_key),''),song.default_key) END AS "musicalKey",
+    CASE WHEN NOT scope.restricted AND plan.value->>'arrangementUnavailable' IS DISTINCT FROM 'true' THEN COALESCE(arrangement.bpm,song.bpm) END AS bpm,
+    CASE WHEN NOT scope.restricted AND plan.value->>'arrangementUnavailable' IS DISTINCT FROM 'true' THEN COALESCE(NULLIF(trim(arrangement.time_signature),''),song.time_signature) END AS meter,
     CASE WHEN NOT scope.restricted THEN plan.value->>'responsibilityText' END AS instructions,
     CASE WHEN NOT scope.restricted AND plan.value ? 'responsibilityText' THEN team.names END AS "roleNames",
     CASE WHEN scope.restricted THEN '' ELSE COALESCE(team.roles,'') END AS position,
@@ -178,6 +178,7 @@ export const servicePlanReportSql = `WITH policy AS (
   LEFT JOIN worship_songs song ON song.department_id=event.department_id AND song.id=CASE
     WHEN plan.value->>'songId' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN (plan.value->>'songId')::uuid END
   LEFT JOIN worship_song_arrangements arrangement ON arrangement.song_id=song.id
+    AND plan.value->>'arrangementUnavailable' IS DISTINCT FROM 'true'
     AND CASE WHEN plan.value->>'arrangementId' IS NULL THEN arrangement.active AND arrangement.id=song.default_arrangement_id
       ELSE arrangement.id::text=lower(plan.value->>'arrangementId') END
   CROSS JOIN LATERAL (

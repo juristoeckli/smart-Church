@@ -115,15 +115,16 @@ export async function loadStaffSongLists(
     ) staff
     CROSS JOIN LATERAL (
       SELECT song.title, arrangement.name AS arrangement,
-             COALESCE(NULLIF(arrangement.musical_key,''),song.default_key) AS key,
-             COALESCE(arrangement.bpm,song.bpm) AS bpm,
-             COALESCE(NULLIF(arrangement.time_signature,''),song.time_signature) AS meter, item.ordinal
+             CASE WHEN item.value->>'arrangementUnavailable' IS DISTINCT FROM 'true' THEN COALESCE(NULLIF(arrangement.musical_key,''),song.default_key) END AS key,
+             CASE WHEN item.value->>'arrangementUnavailable' IS DISTINCT FROM 'true' THEN COALESCE(arrangement.bpm,song.bpm) END AS bpm,
+             CASE WHEN item.value->>'arrangementUnavailable' IS DISTINCT FROM 'true' THEN COALESCE(NULLIF(arrangement.time_signature,''),song.time_signature) END AS meter, item.ordinal
       FROM jsonb_array_elements(CASE WHEN jsonb_typeof(event.time_plan)='array' THEN event.time_plan ELSE '[]'::jsonb END)
            WITH ORDINALITY item(value,ordinal)
       JOIN worship_songs song ON song.department_id=event.department_id AND song.active
         AND song.id=CASE WHEN item.value->>'songId' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
           THEN (item.value->>'songId')::uuid END
       LEFT JOIN worship_song_arrangements arrangement ON arrangement.song_id=song.id AND arrangement.active
+        AND item.value->>'arrangementUnavailable' IS DISTINCT FROM 'true'
         AND arrangement.id=CASE WHEN item.value->>'arrangementId' IS NULL THEN song.default_arrangement_id
           WHEN item.value->>'arrangementId' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
           THEN (item.value->>'arrangementId')::uuid END

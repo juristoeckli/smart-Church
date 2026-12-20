@@ -12,7 +12,7 @@ function songReference(title?: string) {
   return filename;
 }
 
-type OpenSongPlanItem = Pick<ServicePlanItem, "title" | "songId" | "arrangementId" | "songRestricted" | "isSectionHeading">;
+type OpenSongPlanItem = Pick<ServicePlanItem, "title" | "songId" | "arrangementId" | "arrangementUnavailable" | "songRestricted" | "isSectionHeading">;
 type OpenSongLibrarySong = Pick<WorshipSong, "id" | "title">
   & Partial<Pick<WorshipSong, "arrangements" | "defaultArrangementId" | "categoryIds" | "categories">>;
 type OpenSongOptions = { arrangementNames?: boolean; categoryNames?: ReadonlyMap<string, string> };
@@ -40,7 +40,7 @@ function openSongSetReferences(plan: readonly OpenSongPlanItem[], songs: readonl
   const text = buildOpenSongSet(plan.filter(item => !item.songRestricted), item => {
     if (item.isSectionHeading || !item.songId) return undefined;
     const song = library.get(item.songId);
-    const reference = song && resolveSongReference(item, song, options);
+    const reference = !item.arrangementUnavailable && song && resolveSongReference(item, song, options);
     if (!reference || (options.arrangementNames && item.arrangementId && !reference.hasArrangementName)) {
       missingSongs.add(song?.title ?? item.title);
       return undefined;

@@ -74,7 +74,7 @@ export function proPresenter5Playlist(event: Chapter, songs: readonly LibrarySon
     const arrangement = active.find(candidate => candidate.id === (item.arrangementId ?? song.defaultArrangementId))
       ?? (!item.arrangementId && active.length === 1 ? active[0] : undefined);
     const arrangementName = arrangement?.name.trim();
-    if (!title || (arrangementNames && item.arrangementId && !arrangement) || (arrangement && !arrangementName)) {
+    if (item.arrangementUnavailable || !title || (arrangementNames && item.arrangementId && !arrangement) || (arrangement && !arrangementName)) {
       missingSongs.add(song.title);
       continue;
     }

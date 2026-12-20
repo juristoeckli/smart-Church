@@ -525,14 +525,14 @@ try {
   fresh.agenda = {items:[
     {type:"song", song:{songId:17,arrangementId:19}, duration:121},
     {type:"song", title:"Hidden", song:{songId:17}, startTimes:{"103":null}},
-    {type:"song", title:"Reprise", song:{songId:17}, durationMinutes:2, startTimes:{"103":"2026-11-29T09:20:00Z"}},
+    {type:"song", title:"Reprise", song:{songId:17,arrangementId:999}, durationMinutes:2, startTimes:{"103":"2026-11-29T09:20:00Z"}},
     {type:"text", title:"Closing", song:{songId:17}, time:"10:45"},
   ]};
   await runRoster();
   const readPlan = async () => (await query("SELECT time_plan FROM service_events WHERE id=$1",[newId])).rows[0].time_plan;
   assert.deepEqual(await readPlan(),[
     {title:"Catalog hymn",songId:localSong,arrangementId:localArrangement,durationMinutes:3},
-    {title:"Reprise",songId:localSong,durationMinutes:2,startTime:"10:20"},
+    {title:"Reprise",songId:localSong,arrangementUnavailable:true,durationMinutes:2,startTime:"10:20"},
     {title:"Closing",startTime:"10:45"},
   ]);
   const indexedAgenda = fresh.agenda;

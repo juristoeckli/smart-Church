@@ -191,6 +191,8 @@ assert.ok(!("sourceSongId" in resolved[1]));
 const foreign = await resolveChurchToolsAgendaSongs(database("unrelated-song"), location, base, agenda.items);
 assert.equal(foreign[1].songId, "local-song");
 assert.equal(foreign[1].arrangementId, undefined);
+assert.equal(foreign[1].arrangementUnavailable, true);
+assert.equal(resolved[1].arrangementUnavailable, undefined);
 const unresolved = await resolveChurchToolsAgendaSongs({ query: async () => ({ rows: [] }) }, location, base, agenda.items);
 assert.deepEqual(unresolved, agenda.items.map((item) => item.plan));
 console.log("ChurchTools agenda timing, visibility, responsibility, and link tests passed.");

@@ -27,6 +27,7 @@ export function servicePlanArrangementPatch(item: ServicePlanItem, song: Worship
   const duration = arrangementDuration(song, arrangementId);
   return {
     arrangementId,
+    ...(item.arrangementUnavailable ? { arrangementUnavailable: undefined } : {}),
     ...(duration && duration.minutes !== item.durationMinutes ? { durationMinutes: duration.minutes } : {}),
   };
 }
@@ -53,7 +54,7 @@ export function fillMissingSongDurations(plan: ServicePlanItem[], songs: readonl
   return plan.map(item => {
     if (item.isSectionHeading || item.songRestricted || !item.songId || item.durationMinutes != null) return item;
     const song = catalog.get(item.songId);
-    const duration = arrangementDuration(song, item.arrangementId ?? activeDefaultArrangementId(song));
+    const duration = item.arrangementUnavailable ? undefined : arrangementDuration(song, item.arrangementId ?? activeDefaultArrangementId(song));
     return duration?.minutes ? { ...item, durationMinutes: duration.minutes } : item;
   });
 }
@@ -77,7 +78,7 @@ export function UseArrangementDuration({ item, songs, onUse }: {
 }) {
   if (!item.songId || item.songRestricted) return null;
   const song = songs.find(candidate => candidate.id === item.songId);
-  const duration = arrangementDuration(song, item.arrangementId ?? activeDefaultArrangementId(song));
+  const duration = item.arrangementUnavailable ? undefined : arrangementDuration(song, item.arrangementId ?? activeDefaultArrangementId(song));
   if (!duration || item.durationMinutes === duration.minutes) return null;
   return <button className="button button-secondary" type="button" onClick={() => onUse(duration.minutes)}>
     {translate("events.useArrangementDuration").replace("{duration}", formatArrangementDuration(duration.seconds)).replace("{minutes}", String(duration.minutes))}

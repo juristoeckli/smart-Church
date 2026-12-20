@@ -245,6 +245,6 @@ export async function resolveChurchToolsAgendaSongs(db: Pick<PoolClient, "query"
     }
     const arrangement = sourceArrangementId ? arrangements.get(`${key}/${sourceArrangementId}`) : undefined;
     const title = needsCatalogTitle ? text(song?.title, 160) || plan.title : plan.title;
-    return { ...plan, title, songId, ...(arrangement?.song_id === songId ? { arrangementId: arrangement.id } : {}) };
+    return { ...plan, title, songId, ...(arrangement?.song_id === songId ? { arrangementId: arrangement.id } : sourceArrangementId ? { arrangementUnavailable: true as const } : {}) };
   });
 }

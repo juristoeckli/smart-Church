@@ -13,6 +13,7 @@ const songs = [
 ];
 
 const xml = openSongSet(agenda, songs);
+assert.doesNotMatch(openSongSet([{title:"Cue",songId:"valid",arrangementUnavailable:true}],songs), /type="song"/);
 const expectedGroups = [
   '<slide_group name="Welcome &lt;everyone&gt;" type="custom" seconds="" loop="false">',
   '<slide_group name="Cantique d&apos;aujourd’hui &amp; demain" type="song"/>',
