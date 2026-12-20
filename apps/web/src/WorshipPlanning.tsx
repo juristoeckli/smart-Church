@@ -125,7 +125,8 @@ function SongArrangementDetails({ song, initialArrangementId, planned, arrangeme
     fr: "Choisir un arrangement à prévisualiser", it: "Scegli un arrangiamento da visualizzare",
   }[getActiveLanguage()];
   const listArrangements = showAll && arrangements.length > 1;
-  const metadata = needsChoice || listArrangements ? "" : arrangementMetadata(song, selected, showAll && arrangements.length === 1);
+  const showSingleName = arrangements.length === 1 && (showAll || Boolean(planned || initialArrangementId));
+  const metadata = needsChoice || listArrangements ? "" : arrangementMetadata(song, selected, showSingleName);
   const arrangementLabel = `${translate("events.arrangement")} · ${song.title}`;
 
   return <>
