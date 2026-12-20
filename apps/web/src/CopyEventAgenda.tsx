@@ -1,3 +1,4 @@
+import { liveSegments, isZeroDurationSong } from "@smart-church/contracts";
 import { useState } from "react";
 import { effectiveServicePlanRoles, roleKey } from "./service-plan-responsibility-ui";
 import { templateRoster } from "./service-plan-template";
@@ -127,6 +128,34 @@ export function InsertTemplateItems({ templates, draft, positions, onApply }: {
   </details>;
 }
 
+function slotAnchors(items: ServicePlanItem[]) {
+  const anchors = new Map<number, number>();
+  for (const { start, end, anchor } of liveSegments(items)) {
+    for (let i = start; i < end; i++) if (isZeroDurationSong(items[i])) anchors.set(i, anchor);
+  }
+  return anchors;
+}
+
+// Track rows by their original indices. Reprises can have identical names and song IDs.
+export function changedSongSlots(draft: ServicePlanItem[], items: ServicePlanItem[], omitted: Set<number>,
+  merged: ServicePlanItem[], at: number) {
+  const source = slotAnchors(items);
+  const existing = slotAnchors(draft);
+  const origin = draft.map((_, i) => ({ source: false, index: i }));
+  origin.splice(at, 0, ...items.flatMap((_, index) => omitted.has(index) ? [] : [{ source: true, index }]));
+  const changes: string[] = [];
+  for (const [index, anchor] of slotAnchors(merged)) {
+    if (merged[index].songRestricted) continue;
+    const before = origin[index];
+    const after = origin[anchor];
+    const priorAnchor = (before.source ? source : existing).get(before.index);
+    if (before.source === after.source && priorAnchor === after.index) continue;
+    const name = merged[anchor].songRestricted ? "—" : merged[anchor].title;
+    changes.push("#" + (index + 1) + " " + merged[index].title + " → #" + (anchor + 1) + " " + name);
+  }
+  return changes;
+}
+
 function AgendaSelection({ items, draft, onCopy, template }: {
   draft: ServicePlanItem[]; items: ServicePlanItem[];
   onCopy: (plan: ServicePlanItem[], slots?: ServicePosition[]) => void;
@@ -149,6 +178,41 @@ function AgendaSelection({ items, draft, onCopy, template }: {
   const selected = items.filter((_, index) => !omitted.has(index));
   const at = position === "end" ? draft.length : Number(position);
   const merged = insertAgendaItems(draft, selected, at);
+  const [selectSection, clearSection, selectSlot, clearSlot, moved] = {
+    en: ["Select section", "Clear section", "Select shared slot", "Clear shared slot", "Songs changing time slots"],
+    de: ["Abschnitt auswählen", "Abschnitt abwählen", "Zeitblock auswählen", "Zeitblock abwählen", "Lieder mit geändertem Zeitblock"],
+    fr: ["Sélectionner la section", "Désélectionner la section", "Sélectionner le créneau", "Désélectionner le créneau", "Chants qui changent de créneau"],
+    it: ["Seleziona sezione", "Deseleziona sezione", "Seleziona blocco", "Deseleziona blocco", "Canti che cambiano blocco"],
+  }[getActiveLanguage()];
+  const changes = merged ? changedSongSlots(draft, items, omitted, merged, at) : [];
+  const replacementChanges = template ? [] : changedSongSlots([], items, omitted, selected, 0);
+  function timingWarning(lines: string[], action: string) {
+    return lines.length > 0 && <div role="status">{action} · {moved}
+      <ul>{lines.map(line => <li key={line} data-no-translate>{line}</li>)}</ul>
+    </div>;
+  }
+  const groups = new Map(liveSegments(items).map(segment => [segment.anchor, segment]));
+  function groupButton(start: number, end: number, section: boolean) {
+    const indices = items.slice(start, end).flatMap((row, offset) => section || !row.isSectionHeading ? [start + offset] : []);
+    if (indices.length < 2) return null;
+    const include = indices.some(i => omitted.has(i));
+    return <button type="button" className="button button-quiet" onClick={() => {
+      const next = new Set(omitted);
+      for (const i of indices) {
+        if (include) next.delete(i);
+        else next.add(i);
+      }
+      change(next);
+    }}>{section ? (include ? selectSection : clearSection) : (include ? selectSlot : clearSlot)} ({indices.length})</button>;
+  }
+  function groupControl(index: number) {
+    if (items[index].isSectionHeading) {
+      const end = items.findIndex((row, i) => i > index && row.isSectionHeading);
+      return groupButton(index, end < 0 ? items.length : end, true);
+    }
+    const segment = groups.get(index);
+    return segment && groupButton(segment.start, segment.end, false);
+  }
   const roles = new Set(selected.flatMap(effectiveServicePlanRoles).map(roleKey));
   const slots = template && templateRoster(template.positions,
     template.source.positions.filter(slot => roles.has(roleKey(slot.name))), true);
@@ -173,6 +237,7 @@ function AgendaSelection({ items, draft, onCopy, template }: {
           {item.durationMinutes != null && " · " + item.durationMinutes + " min"}
           {item.arrangementUnavailable && " · " + unavailableArrangementLabels[getActiveLanguage()]}
         </label>
+        {groupControl(index)}
       </li>)}</ol>
     </details>
     <small>{template?.help ?? help}</small>
@@ -189,10 +254,12 @@ function AgendaSelection({ items, draft, onCopy, template }: {
         <option value="end">{end}</option>
       </select></label>
       <small>{timingHelp}</small>
+      {timingWarning(changes, insert)}
       {draft.length + selected.length > 100 && <small role="alert">{limit} ({draft.length + selected.length}/100)</small>}
       <button className="button button-secondary" type="button" disabled={!merged || Boolean(slots && slots.length > 40)}
         onClick={() => { if (merged) onCopy(merged, slots); }}>{insert} ({selected.length})</button>
     </>}
+    {timingWarning(replacementChanges, translate("events.copyAgendaDraft"))}
     {!template && <button className="button button-secondary" type="button" disabled={!selected.length || selected.length > 100} onClick={() => {
       onCopy(selected);
     }}>{translate("events.copyAgendaDraft")}</button>}

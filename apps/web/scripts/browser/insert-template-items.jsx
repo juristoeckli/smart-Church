@@ -1,6 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { InsertTemplateItems } from "../../src/CopyEventAgenda";
+import { InsertTemplateItems, changedSongSlots, insertAgendaItems } from "../../src/CopyEventAgenda";
 
 const button = text => [...document.querySelectorAll("button")].find(el => el.textContent.includes(text));
 async function waitFor(condition) {
@@ -44,6 +44,39 @@ async function check() {
       slots.length !== 2 || slots[0] !== roster[0] || slots[1].name !== "Band") throw Error("Invalid template merge");
   button("Undo insertion").click();
   await waitFor(() => result[0] === original && result[1] === roster);
+  const anchor = { title: "Opening", durationMinutes: 5 };
+  const song = { title: "Reprise", durationMinutes: 0, songId: "s" };
+  const block = [anchor, song];
+  const split = insertAgendaItems(block, [{title: "Reading"}], 1);
+  if (changedSongSlots(block, [{title: "Reading"}], new Set(), split, 1)[0] !== "#3 Reprise → #2 Reading")
+    throw Error("Missed changed draft slot");
+  const replacement = [{ title: "Talk" }, anchor, song];
+  if (changedSongSlots([], replacement, new Set([1]), [replacement[0], song], 0)[0] !== "#2 Reprise → #1 Talk")
+    throw Error("Missed changed replacement slot");
+  const restricted = [{ ...anchor, songRestricted: true }, song];
+  const join = insertAgendaItems(restricted, [song], 2);
+  if (changedSongSlots(restricted, [song], new Set(), join, 2)[0] !== "#3 Reprise → #1 —")
+    throw Error("Restricted slot leaked");
+  template.items = [{ title: "Music", isSectionHeading: true }, ...block,
+    { title: "Words", isSectionHeading: true }, { title: "Reading" }];
+  insertView(original, roster);
+  await waitFor(() => !button("Undo insertion"));
+  picker.value = "t";
+  picker.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => button("Clear section"));
+  document.querySelector("details details summary").click();
+  button("Clear section").click();
+  await waitFor(() => button("Insert selected").textContent.includes("(2)"));
+  button("Select section").click();
+  await waitFor(() => button("Insert selected").textContent.includes("(5)"));
+  button("Clear shared slot").click();
+  await waitFor(() => button("Insert selected").textContent.includes("(3)"));
+  button("Select shared slot").click();
+  await waitFor(() => button("Insert selected").textContent.includes("(5)"));
+  document.querySelectorAll("li input")[1].click();
+  await waitFor(() => document.body.textContent.includes("Reprise → #2 Talk"));
+  document.querySelectorAll("li input")[1].click();
+  await waitFor(() => !document.body.textContent.includes("Songs changing time slots"));
 }
 check().then(() => { document.body.textContent = "PASS template insertion"; })
   .catch(error => { document.body.textContent = "FAIL " + error; });
