@@ -120,7 +120,9 @@ function ArrangementImpact({ song, draft, events, today, plans }: {
   const after = draft.arrangements.find(item => item.isDefault);
   const changed = Boolean(after && draft.defaultArrangementChanged && (!after.id || after.id !== before?.id));
   const removed = song?.arrangements.filter(item => item.active && !draft.arrangements.some(candidate => candidate.id === item.id)) ?? [];
-  const active = changed || removed.length > 0;
+  const restored = song?.arrangements.filter(item => !item.active && draft.arrangements.some(candidate => candidate.id === item.id)) ?? [];
+  const affected = [...removed, ...restored];
+  const active = changed || affected.length > 0;
   const usage = useMemo(() => {
     if (!active || !events || !song) return [];
     const implicit = new Set(events.filter(event => event.timePlan?.some(item =>
@@ -137,26 +139,29 @@ function ArrangementImpact({ song, draft, events, today, plans }: {
     fr: ["Prochains cultes concernés", "Planning indisponible", "Arrangement supprimé", "Arrangement par défaut"],
     it: ["Prossimi culti interessati", "Programma non disponibile", "Arrangiamento rimosso", "Arrangiamento predefinito"],
   }[getActiveLanguage()];
+  const restoredLabel = { en: "Restored arrangement", de: "Wiederhergestelltes Arrangement",
+    fr: "Arrangement restauré", it: "Arrangiamento ripristinato" }[getActiveLanguage()];
+  const changeLabel = (id: string) => restored.some(item => item.id === id) ? restoredLabel : removedLabel;
   const defaultRemoved = removed.some(item => item.id === before?.id);
   const label = (item?: { name: string; key?: string; bpm?: number | null }) =>
     [item?.name, item?.key, item?.bpm && item.bpm + " BPM"].filter(Boolean).join(" · ") || "—";
-  const templates = affectedSongTemplates(plans, song.id, changed || defaultRemoved, new Set(removed.map(item => item.id)));
+  const templates = affectedSongTemplates(plans, song.id, changed || defaultRemoved, new Set(affected.map(item => item.id)));
   const templateLabel = {
     en: "Affected service templates", de: "Betroffene Ablaufvorlagen",
     fr: "Modèles de culte concernés", it: "Modelli di culto interessati",
   }[getActiveLanguage()];
   const impacts = usage.flatMap(({ event, usesDefault }) => {
     const implicit = (changed || defaultRemoved) && usesDefault;
-    const lost = removed.filter(item => event.arrangements.includes(item.id));
-    return implicit || lost.length ? [{ event, implicit, lost }] : [];
+    const impacted = affected.filter(item => event.arrangements.includes(item.id));
+    return implicit || impacted.length ? [{ event, implicit, impacted }] : [];
   });
   return <aside className="arrangement-impact directory-card">
     <strong>{heading} · {events ? impacts.length : unavailable}</strong>
     {(changed || defaultRemoved) && <p>{defaultLabel} · <span data-no-translate>{label(before)} → {label(after ?? draft.arrangements[0])}</span></p>}
-    <ul>{impacts.map(({ event, implicit, lost }) => <li key={event.id}>
+    <ul>{impacts.map(({ event, implicit, impacted }) => <li key={event.id}>
       {formatUserDate(event.eventDate)} {event.startTime} · <span data-no-translate>{event.title}</span>
       {implicit && <small> · {defaultLabel}</small>}
-      {lost.map(item => <small key={item.id}> · {removedLabel} · <span data-no-translate>{label(item)}</span></small>)}
+      {impacted.map(item => <small key={item.id}> · {changeLabel(item.id)} · <span data-no-translate>{label(item)}</span></small>)}
     </li>)}</ul>
     {templates.length > 0 && <details open>
       <summary>{templateLabel} · {templates.length}</summary>
@@ -164,7 +169,7 @@ function ArrangementImpact({ song, draft, events, today, plans }: {
         <strong data-no-translate>{template.name}</strong>
         <ul>{template.items.map(item => <li key={item.number}>
           <span data-no-translate>#{item.number} · {item.title}</span> · {item.arrangementId
-            ? <>{removedLabel} · <span data-no-translate>{label(removed.find(candidate => candidate.id === item.arrangementId))}</span></>
+            ? <>{changeLabel(item.arrangementId)} · <span data-no-translate>{label(affected.find(candidate => candidate.id === item.arrangementId))}</span></>
             : defaultLabel}
         </li>)}</ul>
       </div>)}
@@ -199,6 +204,8 @@ const upcomingLabels = {
   it: ["Da oggi", "Prossimi 30 giorni", "Prossimi 90 giorni", "Periodo futuro", "In programma", "Non in programma nel periodo", "Prossimo utilizzo", "In programma ({count})", "Esporta brani in programma"],
 };
 
+const archivedUsageLabels = { en: "Uses an archived arrangement", de: "Verwendet ein archiviertes Arrangement",
+  fr: "Utilise un arrangement archivé", it: "Usa un arrangiamento archiviato" };
 const selectionLabels = {
   en: ["Uses the current default", "Unavailable arrangement"],
   de: ["Verwendet das aktuelle Standardarrangement", "Arrangement nicht verfügbar"],
@@ -347,6 +354,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
     date !== "" && (upcoming ? date < today : date >= today));
   const usageRangeInvalid = customUsage && (reversed || outsidePeriod);
   const [exactUsage, setExactUsage] = useState(false);
+  const archivedUsage = canManage && usageFilter === "archived";
   const selection = usageFilter === "default" || usageFilter === "unavailable" ? usageFilter : "all";
   const songUsage = useMemo(() => {
     if (!usageEvents || usageRangeInvalid) return undefined;
@@ -470,12 +478,17 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
     return [...planned.keys()].flatMap(id => { const song = byId.get(id); return song ? [song] : []; });
   }, [songs, songStatus, planned]);
   const usage = useMemo(() => {
+    if (songUsage && archivedUsage) {
+      return matchingArrangementUsage(songUsage, new Map(activeSongs.map(song => [
+        song.id, new Set(song.arrangements.filter(item => !item.active).map(item => item.id)),
+      ] as const)));
+    }
     if (!songUsage || selection === "unavailable" || !exactUsage || (!keyFilter && !sourceFilter && !bpmFilter && !meterFilter)) return songUsage;
     const allowed = new Map(activeSongs.map(song => [
       song.id, new Set(availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter, bpmFilter, meterFilter).map(item => item.id)),
     ] as const));
     return matchingArrangementUsage(songUsage, allowed);
-  }, [songUsage, selection, exactUsage, activeSongs, planned, keyFilter, sourceFilter, bpmFilter, meterFilter]);
+  }, [songUsage, archivedUsage, selection, exactUsage, activeSongs, planned, keyFilter, sourceFilter, bpmFilter, meterFilter]);
   const arrangementFilters = useMemo(() => {
     const tempos = new Set<number>();
     const meters = new Set<string>();
@@ -551,7 +564,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
     return matches;
   }, [songsMatchingOtherFilters, tagFilter, planned, usage, usageOrder, upcoming]);
 
-  const selectionLabel = selection === "all" ? "" : selectionLabels[getActiveLanguage()][selection === "default" ? 0 : 1];
+  const selectionLabel = archivedUsage ? archivedUsageLabels[getActiveLanguage()] : selection === "all" ? "" : selectionLabels[getActiveLanguage()][selection === "default" ? 0 : 1];
   const [usageExportLabel, ...usageHeaders] = usageExport[getActiveLanguage()];
   function downloadSongUsage() {
     if (!canManage || !usage || !filteredSongs.length) return;
@@ -855,7 +868,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
         </div>}
         {!songDraft && usageEvents && <div className="form-row">
           {(keyFilter || sourceFilter || bpmFilter || meterFilter) && <label className="qualification-manager-active">
-            <input type="checkbox" disabled={selection === "unavailable"} checked={selection !== "unavailable" && exactUsage} onChange={event => setExactUsage(event.currentTarget.checked)} />
+            <input type="checkbox" disabled={archivedUsage || selection === "unavailable"} checked={!archivedUsage && selection !== "unavailable" && exactUsage} onChange={event => setExactUsage(event.currentTarget.checked)} />
             {exactUsageLabels[getActiveLanguage()]}
           </label>}
           <EventCalendarFilter index={calendarIndex} value={usageCalendar} onChange={setUsageCalendar} songUsage />
@@ -876,6 +889,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
             <option value="all">{translate("events.songUsageAny")}</option><option value="used">{(combined || upcoming ? future[4] : translate("events.songUsageScheduled"))}</option>
             <option value="unused">{(combined || upcoming ? future[5] : translate("events.songUsageUnused"))}</option>
             {(upcoming || combined) && <option value="default">{selectionLabels[getActiveLanguage()][0]}</option>}
+            {canManage && <option value="archived">{archivedUsageLabels[getActiveLanguage()]}</option>}
             <option value="unavailable">{selectionLabels[getActiveLanguage()][1]}</option>
           </select></label>
           {!planned && <label>{translate("events.songUsageOrder")}<select disabled={usageRangeInvalid} value={usageOrder} onChange={event => setUsageOrder(event.target.value)}>
