@@ -157,7 +157,7 @@ try {
   }});
   const warning = headers=>warnings.inject({url:"/api/events/"+service+"/volunteer-conflicts",headers});
   assert.equal((await warning({})).statusCode,403);
-  assert.deepEqual((await warning({manager:"yes",other:"yes"})).json().conflicts,[]);
+  assert.deepEqual((await warning({manager:"yes",other:"yes"})).json(),{conflicts:[],incomplete:true});
   await db.query("BEGIN");
   try {
     const slots = [{name:"Audio",contactId:people[0]},{name:"Audio",contactId:people[0],sourceResponseStatus:"declined"},
@@ -167,6 +167,7 @@ try {
     const response = await warning({manager:"yes"});
     assert.equal(response.statusCode,200,response.body);
     const own = [0,3].map(positionIndex=>({positionIndex,name:"Audio",contactId:people[0],absent:true,overlap:false}));
+    assert.equal(response.json().incomplete,false);
     assert.deepEqual(response.json().conflicts,own);
     const enabled = isServerModuleEnabled("event-absences");
     try {

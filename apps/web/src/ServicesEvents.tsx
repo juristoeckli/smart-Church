@@ -52,7 +52,7 @@ import { ServiceEventFilesPanel } from "./ServiceEventFilesPanel";
 import { ChurchToolsEventAttachments } from "./ChurchToolsEventAttachments";
 import { VolunteerQualificationReview, type VolunteerQualification } from "./VolunteerQualificationReview";
 import { VolunteerQualificationVerification } from "./VolunteerQualificationVerification";
-import { EventVolunteerAvailabilityWarning, VolunteerAvailability } from "./VolunteerAvailability";
+import { EventVolunteerAvailabilityWarning, MarkedAvailabilityReview, VolunteerAvailability } from "./VolunteerAvailability";
 import { allowedScheduleView, readScheduleView, rememberScheduleView, type ScheduleView } from "./schedule-view";
 import { AttendanceFilters, emptyAttendanceFilters } from "./AttendanceFilters";
 import { AttendanceTrends } from "./AttendanceTrends";
@@ -2332,6 +2332,9 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
                   : <small role="status">{translate("events.markedMailEmpty")}</small>
             )}
           </>}
+          {canManage && comparisonAvailable && eventsDepartmentId === departmentId && markedStaffingEventIds.length > 0 &&
+            <MarkedAvailabilityReview key={departmentId + ":" + markedStaffingEventIds.join(",")} marked={staffingComparison.marked}
+              schedule={events} departmentId={departmentId} onOpenSlot={openRosterSlot} t={translateEventText} />}
           {canManage && comparisonAvailable && eventsDepartmentId === departmentId && markedStaffingEventIds.length >= 2 &&
             <MultiEventStaffing schedule={events} onOpenSlot={openRosterSlot} key={departmentId + ":" + markedStaffingEventIds.join(",")} eventIds={markedStaffingEventIds}
               markedEvents={events.filter(item => staffingComparison.marked.has(item.id))}

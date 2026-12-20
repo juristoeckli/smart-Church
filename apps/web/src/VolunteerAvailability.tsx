@@ -176,9 +176,53 @@ export function VolunteerAvailability({ departmentId, csrfToken, t, onChanged }:
   </details>;
 }
 
-export function EventVolunteerAvailabilityWarning({ departmentId, event, schedule, onOpenSlot, t }: {
-  departmentId: string; event: ServiceEvent; schedule: readonly ServiceEvent[]; onOpenSlot: (event: ServiceEvent, index: number) => void; t: Translate;
+type ReviewProps = {
+  departmentId: string;
+  schedule: readonly ServiceEvent[];
+  onOpenSlot: (event: ServiceEvent, index: number) => void;
+  t: Translate;
+};
+
+export function MarkedAvailabilityReview({ marked, ...props }: ReviewProps & { marked: ReadonlySet<string> }) {
+  const [open, setOpen] = useState(false);
+  const [page, setPage] = useState(0);
+  const [revision, setRevision] = useState(0);
+  const [title, previous, next, refresh, omitted] = {
+    en: ["Check marked rosters", "Previous", "Next", "Check this page again", "Cancelled or unavailable"],
+    de: ["Markierte Dienstpläne prüfen", "Zurück", "Weiter", "Seite erneut prüfen", "Abgesagt oder nicht verfügbar"],
+    fr: ["Vérifier les plannings sélectionnés", "Précédent", "Suivant", "Revérifier cette page", "Annulés ou indisponibles"],
+    it: ["Verifica i turni selezionati", "Precedente", "Avanti", "Ricontrolla la pagina", "Annullati o non disponibili"],
+  }[getActiveLanguage()];
+  const selected = props.schedule.filter(row => marked.has(row.id) && !row.cancelledAt)
+    .sort((a, b) => a.eventDate.localeCompare(b.eventDate) || a.startTime.localeCompare(b.startTime));
+  const count = Math.ceil(selected.length / 5);
+  const active = Math.max(0, Math.min(page, count - 1));
+  return <details className="event-multi-staffing" onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary>{title} · {selected.length}</summary>
+    {open && <>
+      {marked.size > selected.length && <p>{omitted} · {marked.size - selected.length}</p>}
+      {count > 0 && <div className="event-actions">
+        {count > 1 && <>
+          <button className="button button-quiet" type="button" disabled={!active} onClick={() => setPage(active - 1)}>{previous}</button>
+          <span aria-live="polite">{active + 1} / {count}</span>
+          <button className="button button-quiet" type="button" disabled={active + 1 >= count} onClick={() => setPage(active + 1)}>{next}</button>
+        </>}
+        <button className="button button-quiet" type="button" onClick={() => setRevision(n => n + 1)}>{refresh}</button>
+      </div>}
+      {selected.slice(active * 5, active * 5 + 5).map(event =>
+        <article key={event.id + ":" + revision}>
+          <h3>{formatUserDate(event.eventDate)} {event.isAllDay ? props.t("All day") : event.startTime?.slice(0, 5)}
+            {" · "}<span data-no-translate>{event.title}</span></h3>
+          <EventVolunteerAvailabilityWarning {...props} event={event} review />
+        </article>)}
+    </>}
+  </details>;
+}
+
+export function EventVolunteerAvailabilityWarning({ departmentId, event, schedule, onOpenSlot, t, review }: ReviewProps & {
+  event: ServiceEvent; review?: boolean;
 }) {
+  const [loading, setLoading] = useState(true);
   const eventId = event.id;
   const [retry, setRetry] = useState(0);
   const [incomplete, setIncomplete] = useState(false);
@@ -187,6 +231,7 @@ export function EventVolunteerAvailabilityWarning({ departmentId, event, schedul
   useEffect(() => {
     const controller = new AbortController();
     setConflicts([]);
+    setLoading(true);
     setIncomplete(false);
     void fetch(`/api/events/${eventId}/volunteer-conflicts`, { signal: controller.signal, headers: { "x-department-id": departmentId } })
       .then(async (response) => {
@@ -199,8 +244,9 @@ export function EventVolunteerAvailabilityWarning({ departmentId, event, schedul
           item && typeof item.name === "string" && typeof item.positionIndex === "number"
           && Number.isSafeInteger(item.positionIndex) && item.positionIndex >= 0);
         setConflicts(valid);
-        setIncomplete(valid.length !== data.conflicts.length);
-      }).catch(() => { if (!controller.signal.aborted) setIncomplete(true); });
+        setIncomplete(data.incomplete === true || valid.length !== data.conflicts.length);
+      }).catch(() => { if (!controller.signal.aborted) setIncomplete(true); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [departmentId, eventId, event, retry]);
   const [warning, tryAgain] = {
@@ -215,6 +261,15 @@ export function EventVolunteerAvailabilityWarning({ departmentId, event, schedul
     fr: ["Absence", "Autre service en même temps"],
     it: ["Assenza", "Turno sovrapposto"],
   }[getActiveLanguage()];
+  if (review && (loading || (!incomplete && !conflicts.length))) {
+    const [checking, clear] = {
+      en: ["Checking availability…", "No conflicts found"],
+      de: ["Verfügbarkeit wird geprüft…", "Keine Konflikte gefunden"],
+      fr: ["Vérification des disponibilités…", "Aucun conflit détecté"],
+      it: ["Verifica in corso…", "Nessun conflitto rilevato"],
+    }[getActiveLanguage()];
+    return <p role="status">{loading ? checking : clear}</p>;
+  }
   return incomplete || conflicts.length ? <section className="event-details-section">
     <h3>{t("Volunteer availability conflicts")}</h3>
     {incomplete && <p role="status">{warning} <button type="button" className="button button-quiet"

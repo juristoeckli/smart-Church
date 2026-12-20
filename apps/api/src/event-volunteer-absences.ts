@@ -233,7 +233,7 @@ export function registerEventVolunteerAbsenceRoutes(app: FastifyInstance, deps: 
         AND COALESCE(response.status,position.item->>'sourceResponseStatus','pending') <> 'declined'
     ) SELECT * FROM conflicts WHERE absent OR duties IS NOT NULL
       ORDER BY "positionIndex"`, [departmentId, request.params.id, ...staffingPrivacyLabels, window?.startsAtUtc ?? null, window?.endsAtUtc ?? null]);
-    return reply.header("Cache-Control", "private, no-store").send({ conflicts: result.rows.map(({ duties, ...conflict }) =>
+    return reply.header("Cache-Control", "private, no-store").send({ incomplete: !window?.startsAtUtc, conflicts: result.rows.map(({ duties, ...conflict }) =>
       duties ? { ...conflict, overlap: true, duties } : { ...conflict, overlap: false }) });
   });
 }
