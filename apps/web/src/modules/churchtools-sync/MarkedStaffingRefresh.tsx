@@ -27,6 +27,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   events: T[]; departmentId: string; csrfToken: string;
   t: (key: string) => string; onRefreshed?: (signal: AbortSignal) => Promise<void>;
 }) {
+  const [gap, setGap] = useState("");
   const [reviewed, setReviewed] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number }>();
   const [filter, setFilter] = useState<"all" | "review" | "failed" | "pending" | "checked" | "changed" | "unchanged">("all");
@@ -45,6 +46,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     selected.current = ids;
     if (running.current) stop.current = true;
     setFilter("all");
+    setGap("");
     setReports(previous => Object.keys(previous).every(id => ids.has(id))
       ? previous : Object.fromEntries(Object.entries(previous).filter(([id]) => ids.has(id))));
   }, [selection]);
@@ -72,7 +74,29 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   }[getActiveLanguage()];
   const names = { all, review, failed: failedLabel, pending, checked, changed, unchanged };
   const active = groups[filter].length ? filter : "all";
-  const ready = groups[active].filter(event => reports[event.id]?.comparison?.revision);
+  const [coverageLabel, vacant, unverified, wholeEvent] = {
+    en: ["After refresh", "Vacant", "Unverified", "Applying updates the entire event roster."],
+    de: ["Nach der Aktualisierung", "Offen", "Nicht verifiziert", "Die Aktualisierung betrifft den gesamten Dienstplan des Anlasses."],
+    fr: ["Après actualisation", "Vacants", "Non vérifiés", "La mise à jour concerne tout le planning de l’événement."],
+    it: ["Dopo l’aggiornamento", "Liberi", "Non verificati", "L’aggiornamento riguarda tutti i turni dell’evento."],
+  }[getActiveLanguage()];
+  const gaps = new Map<string, { label: string; count: number; ids: Set<string> }>();
+  for (const event of groups[active]) {
+    for (const row of reports[event.id]?.comparison?.roles ?? []) {
+      for (const kind of ["vacant", "unverified"] as const) {
+        const count = row.coverage?.proposed?.[kind];
+        if (!count) continue;
+        const key = JSON.stringify([kind, row.category, row.role]);
+        const label = [kind === "vacant" ? vacant : unverified, row.category, row.role].filter(Boolean).join(" · ");
+        const entry = gaps.get(key) ?? { label, count: 0, ids: new Set<string>() };
+        entry.count += count;
+        entry.ids.add(event.id);
+        gaps.set(key, entry);
+      }
+    }
+  }
+  const visible = gap ? groups[active].filter(event => gaps.get(gap)?.ids.has(event.id)) : groups[active];
+  const ready = visible.filter(event => reports[event.id]?.comparison?.revision);
   const applyLabel = { en: "Apply compared rosters", de: "Verglichene Dienstpläne übernehmen",
     fr: "Appliquer les plannings comparés", it: "Applica i turni confrontati" }[getActiveLanguage()];
   async function run(batch: T[], restart = false, compare = reviewed) {
@@ -82,6 +106,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     running.current = controller;
     stop.current = false;
     setFilter("all");
+    setGap("");
     if (compare) setReviewed(true);
     if (restart) setReports({});
     try {
@@ -123,13 +148,22 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     <summary>{title} ({targets.length})</summary>
     {events.length > targets.length && <small>{skipped} · {events.length - targets.length}</small>}
     {!progress && remaining.length < targets.length && <label>{results}
-      <select value={active} onChange={e => setFilter(e.currentTarget.value as keyof typeof groups)}>
+      <select value={active} onChange={e => { setGap(""); setFilter(e.currentTarget.value as keyof typeof groups); }}>
         {(Object.keys(groups) as Array<keyof typeof groups>).filter(key =>
           (key !== "changed" && key !== "unchanged") || groups[key].length > 0).map(key =>
           <option key={key} value={key} disabled={!groups[key].length}>{names[key]} ({groups[key].length})</option>)}
       </select>
     </label>}
-    <ol aria-live="polite">{groups[active].map(event => <li key={event.id}>
+    {!progress && (gaps.size > 0 || gap) && <label>{coverageLabel}
+      <select value={gap} onChange={e => setGap(e.currentTarget.value)}>
+        <option value="">{all} ({groups[active].length})</option>
+        {gap && !gaps.has(gap) && <option value={gap} disabled>— (0)</option>}
+        {[...gaps].sort((a, b) => a[1].label.localeCompare(b[1].label)).map(([key, entry]) =>
+          <option key={key} value={key} data-no-translate>{entry.label} ({entry.count})</option>)}
+      </select>
+    </label>}
+    {gap && <small>{wholeEvent}</small>}
+    <ol aria-live="polite">{visible.map(event => <li key={event.id}>
       {formatUserDate(event.eventDate)} · {event.startTime} · <span data-no-translate>{event.title}</span>
       {reports[event.id]?.comparison?.positionsChanged !== undefined &&
         <strong> · {reports[event.id].comparison?.positionsChanged ? changed : unchanged}</strong>}
@@ -147,16 +181,16 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     {progress ? <button type="button" className="button button-secondary" onClick={() => { stop.current = true; }}>
       {halt} ({progress.current}/{progress.total})
     </button> : <>
-      {(active === "all" || active === "review") && reviewEvents.length > 0 && <button type="button" className="button button-secondary"
+      {!gap && (active === "all" || active === "review") && reviewEvents.length > 0 && <button type="button" className="button button-secondary"
         disabled={disabled} onClick={() => void run(reviewEvents)}>{recheck} ({reviewEvents.length})</button>}
-      {active === "all" && <button type="button" className="button button-secondary" disabled={disabled}
+      {!gap && active === "all" && <button type="button" className="button button-secondary" disabled={disabled}
         onClick={() => void run(targets, true, true)}>{t("Compare ChurchTools staffing")} ({targets.length})</button>}
       {reviewed && ready.length > 0 && <button type="button" className="button button-secondary" disabled={disabled}
         onClick={() => void run(ready, false, false)}>{applyLabel} ({ready.length})</button>}
       {!reviewed && active === "all" && <button type="button" className="button button-secondary" disabled={disabled} onClick={() => void run(targets, true)}>{start}</button>}
-      {(active === "all" || active === "failed") && failedEvents.length > 0 && <button type="button" className="button button-secondary"
+      {!gap && (active === "all" || active === "failed") && failedEvents.length > 0 && <button type="button" className="button button-secondary"
         disabled={disabled} onClick={() => void run(failedEvents)}>{retry} ({failedEvents.length})</button>}
-      {(active === "all" || active === "pending") && remaining.length > 0 && remaining.length < targets.length && <button type="button" className="button button-secondary"
+      {!gap && (active === "all" || active === "pending") && remaining.length > 0 && remaining.length < targets.length && <button type="button" className="button button-secondary"
         disabled={disabled} onClick={() => void run(remaining)}>{resume} ({remaining.length})</button>}
     </>}
   </details>;

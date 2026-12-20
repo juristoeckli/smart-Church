@@ -17,7 +17,8 @@ window.fetch = async (url, options = {}) => {
     revision: "a".repeat(64), positionsChanged: !url.includes("/c/staffing/"), reopened: url.includes("/a/staffing/") ? 1 : 0,
     roles: [
       { role: "Predigt", category: "Programm", source: 2, saved: 1, proposed: 2, reviewReasons: { assigneeChanged: 1 } },
-      { role: "Audio", source: 1, saved: 1, proposed: 1 },
+      { role: "Audio", category: url.includes("/c/staffing/") ? "Band" : "Tech", source: 1, saved: 1, proposed: 1,
+        coverage: { proposed: url.includes("/c/staffing/") ? { unverified: 1 } : { vacant: 1 } } },
     ],
     sourcePositions: 3, savedPositions: 2, proposedPositions: 3,
     imported: 1, filled: 0, contactsLinked: 0, responsesUpdated: 0, redacted: 0, reviewRequired: 1,
@@ -83,6 +84,15 @@ async function check() {
   button("Compare ChurchTools staffing (3)").click();
   await tick();
   const filter = document.querySelector("select");
+  const gaps = document.querySelectorAll("select")[1];
+  for (const [label, expected] of [["Unverified · Band · Audio (1)", true], ["Vacant · Tech · Audio (1)", false]]) {
+    gaps.value = [...gaps.options].find(option => option.textContent === label).value;
+    gaps.dispatchEvent(new Event("change", { bubbles: true }));
+    await tick();
+    if (document.body.innerText.includes("Unchanged event") !== expected || rows().length !== 2 ||
+        !button("Apply compared rosters (1)") || button("Retry failed events") || calls.length !== 8)
+      throw Error("Coverage must distinguish vacant and unverified duties without including hidden events");
+  }
   filter.value = "changed";
   filter.dispatchEvent(new Event("change", { bubbles: true }));
   await tick();
