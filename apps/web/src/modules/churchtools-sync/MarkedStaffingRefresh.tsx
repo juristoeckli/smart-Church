@@ -4,11 +4,11 @@ import { getActiveLanguage } from "../../i18n";
 import { formatUserDate } from "../../date-format";
 import { refreshEventStaffing, type StaffingRefreshReport } from "./EventStaffingRefresh";
 
-const reviewLabels = {
-  en: ["Show only events needing review", "Recheck events needing review"],
-  de: ["Nur Anlässe mit Prüfbedarf anzeigen", "Diese Anlässe erneut prüfen"],
-  fr: ["Afficher uniquement les événements à vérifier", "Revérifier ces événements"],
-  it: ["Mostra solo gli eventi da verificare", "Ricontrolla questi eventi"],
+const resultLabels = {
+  en: ["Staffing results", "All events", "Needs review", "Not checked", "Checked", "Recheck events needing review"],
+  de: ["Ergebnisse der Dienstplanung", "Alle Anlässe", "Prüfbedarf", "Noch nicht geprüft", "Geprüft", "Diese Anlässe erneut prüfen"],
+  fr: ["Résultats des affectations", "Tous les événements", "À vérifier", "Non vérifiés", "Vérifiés", "Revérifier ces événements"],
+  it: ["Risultati dei turni", "Tutti gli eventi", "Da verificare", "Non controllati", "Controllati", "Ricontrolla questi eventi"],
 };
 
 const labels = {
@@ -28,7 +28,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   t: (key: string) => string; onRefreshed?: (signal: AbortSignal) => Promise<void>;
 }) {
   const [progress, setProgress] = useState<{ current: number; total: number }>();
-  const [reviewOnly, setReviewOnly] = useState(false);
+  const [filter, setFilter] = useState<"all" | "review" | "failed" | "pending" | "checked">("all");
   const [reports, setReports] = useState<Record<string, { messages: string[]; failed: boolean; needsReview: boolean }>>({});
   const running = useRef<AbortController | null>(null);
   const stop = useRef(false);
@@ -37,18 +37,27 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     (event.importedFrom === "churchtools" || event.churchToolsAttachmentSource));
   if (!targets.length) return null;
   const [title, start, halt, skipped, retry, resume, failedLabel] = labels[getActiveLanguage()];
-  const [showReview, recheck] = reviewLabels[getActiveLanguage()];
-  const reviewEvents = targets.filter(event => reports[event.id]?.needsReview);
-  const filtered = reviewOnly && reviewEvents.length > 0;
-  const failedEvents = targets.filter(event => reports[event.id]?.failed);
-  const remaining = targets.filter(event => !reports[event.id]);
+  const [results, all, review, pending, checked, recheck] = resultLabels[getActiveLanguage()];
+  const groups = {
+    all: targets,
+    review: targets.filter(event => reports[event.id]?.needsReview),
+    failed: targets.filter(event => reports[event.id]?.failed),
+    pending: targets.filter(event => !reports[event.id]),
+    checked: targets.filter(event => {
+      const report = reports[event.id];
+      return report && !report.failed && !report.needsReview;
+    }),
+  };
+  const { review: reviewEvents, failed: failedEvents, pending: remaining } = groups;
+  const names = { all, review, failed: failedLabel, pending, checked };
+  const active = groups[filter].length ? filter : "all";
   async function run(batch: T[], restart = false) {
     if (running.current || disabled || !csrfToken) return;
     onBusy?.(true);
     const controller = new AbortController();
     running.current = controller;
     stop.current = false;
-    setReviewOnly(false);
+    setFilter("all");
     if (restart) setReports({});
     try {
       for (const [index, event] of batch.entries()) {
@@ -76,11 +85,13 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   return <details className="stack">
     <summary>{title} ({targets.length})</summary>
     {events.length > targets.length && <small>{skipped} · {events.length - targets.length}</small>}
-    {!progress && reviewEvents.length > 0 && <label className="event-all-day-toggle">
-      <input type="checkbox" checked={filtered} onChange={e => setReviewOnly(e.currentTarget.checked)} />
-      {showReview} ({reviewEvents.length})
+    {!progress && remaining.length < targets.length && <label>{results}
+      <select value={active} onChange={e => setFilter(e.currentTarget.value as keyof typeof groups)}>
+        {(Object.keys(groups) as Array<keyof typeof groups>).map(key =>
+          <option key={key} value={key} disabled={!groups[key].length}>{names[key]} ({groups[key].length})</option>)}
+      </select>
     </label>}
-    <ol aria-live="polite">{(filtered ? reviewEvents : targets).map(event => <li key={event.id}>
+    <ol aria-live="polite">{groups[active].map(event => <li key={event.id}>
       {formatUserDate(event.eventDate)} · {event.startTime} · <span data-no-translate>{event.title}</span>
       {onOpenPositions && reports[event.id] && <button type="button" className="button button-quiet"
         disabled={Boolean(progress)} onClick={e => onOpenPositions(event, e.currentTarget, report => {
@@ -95,12 +106,12 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     {progress ? <button type="button" className="button button-secondary" onClick={() => { stop.current = true; }}>
       {halt} ({progress.current}/{progress.total})
     </button> : <>
-      {reviewEvents.length > 0 && <button type="button" className="button button-secondary"
+      {(active === "all" || active === "review") && reviewEvents.length > 0 && <button type="button" className="button button-secondary"
         disabled={disabled} onClick={() => void run(reviewEvents)}>{recheck} ({reviewEvents.length})</button>}
-      {!filtered && <button type="button" className="button button-secondary" disabled={disabled} onClick={() => void run(targets, true)}>{start}</button>}
-      {!filtered && failedEvents.length > 0 && <button type="button" className="button button-secondary"
+      {active === "all" && <button type="button" className="button button-secondary" disabled={disabled} onClick={() => void run(targets, true)}>{start}</button>}
+      {(active === "all" || active === "failed") && failedEvents.length > 0 && <button type="button" className="button button-secondary"
         disabled={disabled} onClick={() => void run(failedEvents)}>{retry} ({failedEvents.length})</button>}
-      {!filtered && remaining.length > 0 && remaining.length < targets.length && <button type="button" className="button button-secondary"
+      {(active === "all" || active === "pending") && remaining.length > 0 && remaining.length < targets.length && <button type="button" className="button button-secondary"
         disabled={disabled} onClick={() => void run(remaining)}>{resume} ({remaining.length})</button>}
     </>}
   </details>;
