@@ -1010,6 +1010,7 @@ const serviceEventProperties = {
   timePlan: { type: "array", maxItems: 100, items: { type: "object", additionalProperties: false, required: ["title"], properties: { agendaItemId: { type: "string", format: "uuid" }, section: { type: "string", maxLength: 80 }, title: { type: "string", minLength: 1, maxLength: 160 }, startTime: { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" }, durationMinutes: { type: ["integer", "null", "boolean"], minimum: 0, maximum: 1440 }, notes: { type: "string", maxLength: 500 }, songId: { type: "string", format: "uuid" }, arrangementId: { type: "string", format: "uuid" }, position: { type: "string", maxLength: 80 },
     responsiblePositions: { type: "array", uniqueItems: true, maxItems: 20, items: { type: "string", minLength: 1, maxLength: 80 } },
     songRestricted: { type: "boolean", const: true },
+    arrangementUnavailable: { type: "boolean", const: true },
     responsibleContactIds: { type: "array", uniqueItems: true, maxItems: 20, items: { type: "string", format: "uuid" } },
     responsibilityText: { type: "string", maxLength: 1000 },
     timing: { type: "string", enum: ["before-service", "service"] },

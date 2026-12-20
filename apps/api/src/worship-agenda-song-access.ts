@@ -41,7 +41,7 @@ function agendaItemId(item: ServicePlanItem, recordId: string, index: number) {
 }
 
 function restrictedAgendaItem(item: ServicePlanItem, id: string): ServicePlanItem {
-  const { songId: _song, arrangementId: _arrangement, title: _title, notes: _notes, ...fields } = item;
+  const { songId: _song, arrangementId: _arrangement, arrangementUnavailable: _unavailable, title: _title, notes: _notes, ...fields } = item;
   return { ...fields, agendaItemId: id, title: restrictedSongTitle, songRestricted: true };
 }
 
@@ -78,9 +78,10 @@ function mergeAgenda(input: Plan, target: ReturnType<typeof restrictedRows>, sou
     if (!saved) return id && source.has(id) ? [] : [item];
     if (included.has(id)) return [];
     included.add(id);
-    const { songRestricted: _projection, ...fields } = item;
+    const { songRestricted: _projection, arrangementUnavailable: _unavailable, ...fields } = item;
     return [{ ...fields, title: saved.item.title, notes: saved.item.notes,
-      songId: saved.item.songId, arrangementId: saved.item.arrangementId }];
+      songId: saved.item.songId, arrangementId: saved.item.arrangementId,
+      ...(saved.item.arrangementUnavailable ? { arrangementUnavailable: true as const } : {}) }];
   });
   for (const [id, { item, index }] of target) {
     if (!included.has(id)) merged.splice(index, 0, { ...item, agendaItemId: id });
@@ -95,6 +96,9 @@ export async function prepareWorshipAgendaWrite(
   const plansToCheck = [incoming, ...previous.map(({ items }) => items)];
   const marked = new Set<string>();
   for (const item of incoming) {
+    if (item.arrangementUnavailable && (!item.songId || item.arrangementId || item.songRestricted || item.isSectionHeading)) {
+      return { error: unavailable };
+    }
     if (!item.songRestricted) continue;
     const id = item.agendaItemId?.toLowerCase();
     if (!id || marked.has(id) || item.songId || item.arrangementId) return { error: unavailable };

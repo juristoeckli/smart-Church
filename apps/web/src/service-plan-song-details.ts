@@ -20,22 +20,26 @@ export function rehearsalLinks(song?: WorshipSong, arrangement?: WorshipSongArra
   return { chart: rehearsalUrl(arrangement.chartUrl), audio: rehearsalUrl(arrangement.audioUrl) };
 }
 
-const unavailable = {
+export const defaultArrangementLabels = {
+  en: "Use song default", de: "Liedstandard verwenden", fr: "Utiliser la version par défaut", it: "Usa la versione predefinita",
+};
+
+export const unavailableArrangementLabels = {
   en: "Selected arrangement unavailable", de: "Ausgewähltes Arrangement nicht verfügbar",
   fr: "Arrangement sélectionné indisponible", it: "Arrangiamento selezionato non disponibile",
 };
 
 export function planSongFields(song: WorshipSong, arrangement?: WorshipSongArrangement, selectedId?: string | null,
-  language: keyof typeof unavailable = "en") {
+  language: keyof typeof unavailableArrangementLabels = "en") {
   if (selectedId === null || (selectedId && arrangement?.id !== selectedId)) {
-    return { name: unavailable[language], key: undefined, bpm: undefined, meter: undefined };
+    return { name: unavailableArrangementLabels[language], key: undefined, bpm: undefined, meter: undefined };
   }
   return { name: arrangement?.name, key: arrangement?.key || song.defaultKey,
     bpm: arrangement?.bpm ?? song.bpm, meter: arrangement?.timeSignature || song.timeSignature };
 }
 
 export function servicePlanSongDetails(song: WorshipSong, arrangement?: WorshipSongArrangement, selectedId?: string | null,
-  language: keyof typeof unavailable = "en"): string {
+  language: keyof typeof unavailableArrangementLabels = "en"): string {
   const { name, key, bpm, meter } = planSongFields(song, arrangement, selectedId, language);
   return [song.title, name, key && `Key: ${key}`, bpm && `${bpm} BPM`, meter].filter(Boolean).join(" · ");
 }
