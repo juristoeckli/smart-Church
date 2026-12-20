@@ -94,5 +94,24 @@ const before = reads;
 select.form.requestSubmit();
 await waitFor(() => reads > before && select.form.querySelector('[role="alert"]')?.textContent === "Concurrent edit");
 if (select.form.elements.eventDate.value !== "2099-03-10") throw Error("Conflict lost the unsaved draft");
+const mutations = [];
+window.fetch = async (url, options) => {
+  if (options?.method && options.method !== "GET") mutations.push(String(url));
+  if (url === "/api/events") return Response.json([
+    { ...event, id: "before", title: "Prior service", eventDate: "2020-01-01", positions: [{ name: "Audio", contactId: "lee", responseStatus: "accepted" }] },
+    { ...event, title: "Upcoming service", positions: [{ name: "Band" }, { name: "Audio" }] },
+  ]);
+  return ["/api/resources", "/api/service-plan-templates", "/api/worship/songs", "/api/event-position-swaps", "/api/events/volunteer-qualifications"].includes(url) ? Response.json([]) : Response.json({}, {status: 404});
+};
+root.render(<ServicesEvents key="workload" accountId="manager" departmentId="site" departmentLocation="Test"
+  departmentTimeZone="Europe/Zurich" contacts={[{ id: "lee", firstName: "Lee", lastName: "Example", status: "member" }]}
+  canManage csrfToken="test" onNotice={() => {}} />);
+(await waitFor(() => [...document.querySelectorAll("button")].find(el => el.textContent === "Workload"))).click();
+(await waitFor(() => [...document.querySelectorAll("summary")].find(el => el.textContent.includes("Previous volunteers")))).click();
+const matches = await waitFor(() => [...document.querySelectorAll("summary")].find(el => el.textContent.includes("Review matching open roles")));
+matches.click();
+matches.parentElement.querySelector("button").click();
+await waitFor(() => [...document.querySelectorAll("#event-role-row-1 .event-role-editor select")].some(el => el.value === "lee"));
+if (mutations.some(url => url.includes("assign"))) throw Error("Assignment sent without review");
 root.unmount();
 document.body.textContent = "PASS series staffing";

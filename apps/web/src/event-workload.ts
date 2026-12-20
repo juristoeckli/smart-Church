@@ -10,6 +10,12 @@ type Assignment = {
 export type WorkloadLink = "linked" | "imported" | "unlinked";
 type Volunteer = { link: WorkloadLink; id: string; contactId?: string; name: string; rows: Assignment[] };
 
+function workloadRoleKey(position: ServicePosition) {
+  const normalize = (value = "") => value.trim().normalize("NFC").toLowerCase();
+  return position.staffingRoleId ? "id:" + position.staffingRoleId.toLowerCase()
+    : JSON.stringify([normalize(position.category), normalize(position.name)]);
+}
+
 export function previousVolunteers(
   history: ServiceEvent[], selection: ServiceEvent[], contacts: Contact[], matchesCategory: (position: ServicePosition) => boolean,
   today: string, filters: { fromDate: string; toDate: string; query: string },
@@ -18,6 +24,19 @@ export function previousVolunteers(
   const dates = selection.filter(event => !event.cancelledAt && (!filters.fromDate || event.eventDate >= filters.fromDate)
     && (!filters.toDate || event.eventDate <= filters.toDate));
   if (!dates.length) return [];
+  const openings = new Map<string, { event: ServiceEvent; index: number }[]>();
+  for (const event of dates) {
+    if (event.importedFrom || event.eventDate < today) continue;
+    for (const [index, slot] of (event.positions ?? []).entries()) {
+      if (!matchesCategory(slot) || slot.churchToolsManaged || slot.canEditAssignment === false || slot.contactId ||
+        slot.assigneeName || slot.guestAssigneeName || slot.sourceAssigneeName || slot.sourcePastorName ||
+        slot.responseStatus || slot.sourceResponseStatus) continue;
+      const key = workloadRoleKey(slot);
+      const matches = openings.get(key) ?? [];
+      matches.push({ event, index });
+      openings.set(key, matches);
+    }
+  }
   // Include requests and declines when excluding people already approached for this selection.
   const represented = new Set(buildWorkload(dates, active, matchesCategory,
     { fromDate: "", toDate: "", query: "", status: "" }).map(person => person.contactId));
@@ -28,7 +47,12 @@ export function previousVolunteers(
         (row.event.eventDate.localeCompare(latest.event.eventDate) ||
           (row.event.startTime ?? "").localeCompare(latest.event.startTime ?? "")) > 0 ? row : latest);
       const daysSince = (Date.parse(today) - Date.parse(last.event.eventDate)) / 86400000;
-      return [{ id: person.contactId, name: person.name, last, daysSince }];
+      const roles = new Set(person.rows.map(row => workloadRoleKey(row.event.positions![row.index])));
+      const vacancies = [...roles].flatMap(key => openings.get(key) ?? [])
+        .filter(({ event }) => !event.positions?.some(position => position.contactId === person.contactId))
+        .sort((a, b) => a.event.eventDate.localeCompare(b.event.eventDate) ||
+          (a.event.startTime ?? "").localeCompare(b.event.startTime ?? "") || a.index - b.index);
+      return [{ id: person.contactId, name: person.name, last, daysSince, vacancies }];
     }).sort((a, b) => a.last.event.eventDate.localeCompare(b.last.event.eventDate) || a.name.localeCompare(b.name));
 }
 

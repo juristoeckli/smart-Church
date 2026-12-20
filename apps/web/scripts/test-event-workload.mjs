@@ -32,6 +32,12 @@ const candidates = (selection, query = "", fromDate = "") => previousVolunteers(
   role => role.name === "Audio", "2026-01-01", { query, fromDate, toDate: "" });
 assert.deepEqual(candidates([open], "sam").map(person => [person.id, person.last.event.eventDate]), [["a", "2025-05-01"]]);
 assert.equal(candidates([open])[0].daysSince, 245);
+const future = [{ ...open, id: "past-date", eventDate: "2025-12-31" }, { ...open, importedFrom: "churchtools" },
+  { ...open, id: "cancel", cancelledAt: "x" }, { ...open, id: "available", positions: [
+    { name: "Audio", guestAssigneeName: "Guest" }, { name: "Audio", category: "Other" },
+    { name: "Audio", churchToolsManaged: true }, { name: "Audio" }, { name: "Audio", canEditAssignment: false },
+  ] }];
+assert.deepEqual(candidates(future)[0].vacancies.map(({ event, index }) => [event.id, index]), [["available", 3]]);
 const sameDay = previousVolunteers(["19:00", "09:00"].map(startTime => ({
   ...prior, id: startTime, eventDate: "2026-03-28", startTime,
 })), [open], contacts, () => true, "2026-03-30", { query: "", fromDate: "", toDate: "" });

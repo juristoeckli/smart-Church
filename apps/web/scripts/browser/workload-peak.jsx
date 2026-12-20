@@ -83,7 +83,7 @@ const history = [1, 31].map((day, i) => ({ ...events[0], id: "past" + i, title: 
   eventDate: "2026-12-" + String(day).padStart(2, "0"),
   positions: [{ name: "Audio", contactId: contacts[i].id, responseStatus: "accepted" }] }));
 root.render(<VolunteerWorkload key="previous" events={[events.at(-1)]} history={history} today="2027-01-01"
-  contacts={contacts} matchesCategory={() => true} onOpenEvent={event => { opened = event.id; }} onNotice={() => {}} />);
+  contacts={contacts} matchesCategory={() => true} onReviewVacancy={(event, index, id) => { opened = [event.id, index, id]; }} onOpenEvent={event => { opened = event.id; }} onNotice={() => {}} />);
 await tick();
 [...document.querySelectorAll("summary")].find(el => el.textContent.includes("Previous volunteers")).click();
 await tick();
@@ -94,6 +94,10 @@ await tick();
 click("Export previous volunteers");
 const previous = await blob.text();
 if (!previous.includes("Lee Example") || previous.includes("Pat Example") || !previous.includes("2026-12-01")) throw Error("Previous volunteer export");
+const vacancies = [...document.querySelectorAll("summary")].find(el => el.textContent.includes("Review matching open roles"));
+vacancies.click();
+vacancies.parentElement.querySelector("button").click();
+if (opened.join() !== "open,0,Lee") throw Error("Wrong vacancy or volunteer");
 click("Prior 0");
 if (opened !== "past0") throw Error("Wrong previous duty");
 click("Reset filters");

@@ -48,7 +48,8 @@ const labels = {
 const statuses = ["Confirmed", "Requested", "Declined", "Assigned"] as const;
 const emptyFilters = { link: "" as WorkloadLink | "", fromDate: "", toDate: "", query: "", status: "" };
 
-export function VolunteerWorkload({ history, today, scheduleRange, events, contacts, matchesCategory, onOpenEvent, openPerson, onNotice }: {
+export function VolunteerWorkload({ onReviewVacancy, history, today, scheduleRange, events, contacts, matchesCategory, onOpenEvent, openPerson, onNotice }: {
+  onReviewVacancy?: (event: ServiceEvent, index: number, contactId: string) => void;
   history: ServiceEvent[]; today: string;
   scheduleRange?: boolean; events: ServiceEvent[]; contacts: Contact[]; matchesCategory: (position: ServicePosition) => boolean;
   onOpenEvent: (event: ServiceEvent, target?: import("./module-registry").EventRoleTarget) => void; openPerson?: (id: string) => void; onNotice: (message: string) => void;
@@ -302,12 +303,19 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
         onChange={event => setMinimumDays(event.currentTarget.value)} /></label>
       <button type="button" className="button button-secondary" disabled={!previous.length}
         onClick={exportPreviousVolunteers}><Download size={15} />{exportPrevious}</button>
-      <ul>{previous.map(({ id, name, last, daysSince }) => <li key={id}>
+      <ul>{previous.map(({ id, name, last, daysSince, vacancies }) => <li key={id}>
         <strong data-no-translate>{name}</strong>
         <span>{daysLabel} · {daysSince}</span>
         <span>{formatUserDate(last.event.eventDate)} {last.event.isAllDay ? "" : last.event.startTime} · <span data-no-translate>{last.role}</span></span>
         {openPerson && <button type="button" className="button button-secondary" onClick={() => openPerson(id)}>{t.profile}</button>}
         <button type="button" className="button button-secondary" data-no-translate onClick={() => onOpenEvent(last.event, { contactId: id, role: last.role, roleNumber: last.index + 1 })}>{last.event.title}</button>
+        {onReviewVacancy && vacancies.length > 0 && <details>
+          <summary>{({ en: "Review matching open roles", de: "Passende offene Dienste prüfen", fr: "Examiner les rôles disponibles", it: "Verifica ruoli disponibili" })[getActiveLanguage()]} ({vacancies.length})</summary>
+          {vacancies.map(({ event, index }) => <button key={event.id + ":" + index} type="button"
+            className="button button-secondary" data-no-translate onClick={() => onReviewVacancy(event, index, id)}>
+            {formatUserDate(event.eventDate)} {event.isAllDay ? "" : event.startTime} · {event.title} · {event.positions?.[index]?.name} #{index + 1}
+          </button>)}
+        </details>}
       </li>)}</ul>
     </details>
     <p>{t.help}</p>
