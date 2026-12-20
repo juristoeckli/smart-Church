@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ServiceEventFactsPeriod } from "@smart-church/contracts";
 import { getActiveLanguage, translate } from "./i18n";
+import { changeLabels, factChange, previousYearMonth } from "./event-fact-change";
 import { ImportedEventFactsComparison } from "./modules/churchtools-sync/ImportedEventFactsComparison";
 
 function hasRecordedValues(row: ServiceEventFactsPeriod) {
@@ -23,15 +24,28 @@ export function RecordedEventFactsSummary({ periods }: { periods: ServiceEventFa
   const language = getActiveLanguage();
   const monthLabel = new Intl.DateTimeFormat(language, { year: "numeric", month: "long", timeZone: "UTC" });
   const counts = new Intl.NumberFormat(language);
+  const current = periods.find(row => periods.some(other => other.period === previousYearMonth(row.period)));
+  const prior = periods.find(row => current && row.period === previousYearMonth(current.period));
+  const change = (now?: string | null, before?: string | null, currency?: string) => {
+    const delta = factChange(now, before);
+    if (delta === "—") return null;
+    const sign = delta.match(/^[+−]/)?.[0] ?? "";
+    const magnitude = delta.slice(sign.length);
+    const amount = currency ? formatCollectionAmount(language, currency, magnitude) : counts.format(BigInt(magnitude));
+    return <span> ({sign}{amount})</span>;
+  };
   return <section className="directory-card community-upcoming-card">
     <div className="directory-heading"><div><h2>{translate("overview.recordedEventFacts")}</h2><p>{translate("overview.recordedFactsComparison")}</p></div></div>
     <dl className="community-upcoming-list">
       {periods.map((row) => <div className="community-upcoming-item" key={row.period}>
-        <dt>{monthLabel.format(new Date(row.period + "-01T00:00:00Z"))}</dt>
+        <dt>{monthLabel.format(new Date(row.period + "-01T00:00:00Z"))}
+          {row === current && prior && hasRecordedValues(prior) && hasRecordedValues(row) && <div><small>({changeLabels[language]})</small></div>}
+        </dt>
         <dd>
-          {row.visitors !== null && <div>{translate("overview.recordedFactsVisitors").replace("{count}", counts.format(BigInt(row.visitors)))}</div>}
-          {row.firstTimeVisitors !== null && <div>{translate("overview.recordedFactsFirstTimeVisitors").replace("{count}", counts.format(BigInt(row.firstTimeVisitors)))}</div>}
-          {row.collections.map(({ currency, amount }) => <div key={currency}>{translate("overview.recordedFactsCollection").replace("{amount}", formatCollectionAmount(language, currency, amount))}</div>)}
+          {row.visitors !== null && <div>{translate("overview.recordedFactsVisitors").replace("{count}", counts.format(BigInt(row.visitors)))}{row === current && change(row.visitors, prior?.visitors)}</div>}
+          {row.firstTimeVisitors !== null && <div>{translate("overview.recordedFactsFirstTimeVisitors").replace("{count}", counts.format(BigInt(row.firstTimeVisitors)))}{row === current && change(row.firstTimeVisitors, prior?.firstTimeVisitors)}</div>}
+          {row.collections.map(({ currency, amount }) => <div key={currency}>{translate("overview.recordedFactsCollection").replace("{amount}", formatCollectionAmount(language, currency, amount))}
+            {row === current && change(amount, prior?.collections.find(item => item.currency === currency)?.amount, currency)}</div>)}
           {!hasRecordedValues(row) && <div>{translate("overview.recordedFactsEmpty")}</div>}
         </dd>
       </div>)}

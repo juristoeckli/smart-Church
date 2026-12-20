@@ -50,11 +50,11 @@ export function ImportedEventFactsComparison({ departmentId, period, compact = f
   const metrics = compact && !expanded ? summary.metrics.slice(0, limit) : summary.metrics;
   const table = <table className="imported-facts-comparison" id={tableId}>
     <caption>{t("Imported ChurchTools facts compared with the same month last year")}</caption>
-    <thead><tr><th scope="col">{t("Fact")}</th>{summary.periods.map((month) => <th key={month} scope="col">{month}</th>)}{!compact && <th scope="col">{changeLabels[language]}</th>}</tr></thead>
+    <thead><tr><th scope="col">{t("Fact")}</th>{summary.periods.map((month) => <th key={month} scope="col">{month}</th>)}<th scope="col">{changeLabels[language]}</th></tr></thead>
     <tbody>{metrics.map((metric) => <tr key={JSON.stringify([metric.id, metric.kind, metric.unit, metric.option])}>
       <th scope="row">{metric.label}{metric.unit ? ` (${metric.unit})` : ""}{metric.option !== null ? ` · ${metric.option}` : ""}</th>
       {summary.periods.map((month) => <td key={month}>{metric.values[month] ?? "—"}</td>)}
-      {!compact && <td>{factChange(metric.values[period], metric.values[previousYearMonth(period)])}</td>}
+      <td>{factChange(metric.values[period], metric.values[previousYearMonth(period)])}</td>
     </tr>)}</tbody>
   </table>;
   if (!compact) return table;
