@@ -5,7 +5,7 @@ import { useState } from "react";
 import type { ServicePlanItem, WorshipSong } from "@smart-church/contracts";
 import { downloadAgendaView, printAgendaView } from "./print-agenda-view";
 import { getActiveLanguage, translate } from "./i18n";
-import { runSheetSections } from "./live-run-sheet-schedule";
+import { runSheetSections, songSegmentOverruns } from "./live-run-sheet-schedule";
 import { planSongFields, planArrangement, rehearsalLinks, servicePlanSongDetails } from "./service-plan-song-details";
 
 const overrunLabels = {
@@ -47,17 +47,18 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
   const overrunLabel = overrunLabels[getActiveLanguage()];
   const sections = runSheetSections(plan);
   const catalog = new Map(songs.map(song => [song.id, song]));
-  const entries = plan.flatMap((item, index) => {
+  const selections = plan.flatMap((item, index) => {
     if (!item.songId || item.isSectionHeading || item.songRestricted) return [];
     const song = catalog.get(item.songId);
     if (!song) return [];
     const arrangement = planArrangement(song, item.arrangementUnavailable ? null : item.arrangementId);
-    const seconds = arrangement?.durationSeconds;
-    const excess = seconds != null && item.durationMinutes != null ? seconds - item.durationMinutes * 60 : 0;
-    const overrun = excess > 0 ? formatArrangementDuration(excess) : "";
-    return [{ item, index, song, arrangement, overrun, people: responsibility(item), length: formatArrangementDuration(arrangement?.durationSeconds) }];
+
+    return [{ item, index, song, arrangement, people: responsibility(item), length: formatArrangementDuration(arrangement?.durationSeconds) }];
   });
-  if (!entries.length) return null;
+  if (!selections.length) return null;
+  const excess = songSegmentOverruns(plan, new Map(selections.map(({ index, arrangement }) =>
+    [index, arrangement?.durationSeconds ?? 0] as const)));
+  const entries = selections.map(entry => ({ ...entry, overrun: formatArrangementDuration(excess.get(entry.index)) }));
   async function exportPdf() {
     setPdfState("working");
     try {

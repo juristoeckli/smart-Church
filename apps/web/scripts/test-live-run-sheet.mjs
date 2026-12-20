@@ -13,7 +13,7 @@ const hooks = registerHooks({
   },
 });
 const { liveSegments, scheduleServicePlan, servicePlanHeadingDurations, validServicePlanHeading, validServicePlanTiming } = await import("../../../packages/contracts/src/index.ts");
-const { nextTeamCue, scheduledTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } = await import("../src/live-run-sheet-schedule.ts");
+const { songSegmentOverruns, nextTeamCue, scheduledTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } = await import("../src/live-run-sheet-schedule.ts");
 hooks.deregister();
 
 const segmentPlan = [
@@ -25,6 +25,23 @@ const segmentPlan = [
   { title: "Set", startTime: "10:15", durationMinutes: 10 },
   { title: "Closing", songId: "s1", durationMinutes: 0 },
 ];
+const medley = [
+  { title: "Intro", songId: "a", durationMinutes: 0 },
+  { title: "Set", songId: "b", durationMinutes: 5 },
+  { title: "Reprise", isSectionHeading: true },
+  { title: "Finale", songId: "a", durationMinutes: 0 },
+  { title: "Hidden", songId: "c", songRestricted: true, durationMinutes: 0 },
+  { title: "Next", songId: "d", durationMinutes: 3 },
+];
+const lengths = new Map([[0, 60], [1, 150], [3, 90], [4, 500], [5, 181]]);
+assert.deepEqual([...songSegmentOverruns(medley, lengths)], [[5, 1]]);
+lengths.set(3, 135);
+assert.deepEqual([...songSegmentOverruns(medley, lengths)], [[3, 45], [5, 1]]);
+assert.equal(songSegmentOverruns([{ title: "Cue", songId: "a", durationMinutes: 0 }], lengths).size, 0);
+assert.equal(songSegmentOverruns(phasePlanForTest(), lengths).size, 0);
+function phasePlanForTest() {
+  return [{ ...medley[0], timing: "before-service" }, { ...medley[1], timing: "service", durationMinutes: 3 }];
+}
 const sections = runSheetSections(segmentPlan);
 assert.equal(sections.get(segmentPlan[1]), undefined);
 assert.equal(sections.get(segmentPlan[4]), undefined);

@@ -1,6 +1,8 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { EventAgendaGroupNotes } from "../../src/EventAgendaGroupNotes";
+import { servicePlanArrangementPatch, servicePlanSongPatch } from "../../src/WorshipArrangementDuration";
+import { EventSongSequence } from "../../src/EventSongSequence";
 import { servicePlanPrintHtml } from "../../src/service-plan-print";
 import { agendaPdfRows } from "../../src/print-agenda-view";
 
@@ -52,7 +54,25 @@ async function check() {
   }
   if (/Hymn|Band version|119 BPM/.test(printSong({ songRestricted: true })))
     throw Error("Restricted song appeared in printed plan");
-  createRoot(document.getElementById("root")).render(<Fixture />);
+  const timedSong = { ...song, active: true, arrangements: [{ ...song.arrangements[0], durationSeconds: 165 }] };
+  const cue = { title: "Reprise", durationMinutes: 0, songId: song.id };
+  if ("durationMinutes" in servicePlanArrangementPatch(cue, timedSong, "band") ||
+      "durationMinutes" in servicePlanSongPatch(cue, timedSong) ||
+      servicePlanArrangementPatch({ title: "New" }, timedSong, "band").durationMinutes !== 3)
+    throw Error("Arrangement edits must preserve shared time slots");
+  const root = createRoot(document.getElementById("root"));
+  root.render(<EventSongSequence plan={[{ ...cue, title: "Opening", durationMinutes: 5 }, cue]}
+    songs={[timedSong]} title="Sunday" context="Church" departmentId="demo"
+    responsibility={() => ""} timeAt={() => "10:00"} openSong={() => {}} />);
+  await waitFor(() => document.querySelector("summary"));
+  document.querySelector("summary").click();
+  await waitFor(() => button("Export songs"));
+  button("Export songs").click();
+  const medleyCsv = await blob.text();
+  if (!document.body.innerText.includes("Over scheduled time by 0:30") ||
+      (medleyCsv.match(/0:30/g) ?? []).length !== 1 || (medleyCsv.match(/2:45/g) ?? []).length !== 2)
+    throw Error("Medley must show one combined overrun in the song list and CSV");
+  root.render(<Fixture />);
   await waitFor(() => button("Export my view"));
   const filter = [...document.querySelectorAll("label")].find(el => el.textContent.includes("Only items with notes"));
   filter.querySelector("input").click();

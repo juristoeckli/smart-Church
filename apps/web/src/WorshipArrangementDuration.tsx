@@ -28,7 +28,7 @@ export function servicePlanArrangementPatch(item: ServicePlanItem, song: Worship
   return {
     arrangementId,
     ...(item.arrangementUnavailable ? { arrangementUnavailable: undefined } : {}),
-    ...(duration && duration.minutes !== item.durationMinutes ? { durationMinutes: duration.minutes } : {}),
+    ...(duration && item.durationMinutes !== 0 && duration.minutes !== item.durationMinutes ? { durationMinutes: duration.minutes } : {}),
   };
 }
 

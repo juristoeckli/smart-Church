@@ -44,6 +44,26 @@ export function runSheetSections(plan: readonly ServicePlanItem[]) {
   return sections;
 }
 
+/** A zero-minute song shares its live segment. Report the excess once, on the last timed song. */
+export function songSegmentOverruns(plan: ServicePlanItem[], secondsByIndex: ReadonlyMap<number, number>) {
+  const excess = new Map<number, number>();
+  for (const { start, end, anchor } of liveSegments(plan)) {
+    const minutes = plan[anchor].durationMinutes;
+    if (!minutes || minutes < 0 || plan[anchor].songRestricted) continue;
+    let total = 0;
+    let last = -1;
+    for (let i = start; i < end; i++) {
+      const item = plan[i];
+      const seconds = secondsByIndex.get(i);
+      if (!item.songId || item.songRestricted || item.isSectionHeading || item.arrangementUnavailable || !seconds) continue;
+      total += seconds;
+      last = i;
+    }
+    if (last >= 0 && total > minutes * 60) excess.set(last, total - minutes * 60);
+  }
+  return excess;
+}
+
 export function scheduledSongGroups(plan: ServicePlanItem[]) {
   const groups = new Map<ServicePlanItem, ServicePlanItem[]>();
   for (const { start, anchor, end } of liveSegments(plan)) {
