@@ -74,7 +74,16 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
   const links = { linked, imported, unlinked };
   const includeLinked = !filters.link || filters.link === "linked";
   const previous = includeLinked && showPrevious ? previousVolunteers(history, events, contacts, matchesCategory, today, filters) : [];
-  const people = buildWorkload(events, contacts, matchesCategory, filters);
+  const [summary, setSummary] = useState(false);
+  const [minimumWeeks, setMinimumWeeks] = useState("");
+  const [weeksLabel, minimumLabel, weeksHelp] = {
+    en: ["Consecutive weeks", "Minimum consecutive weeks", "Longest Monday–Sunday stretch. Select a count to see the most recent matching stretch."],
+    de: ["Wochen in Folge", "Mindestens so viele Wochen in Folge", "Längste Folge von Montag bis Sonntag. Die Zahl zeigt die jüngste passende Folge."],
+    fr: ["Semaines consécutives", "Minimum de semaines consécutives", "Semaines du lundi au dimanche. Sélectionnez le nombre pour voir la série la plus récente de cette longueur."],
+    it: ["Settimane consecutive", "Minimo di settimane consecutive", "Settimane da lunedì a domenica. Seleziona il numero per vedere la serie più recente di questa durata."],
+  }[getActiveLanguage()];
+  const people = buildWorkload(events, contacts, matchesCategory, filters)
+    .filter(person => !summary || person.stretch.count >= Number(minimumWeeks));
   const [showConflicts, setShowConflicts] = useState(false);
   const [conflictTitle, conflictHelp, noConflicts] = {
     en: ["Overlapping duties", "Checks linked volunteers against other visible events, including those outside your filters. Declined duties are excluded.", "No overlapping duties found."],
@@ -92,7 +101,6 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
   const conflicts = includeLinked && showConflicts ? overlappingDuties(history, selected) : [];
   const total = people.reduce((sum, person) => sum + person.rows.length, 0);
 
-  const [summary, setSummary] = useState(false);
   const eventCount = summary ? workloadEventCount(events, fromDate, toDate) : 0;
   const ranked = summary ? [...people].sort((a, b) => b.dutyEvents - a.dutyEvents) : [];
   const [shareLabel, shareHelp] = {
@@ -107,15 +115,16 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
     fr: ["Regrouper par bénévole", "Jours de service", "Événements", "Chaque jour et événement compte une seule fois, hors services refusés."],
     it: ["Raggruppa per volontario", "Giorni di servizio", "Eventi", "Ogni giorno ed evento conta una sola volta, esclusi i turni rifiutati."],
   }[getActiveLanguage()];
-  const columns = summary ? [t.columns[0], dateLabel, eventLabel, shareLabel + " (n=" + eventCount + ")", t.Confirmed, t.Requested, t.Assigned, t.Declined, linkTitle] : [...t.columns, linkTitle];
+  const columns = summary ? [t.columns[0], dateLabel, eventLabel, weeksLabel, shareLabel + " (n=" + eventCount + ")", t.Confirmed, t.Requested, t.Assigned, t.Declined, linkTitle] : [...t.columns, linkTitle];
   type Person = typeof people[number];
-  type Metric = "share" | typeof statuses[number];
+  type Metric = "share" | "weeks" | typeof statuses[number];
   const [expanded, setExpanded] = useState<{ id: string; metric: Metric }>();
-  function matchesMetric(row: Person["rows"][number], metric: Metric) {
+  function matchesMetric(person: Person, row: Person["rows"][number], metric: Metric) {
+    if (metric === "weeks") return row.status !== "Declined" && person.stretch.dates.has(row.event.eventDate);
     return metric === "share" ? row.status !== "Declined" : row.status === metric;
   }
   function dutyList(person: Person, metric?: Metric) {
-    const rows = metric ? person.rows.filter(row => matchesMetric(row, metric)) : person.rows;
+    const rows = metric ? person.rows.filter(row => matchesMetric(person, row, metric)) : person.rows;
     return <ul>{rows.map(({ event, role, category, status, index }) => <li key={event.id + ":" + index}>
         <button type="button" className="button button-secondary" data-no-translate onClick={() => onOpenEvent(event, person.contactId ? { contactId: person.contactId, role, roleNumber: index + 1 } : undefined)}>{event.title}</button>
         <span>{formatUserDate(event.eventDate)} · <span data-no-translate>{category && category + " · "}{role}</span> · {t[status]}</span>
@@ -123,14 +132,14 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
   }
   function metricCell(person: Person, metric: Metric, count: number) {
     const value = metric === "share" ? workloadShare(count, eventCount) : count;
-    const label = metric === "share" ? shareLabel : t[metric];
+    const label = metric === "share" ? shareLabel : metric === "weeks" ? weeksLabel : t[metric];
     const open = expanded?.id === person.id && expanded.metric === metric;
     return <td>{count ? <button type="button" className="staffing-person-link"
       aria-label={[person.name, label, value].join(" · ")} aria-expanded={open}
       onClick={() => setExpanded(open ? undefined : { id: person.id, metric })}>{value}</button> : value}</td>;
   }
   function reportRows(print: boolean) {
-    if (summary) return ranked.map(person => [person.name, person.dutyDates, person.dutyEvents, workloadShare(person.dutyEvents, eventCount), person.confirmed,
+    if (summary) return ranked.map(person => [person.name, person.dutyDates, person.dutyEvents, person.stretch.count, workloadShare(person.dutyEvents, eventCount), person.confirmed,
       person.requested, person.assigned, person.declined, links[person.link]].map(String));
     return people.flatMap(person => person.rows.map(({event, role, category, status}) =>
       [person.name, print ? formatUserDate(event.eventDate) : event.eventDate, event.title, category, role, t[status], links[person.link]]));
@@ -185,9 +194,13 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
       </select></label>
     </div>
     <label><input type="checkbox" checked={summary} onChange={event => { setSummary(event.target.checked); setExpanded(undefined); }} /> {summaryLabel}</label>
-    {summary && <p>{explanation} {shareHelp}</p>}
+    {summary && <>
+      <label>{minimumLabel}<input type="number" min={0} step={1} value={minimumWeeks}
+        onChange={e => { setMinimumWeeks(e.target.value); setExpanded(undefined); }} /></label>
+      <p>{explanation} {shareHelp} {weeksHelp}</p>
+    </>}
     <div className="form-actions">
-      <button className="button button-secondary" type="button" onClick={() => setFilters(emptyFilters)}>{t.reset}</button>
+      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setExpanded(undefined); }}>{t.reset}</button>
       <button className="button button-secondary" type="button" onClick={exportWorkload} disabled={!total}><Download size={15} />{t.export}</button>
       <button className="button button-secondary" type="button" onClick={printWorkload} disabled={!total}><Printer size={15} />{t.print}</button>
     </div>
@@ -227,16 +240,16 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
           <th scope="row" data-no-translate>{person.contactId && openPerson
             ? <button type="button" className="staffing-person-link" onClick={() => openPerson(person.contactId!)}>{person.name}</button>
             : person.name}</th>
-          <td>{person.dutyDates}</td><td>{person.dutyEvents}</td>{metricCell(person, "share", person.dutyEvents)}
+          <td>{person.dutyDates}</td><td>{person.dutyEvents}</td>{metricCell(person, "weeks", person.stretch.count)}{metricCell(person, "share", person.dutyEvents)}
           {metricCell(person, "Confirmed", person.confirmed)}
           {metricCell(person, "Requested", person.requested)}
           {metricCell(person, "Assigned", person.assigned)}
           {metricCell(person, "Declined", person.declined)}
           <td>{links[person.link]}</td>
         </tr>
-        {expanded?.id === person.id && person.rows.some(row => matchesMetric(row, expanded.metric))
+        {expanded?.id === person.id && person.rows.some(row => matchesMetric(person, row, expanded.metric))
           && <tr><td colSpan={columns.length}>
-            <strong><span data-no-translate>{person.name}</span> · {expanded.metric === "share" ? shareLabel : t[expanded.metric]}</strong>
+            <strong><span data-no-translate>{person.name}</span> · {expanded.metric === "share" ? shareLabel : expanded.metric === "weeks" ? weeksLabel : t[expanded.metric]}</strong>
             {dutyList(person, expanded.metric)}
           </td></tr>}
         </Fragment>)}</tbody>

@@ -33,6 +33,29 @@ function inWorkloadRange(event: ServiceEvent, from: string, to: string) {
   return !event.cancelledAt && (!from || event.eventDate >= from) && (!to || event.eventDate <= to);
 }
 
+/** Group local calendar dates into Monday–Sunday weeks without daylight-saving offsets.
+ * Prefer the most recent stretch on a tie. */
+export function consecutiveDutyWeeks(dates: readonly string[]) {
+  const weeks = new Map<number, Set<string>>();
+  for (const date of dates) {
+    const day = Date.parse(date + "T00:00:00Z") / 86400000;
+    if (!Number.isFinite(day)) continue;
+    const week = Math.floor((day + 3) / 7);
+    const days = weeks.get(week) ?? new Set<string>();
+    days.add(date);
+    weeks.set(week, days);
+  }
+  const ordered = [...weeks.keys()].sort((a, b) => a - b);
+  let count = 0;
+  let longest = 0;
+  let end = 0;
+  for (const [index, week] of ordered.entries()) {
+    count = ordered[index - 1] === week - 1 ? count + 1 : 1;
+    if (count >= longest) { longest = count; end = index + 1; }
+  }
+  return { count: longest, dates: new Set(ordered.slice(end - longest, end).flatMap(week => [...weeks.get(week)!])) };
+}
+
 export function workloadEventCount(events: readonly ServiceEvent[], from: string, to: string) {
   return new Set(events.filter(event => inWorkloadRange(event, from, to)).map(event => event.id)).size;
 }
@@ -84,6 +107,7 @@ export function buildWorkload(
     const active = rows.filter(row => row.status !== "Declined");
     return [{
       ...person, rows,
+      stretch: consecutiveDutyWeeks(active.map(row => row.event.eventDate)),
       dutyDates: new Set(active.map(row => row.event.eventDate)).size,
       dutyEvents: new Set(active.map(row => row.event.id)).size,
       confirmed: rows.filter(row => row.status === "Confirmed").length,

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
-import { buildWorkload, previousVolunteers, workloadEventCount, workloadShare } from "../src/event-workload.ts";
+import { consecutiveDutyWeeks, buildWorkload, previousVolunteers, workloadEventCount, workloadShare } from "../src/event-workload.ts";
 
+const stretch = consecutiveDutyWeeks(["2026-01-12", "2025-12-28", "2026-01-19", "2026-01-18", "2025-12-29", "2026-01-12"]);
+assert.equal(stretch.count, 2);
+assert.deepEqual([...stretch.dates].sort(), ["2026-01-12", "2026-01-18", "2026-01-19"]);
+assert.equal(consecutiveDutyWeeks(["2026-03-29", "2026-03-30"]).count, 2);
+assert.equal(consecutiveDutyWeeks([]).count, 0);
 const contacts = [{ id: "a", firstName: "Sam", lastName: "Jones" }];
 const prior = { id: "past", eventDate: "2025-02-02", positions: [
   { name: "Audio", contactId: "a", sourceResponseStatus: "accepted" },
@@ -63,6 +68,7 @@ const [multiple] = buildWorkload([event, { ...event, id: "second" },
   { fromDate: "", toDate: "", query: "", status: "" });
 assert.deepEqual([multiple.dutyDates, multiple.dutyEvents, multiple.confirmed], [2, 3, 3]);
 assert.equal(run({ status: "Declined" })[0].dutyDates, 0);
+assert.equal(run({ status: "Declined" })[0].stretch.count, 0);
 assert.equal(new Set(people.map(p => p.id)).size, 6);
 assert.equal(people[0].contactId, "a");
 assert.deepEqual(people[0].rows.map(row => row.index), [0, 1, 2]);
