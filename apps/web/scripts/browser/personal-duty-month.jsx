@@ -8,7 +8,7 @@ const today = new Date().toISOString().slice(0, 10);
 const next = new Date(today.slice(0, 7) + "-01T12:00:00Z");
 next.setUTCMonth(next.getUTCMonth() + 1);
 const audio = { name: "Audio", contactId: "me", canRespond: true, responseStatus: "pending" };
-const event = { id: "current", title: "Gathering", eventDate: today, kind: "service", startTime: "10:00",
+const event = { attendanceRecordedAt: today + "T10:00:00Z", attendanceAdults: 43, attendanceChildren: 7, id: "current", title: "Gathering", eventDate: today, kind: "service", startTime: "10:00",
   endTime: "11:00", assetIds: [], location: "Hall", positions: [audio,
     { ...audio, name: "Band", responseStatus: "accepted" }, { name: "Private", contactId: "other" }],
   timePlan: [{ title: "Line check", songId: "hymn", arrangementId: "live", startTime: "09:45", position: "Audio", durationMinutes: 10 },
@@ -41,6 +41,8 @@ window.fetch = async (url, options) => {
   if (url.startsWith("/api/worship/songs")) return Response.json([{ id: "hymn", title: "Hymn", active: true,
     arrangements: [{ id: "live", name: "Acoustic", key: "D", bpm: 90, timeSignature: "6/8", active: true }] }]);
   if (url === "/api/events") return Response.json([event,
+    { ...event, id: "missed", title: "Missing report", eventDate: "2001-01-01", attendanceRecordedAt: null },
+    { ...event, id: "cancelled", title: "Cancelled report", eventDate: "2001-01-02", cancelledAt: today + "T10:00:00Z" },
     { ...event, id: "parallel", title: "Rehearsal", startTime: "10:30", endTime: "11:30",
       positions: [{ ...audio, name: "Lighting", responseStatus: "accepted" }] },
     { ...event, id: "other", title: "Next gathering", eventDate: next.toISOString().slice(0, 10), positions: [{ ...audio, responseStatus: "accepted" }, audio] }]);
@@ -286,6 +288,17 @@ async function test() {
   await waitFor(() => counted().includes("Rehearsal"));
   document.querySelectorAll(".schedule-view-toggle button")[1].click();
   await waitFor(() => calendar() && marks()[0]?.checked && outside());
+  document.querySelector(".marked-attendance").click();
+  const attendanceOnly = await waitFor(() => document.querySelector(".marked-attendance-filter input"));
+  const attendanceRows = () => document.querySelectorAll(".attendance-report-table tbody .event-name-trigger");
+  if (!attendanceOnly.checked || attendanceRows().length !== 2) throw Error("Expected two marked attendance rows");
+  document.querySelector(".attendance-report-heading > button").click();
+  if (filename !== "church-attendance-marked.csv" || blob.content.includes("Rehearsal") ||
+      !blob.content.includes("Next gathering") || !blob.content.includes("43")) throw Error("Attendance CSV selection");
+  attendanceOnly.click();
+  await waitFor(() => [...attendanceRows()].some(row => row.textContent === "Rehearsal"));
+  document.querySelectorAll(".schedule-view-toggle button")[1].click();
+  await waitFor(() => calendar() && marks()[0]?.checked && outside());
   markAction("Unmark events outside this view").click();
   await waitFor(() => !outside() && marks()[0].checked);
   marks()[0].click();
@@ -315,6 +328,17 @@ async function test() {
   setQuery("");
   (await waitFor(() => document.querySelector('.calendar-roster-slot[aria-label^="Gathering · Band #2"]'))).click();
   await waitFor(() => document.activeElement.id === "event-role-row-1" && document.activeElement.textContent.includes("Band"));
+  root.render(<ServicesEvents key="past-reports" departmentId="site" departmentLocation="Hall" departmentTimeZone="UTC"
+    canManage accountId="reports" contacts={[]} csrfToken="" onNotice={() => {}} />);
+  await waitFor(() => !document.getElementById("event-role-row-1") && document.querySelector(".schedule-view-toggle"));
+  document.querySelectorAll(".schedule-view-toggle button")[0].click();
+  (await waitFor(() => document.querySelectorAll(".event-toolbar-dates .filter-tabs button")[1])).click();
+  await waitFor(() => document.querySelectorAll(".event-comparison-toggle input").length === 5);
+  markAction("Mark visible events").click();
+  (await waitFor(() => document.querySelector(".marked-attendance"))).click();
+  await waitFor(() => document.querySelector(".missing-attendance"));
+  if (attendanceRows().length !== 3 || document.querySelector(".attendance-report").textContent.includes("Cancelled report") ||
+      !document.querySelector(".missing-attendance").textContent.includes("Missing report")) throw Error("Missing or cancelled report included in totals");
   root.unmount();
   document.body.textContent = "PASS personal duty month";
 }

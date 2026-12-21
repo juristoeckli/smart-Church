@@ -951,8 +951,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const scheduleView = allowedScheduleView(chosenView, canManage);
   const filter = scheduleView === "month" ? monthDateFilter : listDateFilter;
   const setFilter = scheduleView === "month" ? setMonthDateFilter : setListDateFilter;
+  const [markedAttendance, setMarkedAttendance] = useState(false);
   const [markedWorkload, setMarkedWorkload] = useState(false);
   function setScheduleView(view: ScheduleView, markedOnly = false) {
+    setMarkedAttendance(view === "attendance" && markedOnly);
     setMarkedWorkload(view === "workload" && markedOnly);
     const allowed = allowedScheduleView(view, canManage);
     setChosenView(allowed);
@@ -1545,8 +1547,14 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const attendanceLocations = useMemo(() => scheduleView === "attendance" && eventsDepartmentId === departmentId
     ? [...new Set(events.map(event => event.location?.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)) : [],
     [scheduleView, events, eventsDepartmentId, departmentId]);
+  const markedAttendanceLabel = {
+    en: "Attendance for marked events", de: "Anwesenheit bei markierten Anlässen",
+    fr: "Présences aux événements sélectionnés", it: "Presenze agli eventi selezionati",
+  }[getActiveLanguage()];
+  const useAttendanceSelection = markedAttendance && canManage && staffingComparison.marked.size > 0;
   const attendanceScope = scheduleView === "attendance" && eventsDepartmentId === departmentId
-    ? filteredEvents.filter(event => (!attendanceFilters.kind || event.kind === attendanceFilters.kind)
+    ? filteredEvents.filter(event => (!useAttendanceSelection || (!event.cancelledAt && staffingComparison.marked.has(event.id)))
+      && (!attendanceFilters.kind || event.kind === attendanceFilters.kind)
       && (!attendanceFilters.location || event.location?.trim() === attendanceFilters.location))
     : [];
   const attendanceDatesInvalid = Boolean(attendanceFrom && attendanceTo && attendanceFrom > attendanceTo);
@@ -2158,7 +2166,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = "church-attendance.csv";
+    link.download = useAttendanceSelection ? "church-attendance-marked.csv" : "church-attendance.csv";
     document.body.append(link);
     link.click();
     link.remove();
@@ -2603,6 +2611,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                     {selectedWorkloadLabel}
                   </button>}
                 {canManage && !isLoading && !loadError && markedScheduleEvents.length > 0 &&
+                  <button type="button" className="button button-secondary marked-attendance" onClick={() => setScheduleView("attendance", true)}>
+                    {markedAttendanceLabel}
+                  </button>}
+                {canManage && !isLoading && !loadError && markedScheduleEvents.length > 0 &&
                   <MarkedFactsDownload key={departmentId + markedStaffingEventIds.join(",")} departmentId={departmentId} events={markedScheduleEvents} />}
                 {canManage && markedReportEvents.length > 0 && <div className="event-duty-quick-filters marked-roster-report">
                   <span>{markedReportLabel}</span>
@@ -2719,6 +2731,11 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
               if (target) setRoleJump({ id: event.id, target });
               setDetailsEvent(event);
             }} />) : scheduleView === "attendance" ? <div className="attendance-report">
+          {canManage && eventsDepartmentId === departmentId && !isLoading && !loadError && staffingComparison.marked.size > 0 &&
+            <label className="event-comparison-toggle marked-attendance-filter">
+              <input type="checkbox" checked={markedAttendance} onChange={e => setMarkedAttendance(e.target.checked)} />
+              {markedAttendanceLabel} ({staffingComparison.marked.size})
+            </label>}
           <div className="attendance-report-heading">
             <div>
               <AttendanceFilters today={today} kinds={eventKinds} locations={attendanceLocations}
