@@ -78,7 +78,9 @@ const reasonKey = {
 } as const;
 const personName = (person: Contact) => [person.firstName, person.lastName].filter(Boolean).join(" ");
 
-function RotationComparison({ people, targets, schedule, selected, choose }: {
+function RotationComparison({ people, targets, schedule, selected, choose, onOpenSlot, exclude }: {
+  onOpenSlot: (event: ServiceEvent, index: number) => void;
+  exclude: (ids: string[]) => void;
   people: Contact[]; targets: ServiceEvent[]; schedule: ServiceEvent[]; selected: string; choose: (id: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -104,7 +106,21 @@ function RotationComparison({ people, targets, schedule, selected, choose }: {
         <small> {confirmed} {workload?.confirmed ?? 0} · {pending} {workload?.requested ?? 0} · {assigned} {workload?.assigned.size ?? 0}</small>
         {!!workload?.conflicts.size && <details><summary>{conflicts} ({workload.conflicts.size})</summary>
           {targets.filter(item => workload.conflicts.has(item.id)).map(item =>
-            <div key={item.id} data-no-translate>{formatUserDate(item.eventDate)} {item.startTime} · {item.title}</div>)}
+            <div key={item.id}>
+              <strong data-no-translate>{eventDetails({ ...item, allDay: item.isAllDay })} · {item.title}</strong>
+              {workload.conflicts.get(item.id)?.map(({ event, slot }) => <div key={event.id + ":" + slot.roleNumber}>
+                <button type="button" className="staffing-person-link" data-no-translate
+                  onClick={() => onOpenSlot(event, slot.roleNumber - 1)}>
+                  {[eventDetails({ ...event, allDay: event.isAllDay }), event.title, slot.category, slot.role + " #" + slot.roleNumber].filter(Boolean).join(" · ")}
+                </button>
+              </div>)}
+            </div>)}
+          {person.id === selected && workload.conflicts.size < targets.length &&
+            <button type="button" className="button button-secondary rotation-exclude"
+              onClick={() => exclude([...workload.conflicts.keys()])}>
+              {({ en: "Exclude dates with overlaps", de: "Termine mit Überschneidungen ausschließen",
+                fr: "Exclure les dates en conflit", it: "Escludi date con sovrapposizioni" })[getActiveLanguage()]} ({workload.conflicts.size})
+            </button>}
         </details>}
       </li>)}</ul>
       {limit < rows.length && <button type="button" className="button button-quiet" onClick={() => setLimit(limit + 10)}>{more}</button>}
@@ -505,7 +521,8 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
             <ServiceVolunteerOptions contacts={filteredPeople} positions={[{ staffingRoleId }]} roles={roleOptions} groups={groups} t={t} />
           </select></label>
           {staffingRoleId && comparisonDates.length > 0 && !groupCandidates.incomplete && <RotationComparison
-            people={filteredPeople} schedule={schedule} targets={comparisonDates} selected={contactId}
+            people={filteredPeople} schedule={schedule} targets={comparisonDates} selected={contactId} onOpenSlot={onOpenSlot}
+            exclude={ids => { setSelectedOnly(true); chooseDates(included.filter(id => !ids.includes(id))); }}
             choose={id => { setContactId(id); clearReview(); }} />}
           <label>{translate("events.multiStaffOccupied")}<select value={occupied} onChange={event => {
             setOccupied(event.currentTarget.value as OccupiedMode);

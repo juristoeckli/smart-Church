@@ -9,7 +9,11 @@ const loads = rotationWorkloads([midnightTarget, late, { ...late, id: "touch", e
   { ...midnightTarget, id: "extra", positions: [{ name: "Video", contactId: "lee" }, { name: "Sound", contactId: "other", responseStatus: "declined" }] },
   { ...midnightTarget, id: "cancel", cancelledAt: "2026-12-20" }], [midnightTarget]);
 assert.deepEqual([...loads.keys()], ["lee"]);
-assert.deepEqual(loads.get("lee"), { confirmed: 1, requested: 1, assigned: new Set(["target"]), conflicts: new Set(["target"]) });
+const { conflicts: rotationConflicts, ...totals } = loads.get("lee");
+assert.deepEqual(totals, { confirmed: 1, requested: 1, assigned: new Set(["target"]) });
+assert.deepEqual([...rotationConflicts.keys()], ["target"]);
+assert.deepEqual(rotationConflicts.get("target").map(({ event, slot }) => [event.id, slot.roleNumber, slot.role]),
+  [["eve", 1, "Band"], ["extra", 1, "Video"]]);
 
 const acceptedSlot = { name: "Ton", sourceResponseStatus: "accepted", sourceAssigneeName: "Test" };
 const pendingSlot = { name: "Bild", contactId: "pending", responseStatus: "pending" };

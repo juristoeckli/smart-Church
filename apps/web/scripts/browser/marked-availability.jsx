@@ -108,7 +108,11 @@ async function check() {
   dates[6].eventDate = "2026-12-15";
   const inputs = [];
   const previews = [];
-  let appliedInput, kept;
+  let appliedInput, kept, openedConflict;
+  const otherDuty = { ...dates[1], id: "other-duty", title: "Parallel rehearsal", positions: [
+    { ...filled, contactId: "lee", responseStatus: "declined" },
+    { ...filled, contactId: "lee", name: "Mixer" }, { ...filled, contactId: "lee", name: "Lights" },
+  ] };
   window.fetch = async (url, options) => {
     if (url.endsWith("/staffing-bulk/apply")) {
       appliedInput = JSON.parse(options.body);
@@ -127,7 +131,7 @@ async function check() {
   root.render(<MultiEventStaffing qualifications={[
     { id: "dated", active: true, name: "Sound", contactIds: ["lee"], expirations: { lee: dates[0].eventDate } },
     { id: "pending", active: true, name: "Safety", contactIds: ["lee"], requiresVerification: true },
-  ]} schedule={dates} markedEvents={dates} eventIds={[...dates.map(e => e.id), "missing"]}
+  ]} schedule={[...dates, otherDuty]} onOpenSlot={(event, index) => { openedConflict = [event.id, index]; }} markedEvents={dates} eventIds={[...dates.map(e => e.id), "missing"]}
     roles={[{ id: "audio", name: "Audio" }]} groups={[]} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example" }, { id: "zoe", firstName: "Zoe", lastName: "Example" }, { id: "old", firstName: "Archived", archivedAt: "2026-01-01" }]}
     departmentId="site" csrfToken="test" t={key => key} onApplied={(_, keep) => { kept = keep; }} />);
   async function until(find) {
@@ -144,16 +148,29 @@ async function check() {
   }
   const comparison = bulk.querySelector(".rotation-comparison");
   comparison.querySelector("summary").click();
-  const compareButtons = await until(() => comparison.querySelectorAll("li button").length === 2 && comparison.querySelectorAll("li button"));
+  const compareButtons = await until(() => comparison.querySelectorAll("li > button[aria-pressed]").length === 2 && comparison.querySelectorAll("li > button[aria-pressed]"));
   if (!compareButtons[0].textContent.includes("Zoe") || comparison.textContent.includes("Archived") ||
       !compareButtons[1].closest("li").textContent.includes("Already on team 1")) throw Error("Incorrect workload ranking " + comparison.textContent);
   const volunteerPicker = bulk.querySelector('option[value="lee"]').closest("select");
   compareButtons[0].click();
   await until(() => volunteerPicker.value === "zoe");
+  if (comparison.querySelector(".rotation-exclude")) throw Error("Exclusions available for an unselected person");
   compareButtons[1].click();
   await until(() => volunteerPicker.value === "lee");
   if (!bulk.textContent.includes("Events missing from the schedule are excluded (1)")) throw Error("Missing date not reported");
   bulk.querySelector(".event-staffing-dates summary").click();
+  const conflictDetails = comparison.querySelector("li details");
+  conflictDetails.querySelector("summary").click();
+  const existing = conflictDetails.querySelectorAll(".staffing-person-link");
+  if (existing.length !== 2 || !existing[0].textContent.includes("Parallel rehearsal · Mixer #2") ||
+      !existing[1].textContent.includes("Lights #3")) throw Error("Incorrect overlapping duties");
+  existing[0].click();
+  if (openedConflict?.join() !== "other-duty,1") throw Error("Incorrect overlap target");
+  conflictDetails.querySelector(".rotation-exclude").click();
+  await until(() => !comparison.querySelector("li details"));
+  const initialDates = bulk.querySelectorAll("[data-staffing-date]");
+  if (initialDates[1].checked || [...initialDates].filter(input => input.checked).length !== 6 ||
+      !bulk.querySelector("[data-selection-scope]").checked || inputs.length) throw Error("Overlap exclusion affected unrelated dates");
   const rotation = bulk.querySelector(".staffing-rotation");
   rotation.querySelector("summary").click();
   const [day, interval] = rotation.querySelectorAll("select");

@@ -306,7 +306,13 @@ export function rotationWorkloads(schedule: readonly ServiceEvent[], targets: re
     const [start, end] = eventWindow(item);
     return { id: item.id, start, end };
   }).sort((a, b) => a.start - b.start);
-  const result = new Map<string, { confirmed: number; requested: number; assigned: Set<string>; conflicts: Set<string> }>();
+  type Workload = {
+    confirmed: number;
+    requested: number;
+    assigned: Set<string>;
+    conflicts: Map<string, ReturnType<typeof conflictingVolunteerSlots>>;
+  };
+  const result = new Map<string, Workload>();
   for (const event of schedule) {
     if (event.cancelledAt) continue;
     const slots = visibleDutySlots(event).filter(slot => slot.role);
@@ -320,12 +326,19 @@ export function rotationWorkloads(schedule: readonly ServiceEvent[], targets: re
     }
     if (!inMonth && !concurrent.length) continue;
     for (const slot of slots) {
-      const counts = result.get(slot.contactId) ?? { confirmed: 0, requested: 0, assigned: new Set<string>(), conflicts: new Set<string>() };
+      const counts: Workload = result.get(slot.contactId) ?? { confirmed: 0, requested: 0, assigned: new Set(), conflicts: new Map() };
       if (inMonth) {
         if (staffingStatus(event.positions![slot.roleNumber - 1]) === "Confirmed") counts.confirmed++;
         else counts.requested++;
       }
-      for (const id of concurrent) (id === event.id ? counts.assigned : counts.conflicts).add(id);
+      for (const id of concurrent) {
+        if (id === event.id) counts.assigned.add(id);
+        else {
+          const duties = counts.conflicts.get(id) ?? [];
+          duties.push({ event, slot });
+          counts.conflicts.set(id, duties);
+        }
+      }
       result.set(slot.contactId, counts);
     }
   }
