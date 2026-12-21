@@ -9,7 +9,7 @@ const labels = {
 };
 
 type Schedule = Pick<ServiceEvent, "timePlan" | "startTime" | "endTime" | "isAllDay">;
-type Warning = { kind: 1 | 2 | 3; minutes: number; indices: number[] };
+type Warning = { kind: 1 | 2 | 3; minutes: number; indices: number[]; fit?: number };
 
 export function timingWarnings(event: Schedule) {
   const result: Warning[] = [];
@@ -34,7 +34,12 @@ export function timingWarnings(event: Schedule) {
     const until = typeof duration === "number" && duration > 0 ? row.start + duration : row.end;
     if (previous && until > row.start) {
       const delta = row.start - previous.end;
-      if (delta < 0) result.push({ kind: 1, minutes: Math.min(previous.end, until) - row.start, indices: [previous.index, index] });
+      if (delta < 0) {
+        const prior = plan[previous.index];
+        const fit = (prior.durationMinutes ?? 0) + delta;
+        result.push({ kind: 1, minutes: Math.min(previous.end, until) - row.start, indices: [previous.index, index],
+          fit: !prior.timing && prior.sourceOffsetMinutes === undefined && fit > 0 ? fit : undefined });
+      }
       if (delta > 0 && plan[previous.index].timing === item.timing)
         result.push({ kind: 2, minutes: delta, indices: [previous.index, index] });
     }
@@ -45,20 +50,24 @@ export function timingWarnings(event: Schedule) {
   return result;
 }
 
-export function RunSheetTimingReview({ event, show }: {
-  event: ServiceEvent; show: (index: number, trigger: HTMLButtonElement) => void;
+export function RunSheetTimingReview({ event, show, onFit }: {
+  onFit?: (index: number, minutes: number) => void;
+  event: Schedule; show: (index: number, trigger: HTMLButtonElement) => void;
 }) {
   const warnings = timingWarnings(event);
   if (!warnings.length) return null;
   const text = labels[getActiveLanguage()];
   return <details className="run-sheet-timing">
     <summary>{text[0]} ({warnings.length})</summary>
-    <ul>{warnings.map(({ kind, minutes, indices }, i) => <li key={i}>
+    <ul>{warnings.map(({ kind, minutes, indices, fit }, i) => <li key={i}>
       <strong>{text[kind]} · {minutes} min</strong>{" "}
       {indices.map(index => <button type="button" key={index} className="button button-quiet"
         onClick={e => show(index, e.currentTarget)} data-no-translate>
         #{index + 1} · {event.timePlan?.[index].title}
       </button>)}
+      {onFit && fit && <button type="button" className="button button-secondary" onClick={() => onFit(indices[0], fit)}>
+        {{ en: "Shorten", de: "Kürzen", fr: "Raccourcir", it: "Accorcia" }[getActiveLanguage()]} #{indices[0] + 1} → {fit} min
+      </button>}
     </li>)}</ul>
   </details>;
 }

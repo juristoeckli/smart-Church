@@ -53,6 +53,30 @@ setTimeout(() => {
   const repeat = document.querySelector('select[name="recurrence"]');
   const form = repeat.form;
   form.elements.title.value = "Sunday";
+  const add = [...form.querySelectorAll("button")].find(el => el.textContent.trim() === "Add item");
+  const fill = (field, value) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, value);
+    flushSync(() => field.dispatchEvent(new Event("input", { bubbles: true })));
+  };
+  for (const [title, time] of [["Welcome", "10:00"], ["Message", "10:07"]]) {
+    flushSync(() => add.click());
+    const row = [...form.querySelectorAll(".service-timeplan-row")].at(-1);
+    fill(row.querySelector('[aria-label="Time plan item"]'), title);
+    fill(row.querySelector('[type="time"]'), time);
+    fill(row.querySelector("[data-plan-duration]"), "10");
+  }
+  const timing = form.querySelector(".run-sheet-timing");
+  if (!timing?.textContent.includes("Overlap · 3 min")) throw Error("Missing draft overlap");
+  timing.open = true;
+  timing.querySelector("button").click();
+  const duration = form.querySelector('[data-plan-duration="0"]');
+  if (document.activeElement !== duration) throw Error("Wrong duration target");
+  flushSync(() => timing.querySelector(".button-secondary").click());
+  if (duration.value !== "7" || form.querySelector(".run-sheet-timing") || submitted) throw Error("Draft correction");
+  fill(form.elements.endTime, "10:15");
+  if (!form.querySelector(".run-sheet-timing")?.textContent.includes("Past event end · 2 min")) throw Error("End change ignored");
+  fill(form.elements.endTime, "10:17");
+  if (form.querySelector(".run-sheet-timing")) throw Error("Stale overrun");
   repeat.value = "weekly";
   flushSync(() => repeat.dispatchEvent(new Event("change", { bubbles: true })));
   const skip = form.querySelector('[name="recurrenceExcludedDate"]');
@@ -64,7 +88,7 @@ setTimeout(() => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(moved, to);
   flushSync(() => moved.dispatchEvent(new Event("input", { bubbles: true })));
   form.requestSubmit();
-  if (submitted?.recurrence?.interval !== "weekly" ||
+  if (submitted?.timePlan?.[0]?.durationMinutes !== 7 || submitted?.recurrence?.interval !== "weekly" ||
       submitted.recurrence.movedDates?.[0]?.from !== from || submitted.recurrence.movedDates?.[0]?.to !== to ||
       submitted.recurrence.excludedDates?.join() !== skip.value ||
       submitted.recurrence.endDate !== form.elements.recurrenceEndDate.value)
