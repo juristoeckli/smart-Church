@@ -81,10 +81,10 @@ export function coverageRows(matrix: StaffingMatrix) {
 
 export type CoveragePlanner = (roleId: string, events: ServiceEvent[], fixedSlots?: Record<string, number>) => ReactNode;
 
-function editableRole(event: ServiceEvent, index: number) {
+export function editableRole(event: ServiceEvent, index: number) {
   const slot = event.positions?.[index];
   if (!slot?.staffingRoleId || event.importedFrom || event.cancelledAt || slot.churchToolsManaged || slot.canEditAssignment !== true
-    || slot.guestAssigneeName || slot.sourceAssigneeName || slot.sourcePastorName) return;
+    || slot.sourceResponseStatus || slot.guestAssigneeName || slot.sourceAssigneeName || slot.sourcePastorName) return;
   return slot.staffingRoleId.toLowerCase();
 }
 

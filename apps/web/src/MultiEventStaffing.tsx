@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Contact, ServiceEvent } from "@smart-church/contracts";
 import { conflictingVolunteerSlots, reviewedStaffingSlot } from "./staffing-directory";
+import { editableRole } from "./StaffingCoverage";
 import { printAgendaView } from "./print-agenda-view";
 import { csvCell } from "./service-exports";
 import { formatUserDate } from "./date-format";
@@ -123,7 +124,29 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
     .includes(contactSearch.toLocaleLowerCase().trim())));
   const [exclude, restore, excludedLabel] = exclusionLabels[getActiveLanguage()];
   const [excluded, setExcluded] = useState<PreviewRow[]>([]);
-  const included = eventIds.filter(id => !excluded.some(row => row.eventId === id));
+  const loadedIds = eventIds.filter(id => rolesByEvent.has(id));
+  const included = loadedIds.filter(id => !excluded.some(row => row.eventId === id));
+  function matchingSlots(declined: boolean) {
+    if (!open || !staffingRoleId) return [];
+    return dates.flatMap(event => {
+      const positions = event.positions ?? [];
+      const role = staffingRoleId.toLowerCase();
+      if (contactId && positions.some(slot => slot.staffingRoleId?.toLowerCase() === role
+        && slot.contactId?.toLowerCase() === contactId.toLowerCase())) return [];
+      const index = positions.findIndex((slot, i) => (!fixedSlots || fixedSlots[event.id] === i)
+        && editableRole(event, i) === role && (declined
+          ? Boolean(slot.contactId && slot.responseStatus === "declined")
+          : !slot.contactId && !slot.assigneeName && !slot.responseStatus));
+      return index < 0 ? [] : [[event.id, index] as const];
+    });
+  }
+  function selectSlots(matches: readonly (readonly [string, number])[], declined: boolean) {
+    chooseDates(matches.map(([id]) => id));
+    setOccupied(declined ? "cover" : "skip");
+    if (!fixedSlots) setSlots(Object.fromEntries(matches));
+  }
+  const vacantSlots = matchingSlots(false);
+  const declinedSlots = matchingSlots(true);
   const input = { eventIds: included, staffingRoleId, contactId, occupied, confirm,
     slotChoices: Object.entries(slots).filter(([id]) => included.includes(id)).map(([eventId, positionIndex]) => ({ eventId, positionIndex })) };
   const key = JSON.stringify(input);
@@ -323,6 +346,9 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
     {open && <div className="event-multi-staffing-body">
       <form onSubmit={submit}>
         <p>{translate("events.multiStaffSelection").replace("{count}", String(eventIds.length))}</p>
+        {loadedIds.length < eventIds.length && <p role="status">
+          {({ en: "Events missing from the schedule are excluded", de: "Fehlende Termine im Dienstplan sind ausgeschlossen", fr: "Événements absents du planning exclus", it: "Eventi assenti dalla pianificazione esclusi" })[getActiveLanguage()]} ({eventIds.length - loadedIds.length})
+        </p>}
         {included.length > maxEvents && <p role="status">{translate("events.multiStaffLimit").replace("{count}", String(maxEvents))}</p>}
         <fieldset disabled={Boolean(busy)} className="event-multi-staffing-fields">
           <label>{translate("events.multiStaffRole")}<select required disabled={Boolean(coverageRoleId)} value={staffingRoleId} onChange={event => {
@@ -360,15 +386,25 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
         <details className="event-staffing-dates">
           <summary>{translate("events.gathering")} ({included.length}/{eventIds.length})</summary>
           <fieldset disabled={Boolean(busy)}>
-            <button type="button" className="button button-quiet" onClick={() => chooseDates(eventIds)}>{restore} ({eventIds.length})</button>
+            <button type="button" className="button button-quiet" onClick={() => chooseDates(loadedIds)}>{restore} ({loadedIds.length})</button>
             <button type="button" className="button button-quiet" disabled={!staffingRoleId}
               onClick={() => chooseDates(dates.filter(item => !item.cancelledAt && !item.importedFrom && hasRole(item.id, staffingRoleId)).map(item => item.id))}>
               {({ en: "Only editable events with this role", de: "Nur bearbeitbare Termine mit diesem Dienst", fr: "Événements modifiables avec ce rôle", it: "Solo eventi modificabili con questo ruolo" })[getActiveLanguage()]}
             </button>
+            {staffingRoleId && <>
+              <button type="button" className="button button-quiet" disabled={!vacantSlots.length}
+                onClick={() => selectSlots(vacantSlots, false)}>
+                {({ en: "First vacant slot per date", de: "Erste freie Position pro Termin", fr: "Premier poste vacant par date", it: "Primo posto libero per data" })[getActiveLanguage()]} ({vacantSlots.length})
+              </button>
+              <button type="button" className="button button-quiet" disabled={!declinedSlots.length}
+                onClick={() => selectSlots(declinedSlots, true)}>
+                {({ en: "First declined slot per date", de: "Erste abgelehnte Position pro Termin", fr: "Premier poste refusé par date", it: "Primo posto rifiutato per data" })[getActiveLanguage()]} ({declinedSlots.length})
+              </button>
+            </>}
             {dates.map(item => <label key={item.id}>
               <input type="checkbox" checked={included.includes(item.id)}
                 onChange={e => chooseDates(e.target.checked ? [...included, item.id] : included.filter(id => id !== item.id))} />
-              <span data-no-translate>{item.title} · {eventDetails({ ...item, allDay: item.isAllDay })}</span>
+              <span data-no-translate>{item.title} · {eventDetails({ ...item, allDay: item.isAllDay })}{included.includes(item.id) && slots[item.id] !== undefined && " · #" + (slots[item.id] + 1)}</span>
               {(item.cancelledAt || item.importedFrom) ? <small>{translate("events.multiStaffUnavailable")}</small>
                 : staffingRoleId && !hasRole(item.id, staffingRoleId) && <small>{translate("events.multiStaffMissing")}</small>}
             </label>)}

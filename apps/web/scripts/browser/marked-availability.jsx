@@ -94,18 +94,30 @@ async function check() {
   await delay(150);
   if (calls.slice(beforeResume).join() !== "3,4,5,6" || !panel.textContent.includes("7 / 7") ||
       panel.querySelectorAll("li").length !== 1) throw Error("Resume lost progress");
-  const dates = schedule.slice(0, 3).map(item => ({ ...item, positions: [{ name: "Audio", staffingRoleId: "audio" }] }));
+  const audio = { name: "Audio", staffingRoleId: "audio", canEditAssignment: true };
+  const filled = { ...audio, contactId: "other", responseStatus: "accepted" };
+  const declined = { ...filled, responseStatus: "declined" };
+  const dates = [
+    [filled, audio, audio, declined],
+    [declined, { ...audio, guestAssigneeName: "Guest" }, { ...audio, churchToolsManaged: true }],
+    [{ ...filled, contactId: "lee" }, audio],
+    [audio], [audio], [{ ...audio, canEditAssignment: false }], [filled],
+  ].map((positions, i) => ({ ...schedule[i], positions, importedFrom: i === 3 ? "churchtools" : undefined,
+    cancelledAt: i === 4 ? "2026-11-01" : undefined }));
+  const inputs = [];
   const previews = [];
   window.fetch = async (url, options) => {
     if (!url.endsWith("/staffing-bulk/preview")) throw Error("Unexpected request " + url);
-    const ids = JSON.parse(options.body).eventIds;
+    const input = JSON.parse(options.body);
+    inputs.push(input);
+    const ids = input.eventIds;
     previews.push(ids.join());
     return Response.json({ revision: "1", readyCount: 1, rows: ids.map(eventId => ({
       ...dates[Number(eventId)], eventId, status: eventId === "2" ? "ready" : "ineligible",
       reasons: [["absence", "qualification"], ["qualification"], []][Number(eventId)],
     })) });
   };
-  root.render(<MultiEventStaffing schedule={dates} markedEvents={dates} eventIds={dates.map(e => e.id)}
+  root.render(<MultiEventStaffing schedule={dates} markedEvents={dates} eventIds={[...dates.map(e => e.id), "missing"]}
     roles={[{ id: "audio", name: "Audio" }]} groups={[]} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example" }]}
     departmentId="site" csrfToken="test" t={key => key} />);
   async function until(find) {
@@ -118,6 +130,23 @@ async function check() {
     const select = await until(() => bulk.querySelector('option[value="' + value + '"]')?.parentElement.closest("select"));
     select.value = value;
     select.dispatchEvent(new Event("change", { bubbles: true }));
+    await delay(10);
+  }
+  if (!bulk.textContent.includes("Events missing from the schedule are excluded (1)")) throw Error("Missing date not reported");
+  bulk.querySelector(".event-staffing-dates summary").click();
+  const pickSlots = async (label, expectedMode, expectedSlots) => {
+    (await until(() => [...bulk.querySelectorAll("button")].find(button => button.textContent.includes(label)))).click();
+    await until(() => bulk.querySelectorAll(".event-staffing-dates input:checked").length === expectedSlots.length);
+    bulk.querySelector("form").requestSubmit();
+    await until(() => bulk.querySelectorAll("tbody tr").length === expectedSlots.length);
+    const input = inputs.at(-1);
+    if (input.occupied !== expectedMode || JSON.stringify(input.slotChoices.map(s => [s.eventId, s.positionIndex])) !== JSON.stringify(expectedSlots))
+      throw Error("Incorrect slot choices " + JSON.stringify(input));
+  };
+  await pickSlots("First declined slot per date (2)", "cover", [["0", 3], ["1", 0]]);
+  await pickSlots("First vacant slot per date (1)", "skip", [["0", 1]]);
+  for (const index of [1, 2]) {
+    bulk.querySelectorAll(".event-staffing-dates input")[index].click();
     await delay(10);
   }
   bulk.querySelector("form").requestSubmit();
@@ -133,7 +162,7 @@ async function check() {
   await until(() => !bulk.querySelector("tbody"));
   bulk.querySelector("form").requestSubmit();
   await until(() => bulk.querySelectorAll("tbody tr").length === 2);
-  if (previews.join("|") !== "0,1,2|1,2") throw Error("Excluded unrelated dates");
+  if (previews.join("|") !== "0,1|0|0,1,2|1,2") throw Error("Excluded unrelated dates");
   document.body.textContent = "PASS marked availability";
 }
 check().catch(error => { document.body.textContent = String(error); });
