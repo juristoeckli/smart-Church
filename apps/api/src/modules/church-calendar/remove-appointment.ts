@@ -25,7 +25,7 @@ const queryProperties = {
 async function reservationImpact(client: PoolClient, departmentId: string, appointmentId: string, scope: Scope, boundary: string | null, lock: boolean) {
   const result = await client.query<Candidate>(
     `SELECT booking.id,booking.status,booking.updated_at::text AS revision,
-            (link.occurrence_start IS NOT NULL AND NOT COALESCE((to_jsonb(booking)->>'is_intake_request')::boolean,false)
+            (link.occurrence_start IS NOT NULL AND booking.source_system IS NULL AND NOT COALESCE((to_jsonb(booking)->>'is_intake_request')::boolean,false)
               AND NOT EXISTS (
                 SELECT 1 FROM church_calendar_resource_links other WHERE other.resource_booking_id=booking.id
                   AND (other.appointment_id<>link.appointment_id OR other.occurrence_start IS DISTINCT FROM link.occurrence_start)

@@ -434,7 +434,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
               EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.church_calendar_resource_links')
                        AND attname='resource_booking_id' AND NOT attisdropped) AS usable`,
     );
-    return `((booking.requested_by=${actor} OR ${manager}) AND NOT resource.calendar_required
+    return `((booking.requested_by=${actor} OR ${manager}) AND booking.source_system IS NULL AND NOT resource.calendar_required
       AND (NOT resource.manager_booking_only OR ${manager})
       AND can_view_bookable_resource(resource.department_id,resource.visibility_group_id,${actor},${manager})
       AND series.linked_appointment_id IS NULL
@@ -766,11 +766,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           series.id AS "seriesId",series.recurrence,(series.linked_appointment_id IS NOT NULL) AS "hasLinkedAppointment",
           ${calendarLinkFlag} AS "canOpenCalendar", (resource.active AND ${copyable}) AS "canCopy",
           (${copyable} AND ${editableBookingDetails("$7")}) AS "canEditDetails",
-          booking.is_intake_request AS "isIntakeRequest",
+          booking.is_intake_request AS "isIntakeRequest",booking.source_system AS "importedFrom",
           ($7 AND (resource.active OR booking.is_intake_request) AND ${copyable} AND ${assignableSingleBooking}) AS "canReassign",occurrence.is_extra_date AS "isExtraDate",
           CASE WHEN series.all_day_date IS NOT NULL AND day_override.all_day IS DISTINCT FROM FALSE THEN to_char((occurrence.occurrence_starts_at AT TIME ZONE series.time_zone)::date,'YYYY-MM-DD') END AS "allDayDate", (series.all_day_date IS NOT NULL) AS "seriesAllDay",series.time_zone AS "timeZone",to_char((occurrence.occurrence_starts_at AT TIME ZONE COALESCE(series.time_zone,'UTC'))::date,'YYYY-MM-DD') AS "occurrenceDate",
           EXISTS(SELECT 1 FROM resource_booking_series_occurrence_overrides override WHERE override.series_id=series.id AND override.occurrence_date=(occurrence.occurrence_starts_at AT TIME ZONE COALESCE(series.time_zone,'UTC'))::date) AS "hasOccurrenceOverride",
-          COALESCE(booking.requested_by=$6 OR $7,false) AS "canCancel",(series.id IS NOT NULL AND NOT booking.is_intake_request AND (series.all_day_date IS NULL OR series.recurrence->>'frequency' <> 'once') AND COALESCE(booking.requested_by=$6 OR $7,false)) AS "canEditSeries",
+          (booking.source_system IS NULL AND COALESCE(booking.requested_by=$6 OR $7,false)) AS "canCancel",(series.id IS NOT NULL AND NOT booking.is_intake_request AND booking.source_system IS NULL AND (series.all_day_date IS NULL OR series.recurrence->>'frequency' <> 'once') AND COALESCE(booking.requested_by=$6 OR $7,false)) AS "canEditSeries",
           booking.created_at AS "createdAt",booking.updated_at AS "updatedAt"
         FROM resource_bookings booking JOIN bookable_resources resource ON resource.id=booking.resource_id AND resource.department_id=booking.department_id
         LEFT JOIN app_users requester ON requester.id=booking.requested_by
@@ -843,7 +843,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         AND booking.starts_at<=now() AND booking.ends_at>now()
         AND ($2::boolean OR (resource.active AND booking.requested_by=$3))
         ORDER BY booking.ends_at,booking.id LIMIT 6`, [departmentId, canManage, request.authenticatedUser!.id]),
-      canManage ? context.pool!.query(`${selectBookings} AND booking.status='requested' AND booking.ends_at>now()
+      canManage ? context.pool!.query(`${selectBookings} AND booking.status='requested' AND booking.source_system IS NULL AND booking.ends_at>now()
         ORDER BY booking.starts_at,booking.id LIMIT 6`, [departmentId]) : null,
     ]);
     return { current: current.rows, pending: pending?.rows ?? null };
@@ -1742,13 +1742,17 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))", [departmentId, seriesId]);
         await client.query("SELECT id FROM resource_booking_series WHERE id=$1 AND department_id=$2 FOR UPDATE", [seriesId, departmentId]);
       }
-      const found = await client.query<{ resource_id: string; requested_by: string | null }>(
-        `SELECT resource_id,requested_by FROM resource_bookings WHERE id=$1 AND department_id=$2 FOR UPDATE`, [bookingId, departmentId],
+      const found = await client.query<{ resource_id: string; requested_by: string | null; source_system: string | null }>(
+        `SELECT resource_id,requested_by,source_system FROM resource_bookings WHERE id=$1 AND department_id=$2 FOR UPDATE`, [bookingId, departmentId],
       );
       const booking = found.rows[0];
       if (!booking) {
         await client.query("ROLLBACK");
         return reply.code(404).send({ error: "Booking not found." });
+      }
+      if (booking.source_system === "churchtools") {
+        await client.query("ROLLBACK");
+        return reply.code(403).send({ error: "This booking is managed by ChurchTools. Edit it there and sync again." });
       }
       const sourceId = booking.resource_id;
       if (sourceId !== request.body.expectedResourceId.toLowerCase()) {
@@ -1814,9 +1818,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const departmentId = await location(request, reply);
     if (!departmentId) return reply;
     if (!context.validateMutation(request, reply)) return reply;
-    const existing = await context.pool!.query("SELECT requested_by,status,is_intake_request FROM resource_bookings WHERE id=$1 AND department_id=$2", [request.params.bookingId, departmentId]);
+    const existing = await context.pool!.query("SELECT requested_by,status,is_intake_request,source_system FROM resource_bookings WHERE id=$1 AND department_id=$2", [request.params.bookingId, departmentId]);
     const booking = existing.rows[0];
     if (!booking) return reply.code(404).send({ error: "Booking not found." });
+    if (booking.source_system === "churchtools") return reply.code(403).send({ error: "This booking is managed by ChurchTools. Edit it there and sync again." });
     if (!isManager(request) && (request.body.status !== "cancelled" || booking.requested_by !== request.authenticatedUser!.id)) return reply.code(403).send({ error: "Resource management access is required to change booking status." });
     if (request.body.status === "approved" && booking.is_intake_request) {
       return reply.code(409).send({ error: "Assign a specific resource before approving this request." });

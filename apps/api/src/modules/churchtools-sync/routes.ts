@@ -6,6 +6,8 @@ import { registerChurchToolsRecordedEventFacts } from "./recorded-event-facts.js
 import { registerChurchToolsSyncReplication } from "./replication.js";
 import { churchToolsEventEnd, parseChurchToolsEventDateTime, type OmittedEventEnd } from "./event-time.js";
 import { bookingSourceId, normalizeChurchToolsBookingHistory, type ChurchToolsBookingHistory } from "./booking-history.js";
+import { syncChurchToolsResourceBookings } from "./live-bookings.js";
+import { lockResourceBookingKey } from "../../resource-booking-policy.js";
 import { churchToolsSongCrosswalkId, importChurchToolsSong, readChurchToolsSongCatalog, type ChurchToolsSong } from "./song-catalog.js";
 import { applyArrangementMedia, ArrangementMediaReviewError, buildArrangementMediaReview, loadArrangementMediaTarget, readChurchToolsArrangementMedia } from "./arrangement-media.js";
 import { agendaGroupProof, assignChurchToolsAgendaItemIds, churchToolsAgendaGroupCatalog, churchToolsAgendaGroupGrants,
@@ -1701,12 +1703,21 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const token = decrypt(config.encrypted_login_token);
         const from = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
         const to = new Date(Date.now() + 400 * 86400000).toISOString().slice(0, 10);
-        const [people, groups, events, resources] = await Promise.all([
+        const [people, groups, events, resourceResult] = await Promise.all([
           list(config.instance_url, token, "persons"), list(config.instance_url, token, "groups"),
           readEventIndex("events?from=" + from + "&to=" + to + "&include=eventServices",
             path => get(config.instance_url, token, path), rows, idOf),
-          list(config.instance_url, token, "resources"),
+          listComplete(config.instance_url, token, "resources"),
         ]);
+        if (!resourceResult.complete) throw new Error("ChurchTools returned an incomplete resource list.");
+        const resources = resourceResult.items;
+        let bookingHistory: ChurchToolsBookingHistory[] | null = null;
+        let bookingError: string | null = null;
+        try {
+          bookingHistory = await listChurchToolsBookingHistory(config, token, resources, from, to);
+        } catch (error) {
+          bookingError = `Could not synchronize ChurchTools resource bookings: ${error instanceof Error ? error.message : "Unknown error."}`;
+        }
         const visibilityStatuses = groups.some(group => groupSourceId(group.id) && groupSourceGuid(group.guid))
           ? await groupVisibilityStatuses(config.instance_url, token) : new Map();
         const visibilityObservations = await mapConcurrent(uniqueGroupVisibilityRows(groups, visibilityStatuses), 6, observation =>
@@ -1769,6 +1780,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         let mixedEventsForReview = 0;
         const reviewEvents: { id: string; title: string; date: string; time: string; unmatched: number; roles?: { name: string; count: number }[] }[] = [];
         let groupVisibilityChanged = false;
+        let bookingCount = 0;
         const db = await pool.connect();
         try {
           await db.query("BEGIN");
@@ -1889,6 +1901,10 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                               AND (policy.instance_url<>$3 OR policy.source_visibility='public'))
             AND NOT EXISTS (SELECT 1 FROM churchtools_migration_membership_details membership WHERE membership.department_id=$1 AND membership.group_id=church_group.id)`,
           [departmentId, listedGroupIds, config.instance_url]);
+          const existingResources = await db.query<{ id: string }>(`SELECT id FROM bookable_resources
+            WHERE department_id=$1 AND (source_system='churchtools' OR (source_system IS NULL AND lower(name)=ANY($2::text[]))) ORDER BY id`,
+          [departmentId, resources.map(resource => firstText(resource.name, resource.title, resource.resourceName).toLowerCase())]);
+          for (const resource of existingResources.rows) await lockResourceBookingKey(db, departmentId, resource.id);
           for (const resource of resources) {
             const sourceId = idOf(resource);
             const name = firstText(resource.name, resource.title, resource.resourceName);
@@ -1907,9 +1923,10 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             else await db.query("INSERT INTO bookable_resources (id,department_id,name,category,description,location,capacity,requires_approval,active,source_system,source_id) VALUES (gen_random_uuid(),$1,$2,$3,$4,$5,$6,$7,$8,'churchtools',$9)", values);
           }
           if (resources.length) {
-            await db.query("DELETE FROM resource_bookings WHERE department_id=$1 AND resource_id IN (SELECT id FROM bookable_resources WHERE department_id=$1 AND source_system='churchtools' AND source_id<>ALL($2::text[]))", [departmentId, resources.map(idOf).filter(Boolean)]);
-            await db.query("DELETE FROM bookable_resources WHERE department_id=$1 AND source_system='churchtools' AND source_id<>ALL($2::text[])", [departmentId, resources.map(idOf).filter(Boolean)]);
+            await db.query("UPDATE bookable_resources SET active=false,updated_at=now() WHERE department_id=$1 AND source_system='churchtools' AND source_id<>ALL($2::text[]) AND active", [departmentId, resources.map(idOf).filter(Boolean)]);
           }
+          if (bookingHistory) bookingCount = await syncChurchToolsResourceBookings(db, departmentId, config.instance_url, resources.map(idOf).filter(Boolean),
+            bookingHistory, from, to, departmentProfile.rows[0]?.time_zone ?? "Europe/Zurich");
           if (embeddedSongs.length) {
             const linked = await resolveChurchToolsAgendaSongs(db, departmentId, config.instance_url, embeddedSongs);
             linked.forEach((plan, index) => {
@@ -2103,7 +2120,10 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         } catch (error) { await db.query("ROLLBACK"); throw error; }
         finally { db.release(); }
         if (groupVisibilityChanged) deps.realtime.publish("core:groups:changed", departmentId, { action: "group-visibility-changed" });
-        return { people: people.length, groups: groups.length, services: services.length, resources: resources.length,
+        deps.realtime.publish("core:resources:changed", departmentId, { action: "churchtools-sync" });
+        deps.realtime.publish("module:resource-scheduler:changed", departmentId, { action: "churchtools-sync" });
+        if (bookingError) throw new Error(bookingError);
+        return { people: people.length, groups: groups.length, services: services.length, resources: resources.length, bookings: bookingCount,
           staffing: { ...staffing, appendedEvents, reviewEvents: reviewEvents.slice(0, 50), reviewTotal: reviewEvents.length } };
       } catch (error) {
         await statusError(departmentId, error instanceof Error ? error.message : "Sync failed.");

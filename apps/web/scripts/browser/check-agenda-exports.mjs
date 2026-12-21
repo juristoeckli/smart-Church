@@ -30,6 +30,7 @@ const fixtures = [
   ["video-youtube-studio.jsx", "YouTube Studio copy link and live chat"],
   ["video-routing-timeline.jsx", "Videohub routing baseline filtering"],
   ["video-routing-presets.jsx", "Videohub routing preset review"],
+  ["churchtools-resource-bookings.jsx", "ChurchTools resource bookings"],
 ];
 const selectedFixtures = process.argv[2] ? fixtures.filter(([entry]) => entry === process.argv[2]) : fixtures;
 if (!selectedFixtures.length) throw new Error(`Unknown browser fixture: ${process.argv[2]}`);

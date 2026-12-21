@@ -1286,7 +1286,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
               COALESCE((to_jsonb(booking)->>'cleanup_minutes')::int,0) AS cleanup_minutes,
               booking.starts_at,booking.ends_at,
               COALESCE(booking.status='approved' AND ($4 OR booking.requested_by=$3),false) AS can_edit_link,
-              ($4 AND link.occurrence_start IS NOT NULL AND booking.ends_at>now() AND booking.status IN ('requested','approved')
+              ($4 AND booking.source_system IS NULL AND link.occurrence_start IS NOT NULL AND booking.ends_at>now() AND booking.status IN ('requested','approved')
                 AND NOT COALESCE((to_jsonb(booking)->>'is_intake_request')::boolean,false)
                 AND NOT EXISTS (SELECT 1 FROM church_calendar_resource_links other WHERE other.resource_booking_id=booking.id
                   AND (other.appointment_id<>link.appointment_id OR other.occurrence_start IS DISTINCT FROM link.occurrence_start))) AS can_manage_status

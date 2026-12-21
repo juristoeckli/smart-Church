@@ -607,6 +607,7 @@ export interface ResourceBooking {
   endsAt: string;
   status: "requested" | "approved" | "declined" | "cancelled";
   isIntakeRequest?: boolean;
+  importedFrom?: "churchtools";
   createdAt: string;
 }
 
