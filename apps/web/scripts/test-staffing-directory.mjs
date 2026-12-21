@@ -167,6 +167,18 @@ assert.deepEqual(withVisiblePastors(incomplete, new Map([["p","Pat"],["secret","
 assert.deepEqual(incomplete.pastorNames, []);
 const complete = { ...incomplete, pastorNames: ["Server"] };
 assert.equal(withVisiblePastors(complete, new Map(), isPastorServiceRole), complete);
+const partialPastors = { ...complete, positions: [
+  ...complete.positions, {name:"Pastor 2", contactId:"duplicate"},
+  {name:"Pastor", contactId:"declined", sourceResponseStatus:"declined"},
+  {name:"Pastor", contactId:"unknown", assigneeName:"Assigned in ChurchTools (name unavailable)"},
+  {name:"Audio", contactId:"mixer"}
+] };
+const partialDirectory = new Map([["p","Pat"],["duplicate","Server"],["secret","Hidden"],
+  ["declined","Declined"],["unknown","Unavailable"],["mixer","Mixer"]]);
+const enriched = withVisiblePastors(partialPastors, partialDirectory, isPastorServiceRole);
+assert.deepEqual(enriched.pastorNames, ["Server","Pat"]);
+assert.equal(withVisiblePastors(enriched, partialDirectory, isPastorServiceRole), enriched);
+assert.deepEqual(partialPastors.pastorNames, ["Server"]);
 const missingLead = (positions, extra = {}) => missingChurchToolsPreaching(
   { kind:"service", importedFrom:"churchtools", positions, ...extra }, new Map([["p", "Pastor"]]), isPastorServiceRole);
 assert.ok(missingLead([{name:"Audio", sourceAssigneeName:"Alex"}]));

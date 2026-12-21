@@ -279,15 +279,17 @@ export function isChurchToolsRosterFilter(value: string): value is "emptyChurchT
 
 export function withVisiblePastors(event: ServiceEvent, directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean) {
   const supplied = event.pastorNames?.filter(name => name.trim() && !isStaffingPlaceholder(name.trim()));
-  if (supplied?.length) return supplied.length === event.pastorNames?.length ? event : { ...event, pastorNames: supplied };
-  const names = new Set<string>();
+  const names = new Set<string>(supplied);
+  const initialCount = names.size;
   for (const position of event.positions ?? []) {
     if (!isPastor(position.name) || (position.responseStatus ?? position.sourceResponseStatus) === "declined") continue;
     const label = staffingLabel(position);
-    if (isStaffingPlaceholder(label)) continue;
+    // The server summarizes named slots. A contact-only slot may resolve later in the directory.
+    if (isStaffingPlaceholder(label) || (initialCount && label)) continue;
     const name = (position.contactId && directory.get(position.contactId)) || label;
-    if (name) names.add(name);
+    if (name && !isStaffingPlaceholder(name.trim())) names.add(name.trim());
   }
+  if (initialCount && names.size === initialCount && supplied?.length === event.pastorNames?.length) return event;
   return names.size || event.pastorNames?.length ? { ...event, pastorNames: [...names] } : event;
 }
 
