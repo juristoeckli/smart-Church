@@ -1482,6 +1482,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const showMyConfirmed = staffingFilter === "myConfirmed";
   const showMyDuties = staffingFilter === "mine" || staffingFilter === "requested" || showMyConfirmed;
   const showMyRequests = staffingFilter === "requested";
+  const personalScope = showMyRequests ? "pending" : showMyConfirmed ? "confirmed" : "all";
   const roleView = canManage && (showStatus || scheduleView === "workload") && !reviewRoster;
   const visibleRole = (position: ServicePosition) => roleCategoryMatches(position)
     && (scheduleView === "workload" || showMyDuties || Boolean(roleCategoryFilter) || showHiddenStaffingColumns || columnVisible(staffingCategoryKey(position.category)));
@@ -2539,7 +2540,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     popup.document.open();
     popup.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Event staffing roster</title><style>
       @page{size:auto;margin:14mm}body{font:12px/1.4 Arial,sans-serif;color:#17211a;margin:0}h1{font-size:21px;margin:0 0 4px}p{margin:0 0 16px;color:#526057;font-size:11px}table{width:100%;border-collapse:collapse}thead{display:table-header-group}tr{break-inside:avoid}th,td{padding:7px 6px;border:1px solid #cfd6d0;text-align:left;vertical-align:top}th{background:#edf2ed;font-weight:700}.cancelled{color:#a32626;font-size:10px}.print-actions{margin:0 0 14px}@media print{.print-actions{display:none}}
-      </style></head><body><div class="print-actions"><button type="button" onclick="window.print()">Print roster</button></div><h1>Event staffing roster${scope === "marked" ? " · " + printHtml(markedReportLabel) : scheduleView === "month" ? " · " + printHtml(calendarMonth) : ""}</h1><p>${printHtml(roleCategoryFilter ? roleCategoryFilter === UNCATEGORIZED_ROLE_FILTER ? "Uncategorized roles" : staffingCategories.get(roleCategoryFilter)?.name ?? assignedCategoryNames.get(roleCategoryFilter) ?? roleCategoryFilter : "All role categories")}${activeRole ? " · " + printHtml(roleGroups.get(activeRole)?.label ?? roleOptions.get(activeRole)!) : ""}${teamFilter ? " · " + printHtml(staffingFilterLabels[teamFilter]) : showMyRequests ? " · My pending requests" : showMyDuties ? " · My assignments" : ""} · ${printHtml(new Date().toLocaleString())}</p><table><thead><tr><th>Date</th><th>Event</th><th>Start</th><th>Location</th><th>Responsible person</th><th>Role category</th><th>Role</th><th>Assigned person</th><th>Response</th><th>Pastor</th><th>Preaching</th></tr></thead><tbody>${rows.join("")}</tbody></table><script>window.addEventListener("load",()=>window.print(),{once:true});</script></body></html>`);
+      </style></head><body><div class="print-actions"><button type="button" onclick="window.print()">Print roster</button></div><h1>Event staffing roster${scope === "marked" ? " · " + printHtml(markedReportLabel) : scheduleView === "month" ? " · " + printHtml(calendarMonth) : ""}</h1><p>${printHtml(roleCategoryFilter ? roleCategoryFilter === UNCATEGORIZED_ROLE_FILTER ? "Uncategorized roles" : staffingCategories.get(roleCategoryFilter)?.name ?? assignedCategoryNames.get(roleCategoryFilter) ?? roleCategoryFilter : "All role categories")}${activeRole ? " · " + printHtml(roleGroups.get(activeRole)?.label ?? roleOptions.get(activeRole)!) : ""}${teamFilter ? " · " + printHtml(staffingFilterLabels[teamFilter]) : showMyRequests ? " · My pending requests" : showMyConfirmed ? " · My confirmed duties" : showMyDuties ? " · My assignments" : ""} · ${printHtml(new Date().toLocaleString())}</p><table><thead><tr><th>Date</th><th>Event</th><th>Start</th><th>Location</th><th>Responsible person</th><th>Role category</th><th>Role</th><th>Assigned person</th><th>Response</th><th>Pastor</th><th>Preaching</th></tr></thead><tbody>${rows.join("")}</tbody></table><script>window.addEventListener("load",()=>window.print(),{once:true});</script></body></html>`);
     popup.document.close();
   }
 
@@ -2968,7 +2969,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                       void loadEvents();
                     }} />}
                 {scheduleView === "list" && personalSongs}
-                {showMyDuties && scheduleView === "list" && <OwnDutyExports timeZone={departmentTimeZone} rows={ownDutyRows} departmentLocation={departmentLocation} pendingOnly={showMyRequests} onNotice={onNotice} />}
+                {showMyDuties && scheduleView === "list" && <OwnDutyExports timeZone={departmentTimeZone} rows={ownDutyRows} departmentLocation={departmentLocation} scope={personalScope} onNotice={onNotice} />}
                 {canManage && scheduleView === "list" && <><button className="button button-secondary" type="button" onClick={() => downloadStaffingReport()} disabled={!hasReportRows}><Download size={15} />Export staffing</button><button className="button button-secondary" type="button" onClick={() => printStaffingReport()} disabled={!hasReportRows}><Printer size={15} />Print staffing</button></>}
               </div>
             </details>}
@@ -3062,7 +3063,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           <div className="schedule-calendar-toolbar"><div><strong>{new Intl.DateTimeFormat(document.documentElement.lang || "en", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${calendarMonth}-01T12:00:00Z`))}</strong><span>{translate("events.gatheringCount").replace("{count}", String(calendarEventCount))}</span></div><div><button className="community-row-action" type="button" aria-label={translate("events.previousMonth")} onClick={() => moveCalendarMonth(-1)}><ArrowLeft size={16} /></button><button className="button button-secondary" type="button" onClick={() => { setCalendarMonth(today.slice(0, 7)); }}>{translate("events.today")}</button><button className="community-row-action" type="button" aria-label={translate("events.nextMonth")} onClick={() => moveCalendarMonth(1)}><ArrowRight size={16} /></button></div></div>
           {showMyDuties && <div className="event-duty-quick-filters">
             {personalSongs}
-            <OwnDutyExports timeZone={departmentTimeZone} rows={ownDutyRows} month={calendarMonth} departmentLocation={departmentLocation} pendingOnly={showMyRequests} onNotice={onNotice} />
+            <OwnDutyExports timeZone={departmentTimeZone} rows={ownDutyRows} month={calendarMonth} departmentLocation={departmentLocation} scope={personalScope} onNotice={onNotice} />
           </div>}
           {canManage && <div className="event-duty-quick-filters"><label className="calendar-roster-toggle">
             <input type="checkbox" checked={showMonthRoster} onChange={e => setShowMonthRoster(e.currentTarget.checked)} />

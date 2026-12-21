@@ -192,9 +192,11 @@ async function test() {
   await waitFor(() => calendar().textContent.includes("My duties (2)") && badge(".is-confirmed")?.includes("Band"));
   if (badge(".is-requested")) throw Error("Pending duty in confirmed month");
   exportButton().click();
+  if (filename !== "my-confirmed-duties-" + today.slice(0, 7) + ".csv") throw Error("Unscoped confirmed CSV");
   if (!blob.content.includes("Band") || !blob.content.includes("Lighting") || /Audio|Reprise|Line check|Private/.test(blob.content))
     throw Error("Wrong confirmed CSV " + blob.content);
   const confirmed = await downloadCalendar();
+  if (filename !== "my-confirmed-duties-" + today.slice(0, 7) + ".ics") throw Error("Unscoped confirmed calendar");
   if (!confirmed.includes("Band · Confirmed") || !confirmed.includes("Lighting · Confirmed") || /Audio|Reprise|Line check|Private/.test(confirmed))
     throw Error("Wrong confirmed calendar " + confirmed);
   filters[2].click();
@@ -274,6 +276,17 @@ async function test() {
   document.querySelector(".worship-footer button").click();
   await waitFor(() => document.activeElement === personalSongLink);
   if (/Reprise|Band|Hidden/.test(assignments.innerText)) throw Error("Non-pending assignment in requests");
+  filters[3].click();
+  await waitFor(() => filters[3].getAttribute("aria-pressed") === "true");
+  const beforeDutyPrint = window.open;
+  let confirmedPrint = "";
+  window.open = () => ({document:{open(){}, write(value){ confirmedPrint = value; }, close(){}, getElementById(){return null;} }});
+  try {
+    [...document.querySelectorAll("button")].find(button => button.textContent === "Print my duties").click();
+  } finally { window.open = beforeDutyPrint; }
+  if (!confirmedPrint.includes("My confirmed duties") || !confirmedPrint.includes("Band") ||
+      !confirmedPrint.includes("Lighting") || /Line check|Reprise|Private|Requested/.test(confirmedPrint))
+    throw Error("Incorrect confirmed list print " + confirmedPrint.slice(-240));
   filters[1].click();
   const assignmentLink = await waitFor(() => [...assignments.querySelectorAll("li button")].find(b => b.textContent.includes("Reprise")));
   assignmentLink.focus();
@@ -342,6 +355,24 @@ async function test() {
   document.querySelectorAll(".schedule-view-toggle button")[0].click();
   const listExport = await waitFor(() => [...document.querySelectorAll("button")].find(button =>
     button.textContent.trim() === "Export staffing" && !button.disabled));
+  const plannerModes = document.querySelectorAll(".event-toolbar-main .event-duty-quick-filters button");
+  plannerModes[3].click();
+  const savedFilters = await waitFor(() => document.querySelector(".event-staffing-presets"));
+  savedFilters.open = true;
+  const filterName = savedFilters.querySelector("input");
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(filterName, "My accepted roles");
+  filterName.dispatchEvent(new Event("input", {bubbles:true}));
+  await waitFor(() => !savedFilters.querySelector("form button").disabled);
+  savedFilters.querySelector("form button").click();
+  const restoreConfirmed = await waitFor(() => savedFilters.querySelector("strong + button"));
+  plannerModes[0].click();
+  await waitFor(() => plannerModes[0].getAttribute("aria-pressed") === "true");
+  restoreConfirmed.click();
+  await waitFor(() => plannerModes[3].getAttribute("aria-pressed") === "true");
+  restoreConfirmed.nextElementSibling.click();
+  savedFilters.open = false;
+  plannerModes[0].click();
+  await waitFor(() => plannerModes[0].getAttribute("aria-pressed") === "true");
   const searchAgenda = value => {
     const plannerSearch = document.querySelector('input[aria-label="Search services and events"]');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(plannerSearch, value);
