@@ -2653,7 +2653,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                   <MarkedFactsDownload key={departmentId + markedStaffingEventIds.join(",")} departmentId={departmentId} events={markedScheduleEvents} />}
                 {markedRunSheets.length > 0 && <>
                   <MarkedServiceSongs contacts={contacts} openPerson={onOpenStaffProfile} departmentId={departmentId} localFiles={Boolean(worshipFileAccess)} importedFiles={canViewChurchToolsArrangementFiles}
-                    events={markedRunSheets} catalog={searchSongs} openEvent={openScheduleEvent} openCue={openSongCue}
+                    events={markedRunSheets} openSlot={openRosterSlot} catalog={searchSongs} openEvent={openScheduleEvent} openCue={openSongCue}
                     eventLabel={event => [formatEventDate(event.eventDate), eventTimeLabel(event), event.title].join(" · ")}
                     openSong={(eventId, songId, arrangementId, trigger) => openServiceSong(eventId, songId, arrangementId, false, trigger)} />
                   <button type="button" className="button button-secondary marked-run-sheets-pdf" disabled={buildingRunSheets} onClick={downloadMarkedRunSheets}>

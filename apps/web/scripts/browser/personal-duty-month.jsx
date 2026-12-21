@@ -44,7 +44,8 @@ window.fetch = async (url, options) => {
       { id: "alternate", name: "Organ", key: "G", chartUrl: "http://example.org/unsafe", bpm: 110, timeSignature: "4/4", active: true }] }]);
   if (url === "/api/events") return Response.json([event,
     { ...event, id: "missed", title: "Missing report", eventDate: "2001-01-01", attendanceRecordedAt: null,
-      positions: [], timePlan: [{ title: "Alternate", responsibleContactIds: ["me"], songId: "hymn", arrangementId: "alternate" }, { title: "Unknown", songId: "hymn", arrangementUnavailable: true }] },
+      positions: [{ name: "Piano" }, { name: "Piano", contactId: "other", responseStatus: "declined" }],
+      timePlan: [{ title: "Alternate", responsiblePositions: ["Piano", "Choir"], responsibleContactIds: ["me"], songId: "hymn", arrangementId: "alternate" }, { title: "Unknown", songId: "hymn", arrangementUnavailable: true }] },
     { ...event, id: "cancelled", title: "Cancelled report", eventDate: "2001-01-02", cancelledAt: today + "T10:00:00Z" },
     { ...event, id: "parallel", title: "Rehearsal", startTime: "10:30", endTime: "11:30",
       positions: [{ ...audio, name: "Lighting", responseStatus: "accepted" }] },
@@ -127,7 +128,7 @@ async function test() {
   const mySongs = () => document.querySelector(".personal-service-songs");
   await waitFor(() => mySongs()?.textContent.includes("Acoustic"));
   if (!mySongs().textContent.includes("Gathering × 2") || !mySongs().textContent.includes("Rehearsal × 1") ||
-      mySongs().textContent.includes("Next gathering") || mySongs().querySelector(".worship-files")) throw Error("Incorrect personal songs " + mySongs().textContent);
+      mySongs().textContent.includes("Next gathering") || mySongs().querySelector(".worship-files, .song-role-slot, .song-staffing-filter, .song-role-missing")) throw Error("Incorrect personal songs " + mySongs().textContent);
   mySongs().open = true;
   const personalCues = mySongs().querySelectorAll(".song-run-sheet-cue");
   if (personalCues.length !== 3 || mySongs().textContent.includes("Hidden") ||
@@ -324,6 +325,16 @@ async function test() {
   responsible.value = "";
   responsible.dispatchEvent(new Event("change", { bubbles: true }));
   await waitFor(() => rehearsal.querySelectorAll(".song-run-sheet-cue").length === 4);
+  const issueFilter = rehearsal.querySelector(".song-staffing-filter");
+  issueFilter.value = "awaiting";
+  issueFilter.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => rehearsal.querySelectorAll(".song-run-sheet-cue").length === 2);
+  const pendingSlots = rehearsal.querySelectorAll(".song-role-slot");
+  if (pendingSlots.length !== 2 || !pendingSlots[1].textContent.includes("Audio #2")) throw Error("Wrong pending song assignments");
+  pendingSlots[1].click();
+  await waitFor(() => document.activeElement.id === "event-role-row-1" && document.activeElement.textContent.includes("Audio"));
+  document.activeElement.closest(".modal-backdrop").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  await waitFor(() => !document.getElementById("event-role-row-1"));
   document.querySelector(".marked-run-sheets-pdf").click();
   await waitFor(() => blob?.type === "application/pdf");
   const pdf = await blob.text();
@@ -400,6 +411,15 @@ async function test() {
       !versions.querySelector(".staffing-person-link:disabled")?.textContent.includes("unavailable") ||
       !versions.textContent.includes("Key: G") || !versions.textContent.includes("Key: D") ||
       versions.textContent.includes("Cancelled report")) throw Error("Wrong arrangements " + versions.textContent);
+  const gaps = versions.querySelector(".song-staffing-filter");
+  for (const kind of ["missing", "unfilled", "declined", "awaiting"]) {
+    if (!gaps.querySelector('option[value="' + kind + '"]')) throw Error("Missing issue " + kind);
+  }
+  gaps.value = "unfilled";
+  gaps.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => versions.querySelectorAll(".song-run-sheet-cue").length === 1);
+  if (!versions.querySelector(".song-role-missing").textContent.includes("Choir") ||
+      !versions.querySelector(".song-role-slot").textContent.includes("Piano #1")) throw Error("Wrong vacancy");
   (await waitFor(() => document.querySelector(".marked-attendance"))).click();
   await waitFor(() => document.querySelector(".missing-attendance"));
   if (attendanceRows().length !== 3 || document.querySelector(".attendance-report").textContent.includes("Cancelled report") ||

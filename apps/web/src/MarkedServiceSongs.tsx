@@ -1,12 +1,30 @@
 import { useState } from "react";
 import { ServicePlanPeople } from "./ServicePlanPeople";
-import { effectiveServicePlanRoles, personalPlanMatcher, servicePlanPeople } from "./service-plan-responsibility-ui";
+import { effectiveServicePlanRoles, personalPlanMatcher, roleKey, servicePlanPeople } from "./service-plan-responsibility-ui";
 import { RehearsalMaterials } from "./EventSongSequence";
 import { scheduleServicePlan, type Contact, type ServiceEvent, type WorshipSong } from "@smart-church/contracts";
-import { getActiveLanguage } from "./i18n";
+import { matchesTeamStaffing } from "./staffing-directory";
+import { getActiveLanguage, translate } from "./i18n";
 import { planArrangement, servicePlanSongDetails } from "./service-plan-song-details";
 
-export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, openCue, openSong, departmentId, localFiles, importedFiles, personal, contacts, openPerson }: {
+function songStaffing(event: ServiceEvent, roles: string[]) {
+  const issues: { kind: "missing" | "unfilled" | "declined" | "awaiting"; role: string; index?: number }[] = [];
+  for (const role of roles) {
+    let found = false;
+    event.positions?.forEach((slot, index) => {
+      if (roleKey(slot.name) !== roleKey(role)) return;
+      found = true;
+      for (const kind of ["unfilled", "declined", "awaiting"] as const) {
+        if (matchesTeamStaffing(slot, kind)) issues.push({ role, index, kind });
+      }
+    });
+    if (!found) issues.push({ role, kind: "missing" });
+  }
+  return issues;
+}
+
+export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, openCue, openSong, departmentId, localFiles, importedFiles, personal, contacts, openPerson, openSlot }: {
+  openSlot?: (event: ServiceEvent, index: number) => void;
   contacts: Contact[]; openPerson?: (id: string) => void;
   personal?: { matches: (position: NonNullable<ServiceEvent["positions"]>[number]) => boolean; pending: boolean };
   departmentId: string; localFiles: boolean; importedFiles: boolean;
@@ -19,10 +37,16 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
 }) {
   const language = getActiveLanguage();
   const [personId, setPersonId] = useState("");
+  const [issue, setIssue] = useState("");
+  const labels = {
+    missing: ({ en: "No matching position", de: "Keine passende Position", fr: "Aucun poste correspondant", it: "Nessuna posizione corrispondente" })[language],
+    unfilled: translate("events.unassigned"), declined: translate("events.declined"), awaiting: translate("events.awaitingResponse"),
+  };
+  const counts = new Map<keyof typeof labels, number>();
   const people = new Map<string, string>();
   const groups = new Map<string, {
     label: string; song: WorshipSong; arrangement?: WorshipSong["arrangements"][number]; unavailable: boolean;
-    services: Map<ServiceEvent, { index: number; label: string; roles: string; assigned: ReturnType<typeof servicePlanPeople> }[]>;
+    services: Map<ServiceEvent, { index: number; label: string; roles: string; issues: ReturnType<typeof songStaffing>; assigned: ReturnType<typeof servicePlanPeople> }[]>;
   }>();
   for (const event of events) {
     const mine = personal && personalPlanMatcher((event.positions ?? []).filter(personal.matches),
@@ -53,7 +77,10 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
       if (!personal && openPerson) for (const person of assigned) {
         if (person.id) people.set(person.id, person.name);
       }
-      cues.push({ index, assigned, roles: effectiveServicePlanRoles(item).join(", "), label: ["#" + (index + 1), time, item.title].filter(Boolean).join(" · ") });
+      const roles = effectiveServicePlanRoles(item);
+      const issues = openSlot ? songStaffing(event, roles) : [];
+      for (const kind of new Set(issues.map(i => i.kind))) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+      cues.push({ index, assigned, issues, roles: roles.join(", "), label: ["#" + (index + 1), time, item.title].filter(Boolean).join(" · ") });
       group.services.set(event, cues);
     });
   }
@@ -63,20 +90,29 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
     fr: "Chants par arrangement", it: "Canti per arrangiamento",
   }[language];
   const selected = people.has(personId) ? personId : "";
+  const activeIssue = [...counts.keys()].find(kind => kind === issue);
   const visible = [...groups].flatMap(([key, group]) => {
-    const services = [...group.services].map(([event, cues]) => [event, selected
-      ? cues.filter(cue => cue.assigned.some(person => person.id === selected)) : cues] as const)
+    const services = [...group.services].map(([event, cues]) => [event,
+      cues.filter(cue => (!selected || cue.assigned.some(person => person.id === selected))
+        && (!activeIssue || cue.issues.some(i => i.kind === activeIssue)))] as const)
       .filter(([, cues]) => cues.length);
     return services.length ? [{ key, group, services }] : [];
   });
   return <details className={personal ? "personal-service-songs" : "marked-service-songs"}>
-    <summary>{title} ({visible.length}{selected && " / " + groups.size})</summary>
+    <summary>{title} ({visible.length}{(selected || activeIssue) && " / " + groups.size})</summary>
     {people.size > 0 && <label>
       {({ en: "Responsible person", de: "Verantwortliche Person", fr: "Responsable", it: "Responsabile" })[language]}
       <select value={selected} onChange={e => setPersonId(e.target.value)}>
         <option value="">{({ en: "Everyone", de: "Alle", fr: "Tous", it: "Tutti" })[language]}</option>
         {[...people].sort((a, b) => a[1].localeCompare(b[1], language)).map(([id, name]) =>
           <option key={id} value={id} data-no-translate>{name}</option>)}
+      </select>
+    </label>}
+    {counts.size > 0 && <label>
+      {({ en: "Staffing", de: "Besetzung", fr: "Affectations", it: "Assegnazioni" })[language]}
+      <select className="song-staffing-filter" value={activeIssue ?? ""} onChange={e => setIssue(e.target.value)}>
+        <option value="">{({ en: "All cues", de: "Alle Ablaufpunkte", fr: "Tous les éléments", it: "Tutte le voci" })[language]}</option>
+        {[...counts].map(([kind, count]) => <option key={kind} value={kind}>{labels[kind]} ({count})</option>)}
       </select>
     </label>}
     {visible.map(({ key, group, services }) => {
@@ -97,6 +133,12 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
             <small><bdi data-no-translate>{cue.roles}</bdi>{cue.roles && cue.assigned.length > 0 && " · "}
               <ServicePlanPeople people={cue.assigned} openPerson={openPerson} />
             </small>
+            {cue.issues.map(({ role, index, kind }) => index === undefined
+              ? <small key={role} className="song-role-missing">{labels[kind]} · <bdi data-no-translate>{role}</bdi></small>
+              : <button key={index} type="button" className="song-role-slot button-quiet"
+                  onClick={() => openSlot?.(event, index)}>
+                  {labels[kind]} · <bdi data-no-translate>{role} #{index + 1}</bdi>
+                </button>)}
           </div>)}
         </div>)}
         {!group.unavailable && <RehearsalMaterials song={group.song} arrangement={group.arrangement}
