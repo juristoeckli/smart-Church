@@ -97,9 +97,14 @@ if (select.form.elements.eventDate.value !== "2099-03-10") throw Error("Conflict
 const mutations = [];
 window.fetch = async (url, options) => {
   if (options?.method && options.method !== "GET") mutations.push(String(url));
+  if (url === "/api/events/volunteer-qualifications") return Response.json([
+    { id: "valid", name: "Valid", active: true, contactIds: ["lee"], expirations: { lee: event.eventDate } },
+    { id: "expired", name: "Expired", active: true, contactIds: ["lee"], expirations: { lee: "2099-03-08" } },
+    { id: "pending", name: "Pending", active: true, contactIds: ["lee"], requiresVerification: true },
+  ]);
   if (url === "/api/events") return Response.json([
     { ...event, id: "before", title: "Prior service", eventDate: "2020-01-01", positions: [{ name: "Audio", contactId: "lee", responseStatus: "accepted" }] },
-    { ...event, title: "Upcoming service", positions: [{ name: "Band" }, { name: "Audio" }] },
+    { ...event, title: "Upcoming service", positions: [{ name: "Band" }, ...["valid", "expired", "pending"].map(id => ({ name: "Audio", qualificationIds: [id] }))] },
   ]);
   return ["/api/resources", "/api/service-plan-templates", "/api/worship/songs", "/api/event-position-swaps", "/api/events/volunteer-qualifications"].includes(url) ? Response.json([]) : Response.json({}, {status: 404});
 };
@@ -110,6 +115,11 @@ root.render(<ServicesEvents key="workload" accountId="manager" departmentId="sit
 (await waitFor(() => [...document.querySelectorAll("summary")].find(el => el.textContent.includes("Previous volunteers")))).click();
 const matches = await waitFor(() => [...document.querySelectorAll("summary")].find(el => el.textContent.includes("Review matching open roles")));
 matches.click();
+const roles = () => [...matches.parentElement.querySelectorAll("button")].filter(button => button.textContent.includes("Upcoming service"));
+await waitFor(() => roles().length === 3 && roles().filter(button => button.textContent.includes("Qualification unconfirmed")).length === 2);
+const qualified = [...matches.parentElement.querySelectorAll("label")].find(label => label.textContent.includes("requirements met"));
+qualified.querySelector("input").click();
+await waitFor(() => roles().length === 1 && roles()[0].textContent.includes("Audio #2"));
 (await waitFor(() => matches.parentElement.querySelector("button"))).click();
 await waitFor(() => [...document.querySelectorAll("#event-role-row-1 .event-role-editor select")].some(el => el.value === "lee"));
 if (mutations.some(url => url.includes("assign"))) throw Error("Assignment sent without review");

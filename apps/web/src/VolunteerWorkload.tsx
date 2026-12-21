@@ -72,8 +72,9 @@ function VacancyAvailability({ departmentId, eventId, contactId, hideOverlaps, h
   </div>;
 }
 
-export function VolunteerWorkload({ departmentId, onReviewVacancy, history, today, scheduleRange, events, contacts, matchesCategory, onOpenEvent, openPerson, onNotice }: {
+export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVacancy, history, today, scheduleRange, events, contacts, matchesCategory, onOpenEvent, openPerson, onNotice }: {
   departmentId?: string;
+  meetsRequirements?: (id: string, required: string[], date: string) => boolean;
   onReviewVacancy?: (event: ServiceEvent, index: number, contactId: string) => void;
   history: ServiceEvent[]; today: string;
   scheduleRange?: boolean; events: ServiceEvent[]; contacts: Contact[]; matchesCategory: (position: ServicePosition) => boolean;
@@ -86,6 +87,7 @@ export function VolunteerWorkload({ departmentId, onReviewVacancy, history, toda
   const invalidRange = Boolean(fromDate && toDate && fromDate > toDate);
   const [eventLimit, setEventLimit] = useState(5);
   const [reviewing, setReviewing] = useState("");
+  const [qualifiedOnly, setQualifiedOnly] = useState(false);
   const [hideAbsences, setHideAbsences] = useState(false);
   const [hideOverlaps, setHideOverlaps] = useState(false);
   const [showPrevious, setShowPrevious] = useState(false);
@@ -147,10 +149,12 @@ export function VolunteerWorkload({ departmentId, onReviewVacancy, history, toda
   const otherDuties = reviewingSlots.length ? history.filter(event => !event.cancelledAt &&
     visibleDutySlots(event).some(slot => slot.contactId === reviewing)) : [];
   const reviewed = reviewingSlots.map(item => ({
+    needsCheck: meetsRequirements?.(reviewing, item.event.positions?.[item.index]?.qualificationIds ?? [], item.event.eventDate) === false,
     ...item, overlaps: conflictingVolunteerSlots(item.event, otherDuties, reviewing),
   }));
   const byEvent = new Map<string, typeof reviewed>();
   for (const item of reviewed) {
+    if (qualifiedOnly && item.needsCheck) continue;
     const group = byEvent.get(item.event.id) ?? [];
     group.push(item);
     byEvent.set(item.event.id, group);
@@ -316,7 +320,7 @@ export function VolunteerWorkload({ departmentId, onReviewVacancy, history, toda
       <p>{explanation} {shareHelp} {peakHelp} {weeksHelp} {hoursHelp}</p>
     </>}
     <div className="form-actions">
-      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setMinimumDaily(""); setMinimumDays(""); setHideOverlaps(false); setHideAbsences(false); setRoleBasis(false); setSort({ column: 2, descending: true }); setExpanded(undefined); }}>{t.reset}</button>
+      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setMinimumDaily(""); setMinimumDays(""); setHideOverlaps(false); setHideAbsences(false); setQualifiedOnly(false); setRoleBasis(false); setSort({ column: 2, descending: true }); setExpanded(undefined); }}>{t.reset}</button>
       <button className="button button-secondary" type="button" onClick={exportWorkload} disabled={!total}><Download size={15} />{t.export}</button>
       <button className="button button-secondary" type="button" onClick={printWorkload} disabled={!total}><Printer size={15} />{t.print}</button>
     </div>
@@ -364,14 +368,19 @@ export function VolunteerWorkload({ departmentId, onReviewVacancy, history, toda
             {departmentId && <label><input type="checkbox" checked={hideAbsences} onChange={event => setHideAbsences(event.target.checked)} />
               {({ en: "Hide roles during recorded absences", de: "Dienste während erfasster Abwesenheiten ausblenden", fr: "Masquer les rôles pendant les absences enregistrées", it: "Nascondi ruoli durante le assenze registrate" })[getActiveLanguage()]}
             </label>}
+            {reviewed.some(item => item.needsCheck) && <label>
+              <input type="checkbox" checked={qualifiedOnly} onChange={event => setQualifiedOnly(event.target.checked)} />
+              {({ en: "Show only roles with requirements met", de: "Nur Dienste mit erfüllten Anforderungen anzeigen", fr: "Afficher uniquement les rôles dont les critères sont remplis", it: "Mostra solo ruoli con requisiti soddisfatti" })[getActiveLanguage()]} ({reviewed.filter(item => !item.needsCheck).length}/{reviewed.length})
+            </label>}
           {[...byEvent.values()].slice(0, eventLimit).map(group => {
             const { event, overlaps } = group[0];
             return <VacancyAvailability key={JSON.stringify([departmentId, id, event.id, event.rosterRevision, event.eventDate, event.startTime, event.endTime, event.isAllDay])}
               departmentId={departmentId} eventId={event.id} contactId={id} localOverlap={overlaps.length > 0}
               hideOverlaps={hideOverlaps} hideAbsences={hideAbsences}>
-            {group.map(({ index }) => <button key={index} type="button"
+            {group.map(({ index, needsCheck }) => <button key={index} type="button"
             className="button button-secondary" data-no-translate onClick={() => onReviewVacancy(event, index, id)}>
             {formatUserDate(event.eventDate)} {event.isAllDay ? "" : event.startTime} · {event.title} · {event.positions?.[index]?.name} #{index + 1}
+            {needsCheck && <strong> · {({ en: "Qualification unconfirmed for this date", de: "Qualifikation für dieses Datum unbestätigt", fr: "Qualification non confirmée pour cette date", it: "Qualifica non confermata per questa data" })[getActiveLanguage()]}</strong>}
           </button>)}
             {overlaps.length > 0 && <div>
               <strong>{conflictTitle}</strong>

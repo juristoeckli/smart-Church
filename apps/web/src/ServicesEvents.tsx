@@ -2461,7 +2461,9 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                 onNotice(translate("events.multiStaffApplied").replace("{applied}", String(result.applied)).replace("{skipped}", String(result.skipped)));
                 void loadEvents();
               }} />;
-          }} onOpenSlot={openRosterSlot} openPerson={onOpenStaffProfile} matrix={staffingMatrix} schedule={events} departmentId={departmentId} onReviewAbsences={onOpenAbsenceConflicts} location={departmentLocation} today={today} onOpenEvent={setDetailsEvent} onOpenLiveRunSheet={openLiveRunSheet} onNotice={onNotice} markedEvents={staffingComparison.marked} onToggleMarked={toggleStaffingEvent} /></>) : scheduleView === "workload" && canManage ? (isLoading || loadError ? <p className="empty-state">{isLoading ? translate("events.loading") : translate("events.scheduleLoadFailed")}</p> : <VolunteerWorkload departmentId={departmentId} onReviewVacancy={(event, index, suggestedContactId) => {
+          }} onOpenSlot={openRosterSlot} openPerson={onOpenStaffProfile} matrix={staffingMatrix} schedule={events} departmentId={departmentId} onReviewAbsences={onOpenAbsenceConflicts} location={departmentLocation} today={today} onOpenEvent={setDetailsEvent} onOpenLiveRunSheet={openLiveRunSheet} onNotice={onNotice} markedEvents={staffingComparison.marked} onToggleMarked={toggleStaffingEvent} /></>) : scheduleView === "workload" && canManage ? (isLoading || loadError ? <p className="empty-state">{isLoading ? translate("events.loading") : translate("events.scheduleLoadFailed")}</p> : <VolunteerWorkload departmentId={departmentId}
+            meetsRequirements={(id, required, date) => hasQualifications(id, required, volunteerQualifications, date)}
+            onReviewVacancy={(event, index, suggestedContactId) => {
               const snapshot = event.positions?.[index];
               if (!snapshot) return;
               setRoleJump({ id: event.id, suggestedContactId, target: { roleNumber: index + 1, snapshot } });
