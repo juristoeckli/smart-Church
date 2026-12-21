@@ -508,9 +508,9 @@ async function check() {
   gapRole.dispatchEvent(new Event("change", {bubbles:true}));
   await pause();
   if (gaps.querySelectorAll("li").length !== 2 || gaps.querySelectorAll(".staffing-person-link").length !== 4 ||
-      gaps.querySelectorAll(".button-secondary:not(.vacancy-draft)").length !== 1) throw Error("Wrong imported or repeated cue handling");
+      gaps.querySelectorAll("li .button-secondary:not(.vacancy-draft)").length !== 1) throw Error("Wrong imported or repeated cue handling");
   gaps.querySelector(".staffing-person-link").click();
-  gaps.querySelector(".button-secondary").click();
+  gaps.querySelector("li .button-secondary").click();
   if (openedCue[0] !== "a" || openedCue[1].agendaItemId !== "sermon" || edited !== "a") throw Error("Wrong review action");
   const vacancyDrafts = gaps.querySelectorAll(".vacancy-draft");
   if (draftPositions || vacancyDrafts.length !== 2 || gaps.textContent.includes("Archived")) throw Error("Wrong catalog matches");
@@ -520,6 +520,44 @@ async function check() {
       !draftPositions[1].onlyAssignFromGroups || draftPositions[1].contactId) throw Error("Wrong vacancy draft");
   vacancyDrafts[1].click();
   if (draftPositions.length !== 2 || draftPositions[1].staffingRoleId !== "other") throw Error("Accumulated drafts");
+  const sourceFilter = gaps.querySelector('select[aria-label="Source"]');
+  sourceFilter.value = "ChurchTools";
+  sourceFilter.dispatchEvent(new Event("change", { bubbles:true }));
+  await pause();
+  gaps.querySelector(".export-role-gaps").click();
+  const followUp = await csv.text();
+  if (filename !== "missing-run-sheet-roles.csv" || followUp.split("\r\n").length !== 3 ||
+      !followUp.includes("ChurchTools") || !followUp.includes("Sermon") || !followUp.includes("Closing") ||
+      !followUp.includes("Teaching · Pastor") || /Early|Hidden|Opening|Archived/.test(followUp) ||
+      gaps.querySelector("li .button-secondary")) throw Error("Wrong source or role in export " + followUp);
+  const batchCatalog = { roles: [...roleCatalog.roles, { id:"sound", name:"Audio", category:"Tech" }] };
+  const renderBatch = (revision, count) => root.render(<RunSheetRoleReview key="batch" catalog={batchCatalog}
+    events={[{ ...early, rosterRevision:revision, positions:Array.from({length:count}, () => ({name:"Other"})), timePlan:plan },
+      { ...imported, positions:[], timePlan:plan }]} formatDate={date=>date}
+    onEdit={(event, positions) => { edited = event.id; draftPositions = positions; }} />);
+  renderBatch("1",1);
+  await pause();
+  const batchPanel = () => document.querySelector(".roster-vacancy-batch");
+  const selectBatch = async () => {
+    const panel = batchPanel();
+    panel.open = true;
+    const [sound, pastor] = panel.querySelectorAll("select");
+    pastor.value = "pastor";
+    pastor.dispatchEvent(new Event("change", {bubbles:true}));
+    await pause();
+    panel.querySelector("button").click();
+    await pause();
+    if (sound.value !== "sound" || pastor.value !== "pastor") throw Error("Lost manual team choice");
+    return panel.querySelector(".button-primary");
+  };
+  if (document.querySelectorAll(".roster-vacancy-batch").length !== 1) throw Error("Imported batch visible");
+  (await selectBatch()).click();
+  if (edited !== "a" || draftPositions.map(row => row.staffingRoleId).join() !== ",sound,pastor" ||
+      !draftPositions[2].onlyAssignFromGroups) throw Error("Incorrect event vacancy batch");
+  renderBatch("2",39);
+  await pause();
+  if (!batchPanel().querySelector(".button-primary").disabled || !(await selectBatch()).disabled)
+    throw Error("Stale or oversized vacancy draft");
   document.body.textContent = "PASS roster overlaps";
 }
 check().catch(error => { document.body.textContent = String(error); });

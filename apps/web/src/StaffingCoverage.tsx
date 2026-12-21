@@ -3,7 +3,7 @@ import { RosterTeamNotes } from "./RosterTeamNotes";
 import { scheduledRoleCues } from "./RunSheetStaffing";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage } from "./i18n";
-import { csvCell, printHtml } from "./service-exports";
+import { downloadServiceCsv, printHtml } from "./service-exports";
 import type { StaffingMatrix } from "./StaffingRosterMatrix";
 import type { ServiceEvent } from "@smart-church/contracts";
 
@@ -320,14 +320,8 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
     const table = contactsMissing
       ? [lineup ? headings : [...headings, person], ...unlinked.map(row => lineup ? row.cells : [...row.cells, row.assignee])]
       : [headings, ...(onlySelected ? selected : report).map(row => row.cells)];
-    const text = "\uFEFF" + table.map(row => row.map(csvCell).join(",")).join("\r\n");
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
-    link.download = contactsMissing || (byEvent && filter === "unlinked") ? "staffing-without-contacts.csv" : onlySelected ? "selected-staffing-positions.csv" : byEvent ? "staffing-positions.csv" : eventTotals ? "event-coverage.csv" : categoryTotals ? "category-coverage.csv" : "staffing-coverage.csv";
-    document.body.append(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(link.href), 0);
+    const filename = contactsMissing || (byEvent && filter === "unlinked") ? "staffing-without-contacts.csv" : onlySelected ? "selected-staffing-positions.csv" : byEvent ? "staffing-positions.csv" : eventTotals ? "event-coverage.csv" : categoryTotals ? "category-coverage.csv" : "staffing-coverage.csv";
+    downloadServiceCsv(filename, table);
   }
   function printReport(onlySelected = false) {
     const printedRows = onlySelected ? selected : report;

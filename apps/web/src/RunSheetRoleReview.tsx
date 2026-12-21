@@ -1,11 +1,58 @@
 import { useState } from "react";
 import { serviceRoleSlotLimit, type ServicePosition, type ServiceEvent } from "@smart-church/contracts";
+import { downloadServiceCsv } from "./service-exports";
 import { roleKey } from "./service-plan-responsibility-ui";
 import type { ServiceStaffingRole } from "./StaffingRoleCatalog";
 import { runSheetRoleGaps, runSheetVacancy } from "./MissingRunSheetRoles";
 import { scheduledRoleCues } from "./RunSheetStaffing";
 import { getActiveLanguage } from "./i18n";
 import type { OpenRosterCue } from "./StaffingCoverage";
+
+type DraftRole = { key: string; name: string; matches: ServiceStaffingRole[] };
+
+function VacancyBatch({ event, date, roles, onEdit }: {
+  event: ServiceEvent; date: string; roles: DraftRole[];
+  onEdit: (event: ServiceEvent, draft: ServicePosition[]) => void;
+}) {
+  const [choices, setChoices] = useState(new Map<string, string>());
+  const [heading, skip, unique, review, limit, clear] = {
+    en: ["Prepare vacancies", "Skip", "Select unique matches", "Review in editor", "Available positions", "Clear choices"],
+    de: ["Freie Positionen vorbereiten", "Auslassen", "Eindeutige Treffer wählen", "Im Editor prüfen", "Verfügbare Plätze", "Auswahl löschen"],
+    fr: ["Préparer les postes vacants", "Ignorer", "Sélectionner les correspondances uniques", "Vérifier dans l’éditeur", "Places disponibles", "Effacer les choix"],
+    it: ["Prepara posti vacanti", "Salta", "Seleziona corrispondenze univoche", "Verifica nell’editor", "Posti disponibili", "Cancella scelte"],
+  }[getActiveLanguage()];
+  const remaining = Math.max(0, serviceRoleSlotLimit - (event.positions?.length ?? 0));
+  const vacancies = roles.flatMap(({ name, matches, key }) => {
+    const entry = matches.find(option => option.id === choices.get(key));
+    return entry ? [runSheetVacancy(name, entry)] : [];
+  });
+  return <details className="roster-vacancy-batch">
+    <summary>{heading} · <bdi data-no-translate>{date} · {event.title}</bdi> ({vacancies.length}/{roles.length})</summary>
+    <button type="button" className="button button-secondary" disabled={!roles.some(row => row.matches.length === 1)}
+      onClick={() => {
+        const next = new Map(choices);
+        for (const row of roles) if (row.matches.length === 1) next.set(row.key, row.matches[0].id);
+        setChoices(next);
+      }}>{unique}</button>
+    <button type="button" className="button button-secondary" disabled={!choices.size} onClick={() => setChoices(new Map())}>{clear}</button>
+    {roles.map(row => <label key={row.key}><bdi data-no-translate>{row.name}</bdi>
+      <select value={choices.get(row.key) ?? ""} onChange={e => {
+        const next = new Map(choices);
+        if (e.target.value) next.set(row.key, e.target.value);
+        else next.delete(row.key);
+        setChoices(next);
+      }}>
+        <option value="">{skip}</option>
+        {row.matches.map(entry => <option key={entry.id} value={entry.id} data-no-translate>
+          {[entry.category, entry.name].filter(Boolean).join(" · ")}
+        </option>)}
+      </select>
+    </label>)}
+    <p role="status">{limit} · {remaining}</p>
+    <button type="button" className="button button-primary" disabled={!vacancies.length || vacancies.length > remaining}
+      onClick={() => onEdit(event, [...(event.positions ?? []), ...vacancies])}>{review} ({vacancies.length})</button>
+  </details>;
+}
 
 export function RunSheetRoleReview({ events, formatDate, onOpenCue, onEdit, catalog }: {
   catalog: { roles: ServiceStaffingRole[]; loading: boolean; error: unknown };
@@ -15,6 +62,13 @@ export function RunSheetRoleReview({ events, formatDate, onOpenCue, onEdit, cata
   onEdit: (event: ServiceEvent, draft?: ServicePosition[]) => void;
 }) {
   const [role, setRole] = useState("");
+  const [source, setSource] = useState("");
+  const [allSources, download, ...columns] = {
+    en: ["All sources", "Export missing roles", "Source", "Date", "Event", "Location", "Role", "Run-sheet item", "Catalog matches"],
+    de: ["Alle Quellen", "Fehlende Dienste exportieren", "Quelle", "Datum", "Anlass", "Ort", "Dienst", "Ablaufpunkt", "Katalogtreffer"],
+    fr: ["Toutes les sources", "Exporter les rôles manquants", "Source", "Date", "Événement", "Lieu", "Rôle", "Élément du déroulé", "Correspondances du catalogue"],
+    it: ["Tutte le fonti", "Esporta ruoli mancanti", "Fonte", "Data", "Evento", "Luogo", "Ruolo", "Voce della scaletta", "Corrispondenze nel catalogo"],
+  }[getActiveLanguage()];
   const [heading, all, edit, imported] = {
     en: ["Run-sheet roles without a position", "All missing roles", "Edit positions", "Imported event"],
     de: ["Ablaufdienste ohne Position", "Alle fehlenden Dienste", "Positionen bearbeiten", "Importierter Anlass"],
@@ -46,13 +100,39 @@ export function RunSheetRoleReview({ events, formatDate, onOpenCue, onEdit, cata
   });
   if (!rows.length) return null;
   const selected = roles.has(role) ? role : "";
-  const visible = rows.filter(row => !selected || row.key === selected);
+  const sourceName = (event: ServiceEvent) => event.importedFrom === "churchtools" ? "ChurchTools"
+    : event.importedFrom === "elvanto" ? "Elvanto" : "Smart-Church";
+  const sources = new Set(rows.map(row => sourceName(row.event)));
+  const visible = rows.filter(row => (!selected || row.key === selected) && (!source || sourceName(row.event) === source));
+  function exportGaps() {
+    downloadServiceCsv("missing-run-sheet-roles.csv", [columns, ...visible.flatMap(({ event, key, name, cues }) =>
+      cues.map(cue => [sourceName(event), formatDate(event.eventDate), event.title, event.location ?? "", name, cue.label,
+        catalog.loading || catalog.error ? "—" : (catalogByName.get(key) ?? []).map(entry =>
+          [entry.category, entry.name].filter(Boolean).join(" · ")).join(" | ")]))]);
+  }
+  const batches = new Map<ServiceEvent, DraftRole[]>();
+  for (const { event, key, name } of visible) {
+    const matches = catalogByName.get(key);
+    if (!matches?.length || event.importedFrom || name.length > 80) continue;
+    const group = batches.get(event) ?? [];
+    group.push({ key, name, matches });
+    batches.set(event, group);
+  }
   return <details className="run-sheet-role-review">
     <summary>{heading} ({visible.length}/{rows.length})</summary>
     <select aria-label={heading} value={selected} onChange={event => setRole(event.target.value)}>
       <option value="">{all}</option>
       {[...roles].map(([key, name]) => <option key={key} value={key} data-no-translate>{name}</option>)}
     </select>
+    <select aria-label={columns[0]} value={source} onChange={event => setSource(event.target.value)}>
+      <option value="">{allSources}</option>
+      {[...new Set([...sources, ...(source ? [source] : [])])].map(name => <option key={name} value={name}>{name}</option>)}
+    </select>
+    <button type="button" className="button button-secondary export-role-gaps" disabled={!visible.length}
+      onClick={exportGaps}>{download}</button>
+    {[...batches].map(([event, entries]) => entries.length > 1 && <VacancyBatch
+      key={JSON.stringify([event.id, event.rosterRevision, entries.map(row => [row.key, row.matches.map(match => match.id)])])}
+      event={event} date={formatDate(event.eventDate)} roles={entries} onEdit={onEdit} />)}
     <ul>{visible.map(({ event, key, name, cues }) => <li key={JSON.stringify([event.id, key])}>
       <strong data-no-translate>{formatDate(event.eventDate)} · {event.title} · {name}</strong>
       {cues.map(cue => <div key={cue.index}><button type="button" className="staffing-person-link" data-no-translate
