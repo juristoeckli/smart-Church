@@ -1683,10 +1683,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     fr: ["Sélectionner les événements visibles", "Désélectionner les événements visibles", "Sélectionnés hors de cette vue"],
     it: ["Seleziona gli eventi visibili", "Deseleziona gli eventi visibili", "Selezionati fuori da questa vista"],
   }[getActiveLanguage()];
-  function changeVisibleMarks(select: boolean) {
+  function changeVisibleMarks(select: boolean, ids = visibleRosterIds) {
     setStaffingComparison(current => {
       const marked = new Set(current.marked);
-      for (const id of visibleRosterIds) {
+      for (const id of ids) {
         if (select) marked.add(id);
         else marked.delete(id);
       }
@@ -2892,7 +2892,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             </details>
             {reviewRoster && staffingFilter === "missingAnyTeam" && visibleRosterIds.length > 0 &&
               <ServiceTeamReview events={scheduleView === "month" ? calendarEvents : dutyRosterEvents}
-                directory={staffNames} openEvent={openScheduleEvent} />}
+                directory={staffNames} openEvent={openScheduleEvent} marked={staffingComparison.marked}
+                mark={ids => changeVisibleMarks(true, ids)} />}
             {comparisonAvailable && <details className="event-schedule-disclosure" open={staffingComparison.marked.size > 0 || undefined}>
               <summary><ClipboardList size={16} /><span>{scheduleUi.tools}</span>{staffingComparison.marked.size > 0 && <small>{staffingComparison.marked.size}</small>}<ChevronDown size={15} /></summary>
               <div className="event-advanced-filters">

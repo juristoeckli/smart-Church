@@ -286,6 +286,23 @@ export function isChurchToolsRosterFilter(value: string): value is ChurchToolsRo
   return value === "emptyChurchTools" || value === "missingAnyTeam" || value === "missingPreaching" || Object.hasOwn(missingTeams, value);
 }
 
+export type MissingTeamReason = "absent" | "vacant" | "declined" | "hidden" | "unknown";
+
+export function churchToolsTeamReasons(event: ServiceEvent, team: typeof serviceTeamChecks[number],
+  directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean): MissingTeamReason[] {
+  if (!matchesChurchToolsRoster(event, team, directory, isPastor)) return [];
+  const reasons = new Set<MissingTeamReason>();
+  for (const slot of event.positions ?? []) {
+    if (team === "missingPreaching" ? !(isPastor(slot.name) || isPreachingRole(slot.name)) : !missingTeams[team](slot.name)) continue;
+    const label = staffingLabel(slot);
+    if (label === "Name hidden in ChurchTools") reasons.add("hidden");
+    else if ((slot.responseStatus ?? slot.sourceResponseStatus) === "declined") reasons.add("declined");
+    else if (isStaffingPlaceholder(label) || slot.contactId) reasons.add("unknown");
+    else reasons.add("vacant");
+  }
+  return reasons.size ? [...reasons] : ["absent"];
+}
+
 export function matchesChurchToolsRoster(event: ServiceEvent, filter: ChurchToolsRosterFilter,
   directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean): boolean {
   if (filter === "missingAnyTeam") return serviceTeamChecks.some(team => matchesChurchToolsRoster(event, team, directory, isPastor));

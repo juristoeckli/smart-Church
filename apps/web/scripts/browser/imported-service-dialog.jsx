@@ -28,7 +28,10 @@ window.fetch = async (url, options) => {
   }
   if (url === "/api/events") return Response.json([saved,
     { ...event, title: "Empty roster", id: "empty", eventDate: "2099-11-29", positions: [] },
-    { ...event, id: "partial", title: "Missing preacher", eventDate: "2099-11-28", positions: event.positions.slice(1) },
+    { ...event, id: "partial", title: "Missing preacher", eventDate: "2099-11-28", positions: [...event.positions.slice(1),
+      { name: "Predigt", sourceAssigneeName: "Name hidden in ChurchTools", contactId: "private" },
+      { name: "Predigt", sourceAssigneeName: "Declined Example", sourceResponseStatus: "declined" },
+      { name: "Predigt" }, { name: "Predigt", sourceAssigneeName: "Assigned in ChurchTools (name unavailable)" }] },
     { ...event, title: "Covered roster", id: "covered", eventDate: "2099-11-30" }]);
   if (url === "/api/events/service") return Response.json(saved);
   if (url.endsWith("/empty/staffing/comparison")) return Response.json({ roles: [], sourcePositions: 0, reviewRequired: 0, revision: "b".repeat(64) });
@@ -102,9 +105,25 @@ async function check() {
   if (review?.querySelectorAll("li").length !== 2 || !review.textContent.includes("Pastor or preacher (2)") ||
       !review.textContent.includes("Audio (1)")) throw Error("Wrong team counts");
   review.open = true;
+  const reasons = "Pastor or preacher (Name hidden, Declined, Vacant, Name unavailable)";
+  if (!review.innerText.includes(reasons) || !review.innerText.includes("Audio (No matching role)"))
+    throw Error("Missing or misleading staffing reasons " + review.innerText);
   review.querySelector("button").click();
-  if (!csv.includes('"Missing preacher","Pastor or preacher"') || csv.includes("Example") || csv.split("\r\n").length !== 3)
+  if (!csv.includes('"Missing preacher","Pastor or preacher"') || !csv.includes(reasons) || csv.includes("private") || csv.includes("Example") || csv.split("\r\n").length !== 3)
     throw Error("Combined review leaked names or reported wrong teams " + csv);
+  const reason = review.querySelector("select");
+  reason.value = "hidden";
+  reason.dispatchEvent(new Event("change", { bubbles: true }));
+  await tick();
+  review.querySelector("button").click();
+  if (review.querySelectorAll("li").length !== 1 || csv.includes("Empty roster") || !csv.includes("Missing preacher"))
+    throw Error("Reason filter did not scope report");
+  button("Mark matching services (1)").click();
+  await tick();
+  if (!button("Unmark visible events (1)") || !button("Mark matching services (0)").disabled)
+    throw Error("Reason filter marked unrelated services");
+  button("Unmark visible events (1)").click();
+  await tick();
   filter.value = "missingModeration";
   filter.dispatchEvent(new Event("change", { bubbles: true }));
   await tick();
