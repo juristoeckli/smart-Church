@@ -192,6 +192,17 @@ async function test(){
   if (music?.textContent.trim() !== "1 / 2" || tech?.textContent.trim() !== "3 / 3" ||
       matrix().querySelectorAll("tbody td").length !== 6 || /Sam|Alex/.test(matrix().textContent))
     throw Error("Incorrect team/date comparison " + matrix().textContent);
+  panel().querySelector(".comparison-csv").click();
+  const comparisonCsv = await blob.text();
+  if (!file.includes("comparison-all-") || /Sam|Alex|midweek|third/.test(comparisonCsv) ||
+      !comparisonCsv.includes('"2027-02-03 People","2027-02-03 Duties"') ||
+      !comparisonCsv.includes('"Music","2","0","0","1","2"') ||
+      !comparisonCsv.includes('"Tech","3","3","3","0","0"'))
+    throw Error("Incorrect comparison CSV " + comparisonCsv);
+  panel().querySelector(".comparison-print").click();
+  if (printed.querySelectorAll("tbody tr").length !== 3 || /Sam|Alex|midweek|third/.test(printed.body.textContent) ||
+      !printed.body.textContent.includes("1 / 2") || !printed.body.textContent.includes("3 / 3"))
+    throw Error("Incorrect comparison print");
   music.click();
   await waitFor(()=>!matrix() && dateFilter.value === "2027-02-03" &&
     panel().querySelector('select[aria-label="All teams"]').value === "team:music");

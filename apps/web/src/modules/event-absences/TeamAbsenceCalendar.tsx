@@ -135,14 +135,14 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
       duty.person, duty.role, translate(duty.accepted ? "events.accepted" : "events.awaitingResponse"),
     ]))];
   }
-  function report(printing: boolean) {
-    const rows = reportRows(printing);
-    if (!printing) return downloadServiceCsv("duty-conflicts-" + (totals ? "totals-" : "") + (allLabel ? "all" : "page") + "-" + (reportDate || dates[0]) + ".csv", rows);
+  function report(printing: boolean, matrix = false) {
+    const rows = matrix ? comparisonRows(printing) : reportRows(printing);
+    if (!printing) return downloadServiceCsv("duty-conflicts-" + (matrix ? "comparison-" : totals ? "totals-" : "") + (allLabel ? "all" : "page") + "-" + (reportDate || dates[0]) + ".csv", rows);
     const popup = window.open("", "_blank", "width=1100,height=760");
     setBlocked(!popup);
     if (!popup) return;
     popup.opener = null;
-    printCalendar(popup, allLabel ?? heading, rows);
+    printCalendar(popup, matrix ? `${allLabel ?? heading} · ${peopleLabel} / ${totalLabel}` : allLabel ?? heading, rows);
   }
   const [headings, ...summaryRows] = totals && count ? reportRows(true) : [];
   const comparison = new Map<string, Map<string, { people: number; duties: number }>>();
@@ -155,6 +155,28 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
       people: new Set(group.duties.map(duty => duty.key)).size,
       duties: group.duties.length,
     });
+  }
+  const [exportComparison, printComparison] = {
+    en: ["Export comparison", "Print comparison"],
+    de: ["Vergleich exportieren", "Vergleich drucken"],
+    fr: ["Exporter la comparaison", "Imprimer la comparaison"],
+    it: ["Esporta confronto", "Stampa confronto"],
+  }[getActiveLanguage()];
+  function comparisonRows(printing: boolean) {
+    const days = [...comparisonDays];
+    return [
+      [columns[1], totalLabel, ...days.flatMap(day => printing ? [formatUserDate(day)] :
+        [day + " " + peopleLabel, day + " " + totalLabel])],
+      ...[...comparison].map(([id, cells]) => [
+        teams.get(id) ?? noCategory,
+        String([...cells.values()].reduce((sum, cell) => sum + cell.duties, 0)),
+        ...days.flatMap(day => {
+          const cell = cells.get(day);
+          if (printing) return [cell ? `${cell.people} / ${cell.duties}` : "—"];
+          return [String(cell?.people ?? 0), String(cell?.duties ?? 0)];
+        }),
+      ]),
+    ];
   }
   return <details className="team-calendar-summary" open={allLabel ? true : undefined}>
     <summary>{allLabel ?? heading} ({groups.reduce((total, group) => total + group.duties.length, 0)})</summary>
@@ -186,6 +208,10 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
     </div>
     {blocked && <span role="alert">{allowPopup}</span>}
     {comparison.size > 0 && <div style={{ overflowX: "auto" }}>
+      <div className="form-actions">
+        <button type="button" className="button button-secondary comparison-csv" onClick={() => report(false, true)}>{exportComparison}</button>
+        <button type="button" className="button button-secondary comparison-print" onClick={() => report(true, true)}>{printComparison}</button>
+      </div>
       <table className="conflict-comparison">
         <caption>{peopleLabel} / {totalLabel}</caption>
         <thead><tr><th scope="col">{columns[1]}</th>
