@@ -83,7 +83,7 @@ const navigation = [
   { label: "Services & events", icon: CalendarDays },
   { label: "Groups", icon: ContactRound },
   { label: "Resources", icon: Building2 },
-];
+] as const;
 type MenuSectionPreference = UserMenuPreferences["sections"][number];
 type MenuDuplicatePreference = UserMenuPreferences["duplicates"][number];
 type MenuItem = { id: string; label: string; targetId?: string; isDuplicate?: boolean; kind?: "module-sub"; moduleId?: string; moduleName?: string; state?: string; parentId?: string };
@@ -187,14 +187,14 @@ function workspacePageHash(page: WorkspacePage) {
   const module = moduleForPage(page);
   return module ? `#module-${module.id}` : workspacePageHashes[page as Exclude<WorkspacePage, `module:${string}`>];
 }
-function navigationLabel(label: string) {
+function navigationLabel(label: string, language: AuthenticatedUser["language"]) {
   switch (label) {
-    case "Overview": return translate("nav.overview");
-    case "People": return translate("nav.people");
-    case "Services & events": return translate("nav.events");
-    case "Groups": return translate("nav.groups");
-    case "Resources": return translate("nav.resources");
-    case "Settings": return translate("nav.settings");
+    case "Overview": return translateFor(language, "nav.overview");
+    case "People": return translateFor(language, "nav.people");
+    case "Services & events": return translateFor(language, "nav.events");
+    case "Groups": return translateFor(language, "nav.groups");
+    case "Resources": return translateFor(language, "nav.resources");
+    case "Settings": return translateFor(language, "nav.settings");
     default: return label;
   }
 }
@@ -1795,15 +1795,15 @@ function WorkspaceApp() {
     : undefined;
   const menuNavigationContext: ModuleContext = { language: activeLanguage, department, departmentId: department.id, csrfToken, realtime: moduleRealtime, canManageSite, state: "", onStateChange: () => {} };
   const coreMenuItems = [
-    ...navigation.map((item) => ({ id: `core:${item.label}`, label: navigationLabel(item.label) })),
-    { id: "core:Settings", label: translate("nav.settings") },
-    { id: "core:Help", label: translate("nav.help") },
+    ...navigation.map((item) => ({ id: `core:${item.label}`, label: navigationLabel(item.label, activeLanguage) })),
+    { id: "core:Settings", label: translateFor(activeLanguage, "nav.settings") },
+    { id: "core:Help", label: translateFor(activeLanguage, "nav.help") },
   ];
   const moduleMenuItems = enabledDynamicModules.map((module) => ({ id: `module:${module.id}`, label: moduleTranslation(module.translations, activeLanguage, "name", module.name) }));
   const moduleSubMenuItems: MenuItem[] = enabledDynamicModules.flatMap((module) => (module.navigationItems?.(menuNavigationContext) ?? []).map((entry) => ({ id: `sub:${module.id}:${entry.id}`, label: translateModuleText(entry.label, module.translations, activeLanguage), targetId: `sub:${module.id}:${entry.id}`, kind: "module-sub" as const, moduleId: module.id, moduleName: moduleTranslation(module.translations, activeLanguage, "name", module.name), state: entry.state, ...(entry.parentId ? { parentId: `sub:${module.id}:${entry.parentId}` } : {}) })));
   const startPageOptions = [
-    ...navigation.map((item) => ({ id: `core:${item.label}`, label: navigationLabel(item.label) })),
-    { id: "core:Settings", label: translate("nav.settings") },
+    ...navigation.map((item) => ({ id: `core:${item.label}`, label: navigationLabel(item.label, activeLanguage) })),
+    { id: "core:Settings", label: translateFor(activeLanguage, "nav.settings") },
     ...moduleMenuItems.map((item) => ({ id: item.id, label: item.label })),
     ...moduleSubMenuItems.filter((item) => item.state).map((item) => ({ id: item.id, label: `${item.moduleName} · ${item.label}` })),
   ];
@@ -2133,7 +2133,7 @@ function WorkspaceApp() {
   const globalNavigationActions = [
     ...navigation.map(({ label }) => ({
       id: `open:core:${label}`,
-      label: `Open ${navigationLabel(label)}`,
+      label: `Open ${navigationLabel(label, activeLanguage)}`,
       run: () => { setPage(label as WorkspacePage); setMenuOpen(false); },
     })),
     ...enabledDynamicModules.map((module) => ({
@@ -2156,18 +2156,14 @@ function WorkspaceApp() {
       }];
     }),
   ];
-  const renderNavigationItem = ({ label, icon: Icon }: typeof navigation[number], itemKey = label) => {
-    const registered = registeredModules.find((module) => module.name === label);
-    const targetPage = registered ? modulePage(registered.id) : label as WorkspacePage;
-    const isAvailablePage = registered ? enabledDynamicModules.some((module) => module.id === registered.id) : label === "Overview" || label === "People" || label === "Services & events" || label === "Groups" || label === "Resources";
+  const renderNavigationItem = (targetPage: WorkspacePage, label: string, Icon: typeof navigation[number]["icon"], itemKey: string) => {
+    const registered = moduleForPage(targetPage);
     const active = page === targetPage;
-    return <button className={`nav-item ${active ? "nav-item-active" : ""}`} type="button" key={itemKey} onClick={() => {
-      if (isAvailablePage) {
-        setPage(targetPage);
-        setMenuOpen(false);
-      } else setNotice(`${label} will be added in a later step.`);
+    return <button className={`nav-item ${active ? "nav-item-active" : ""}`} type="button" key={itemKey} aria-current={active ? "page" : undefined} onClick={() => {
+      setPage(targetPage);
+      setMenuOpen(false);
     }}>
-      {registered ? <ModuleIconHost module={registered} /> : <Icon size={18} strokeWidth={1.8} />}<span>{registered ? moduleTranslation(registered.translations, activeLanguage, "name", registered.name) : navigationLabel(label)}</span>{registered?.id === "chat" && unreadChatCount > 0 && <span className="nav-unread-badge" aria-label={`${unreadChatCount} unread ${unreadChatCount === 1 ? "message" : "messages"}`}>{unreadChatCount > 99 ? "99+" : unreadChatCount}</span>}{active && <span className="nav-indicator" />}
+      {registered ? <ModuleIconHost module={registered} /> : <Icon size={18} strokeWidth={1.8} />}<span>{label}</span>{registered?.id === "chat" && unreadChatCount > 0 && <span className="nav-unread-badge" aria-label={`${unreadChatCount} unread ${unreadChatCount === 1 ? "message" : "messages"}`}>{unreadChatCount > 99 ? "99+" : unreadChatCount}</span>}{active && <span className="nav-indicator" />}
     </button>;
   };
   const renderStandardMenuItem = (item: MenuItem) => {
@@ -2175,7 +2171,7 @@ function WorkspaceApp() {
     if (targetId === "core:Settings") return <button className={`nav-item ${page === "Settings" ? "nav-item-active" : ""}`} key={item.id} type="button" onClick={() => { setServerSettingsTab("personal"); setMenuOpen(false); setPage("Settings"); }}><Settings2 size={18} strokeWidth={1.8} /><span>{item.label}</span></button>;
     if (targetId === "core:Help") return <button className="nav-item" key={item.id} type="button" onClick={() => setNotice("Help will be added in a later step.")}><CircleHelp size={18} strokeWidth={1.8} /><span>{item.label}</span></button>;
     const navItem = navigation.find((candidate) => `core:${candidate.label}` === targetId);
-    return navItem ? renderNavigationItem({ ...navItem, label: item.label }, item.id) : null;
+    return navItem ? renderNavigationItem(navItem.label, item.label, navItem.icon, item.id) : null;
   };
   const renderModuleSubItem = (item: MenuItem) => {
     if (!item.moduleId || !item.state) return null;
@@ -2188,7 +2184,7 @@ function WorkspaceApp() {
     const module = enabledDynamicModules.find((candidate) => candidate.id === moduleId);
     if (!module) return null;
     const subitems = availableModuleSubMenuItems.filter((subitem) => subitem.moduleId === module.id && !menuPreferences.hidden.includes(subitem.id) && (!subitem.parentId || (!menuPreferences.hidden.includes(subitem.parentId) && !assignedMenuItemIds.has(subitem.parentId))));
-    return <div key={item.id}>{renderNavigationItem({ label: module.name, icon: module.icon }, item.id)}{showSubmenu && page === modulePage(module.id) && (module.navigationItems ? <div className="nav-submenu" aria-label={`${item.label} sections`}>{subitems.map(renderModuleSubItem)}</div> : <ModuleNavigationHost module={module} context={moduleContext} />)}</div>;
+    return <div key={item.id}>{renderNavigationItem(modulePage(module.id), item.label, module.icon, item.id)}{showSubmenu && page === modulePage(module.id) && (module.navigationItems ? <div className="nav-submenu" aria-label={`${item.label} sections`}>{subitems.map(renderModuleSubItem)}</div> : <ModuleNavigationHost module={module} context={moduleContext} />)}</div>;
   };
   const renderCustomMenuItem = (item: MenuItem) => {
     const targetId = item.targetId ?? item.id;
