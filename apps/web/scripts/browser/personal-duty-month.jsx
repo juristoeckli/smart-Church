@@ -217,6 +217,12 @@ async function test() {
   root.render(<ServicesEvents key="planner" departmentId="site" departmentLocation="Hall" departmentTimeZone="UTC"
     canManage accountId="planner" contacts={[{ id: "me", firstName: "Jo", lastName: "Lee" }]} csrfToken="" onNotice={() => {}} />);
   await waitFor(() => document.querySelector(".schedule-view-toggle"));
+  document.querySelectorAll(".schedule-view-toggle button")[0].click();
+  const listExport = await waitFor(() => [...document.querySelectorAll("button")].find(button =>
+    button.textContent.trim() === "Export staffing" && !button.disabled));
+  listExport.click();
+  if (filename !== "event-staffing.csv" || !blob.content.includes("Lighting") || !blob.content.includes("Band") ||
+      !blob.content.includes("Next gathering")) throw Error("Incorrect list export");
   document.querySelectorAll(".schedule-view-toggle button")[1].click();
   (await waitFor(() => document.querySelector(".calendar-roster-toggle input"))).click();
   const band = await waitFor(() => document.querySelector('.calendar-roster-slot[aria-label^="Gathering · Band #2"]'));
@@ -244,10 +250,25 @@ async function test() {
   outside().querySelector("summary").click();
   marks()[0].click();
   await waitFor(() => marks()[0].checked);
+  const [exportMarked, printMarked] = document.querySelectorAll(".marked-roster-report button");
+  exportMarked.click();
+  if (filename !== "event-staffing-marked.csv" || !blob.content.includes("Next gathering") ||
+      !blob.content.includes("Band") || blob.content.includes("Lighting")) throw Error("Incorrect marked CSV");
+  let markedHtml;
+  const savedOpen = window.open;
+  window.open = () => ({ document: { open() {}, write(text) { markedHtml = text; }, close() {} } });
+  printMarked.click();
+  window.open = savedOpen;
+  const markedDoc = new DOMParser().parseFromString(markedHtml, "text/html");
+  if (!markedDoc.querySelector("h1").textContent.includes("Marked events (2/2)") ||
+      markedDoc.querySelectorAll("tbody tr").length !== 5 ||
+      !markedDoc.querySelector("tbody").textContent.includes("Next gathering") ||
+      markedDoc.querySelector("tbody").textContent.includes("Lighting")) throw Error("Incorrect marked print");
   markAction("Unmark events outside this view").click();
   await waitFor(() => !outside() && marks()[0].checked);
   marks()[0].click();
   await waitFor(() => !markAction("Clear selection"));
+  if (document.querySelector(".marked-roster-report")) throw Error("Stale marked report");
   const rosterExport = () => document.querySelector(".month-roster-export").click();
   rosterExport();
   if (filename !== "event-staffing-" + today.slice(0, 7) + ".csv" || !blob.content.includes("Jo Lee") ||

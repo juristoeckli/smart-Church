@@ -2161,8 +2161,12 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const staffingReportEvents = canManage && !isLoading && !loadError && eventsDepartmentId === departmentId
     ? scheduleView === "month" ? calendarEvents : scheduleView === "list" ? dutyRosterEvents : []
     : [];
-  const hasReportRows = staffingReportEvents.some(event =>
-    eventOnlyStaffing(event) || event.positions?.some(dutyPositionMatches));
+  const hasStaffing = (event: ServiceEvent) => eventOnlyStaffing(event) || event.positions?.some(dutyPositionMatches);
+  const hasReportRows = staffingReportEvents.some(hasStaffing);
+  const markedReportEvents = canManage && !isLoading && !loadError ? markedScheduleEvents.filter(hasStaffing) : [];
+  const markedReportLabel = {
+    en: "Marked events", de: "Markierte Anlässe", fr: "Événements sélectionnés", it: "Eventi selezionati",
+  }[getActiveLanguage()] + " (" + markedReportEvents.length + "/" + markedScheduleEvents.length + ")";
   function reportAssignments(event: ServiceEvent) {
     if (eventOnlyStaffing(event)) return [{ category: "", role: "", assignee: "", response: "" }];
     return orderStaffingPositions(event.positions ?? []).filter(({ position }) => dutyPositionMatches(position))
@@ -2173,10 +2177,11 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       });
   }
 
-  function downloadStaffingReport() {
+  function downloadStaffingReport(scope: "visible" | "marked" = "visible") {
+    const reportEvents = scope === "marked" ? markedReportEvents : staffingReportEvents;
     const rows = [
       ["Date", "Event", "Type", "Start", "Location", "Responsible person", "Role category", "Role", "Assigned person", "Response", "Room", "Event status", "Pastor", "Preaching"],
-      ...staffingReportEvents.flatMap((event) => reportAssignments(event).map(({ category, role, assignee, response }) => {
+      ...reportEvents.flatMap((event) => reportAssignments(event).map(({ category, role, assignee, response }) => {
         return [event.eventDate, event.title, eventKindLabel(event.kind), event.isAllDay ? "All day" : event.startTime, event.location, responsibleName(event), category, role, assignee, response, event.room ?? "", event.cancelledAt ? "Cancelled" : "", event.pastorNames?.join(", ") ?? "", preachingNames(event)];
       })),
     ];
@@ -2184,7 +2189,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = scheduleView === "month" ? "event-staffing-" + calendarMonth + ".csv" : "event-staffing.csv";
+    link.download = scope === "marked" ? "event-staffing-marked.csv" : scheduleView === "month" ? "event-staffing-" + calendarMonth + ".csv" : "event-staffing.csv";
     document.body.append(link);
     link.click();
     link.remove();
@@ -2232,8 +2237,9 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     }
   }
 
-  function printStaffingReport() {
-    const rows = staffingReportEvents.flatMap((event) => reportAssignments(event).map(({ category, role, assignee, response }) => {
+  function printStaffingReport(scope: "visible" | "marked" = "visible") {
+    const reportEvents = scope === "marked" ? markedReportEvents : staffingReportEvents;
+    const rows = reportEvents.flatMap((event) => reportAssignments(event).map(({ category, role, assignee, response }) => {
       return `<tr><td>${printHtml(formatEventDate(event.eventDate))}</td><td>${printHtml(event.title)}${event.cancelledAt ? " <strong class=\"cancelled\">Cancelled</strong>" : ""}</td><td>${printHtml(event.isAllDay ? "All day" : event.startTime)}</td><td>${printHtml(event.location)}${event.room ? ` · ${printHtml(event.room)}` : ""}</td><td>${printHtml(responsibleName(event))}</td><td>${printHtml(category)}</td><td>${printHtml(role)}</td><td>${printHtml(assignee)}</td><td>${printHtml(response)}</td><td>${printHtml(event.pastorNames?.join(", ") ?? "")}</td><td>${printHtml(preachingNames(event))}</td></tr>`;
     }));
     if (rows.length === 0) return;
@@ -2246,7 +2252,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     popup.document.open();
     popup.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Event staffing roster</title><style>
       @page{size:auto;margin:14mm}body{font:12px/1.4 Arial,sans-serif;color:#17211a;margin:0}h1{font-size:21px;margin:0 0 4px}p{margin:0 0 16px;color:#526057;font-size:11px}table{width:100%;border-collapse:collapse}thead{display:table-header-group}tr{break-inside:avoid}th,td{padding:7px 6px;border:1px solid #cfd6d0;text-align:left;vertical-align:top}th{background:#edf2ed;font-weight:700}.cancelled{color:#a32626;font-size:10px}.print-actions{margin:0 0 14px}@media print{.print-actions{display:none}}
-      </style></head><body><div class="print-actions"><button type="button" onclick="window.print()">Print roster</button></div><h1>Event staffing roster${scheduleView === "month" ? " · " + printHtml(calendarMonth) : ""}</h1><p>${printHtml(roleCategoryFilter ? roleCategoryFilter === UNCATEGORIZED_ROLE_FILTER ? "Uncategorized roles" : staffingCategories.get(roleCategoryFilter)?.name ?? assignedCategoryNames.get(roleCategoryFilter) ?? roleCategoryFilter : "All role categories")}${activeRole ? " · " + printHtml(roleGroups.get(activeRole)?.label ?? roleOptions.get(activeRole)!) : ""}${teamFilter ? " · " + printHtml(staffingFilterLabels[teamFilter]) : showMyRequests ? " · My pending requests" : showMyDuties ? " · My assignments" : ""} · ${printHtml(new Date().toLocaleString())}</p><table><thead><tr><th>Date</th><th>Event</th><th>Start</th><th>Location</th><th>Responsible person</th><th>Role category</th><th>Role</th><th>Assigned person</th><th>Response</th><th>Pastor</th><th>Preaching</th></tr></thead><tbody>${rows.join("")}</tbody></table><script>window.addEventListener("load",()=>window.print(),{once:true});</script></body></html>`);
+      </style></head><body><div class="print-actions"><button type="button" onclick="window.print()">Print roster</button></div><h1>Event staffing roster${scope === "marked" ? " · " + printHtml(markedReportLabel) : scheduleView === "month" ? " · " + printHtml(calendarMonth) : ""}</h1><p>${printHtml(roleCategoryFilter ? roleCategoryFilter === UNCATEGORIZED_ROLE_FILTER ? "Uncategorized roles" : staffingCategories.get(roleCategoryFilter)?.name ?? assignedCategoryNames.get(roleCategoryFilter) ?? roleCategoryFilter : "All role categories")}${activeRole ? " · " + printHtml(roleGroups.get(activeRole)?.label ?? roleOptions.get(activeRole)!) : ""}${teamFilter ? " · " + printHtml(staffingFilterLabels[teamFilter]) : showMyRequests ? " · My pending requests" : showMyDuties ? " · My assignments" : ""} · ${printHtml(new Date().toLocaleString())}</p><table><thead><tr><th>Date</th><th>Event</th><th>Start</th><th>Location</th><th>Responsible person</th><th>Role category</th><th>Role</th><th>Assigned person</th><th>Response</th><th>Pastor</th><th>Preaching</th></tr></thead><tbody>${rows.join("")}</tbody></table><script>window.addEventListener("load",()=>window.print(),{once:true});</script></body></html>`);
     popup.document.close();
   }
 
@@ -2578,6 +2584,15 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                       return { marked, onlyMarked: marked.size > 0 && current.onlyMarked };
                     })}>{unmarkOutside} ({outsideEvents.length})</button>
                   </details>}
+                {canManage && markedReportEvents.length > 0 && <div className="event-duty-quick-filters marked-roster-report">
+                  <span>{markedReportLabel}</span>
+                  <button type="button" className="button button-secondary" onClick={() => downloadStaffingReport("marked")}>
+                    <Download size={15} />CSV
+                  </button>
+                  <button type="button" className="button button-secondary" onClick={() => printStaffingReport("marked")}>
+                    <Printer size={15} />{({ en: "Print roster", de: "Dienstplan drucken", fr: "Imprimer le planning", it: "Stampa turni" })[getActiveLanguage()]}
+                  </button>
+                </div>}
                 {comparisonAvailable && staffingComparison.marked.size > 0 && <>
                   {canManage && !isLoading && !loadError && eventsDepartmentId === departmentId && csrfToken &&
                     <MarkedEventCancellation visibleIds={visibleRosterIds} key={JSON.stringify([departmentId, ...markedStaffingEventIds])}
@@ -2635,7 +2650,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                       void loadEvents();
                     }} />}
                 {showMyDuties && scheduleView === "list" && <OwnDutyExports timeZone={departmentTimeZone} rows={ownDutyRows} departmentLocation={departmentLocation} pendingOnly={showMyRequests} onNotice={onNotice} />}
-                {canManage && scheduleView === "list" && <><button className="button button-secondary" type="button" onClick={downloadStaffingReport} disabled={!hasReportRows}><Download size={15} />Export staffing</button><button className="button button-secondary" type="button" onClick={printStaffingReport} disabled={!hasReportRows}><Printer size={15} />Print staffing</button></>}
+                {canManage && scheduleView === "list" && <><button className="button button-secondary" type="button" onClick={() => downloadStaffingReport()} disabled={!hasReportRows}><Download size={15} />Export staffing</button><button className="button button-secondary" type="button" onClick={() => printStaffingReport()} disabled={!hasReportRows}><Printer size={15} />Print staffing</button></>}
               </div>
             </details>}
           </div>
@@ -2730,10 +2745,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             {({ en: "Show roles and volunteers", de: "Dienste und Mitarbeitende anzeigen",
               fr: "Afficher les rôles et les bénévoles", it: "Mostra ruoli e volontari" })[getActiveLanguage()]}
           </label>
-          <button type="button" className="button button-secondary month-roster-export" disabled={!hasReportRows} onClick={downloadStaffingReport}>
+          <button type="button" className="button button-secondary month-roster-export" disabled={!hasReportRows} onClick={() => downloadStaffingReport()}>
             <Download size={15} />{({ en: "Export monthly roster", de: "Monatsdienstplan exportieren", fr: "Exporter le planning mensuel", it: "Esporta turni mensili" })[getActiveLanguage()]}
           </button>
-          <button type="button" className="button button-secondary month-roster-print" disabled={!hasReportRows} onClick={printStaffingReport}>
+          <button type="button" className="button button-secondary month-roster-print" disabled={!hasReportRows} onClick={() => printStaffingReport()}>
             <Printer size={15} />{({ en: "Print monthly roster", de: "Monatsdienstplan drucken", fr: "Imprimer le planning mensuel", it: "Stampa turni mensili" })[getActiveLanguage()]}
           </button></div>}
           {monthPairs.length > 0 && <details className="event-schedule-disclosure personal-duty-overlaps">
