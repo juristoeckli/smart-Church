@@ -2041,7 +2041,7 @@ function WorkspaceApp() {
     setPage(modulePage(groupPostsDestination.id));
   } : undefined;
   const moduleContext = {
-    onOpenEventRole: page === modulePage("event-absences") && canManageEventAbsences
+    onOpenEventRole: (page === modulePage("event-absences") && canManageEventAbsences) || (page === calendarPage && canManageEvents)
       ? (id: string, roleTarget: import("./module-registry").EventRoleTarget) => {
           setPendingEventNavigation({ id, requestId: ++entityNavigationRequestId.current, roleTarget });
           setPage("Services & events");

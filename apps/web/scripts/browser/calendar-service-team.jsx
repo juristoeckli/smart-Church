@@ -1,5 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { ServicesEvents } from "../../src/ServicesEvents";
 import { CalendarStaffing } from "../../src/modules/church-calendar/ChurchCalendarModule";
 
 async function waitFor(check) {
@@ -11,21 +12,24 @@ async function waitFor(check) {
 }
 
 async function test() {
+  let navigation;
   const calls = [];
   window.fetch = async (url, options) => {
+    if (url !== "/api/events?eventId=linked" && url !== "/api/events") return Response.json([]);
     calls.push(url);
-    if (url !== "/api/events?eventId=linked" || options.headers["x-department-id"] !== "site")
+    if (options.headers["x-department-id"] !== "site")
       return Response.json({}, { status: 404 });
-    return Response.json([{ id: "linked", importedFrom: "churchtools", positions: [
+    return Response.json([{ id: "linked", title: "Service", kind: "service", eventDate: "2027-01-01", startTime: "10:00", endTime: "11:00", location: "Hall", assetIds: [], importedFrom: "churchtools", positions: [
       { name: "Predigt", sourcePastorName: "Alex Example", sourceResponseStatus: "accepted" },
       { name: "Band", sourceAssigneeName: "Sam Example", sourceResponseStatus: calls.length === 1 ? "pending" : "accepted" },
       { name: "Audio", sourceAssigneeName: "Name hidden in ChurchTools", assigneeName: "Private person" },
-      { name: "Video" },
+      { name: "Video", staffingRoleId: "camera" },
+      { name: "Video", staffingRoleId: "camera" },
       { name: "Moderation", sourceAssigneeName: "Jo Example", responseStatus: "declined", sourceResponseStatus: "accepted" },
     ] }]);
   };
   const root = createRoot(document.getElementById("root"));
-  root.render(<CalendarStaffing eventId="linked" headers={{ "x-department-id": "site" }} csrfToken="" onSaved={() => {}} />);
+  root.render(<CalendarStaffing onOpenEventRole={(id, roleTarget) => { navigation = { id, roleTarget }; }} eventId="linked" headers={{ "x-department-id": "site" }} csrfToken="" onSaved={() => {}} />);
   await waitFor(() => document.querySelector("summary"));
   if (calls.length) throw Error("Loaded before opening");
   document.querySelector("summary").click();
@@ -39,6 +43,21 @@ async function test() {
     throw Error("Incorrect outstanding positions");
   [...document.querySelectorAll("button")].find(b => b.textContent === "Refresh team").click();
   await waitFor(() => !team().includes("Band"));
+  document.querySelector('button[aria-label$="Video #5"]').click();
+  if (navigation.id !== "linked" || navigation.roleTarget.roleNumber !== 5 || navigation.roleTarget.staffingRoleId !== "camera")
+    throw Error("Wrong calendar target");
+  const showRoster = (requestId, target) => root.render(<ServicesEvents key={requestId} departmentId="site"
+    departmentLocation="Hall" departmentTimeZone="UTC" canManage contacts={[]} csrfToken="" onNotice={() => {}}
+    linkedEventNavigation={{ id: navigation.id, roleTarget: target, requestId }} />);
+  showRoster(1, navigation.roleTarget);
+  await waitFor(() => document.activeElement.id === "event-role-row-4");
+  showRoster(2, { ...navigation.roleTarget, assignmentLabel: "Previous volunteer" });
+  await waitFor(() => document.activeElement.id === "event-detail-roles");
+  root.render(<CalendarStaffing eventId="linked" headers={{ "x-department-id": "site" }} csrfToken="" onSaved={() => {}} />);
+  await waitFor(() => document.querySelector("summary.church-calendar-signup-link"));
+  document.querySelector("summary.church-calendar-signup-link").click();
+  await waitFor(() => team().includes("Alex Example · accepted"));
+  if (document.querySelector(".church-calendar-event-link") || team().includes("Private person")) throw Error("Unexpected planner link or hidden name");
   root.unmount();
   document.body.textContent = "PASS calendar service team";
 }

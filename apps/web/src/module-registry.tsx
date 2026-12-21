@@ -17,7 +17,7 @@ export type CheckInAppointmentNavigation = CheckInAppointmentTarget & { accountI
 
 export type DirectorySearchNavigation = { query: string; requestId: number; onHandled: (requestId: number) => void };
 
-export type EventRoleTarget = { roleNumber: number; role: string; contactId: string };
+export type EventRoleTarget = { roleNumber: number; role: string; contactId?: string; staffingRoleId?: string | null; assignmentLabel?: string | null };
 
 export interface ModuleContext {
   onOpenEventRole?: (eventId: string, target: EventRoleTarget) => void;

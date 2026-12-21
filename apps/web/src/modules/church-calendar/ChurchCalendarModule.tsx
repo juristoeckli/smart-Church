@@ -190,7 +190,8 @@ function savedCalendarSelection(key?: string): string[] | null {
   } catch { return null; }
 }
 
-export function CalendarStaffing({ labels = dutyLabels.en, eventId, headers, realtime, csrfToken, onSaved }: {
+export function CalendarStaffing({ onOpenEventRole, labels = dutyLabels.en, eventId, headers, realtime, csrfToken, onSaved }: {
+  onOpenEventRole?: ModuleContext["onOpenEventRole"];
   labels?: typeof dutyLabels.en; csrfToken: string; onSaved: () => void;
   eventId: string; headers: Record<string,string>; realtime?: ModuleContext["realtime"];
 }) {
@@ -283,7 +284,12 @@ export function CalendarStaffing({ labels = dutyLabels.en, eventId, headers, rea
         const name = staffingPlaceholder(label) || label;
         const response = position.responseStatus ?? position.sourceResponseStatus;
         return <div key={JSON.stringify([position.slot,position.name,position.contactId,position.responseStatus])}>
-          <strong>{[position.category,position.name].filter(Boolean).join(" · ")}</strong>
+          {onOpenEventRole ? <button type="button" className="church-calendar-event-link"
+            aria-label={labels.openEvent + " · " + position.name + " #" + (position.slot + 1)}
+            onClick={() => onOpenEventRole(eventId, { roleNumber: position.slot + 1, role: position.name,
+              contactId: position.contactId, staffingRoleId: position.staffingRoleId ?? null, assignmentLabel: label ?? null })}>
+            <bdi data-no-translate>{[position.category,position.name].filter(Boolean).join(" · ")} #{position.slot + 1}</bdi>
+          </button> : <strong>{[position.category,position.name].filter(Boolean).join(" · ")}</strong>}
           <div>{name || (position.contactId ? labels.assigned : labels.unassigned)}{response && " · " + labels.status[response]}</div>
           {position.canClaim && csrfToken && <button type="button" className="button button-secondary"
             disabled={claiming !== undefined} onClick={() => void claim(position)}
@@ -446,7 +452,7 @@ function CalendarEventPicker({ headers, initial, value, onChange }: {
   </>;
 }
 
-export function ChurchCalendarModule({ departmentId, accountId, csrfToken, department, canManageSite, language, realtime, onNavigateEntity, state, onStateChange, calendarAppointmentNavigation, onCalendarAppointmentOpened, onOpenCheckInAppointment }: ModuleContext) {
+export function ChurchCalendarModule({ departmentId, accountId, csrfToken, department, canManageSite, language, realtime, onNavigateEntity, onOpenEventRole, state, onStateChange, calendarAppointmentNavigation, onCalendarAppointmentOpened, onOpenCheckInAppointment }: ModuleContext) {
   const viewerPreference = displayPreference(state);
   const locationTimeZone = validNamedZone(department.timeZone) ?? "UTC";
   const deviceTimeZone = validNamedZone(Intl.DateTimeFormat().resolvedOptions().timeZone) ?? "UTC";
@@ -1461,7 +1467,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       {item.linkedEventCancelled && <span className="church-calendar-signup-link">{labels.cancelled}</span>}
       {dutyFilter === "open" && item.openRoles?.length ? <strong>{labels.filters.open} · {dutyText(item,dutyFilter,labels.status)}</strong> : null}
       {dutyFilter !== "open" && item.myDuties?.length ? <strong>{labels.filters.mine} · {dutyText(item,dutyFilter,labels.status)}</strong> : null}
-      {linkedEventId && !item.linkedEventCancelled && <CalendarStaffing labels={labels} key={JSON.stringify([departmentId,accountId,linkedEventId])} eventId={linkedEventId} headers={headers} realtime={realtime} csrfToken={csrfToken} onSaved={() => { void load(); }} />}
+      {linkedEventId && !item.linkedEventCancelled && <CalendarStaffing onOpenEventRole={onOpenEventRole} labels={labels} key={JSON.stringify([departmentId,accountId,linkedEventId])} eventId={linkedEventId} headers={headers} realtime={realtime} csrfToken={csrfToken} onSaved={() => { void load(); }} />}
       {linkedEventId && onNavigateEntity && <button type="button" className="church-calendar-event-link" aria-label={`${labels.openEvent} ${item.title}`} onClick={() => onNavigateEntity("event", linkedEventId)}>{labels.openEvent}</button>}
     </>;
   }

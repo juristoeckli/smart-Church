@@ -1014,7 +1014,9 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     const index = target ? target.roleNumber - 1 : -1;
     const slot = detailsEvent.positions?.[index];
     const matching = target && ("snapshot" in target ? slot === target.snapshot
-      : slot?.contactId === target.contactId && slot?.name === target.role);
+      : slot && slot.contactId === target.contactId && slot.name === target.role
+        && (target.staffingRoleId === undefined || (slot.staffingRoleId ?? null) === target.staffingRoleId)
+        && (target.assignmentLabel === undefined || (staffingLabel(slot) ?? null) === target.assignmentLabel));
     const row = matching && document.getElementById("event-role-row-" + index);
     const destination = row || document.getElementById("event-detail-roles");
     destination?.focus({ preventScroll: true });
