@@ -18,6 +18,7 @@ let calendarReads = 0, openedAppointment;
 const originalStartAt = "2026-01-01T10:00:00";
 window.fetch = async (url, options) => {
   if (options?.method && options.method !== "GET") throw Error("Unexpected write");
+  if (url === "/api/events/staffing-roles") return Response.json({ roles: [{ id: "audio", category: "Tech", name: "Audio" }] });
   if (url.endsWith("/service-events/calendar-index")) return Response.json({
     calendars: [{ id: "church", name: "Community" }, { id: "other", name: "Not linked" }],
     links: [{ eventId: "current", calendarId: "church", tags: ["Célébration", "Choir"] },
@@ -77,7 +78,7 @@ async function test() {
   const calendar = () => document.querySelector(".schedule-calendar");
   const exportButton = () => [...calendar().querySelectorAll("button")].find(b => b.textContent.includes("Export my duties"));
   await waitFor(() => document.querySelector(".schedule-calendar-event"));
-  if (document.querySelector(".calendar-roster-toggle, .month-roster-export, .month-roster-print")) throw Error("Manager roster shown to member");
+  if (document.querySelector(".schedule-calendar .event-comparison-toggle, .calendar-roster-toggle, .month-roster-export, .month-roster-print")) throw Error("Manager roster shown to member");
   if (exportButton()) throw Error("Unexpected personal export");
   const search = document.querySelector('input[aria-label="Search services and events"]');
   function findServices(query) {
@@ -220,6 +221,25 @@ async function test() {
   (await waitFor(() => document.querySelector(".calendar-roster-toggle input"))).click();
   const band = await waitFor(() => document.querySelector('.calendar-roster-slot[aria-label^="Gathering · Band #2"]'));
   if (!band.textContent.includes("Jo Lee")) throw Error("Missing volunteer label " + band.textContent);
+  const marks = () => [...calendar().querySelectorAll(".event-comparison-toggle input")];
+  const markAction = label => [...document.querySelectorAll(".event-advanced-filters button")].find(button => button.textContent.startsWith(label));
+  marks()[0].click();
+  (await waitFor(() => markAction("Mark visible events"))).click();
+  await waitFor(() => document.querySelectorAll(".event-multi-staffing").length === 2 && marks().every(input => input.checked));
+  move(2);
+  await waitFor(() => marks().some(input => !input.checked));
+  if (marks().some(input => input.checked)) throw Error("Selection spilled into next month");
+  marks()[0].click();
+  await waitFor(() => marks()[0].checked);
+  move(0);
+  await waitFor(() => marks().length > 1 && marks().every(input => input.checked));
+  markAction("Unmark visible events").click();
+  await waitFor(() => marks().every(input => !input.checked) && document.querySelectorAll(".event-multi-staffing").length === 1);
+  move(2);
+  await waitFor(() => marks()[0]?.checked);
+  marks()[0].click();
+  move(0);
+  await waitFor(() => marks().length > 1);
   const rosterExport = () => document.querySelector(".month-roster-export").click();
   rosterExport();
   if (filename !== "event-staffing-" + today.slice(0, 7) + ".csv" || !blob.content.includes("Jo Lee") ||

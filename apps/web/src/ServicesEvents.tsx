@@ -1444,7 +1444,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const responsibleName = (event: ServiceEvent) => responsiblePeople(event, staffNames, unavailableLabel).map(person => person.name).join(", ");
   const responsibleMatches = (event: ServiceEvent) => !canManage || matchesResponsibility(event, responsibleFilter, staffNames);
   useEffect(() => setResponsibleFilter(""), [departmentId]);
-  const comparisonAvailable = scheduleView === "list" || scheduleView === "roster";
+  const comparisonAvailable = scheduleView === "list" || scheduleView === "roster" || (canManage && scheduleView === "month");
   const comparingStaffing = comparisonAvailable && staffingComparison.onlyMarked;
   const hasScheduleFilters = Boolean(query || calendarFilter || appointmentTags.size || reviewActive || eventStatus ||
     roleCategoryFilter || exactRole || responsibleFilter || staffingFilter !== "all" || staffingComparison.onlyMarked);
@@ -1508,7 +1508,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const staffingMatrix = canManage && scheduleView === "roster" && eventsDepartmentId === departmentId
     ? buildStaffingMatrix(dutyRosterEvents, contacts, dutyPositionMatches, formatEventDate, eventTimeLabel, staffingCategories, unavailableLabel) : null;
   const visibleRosterIds = comparisonAvailable && !isLoading && !loadError && eventsDepartmentId === departmentId
-    ? (staffingMatrix ? staffingMatrix.rows.map(row => row.event.id) : dutyRosterEvents.map(event => event.id)) : [];
+    ? (staffingMatrix ? staffingMatrix.rows.map(row => row.event.id) : (scheduleView === "month" ? calendarEvents : dutyRosterEvents).map(event => event.id)) : [];
   const visibleMarked = visibleRosterIds.filter(id => staffingComparison.marked.has(id)).length;
   const outsideCount = staffingComparison.marked.size - visibleMarked;
   const [markVisible, unmarkVisible, outsideLabel] = {
@@ -2605,7 +2605,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                   )}
                 </>}
                 {canManage && comparisonAvailable && eventsDepartmentId === departmentId && markedStaffingEventIds.length > 0 &&
-                  <MarkedAvailabilityReview key={departmentId + ":" + markedStaffingEventIds.join(",")} marked={staffingComparison.marked}
+                  <MarkedAvailabilityReview key={"availability:" + departmentId + ":" + markedStaffingEventIds.join(",")} marked={staffingComparison.marked}
                     schedule={events} departmentId={departmentId} onOpenSlot={openRosterSlot} onReload={signal => loadEvents(signal, true)} t={translateEventText} />}
                 {canManage && comparisonAvailable && eventsDepartmentId === departmentId && markedStaffingEventIds.length >= 2 &&
                   <MultiEventStaffing qualifications={volunteerQualifications} schedule={events} onOpenSlot={openRosterSlot} key={departmentId + ":" + markedStaffingEventIds.join(",")} eventIds={markedStaffingEventIds}
@@ -2748,6 +2748,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                 {hasPersonalConflict(event) && <span className="calendar-staffing is-open">{absenceConflictLabel}</span>}
                 <CalendarStaffing event={event} matches={canManage ? dutyPositionMatches : undefined} /></>}
             </button>
+            {canManage && day.inMonth && eventsDepartmentId === departmentId && !isLoading && !loadError &&
+              <CompareStaffingEvent event={event} checked={staffingComparison.marked.has(event.id)} onToggle={toggleStaffingEvent} />}
             {canManage && showMonthRoster && eventsDepartmentId === departmentId &&
               <CalendarRosterSlots event={event} matches={dutyPositionMatches} directory={staffNames} open={openRosterSlot} />}
             </div>)}</article>;
