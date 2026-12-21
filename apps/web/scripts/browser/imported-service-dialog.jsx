@@ -135,6 +135,16 @@ async function check() {
   review.querySelector("button").click();
   if (!csv.includes('"Missing preacher","Pastor or preacher"') || !csv.includes(reasons) || csv.includes("private") || csv.includes("Example") || csv.split("\r\n").length !== 3)
     throw Error("Combined review leaked names or reported wrong teams " + csv);
+  const teamFilter = name => [...review.querySelectorAll("fieldset label")].find(label => label.textContent === name).querySelector("input");
+  teamFilter("Pastor or preacher").click();
+  teamFilter("Audio").click();
+  await tick();
+  button("Teams without visible assignments (CSV)").click();
+  if (review.querySelectorAll("li").length !== 1 || !csv.includes("Empty roster") || csv.includes("Missing preacher") ||
+      csv.includes("Music") || !csv.includes("Pastor or preacher, Audio") || !button("Mark matching services (1)") ||
+      !review.querySelector("option[value=hidden]").disabled) throw Error("Combined team review scope " + csv);
+  button("Clear team filters").click();
+  await tick();
   const reason = review.querySelector("select");
   reason.value = "hidden";
   reason.dispatchEvent(new Event("change", { bubbles: true }));

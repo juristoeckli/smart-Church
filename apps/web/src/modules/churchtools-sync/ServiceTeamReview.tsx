@@ -26,6 +26,13 @@ export function ServiceTeamReview({ events, directory, openEvent, marked, mark }
     it: ["Motivo", "Nessun ruolo corrispondente", "Vacante", "Rifiutato", "Nome nascosto", "Nome non disponibile"]
   }[getActiveLanguage()];
   const reasons = { absent, vacant, declined, hidden, unknown };
+  const [teams, setTeams] = useState<(typeof serviceTeamChecks)[number][]>([]);
+  const [teamPrompt, resetTeams, noMatches] = {
+    en: ["Show services missing every checked team", "Clear team filters", "No services match these team filters."],
+    de: ["Gottesdienste anzeigen, bei denen alle ausgewählten Teams fehlen", "Teamfilter zurücksetzen", "Keine Gottesdienste entsprechen diesen Teamfiltern."],
+    fr: ["Afficher les cultes où toutes les équipes cochées manquent", "Effacer les filtres d’équipe", "Aucun culte ne correspond à ces filtres."],
+    it: ["Mostra i culti in cui mancano tutte le squadre selezionate", "Azzera filtri squadra", "Nessun culto corrisponde ai filtri."]
+  }[getActiveLanguage()];
   const [reason, setReason] = useState<MissingTeamReason | "">("");
   const [all, markMatches, none] = {
     en: ["All reasons", "Mark matching services", "No services match this reason."],
@@ -41,21 +48,32 @@ export function ServiceTeamReview({ events, directory, openEvent, marked, mark }
     })
   })).filter(row => row.missing.length);
   if (!entries.length) return null;
-  const rows = reason ? entries.map(row => ({
-    ...row, missing: row.missing.filter(item => item.issues.includes(reason))
-  })).filter(row => row.missing.length) : entries;
+  function matches(row: typeof entries[number], issue: MissingTeamReason | "") {
+    return row.missing.filter(item => (!issue || item.issues.includes(issue)) && (!teams.length || teams.includes(item.team)));
+  }
+  const minimum = Math.max(1, teams.length);
+  const rows = entries.map(row => ({ ...row, missing: matches(row, reason) })).filter(row => row.missing.length >= minimum);
   const unmarked = rows.map(row => row.event.id).filter(id => !marked.has(id));
   return <details className="event-schedule-disclosure service-team-review">
     <summary>{title} ({rows.length})</summary>
     <div className="stack">
       <label>{why}<select value={reason} onChange={e => setReason(e.currentTarget.value as typeof reason)}>
-        <option value="">{all} ({entries.length})</option>
+        <option value="">{all} ({entries.filter(row => matches(row, "").length >= minimum).length})</option>
         {(Object.keys(reasons) as MissingTeamReason[]).map(key => {
-          const count = entries.filter(row => row.missing.some(item => item.issues.includes(key))).length;
+          const count = entries.filter(row => matches(row, key).length >= minimum).length;
           return <option key={key} value={key} disabled={!count}>{reasons[key]} ({count})</option>;
         })}
       </select></label>
-      {!rows.length && <p role="status">{none}</p>}
+      <div className="event-tag-filter"><fieldset>
+        <legend>{teamPrompt}</legend>
+        {serviceTeamChecks.map(team => <label key={team}>
+          <input type="checkbox" checked={teams.includes(team)}
+            onChange={() => setTeams(current => current.includes(team) ? current.filter(key => key !== team) : [...current, team])} />
+          {labels[team]}
+        </label>)}
+        {teams.length > 0 && <button type="button" className="button button-quiet" onClick={() => setTeams([])}>{resetTeams}</button>}
+      </fieldset></div>
+      {!rows.length && <p role="status">{teams.length ? noMatches : none}</p>}
       <p>{serviceTeamChecks.map(team => {
         const count = rows.filter(row => row.missing.some(item => item.team === team)).length;
         return count ? labels[team] + " (" + count + ")" : "";
