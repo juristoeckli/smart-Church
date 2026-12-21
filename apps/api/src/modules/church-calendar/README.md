@@ -49,6 +49,15 @@ Site administrators can approve managed Calendar tags as visitor topics. Visitor
 
 Use **Standalone website appointments** to draft, publish, withdraw and duplicate timed or all-day entries created for the website. Timed appointments follow the location’s clock. Each entry can include a place, an HTTPS link, approved topics, and existing public native group or service-event signup links. The public page combines standalone and imported entries in date order and applies the same horizon, selected topic and display limit. An explicit source calendar filter shows only that calendar. The standalone drafts and publication state are included in Calendar standby snapshots from v21.
 
+## Review recurring service planning
+
+Use a test calendar with a recurring appointment, a service template and a test resource that requires approval. Keep at least three future dates in the visible range.
+
+1. Move one occurrence to another weekday. In the service preview, select by weekday and check that the moved date follows its new day. Copy the selection to the registration preview and compare the dates.
+2. Create services in two batches. Verify that the first batch stays linked while reviewing the remaining dates. Create a draft registration for one of those dates and reopen the series to check that both links appear on the same occurrence.
+3. Link an individual approved resource booking to an occurrence. Change the appointment time. Filter for timing differences and check the old and proposed times, including setup and cleanup. Choose **Match appointment time** and confirm. Check that the reservation returns to pending approval.
+4. Open the pending request in two sessions with booking management rights. Approve in one and try declining from the stale session. Choose **Refresh booking details** and verify that the approved state appears and no decline is submitted again.
+
 ## Follow-up parity work
 
 The iCalendar feed expands appointments one year ahead. Resource bookings and event staffing remain available through the signed-in Calendar.
