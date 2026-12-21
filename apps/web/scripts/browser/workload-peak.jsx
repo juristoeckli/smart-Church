@@ -260,5 +260,27 @@ if (!report.includes("in a single week 3") || report.includes("Pat Example")) th
 click("Reset filters");
 await tick();
 if (weeklyInput.value || !listed("Pat")) throw Error("Weekly reset");
+const imported = { ...events[0], id: "imported", importedFrom: "churchtools", positions: [
+  { name: "Audio", sourceAssigneeName: "Name hidden in ChurchTools" },
+  { name: "Audio", sourceAssigneeName: "External Example" },
+  { name: "Audio", sourceAssigneeName: "External Example" },
+  { name: "Video", guestAssigneeName: "Guest Example" },
+  { name: "Band", contactId: "Lee" },
+] };
+root.render(<VolunteerWorkload key="imported" events={[imported]} history={[imported]} today="2027-01-01" contacts={contacts}
+  matchesCategory={() => true} onOpenEvent={(event, target) => { opened = { event, target }; }} onNotice={() => {}} />);
+await tick();
+const importedDuties = [...document.querySelectorAll("li button[data-no-translate]")];
+if (importedDuties.length !== 4 || document.body.textContent.includes("Name hidden in ChurchTools"))
+  throw Error("Hidden or repeated imported roles");
+const visited = new Set();
+for (const button of importedDuties) {
+  button.click();
+  const slot = opened.target?.roleNumber;
+  if (opened.event !== imported || !slot || opened.target.snapshot !== imported.positions[slot - 1])
+    throw Error("Missing assignment snapshot");
+  visited.add(slot);
+}
+if ([...visited].sort().join() !== "2,3,4,5") throw Error("Wrong imported workload slots");
 root.unmount();
 document.body.textContent = "PASS workload peak";

@@ -78,7 +78,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
   onReviewVacancy?: (event: ServiceEvent, index: number, contactId: string) => void;
   history: ServiceEvent[]; today: string;
   scheduleRange?: boolean; events: ServiceEvent[]; contacts: Contact[]; matchesCategory: (position: ServicePosition) => boolean;
-  onOpenEvent: (event: ServiceEvent, target?: import("./module-registry").EventRoleTarget) => void; openPerson?: (id: string) => void; onNotice: (message: string) => void;
+  onOpenEvent: (event: ServiceEvent, target?: import("./module-registry").EventRoleTarget | { roleNumber: number; role: string; snapshot: ServicePosition }) => void; openPerson?: (id: string) => void; onNotice: (message: string) => void;
 }) {
   const [localFilters, setFilters] = useState(emptyFilters);
   const filters = scheduleRange ? { ...localFilters, fromDate: "", toDate: "" } : localFilters;
@@ -246,7 +246,10 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
   function dutyList(person: Person, metric?: Metric, weekEvents?: Set<string>) {
     const rows = metric ? person.rows.filter(row => (!weekEvents || weekEvents.has(row.event.id)) && matchesMetric(person, row, metric)) : person.rows;
     return <ul>{rows.map(({ event, role, category, status, index }) => <li key={event.id + ":" + index}>
-        <button type="button" className="button button-secondary" data-no-translate onClick={() => onOpenEvent(event, person.contactId ? { contactId: person.contactId, role, roleNumber: index + 1 } : undefined)}>{event.title}</button>
+        <button type="button" className="button button-secondary" data-no-translate onClick={() => {
+          const snapshot = event.positions?.[index];
+          onOpenEvent(event, snapshot ? { role, roleNumber: index + 1, snapshot } : undefined);
+        }}>{event.title}</button>
         <span>{formatUserDate(event.eventDate)}{metric === "hours" && " · " + event.startTime.slice(0, 5) + "–" + event.endTime?.slice(0, 5)} · <span data-no-translate>{category && category + " · "}{role}</span> · {t[status]}</span>
       </li>)}</ul>;
   }
