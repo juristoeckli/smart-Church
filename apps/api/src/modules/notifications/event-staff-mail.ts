@@ -185,7 +185,11 @@ export function staffDutyText(events: ReadonlyMap<string, EventStaffMail>, event
     const lines = event.duties.flatMap(duty => {
       if (!includedDuty(duty, id, contactId.toLowerCase(), selection)) return [];
       const name = songListText(duty.name, 120);
-      return name ? ["• " + name + " · " + (duty.accepted ? accepted : pending)] : [];
+      if (!name) return [];
+      const repeated = event.duties.some(other => other.index !== duty.index && other.contactId === duty.contactId
+        && songListText(other.name, 120).normalize("NFC").toLowerCase() === name.normalize("NFC").toLowerCase());
+      const label = repeated ? name + " · #" + (duty.index + 1) : name;
+      return ["• " + label + " · " + (duty.accepted ? accepted : pending)];
     });
     if (lines.length) sections.push([staffEventLabel(event), ...lines].join("\n"));
   }

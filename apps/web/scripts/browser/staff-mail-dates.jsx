@@ -162,6 +162,34 @@ async function check() {
   const slots = requests[before]?.eventStaff.pendingDuties;
   if (!requests[before]?.eventStaff.includeDuties || slots?.length !== 1 || slots[0].eventId !== "Second" || slots[0].contactId !== "Lee" ||
     slots[0].index !== 1 || slots[0].name !== "Band" || requests[0].eventStaff.pendingDuties) throw Error("Wrong pending guard");
+  const duplicate = { ...events[1], positions: [...events[1].positions, { name: "Band", contactId: "Lee" }] };
+  root.render(<ServiceStaffEmail key="separate" event={duplicate} events={[duplicate, events[0]]} contacts={contacts}
+    pendingOnly initialEventIds={["Second", "First"]} rosterMatches={position => position.contactId === "Lee"}
+    departmentId="site" csrfToken="" />);
+  await tick();
+  document.querySelector(".event-staff-email-recipients input").click();
+  await tick();
+  for (const field of document.querySelectorAll("input[required],textarea[required]")) input(field, "Band reminder");
+  document.querySelector('.event-staff-email-review input[aria-label*="First"]').click();
+  await tick();
+  const duty = index => document.querySelector('.event-staff-email-review input[aria-label$="#' + index + '"]');
+  for (const index of [2, 3, 4]) {
+    duty(index).click();
+    await tick();
+  }
+  const submit = document.querySelector('button[type="submit"]');
+  if (!submit.disabled || !document.body.textContent.includes("Choose at least one pending duty")) throw Error("Empty duties allowed");
+  duty(4).click();
+  await tick();
+  const summary = document.querySelector(".event-staff-email-coverage").textContent;
+  if (submit.disabled || !summary.includes("Band · #4") || /Video|Band · #2/.test(summary)) throw Error("Wrong duty review " + summary);
+  submit.click();
+  await tick();
+  const exact = requests.at(-1)?.eventStaff.pendingDuties;
+  if (exact?.length !== 1 || exact[0].name !== "Band" || exact[0].index !== 3) throw Error("Wrong same-name duty");
+  duty(3).click();
+  await tick();
+  if (document.body.textContent.includes("Review planned emails")) throw Error("Old preview still available");
   document.body.textContent = "PASS staff mail dates";
 }
 check().catch(error => { document.body.textContent = String(error); });

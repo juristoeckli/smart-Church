@@ -71,6 +71,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   }>();
   const pendingOnly = rosterPending || Boolean(reminder);
   const [selectedEventIds, setSelectedEventIds] = useState<string[]>(() => initialEventIds ? [...initialEventIds] : [event.id]);
+  const [excludedSlots, setExcludedSlots] = useState(new Set<string>());
   const [dateChoices, setDateChoices] = useState(new Map<string, string[]>());
   const [selected, setSelected] = useState<string[]>([]);
   const labels = filterLabels[getActiveLanguage()];
@@ -190,7 +191,18 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     });
   }
   const needsDate = personIds.some(id => !eventChoices.get(id)?.length);
-  const pendingDuties = pendingOnly ? assignments.flatMap(({ event, index, contactId, name }) =>
+  const pendingByDate = new Map<string, typeof assignments>();
+  const dateKey = (contactId: string, eventId: string) => JSON.stringify([contactId, eventId]);
+  if (pendingOnly) for (const slot of assignments) {
+    const key = dateKey(slot.contactId, slot.event.id);
+    const entries = pendingByDate.get(key) ?? [];
+    entries.push(slot);
+    pendingByDate.set(key, entries);
+  }
+  const included = (slot: typeof assignments[number]) => !excludedSlots.has(slotKey(slot.event, slot.index));
+  const needsDuty = pendingOnly && personIds.some(id => eventChoices.get(id)?.some(eventId =>
+    !pendingByDate.get(dateKey(id, eventId))?.some(included)));
+  const pendingDuties = pendingOnly ? assignments.filter(included).flatMap(({ event, index, contactId, name }) =>
     eventChoices.get(contactId)?.includes(event.id) ? [{ eventId: event.id, index, contactId, name }] : []) : undefined;
   const recipientEvents = matchPosition || personIds.some(id => dateChoices.has(id))
     ? personIds.map(contactId => ({ contactId, eventIds: eventChoices.get(contactId)! })) : undefined;
@@ -388,7 +400,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   }
 
   async function submit(send: boolean, sampleContactId?: string) {
-    if (busy || needsDate || !personIds.length || !title.trim() || !body.trim() ||
+    if (busy || needsDate || needsDuty || !personIds.length || !title.trim() || !body.trim() ||
       (send && (!confirmedPreview?.emailConfigured || !confirmedPreview.emailEligibleCount || !confirmedPreview.previewToken))) return;
     setBusy(true);
     setError("");
@@ -434,6 +446,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   }
 
   function prepareReminder(slots: Set<string>, ids: Set<string>) {
+    setExcludedSlots(new Set());
     setReminder(previous => previous ? { ...previous, slots } : { slots, selected, dates: dateChoices, includeDuties,
       filters: [recipientQuery, roleCategory, roleFilter, responseFilter] });
     setRecipientQuery(""); setRoleCategory(""); setRoleFilter(""); setResponseFilter("");
@@ -497,6 +510,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
           setSelected(reminder.selected);
           setDateChoices(reminder.dates);
           setIncludeDuties(reminder.includeDuties);
+          setExcludedSlots(new Set());
           setReminder(undefined);
           setPreview(undefined); setStatus(""); setError("");
         }}>{({ en: "Restore previous selection", de: "Vorherige Auswahl wiederherstellen",
@@ -600,7 +614,10 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
               <p>{chosenLabel} ({ids.length}) · {eligible ? eligible.length
                 ? eligibleLabel + " (" + eligible.length + ")" : noDelivery : pendingCheck}</p>
               <ul>{ids.map(id => <li key={id}>
-                <span data-no-translate>{recipientName(id)} · {duties.get(id)?.get(item.id)?.join(", ")}</span>
+                <span data-no-translate>{recipientName(id)} · {pendingOnly
+                  ? pendingByDate.get(dateKey(id, item.id))?.filter(included).map(slot =>
+                    [slot.category, slot.name, "#" + (slot.index + 1)].filter(Boolean).join(" · ")).join(", ") || "—"
+                  : duties.get(id)?.get(item.id)?.join(", ")}</span>
                 {eligible?.includes(id) && linkSummary(deliveries?.find(row => row.contactId === id), item.id)}
                 {eligible && !eligible.includes(id) && <strong> · {{ en: "Cannot receive this email", de: "E-Mail nicht zustellbar", fr: "Envoi impossible", it: "Invio non disponibile" }[getActiveLanguage()]}</strong>}
               </li>)}</ul>
@@ -620,6 +637,8 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
               <ul>{[...duties.get(id)!].map(([eventId, roles]) => {
                 const dates = eventChoices.get(id)!;
                 const label = eventLabel(selectedEvents.find(candidate => candidate.id === eventId)!);
+                const slots = pendingByDate.get(dateKey(id, eventId));
+                const showSlots = slots && (slots.length > 1 || !slots.every(included));
                 return <li key={eventId}><label>
                   {(duties.get(id)!.size > 1 || dateChoices.has(id)) && <input type="checkbox"
                     aria-label={name + " · " + label} checked={dates.includes(eventId)}
@@ -628,8 +647,22 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
                       setDateChoices(current => new Map(current).set(id, next));
                       setPreview(undefined);
                     }} />}
-                  <span data-no-translate>{label} · {roles.join(", ")}</span>
-                </label></li>;
+                  <span data-no-translate>{label}{!showSlots && " · " + roles.join(", ")}</span>
+                </label>
+                {showSlots && slots.map(slot => {
+                  const key = slotKey(slot.event, slot.index);
+                  const duty = [slot.category, slot.name, "#" + (slot.index + 1)].filter(Boolean).join(" · ");
+                  return <label key={key}><input type="checkbox" disabled={!dates.includes(eventId)}
+                    aria-label={[name, label, duty].join(" · ")} checked={included(slot)}
+                    onChange={change => {
+                      const next = new Set(excludedSlots);
+                      if (change.currentTarget.checked) next.delete(key);
+                      else next.add(key);
+                      setExcludedSlots(next);
+                      setPreview(undefined);
+                    }} /><span data-no-translate>{duty}</span></label>;
+                })}
+                </li>;
               })}</ul>
             </li>;
           })}</ul>
@@ -677,7 +710,13 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
         }} /> {translate("events.staffMailIncludeSongList")}</label>
       </fieldset>
       {needsDate && <p role="alert">{datePrompt}</p>}
-      <button className="button button-secondary" type="submit" disabled={busy || needsDate || !personIds.length || !title.trim() || !body.trim()}>Preview email</button>
+      {needsDuty && <p role="alert">{({
+        en: "Choose at least one pending duty for each selected date in the recipient review.",
+        de: "Wähle in der Empfängerliste für jeden ausgewählten Termin mindestens eine offene Anfrage.",
+        fr: "Choisissez au moins un service en attente pour chaque date sélectionnée dans la liste des destinataires.",
+        it: "Scegli almeno un servizio in attesa per ogni data selezionata nell’elenco dei destinatari.",
+      })[getActiveLanguage()]}</p>}
+      <button className="button button-secondary" type="submit" disabled={busy || needsDate || needsDuty || !personIds.length || !title.trim() || !body.trim()}>Preview email</button>
       {confirmedPreview && <section aria-label="Email preview">
         <p>{confirmedPreview.emailConfigured
           ? (deliveries ? personIds.length - missing.length : confirmedPreview.emailEligibleCount) + " of " + personIds.length + " selected staff can receive email."

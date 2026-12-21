@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { pendingDutiesCurrent, selectStaffSample, staffRecipientEvents, createStaffPreviewToken, matchesStaffPreviewToken, normalizeStaffEmailScope, staffPreviewReceipt } from "../src/modules/notifications/event-staff-preview.ts";
 
 import { renderNotificationEmail } from "../src/modules/notifications/email-templates.ts";
-import { staffMailActions, staffEventLinkPreview, staffSongSections, staffSongListText } from "../src/modules/notifications/event-staff-mail.ts";
+import { staffDutyText, staffMailActions, staffEventLinkPreview, staffSongSections, staffSongListText } from "../src/modules/notifications/event-staff-mail.ts";
 
 {
   const ids = ["a", "b", "c"];
@@ -145,6 +145,12 @@ const id = "7b6d2ab0-aab0-4bd2-83ae-16859991caaa";
   }
   const recipients = new Map([[contactId, [id]]]);
   const current = change => new Map([[id, { duties: [{ ...slot, pending: true, ...change }, { ...slot, index: 3, pending: true }] }]]);
+  const repeated = current({ name: "AUDIO" });
+  const lines = (events, selection) => staffDutyText(events, [id], contactId, "en", selection)
+    .split("\n").filter(line => line.startsWith("•"));
+  assert.deepEqual(lines(repeated, [{ ...slot, index: 3 }]), ["• Audio · #4 · Awaiting response"]);
+  assert.deepEqual(lines(repeated), ["• AUDIO · #3 · Awaiting response", "• Audio · #4 · Awaiting response"]);
+  assert.deepEqual(lines(current({ contactId: id }), [{ ...slot, index: 3 }]), ["• Audio · Awaiting response"]);
   assert.ok(pendingDutiesCurrent([slot], recipients, current({})));
   assert.ok(pendingDutiesCurrent(undefined, recipients, current({ pending: false })));
   for (const change of [{ pending: false }, { contactId: id }, { index: 4 }, { name: "Video" }]) {
