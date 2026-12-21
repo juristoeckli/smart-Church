@@ -66,7 +66,7 @@ import { registerEventStaffingRoleRoutes, serviceStaffingRolesBelongToDepartment
 import { newCatalogStaffingAssignments, readSelfClaimStaffingRoles, registerStaffingRoleCandidateLookup, validateStaffingGroupAssignments } from "./event-staffing-role-group-requirement.js";
 import { reviewedStaffingLineup, staffingLineupSlotMatches, type StaffingBulkAssignment } from "./event-staffing-lineup.js";
 import { normalizeGuestAssigneeName } from "./event-guest-staffing.js";
-import { canSwapDutyPositions, dutySwapPositionPolicySql } from "./duty-swap-policy.js";
+import { canSwapDutyPositions, dutySwapPositionPolicySql, dutyTodaySql } from "./duty-swap-policy.js";
 import { cancelConflictingDutySwaps } from "./duty-swap-conflicts.js";
 import { canViewStaffingPosition, readStaffingCategoryMap, redactStaffingAgenda, registerEventStaffingCategories } from "./event-staffing-categories.js";
 import { listAgendaTemplateCalendars, validTemplateSermonSeries } from "./service-plan-template-metadata.js";
@@ -5257,7 +5257,7 @@ app.get("/api/event-position-swaps", async (request, reply): Promise<EventPositi
        swap.to_position_index,target_event.positions->swap.to_position_index->>'name' AS to_position_name,
        COALESCE(event.cancelled_at IS NULL AND target_event.cancelled_at IS NULL
         AND event.source_system IS NULL AND target_event.source_system IS NULL
-        AND event.event_date >= (now() AT TIME ZONE 'UTC')::date AND target_event.event_date >= (now() AT TIME ZONE 'UTC')::date
+        AND event.event_date >= ${dutyTodaySql} AND target_event.event_date >= ${dutyTodaySql}
         AND event.positions->swap.from_position_index->>'contactId'=swap.requester_contact_id::text
         AND target_event.positions->swap.to_position_index->>'contactId'=swap.target_contact_id::text
         AND ${dutySwapPositionPolicySql("event.positions->swap.from_position_index", "event.department_id")}
@@ -5276,17 +5276,17 @@ app.get("/api/event-position-swaps", async (request, reply): Promise<EventPositi
   return result.rows.map((row) => ({ ...row, canRespond: row.status === "pending" && row.target_contact_id === contactId, canCancel: row.status === "pending" && row.requester_contact_id === contactId }));
 });
 
-type DutySwapEvent = { id: string; positions: NonNullable<ServiceEvent["positions"]>; source_system: string | null; event_date: string; cancelled_at: Date | null };
+type DutySwapEvent = { open_day: boolean; id: string; positions: NonNullable<ServiceEvent["positions"]>; source_system: string | null; event_date: string; cancelled_at: Date | null };
 
 async function lockDutySwapEvents(client: PoolClient, departmentId: string, sourceId: string, targetIds: readonly string[]) {
   const events = await client.query<DutySwapEvent>(
-    `SELECT id,positions,source_system,to_char(event_date,'YYYY-MM-DD') AS event_date,cancelled_at
+    `SELECT id,positions,source_system,to_char(event_date,'YYYY-MM-DD') AS event_date,cancelled_at,
+            event_date >= ${dutyTodaySql} AS open_day
        FROM service_events WHERE department_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR NO KEY UPDATE`,
     [departmentId, [...new Set([sourceId, ...targetIds])]],
   );
-  const today = new Date().toISOString().slice(0, 10);
   const eventsById = new Map(events.rows.map(event => [event.id, event]));
-  return { source: eventsById.get(sourceId), target: eventsById.get(targetIds[0]), eventsById, today };
+  return { source: eventsById.get(sourceId), target: eventsById.get(targetIds[0]), eventsById };
 }
 
 async function lockActiveDutySwapContacts(client: PoolClient, departmentId: string, contactIds: readonly string[]) {
@@ -5348,14 +5348,14 @@ app.post<{ Params: { id: string }; Body: DutySwapBody }>("/api/events/:id/positi
   try {
     await client.query("BEGIN");
     if (!await lockDepartmentForWrite(client, selectedDepartmentId)) { await client.query("ROLLBACK"); return reply.code(423).send({ error: "This location is read-only." }); }
-    const { source, eventsById, today } = await lockDutySwapEvents(client, selectedDepartmentId, sourceId, selections.map(selection => selection.eventId));
+    const { source, eventsById } = await lockDutySwapEvents(client, selectedDepartmentId, sourceId, selections.map(selection => selection.eventId));
     if (!source || selections.some(selection => !eventsById.has(selection.eventId))) {
       await client.query("ROLLBACK"); return reply.code(404).send({ error: "This gathering could not be found." });
     }
     const events = [...eventsById.values()];
     if (events.some(event => event.cancelled_at)) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This event has been cancelled. Volunteer swaps are closed." }); }
     if (events.some(event => event.source_system)) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported service assignments are read-only." }); }
-    if (events.some(event => event.event_date < today)) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "You cannot request a swap for a gathering that has already taken place." }); }
+    if (events.some(event => !event.open_day)) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "You cannot request a swap for a gathering that has already taken place." }); }
     const from = source.positions?.[fromPositionIndex];
     if (!from || from.contactId !== contactId) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "You may request a swap only for your own assigned position." }); }
     if (isSourceManagedServicePosition(from)) {
@@ -5467,7 +5467,7 @@ app.put<{ Params: { id: string }; Body: { decision: "accepted" | "declined" | "c
     const isTarget = row.target_contact_id === contactId;
     const isRequester = row.requester_contact_id === contactId;
     if (!canManage && !(request.body.decision === "cancelled" && isRequester) && !(request.body.decision !== "cancelled" && isTarget)) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Only the requested volunteer can respond, and only the requester can cancel." }); }
-    const { source, target, today } = await lockDutySwapEvents(client, selectedDepartmentId, row.event_id, [row.target_event_id ?? row.event_id]);
+    const { source, target } = await lockDutySwapEvents(client, selectedDepartmentId, row.event_id, [row.target_event_id ?? row.event_id]);
     const current = await client.query<{ status: string }>("SELECT status FROM event_position_swap_requests WHERE id=$1 FOR UPDATE", [request.params.id]);
     if (current.rows[0]?.status !== "pending") { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This swap request has already been answered." }); }
     if (request.body.decision !== "cancelled" && (source?.cancelled_at || target?.cancelled_at)) {
@@ -5478,7 +5478,7 @@ app.put<{ Params: { id: string }; Body: { decision: "accepted" | "declined" | "c
       const from = source?.positions?.[row.from_position_index];
       const to = target?.positions?.[row.to_position_index];
       if (!source || !target || source.cancelled_at || target.cancelled_at || source.source_system || target.source_system
-          || source.event_date < today || target.event_date < today || from?.contactId !== row.requester_contact_id || to?.contactId !== row.target_contact_id) {
+          || !source.open_day || !target.open_day || from?.contactId !== row.requester_contact_id || to?.contactId !== row.target_contact_id) {
         await client.query("ROLLBACK"); return reply.code(409).send({ error: "The event assignments changed since this request was made. Refresh the schedule." });
       }
       if (isSourceManagedServicePosition(from) || isSourceManagedServicePosition(to)) {

@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import { dutySwapPositionPolicySql } from "../../duty-swap-policy.js";
+import { dutySwapPositionPolicySql, dutyTodaySql } from "../../duty-swap-policy.js";
 
 type Assignment = { eventId: string; title: string; date: string; time: string; positionIndex: number; positionName: string; category: string | null; canDecline: boolean; canCommentOnConfirmation?: boolean };
 type Swap = { id: string; eventId: string; title: string; date: string; time: string; requesterName: string; sourceEventId: string; sourceTime: string; sourceTitle: string; sourceDate: string; fromPositionName: string; toPositionName: string; canAccept: boolean };
@@ -9,7 +9,7 @@ const myUpcomingEvents = `SELECT event.*, person.id AS my_contact_id
   JOIN contacts person ON person.id=member.contact_id AND person.department_id=member.department_id AND person.archived_at IS NULL
   JOIN service_events event ON event.department_id=member.department_id
  WHERE member.department_id=$1 AND member.user_id=$2 AND event.cancelled_at IS NULL
-   AND event.source_system IS NULL AND event.event_date >= (now() AT TIME ZONE 'UTC')::date`;
+   AND event.source_system IS NULL AND event.event_date >= ${dutyTodaySql}`;
 
 export async function getHomeDutyRequests(pool: Pick<Pool, "query">, departmentId: string, userId: string, allowPrivateComments = false, page = 1) {
   const size = 20;
@@ -45,7 +45,7 @@ export async function getHomeDutyRequests(pool: Pick<Pool, "query">, departmentI
          FROM (${myUpcomingEvents}) event
          JOIN event_position_swap_requests swap ON COALESCE(swap.target_event_id,swap.event_id)=event.id AND swap.target_contact_id=event.my_contact_id
          JOIN service_events source_event ON source_event.id=swap.event_id AND source_event.department_id=event.department_id
-           AND source_event.cancelled_at IS NULL AND source_event.source_system IS NULL AND source_event.event_date >= (now() AT TIME ZONE 'UTC')::date
+           AND source_event.cancelled_at IS NULL AND source_event.source_system IS NULL AND source_event.event_date >= ${dutyTodaySql}
          JOIN contacts requester ON requester.id=swap.requester_contact_id AND requester.department_id=event.department_id AND requester.archived_at IS NULL
         WHERE swap.status='pending'
           AND source_event.positions->swap.from_position_index->>'contactId'=requester.id::text

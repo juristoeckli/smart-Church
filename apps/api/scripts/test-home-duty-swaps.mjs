@@ -10,6 +10,8 @@ const db = new pg.Client({ connectionString });
 await db.connect();
 try {
   await db.query(`
+    CREATE TEMP TABLE departments(id text, time_zone text);
+    INSERT INTO departments VALUES ('site','UTC');
     CREATE TEMP TABLE department_memberships(department_id text, user_id text, contact_id text);
     CREATE TEMP TABLE contacts(id text, department_id text, first_name text, last_name text, archived_at timestamp);
     CREATE TEMP TABLE service_events(id text, department_id text, title text, event_date date, start_time time,
@@ -27,6 +29,16 @@ try {
     INSERT INTO event_position_swap_requests VALUES ('offer','early','late','other','me',0,0,'pending');
   `);
   const offers = async () => (await getHomeDutyRequests(db, "site", "user")).swaps;
+  for (const zone of ["Pacific/Kiritimati", "Etc/GMT+12", "Europe/Zurich"]) {
+    await db.query("UPDATE departments SET time_zone=$1", [zone]);
+    await db.query("UPDATE service_events SET event_date=(now() AT TIME ZONE $1)::date", [zone]);
+    assert.equal((await offers()).length, 1, zone);
+    await db.query("UPDATE service_events SET event_date=event_date-1 WHERE id='early'");
+    assert.deepEqual(await offers(), [], zone);
+    await db.query("UPDATE service_events SET event_date=event_date-1 WHERE id='late'");
+    assert.deepEqual((await getHomeDutyRequests(db, "site", "user")).assignments, [], zone);
+  }
+  await db.query("UPDATE departments SET time_zone='UTC'; UPDATE service_events SET event_date=current_date+1");
   const [offer] = await offers();
   assert.deepEqual([offer.sourceEventId, offer.sourceTime, offer.fromPositionName, offer.eventId, offer.time,
     offer.toPositionName, offer.canAccept], ["early", "09:00", "Host", "late", "11:00", "Audio", true]);
@@ -51,8 +63,6 @@ try {
   await db.query("UPDATE service_events SET department_id='site', cancelled_at=now() WHERE id='early'");
   assert.deepEqual(await offers(), []);
   await db.query(`
-    CREATE TEMP TABLE departments(id text, time_zone text);
-    INSERT INTO departments VALUES ('site','UTC');
     ALTER TABLE service_events ADD PRIMARY KEY(id), ADD room text;
     ALTER TABLE service_staffing_roles ADD description text, ADD send_service_request_emails boolean;
     ALTER TABLE event_position_responses ADD updated_at timestamptz DEFAULT now();
