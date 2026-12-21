@@ -336,6 +336,18 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
   }
   const selected = details.filter(item => (item.roleId || item.mailable) && choices.get(selectionKey(item)) === item.token);
   const selectedKeys = new Set(selected.map(selectionKey));
+  const selectedRoles = new Map<string, typeof details>();
+  for (const item of selected) {
+    if (!item.roleId) continue;
+    const group = selectedRoles.get(item.roleId) ?? [];
+    group.push(item);
+    selectedRoles.set(item.roleId, group);
+  }
+  function clearRole(items: typeof details) {
+    const next = new Map(choices);
+    for (const item of items) next.delete(selectionKey(item));
+    setChoices(next);
+  }
   function selectCoverage(items: typeof details) {
     const next = new Map(choices);
     for (const item of items) next.set(selectionKey(item), item.token);
@@ -566,9 +578,34 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
         </button>;
       })}</div>
       {!!selected.length && <button className="button button-secondary" type="button" onClick={() => setChoices(new Map())}>{clear} ({selected.length})</button>}
-      {coverageGroups(selected).map(([roleId, events]) => {
-        const fixed = Object.fromEntries(selected.filter(item => item.roleId === roleId).map(item => [item.event.id, item.index]));
-        return <Fragment key={roleId}>{renderPlanner(roleId, [...events.values()], fixed)}</Fragment>;
+      {[...selectedRoles].map(([roleId, items]) => {
+        const first = items[0];
+        const fixed = Object.fromEntries(items.map(item => [item.event.id, item.index]));
+        const [ready, single, remove] = {
+          en: ["Ready to preview", "Select another event for a bulk preview or open this position", "Clear this role"],
+          de: ["Bereit zur Vorschau", "Für die Sammelvorschau einen weiteren Anlass wählen oder diese Position öffnen", "Dienstauswahl aufheben"],
+          fr: ["Aperçu disponible", "Sélectionnez un autre événement pour l’aperçu groupé ou ouvrez ce poste", "Désélectionner ce rôle"],
+          it: ["Anteprima disponibile", "Seleziona un altro evento per l’anteprima di gruppo o apri questo posto", "Deseleziona questo ruolo"]
+        }[getActiveLanguage()];
+        return <Fragment key={roleId}>
+          <div className="staffing-roster-tools coverage-selected-role">
+            <strong data-no-translate>{first.cells[4]} · {first.roleName} ({items.length})</strong>
+            {items.length >= 2 ? <span>{ready}</span> : <>
+              <span>{(roleChoices.get(roleId)?.size ?? 0) > 1 ? single : {
+                en: "Only one eligible event. Open this position", de: "Nur ein passender Anlass. Position öffnen",
+                fr: "Un seul événement éligible. Ouvrir ce poste", it: "Un solo evento idoneo. Apri questo posto"
+              }[getActiveLanguage()]}</span>
+              <button type="button" className="staffing-person-link" data-no-translate
+                onClick={() => onOpenSlot(first.event, first.index)}>
+                {first.cells.slice(0, 3).join(" · ")} · #{first.index + 1}
+              </button>
+            </>}
+            <button type="button" className="button button-quiet"
+              aria-label={[remove, first.cells[4], first.roleName].join(" · ")}
+              onClick={() => clearRole(items)}>{remove}</button>
+          </div>
+          {items.length >= 2 && renderPlanner(roleId, items.map(item => item.event), fixed)}
+        </Fragment>;
       })}
     </>}
     {byEvent ? !details.length ? <p role="status">{empty}</p> : <div className="table-scroll">

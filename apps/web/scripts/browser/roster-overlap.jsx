@@ -560,12 +560,25 @@ async function check() {
   if (!addCover?.textContent.includes("(4 · Declined 1)")) throw Error("Wrong mixed cover count " + addCover?.textContent);
   coveragePanel.querySelector('input[aria-label*="Video"][aria-label*="#4"]').click();
   await pause();
+  const selectedRole = () => coveragePanel.querySelector(".coverage-selected-role");
+  if (!selectedRole()?.textContent.includes("Select another event")) throw Error("Missing one-event guidance");
+  selectedRole().querySelector(".staffing-person-link").click();
+  if (opened?.join("/") !== "a/3") throw Error("Wrong repeated Video position " + opened);
   if (!addCover.textContent.includes("(3 · Declined 1)")) throw Error("Count included existing selection");
   addCover.click();
   await pause();
   if (!addCover.disabled || plans.size !== 2 || plans.get("sound")?.a !== 1 || plans.get("sound")?.b !== 0 ||
       plans.get("video")?.a !== 3 || plans.get("video")?.b !== 1 ||
       coveragePanel.querySelectorAll("tbody input:checked").length !== 4) throw Error("Wrong mixed cover selection");
+  if (coveragePanel.querySelectorAll(".coverage-selected-role").length !== 2 ||
+      !selectedRole().textContent.includes("Ready to preview")) throw Error("Missing preview summaries");
+  coveragePanel.querySelector('.coverage-selected-role button[aria-label*="Audio"]').click();
+  await pause();
+  if (!selectedRole()?.textContent.includes("Video (2)") || coveragePanel.querySelectorAll("tbody input:checked").length !== 2)
+    throw Error("Clearing Audio removed Video choices");
+  coveragePanel.querySelector('input[aria-label*="Solo"]').click();
+  await pause();
+  if (!coveragePanel.textContent.includes("Only one eligible event")) throw Error("Offered unavailable batch");
   bulkButton("Clear selection").click();
   await pause();
   const scoped = [{ ...early, positions: [{ ...opening, category: "Other" }, declinedSlot, opening] },
