@@ -490,10 +490,15 @@ async function check() {
     { title: "Hidden", position: "Hidden role", songRestricted: true },
     { title: "Section", position: "Section role", isSectionHeading: true }
   ];
-  let edited;
-  root.render(<RunSheetRoleReview events={[{ ...early, positions: [{name:" audio "}], timePlan:plan },
+  let edited, draftPositions;
+  const roleCatalog = { roles: [
+    { id: "pastor", category: "Teaching", name: "Pastor", onlyAssignFromGroups: true },
+    { id: "other", category: "Guest", name: "PASTOR" },
+    { id: "old", category: "Archived", name: "Pastor", archivedAt: "2025-01-01" }
+  ] };
+  root.render(<RunSheetRoleReview catalog={roleCatalog} events={[{ ...early, positions: [{name:" audio "}], timePlan:plan },
     { ...imported, positions:[], timePlan:plan }, { ...late, cancelledAt:"2026-10-01", timePlan:plan }]}
-    formatDate={date => date} onOpenCue={(event, cue) => { openedCue = [event.id, cue]; }} onEdit={event => { edited = event.id; }} />);
+    formatDate={date => date} onOpenCue={(event, cue) => { openedCue = [event.id, cue]; }} onEdit={(event, positions) => { edited = event.id; draftPositions = positions; }} />);
   await pause();
   const gaps = document.querySelector(".run-sheet-role-review");
   gaps.open = true;
@@ -503,10 +508,18 @@ async function check() {
   gapRole.dispatchEvent(new Event("change", {bubbles:true}));
   await pause();
   if (gaps.querySelectorAll("li").length !== 2 || gaps.querySelectorAll(".staffing-person-link").length !== 4 ||
-      gaps.querySelectorAll(".button-secondary").length !== 1) throw Error("Wrong imported or repeated cue handling");
+      gaps.querySelectorAll(".button-secondary:not(.vacancy-draft)").length !== 1) throw Error("Wrong imported or repeated cue handling");
   gaps.querySelector(".staffing-person-link").click();
   gaps.querySelector(".button-secondary").click();
   if (openedCue[0] !== "a" || openedCue[1].agendaItemId !== "sermon" || edited !== "a") throw Error("Wrong review action");
+  const vacancyDrafts = gaps.querySelectorAll(".vacancy-draft");
+  if (draftPositions || vacancyDrafts.length !== 2 || gaps.textContent.includes("Archived")) throw Error("Wrong catalog matches");
+  vacancyDrafts[0].click();
+  if (edited !== "a" || draftPositions.length !== 2 || draftPositions[0].name !== " audio " ||
+      draftPositions[1].staffingRoleId !== "pastor" || draftPositions[1].category !== "Teaching" ||
+      !draftPositions[1].onlyAssignFromGroups || draftPositions[1].contactId) throw Error("Wrong vacancy draft");
+  vacancyDrafts[1].click();
+  if (draftPositions.length !== 2 || draftPositions[1].staffingRoleId !== "other") throw Error("Accumulated drafts");
   document.body.textContent = "PASS roster overlaps";
 }
 check().catch(error => { document.body.textContent = String(error); });

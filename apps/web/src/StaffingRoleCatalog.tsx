@@ -80,6 +80,8 @@ export function useServiceStaffingRoles(departmentId: string, enabled: boolean) 
       .then(async response => {
         if (!response.ok) throw new Error();
         const result = await response.json() as { roles: ServiceStaffingRole[] };
+        if (!Array.isArray(result?.roles) || result.roles.some(role =>
+          !role || typeof role.id !== "string" || typeof role.name !== "string")) throw new Error();
         if (!controller.signal.aborted) setDirectory({ departmentId, roles: result.roles });
       }).catch(() => {
         if (!controller.signal.aborted) setError("Could not load the staffing role catalog.");

@@ -1769,7 +1769,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     setIsModalOpen(true);
   }
 
-  function openEditModal(event: ServiceEvent) {
+  function openEditModal(event: ServiceEvent, draftPositions?: ServicePosition[]) {
     setFactSelection({ factDefinitionIds: event.factDefinitionIds, builtInFactKeys: event.builtInFactKeys });
     setSeriesAtOpen(event.seriesId
       ? [event, ...events.filter(item => item.id !== event.id && item.seriesId === event.seriesId)] : []);
@@ -1783,7 +1783,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     setIsAllDay(Boolean(event.isAllDay));
     setRecurrenceInterval(""); setSeriesEditScope("single");
     const savedResponsibles = localResponsibleIdsForEdit(event);
-    setRoom(event.room ?? ""); setAssetIds(event.assetIds ?? []); setLocalResponsibleContactIds(savedResponsibles); setInitialLocalResponsibleContactIds(savedResponsibles); setDelegateStaffingByDefault(event.delegateStaffing ?? false); setPositions(event.positions ?? []); setTimePlanRaw(event.timePlan ?? []);
+    setRoom(event.room ?? ""); setAssetIds(event.assetIds ?? []); setLocalResponsibleContactIds(savedResponsibles); setInitialLocalResponsibleContactIds(savedResponsibles); setDelegateStaffingByDefault(event.delegateStaffing ?? false); setPositions(draftPositions ?? event.positions ?? []); setTimePlanRaw(event.timePlan ?? []);
     setIsModalOpen(true);
   }
 
@@ -2908,7 +2908,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             qualifications={volunteerQualifications} today={today} onOpenSlot={openRosterSlot} onReview={setQualificationManagerOpen} />}
           {!detailsEvent && <EventStaffingSubscriptions positionRoles={dutyRosterEvents.flatMap(event => (event.positions ?? []).filter(dutyPositionMatches))}
             watch={staffingRoleWatches} />}
-          <RunSheetRoleReview key={departmentId} events={dutyRosterEvents} formatDate={formatEventDate} onOpenCue={openRosterCue} onEdit={openEditModal} />
+          <RunSheetRoleReview catalog={staffingRoleCatalog} key={departmentId} events={dutyRosterEvents} formatDate={formatEventDate} onOpenCue={openRosterCue} onEdit={openEditModal} />
           <StaffingRosterMatrix onOpenCue={openRosterCue} onPendingDraft={canEmailStaff ? preparePendingDraft : undefined} renderPlanner={(roleId, dates, fixedSlots) => {
             const role = staffingRoleCatalog.roles.find(item => !item.archivedAt && item.id.toLowerCase() === roleId);
             if (!role) return null;

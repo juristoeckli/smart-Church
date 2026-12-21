@@ -5,6 +5,12 @@ import { effectiveServicePlanRoles, roleKey } from "./service-plan-responsibilit
 import type { ServiceStaffingRole } from "./StaffingRoleCatalog";
 import { getActiveLanguage, translate } from "./i18n";
 
+export function runSheetVacancy(name: string, role?: ServiceStaffingRole, template = false): ServicePosition {
+  return role
+    ? { name: role.name, category: role.category, staffingRoleId: role.id, ...(template ? {} : { onlyAssignFromGroups: role.onlyAssignFromGroups }) }
+    : { name };
+}
+
 export function runSheetRoleGaps(plan: ServicePlanItem[], positions: ServicePosition[]) {
   const existing = new Map(positions.filter(position => position.name.trim()).map(position => [roleKey(position.name), position.name.trim()]));
   const missing = new Map<string, { name: string; titles: string[] }>();
@@ -42,9 +48,7 @@ export function MissingRunSheetRoles({ plan, positions, catalog, onChange, onRel
     fr: ["Ajouter les postes vacants", "Annuler les ajouts"],
     it: ["Aggiungi posizioni vacanti", "Annulla le aggiunte"],
   }[getActiveLanguage()];
-  const vacancy = (name: string, role?: ServiceStaffingRole): ServicePosition => role
-    ? { name: role.name, category: role.category, staffingRoleId: role.id, ...(template ? {} : { onlyAssignFromGroups: role.onlyAssignFromGroups }) }
-    : { name };
+  const vacancy = (name: string, role?: ServiceStaffingRole) => runSheetVacancy(name, role, template);
   const byRole = new Map([...missing.keys()].map(key => [key, catalog.roles.filter(role => !role.archivedAt && roleKey(role.name) === key)]));
   const additions = [...missing].flatMap(([key, { name }]) => {
     const matches = byRole.get(key)!;
