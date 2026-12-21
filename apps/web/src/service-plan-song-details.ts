@@ -25,6 +25,16 @@ export function planArrangement(song?: WorshipSong, selectedId?: string | null) 
   return id ? song?.arrangements.find(candidate => candidate.id === id && (Boolean(selectedId) || candidate.active)) : undefined;
 }
 
+export const missingDurationLabels = {
+  en: "Missing arrangement duration", de: "Dauer des Arrangements fehlt",
+  fr: "Durée de l’arrangement manquante", it: "Durata dell’arrangiamento mancante",
+};
+
+export function rehearsalSeconds(arrangement?: WorshipSongArrangement) {
+  const seconds = arrangement?.durationSeconds;
+  return seconds && Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
+}
+
 export function rehearsalLinks(song?: WorshipSong, arrangement?: WorshipSongArrangement) {
   if (!song?.active || !arrangement?.active) return {};
   return { chart: rehearsalUrl(arrangement.chartUrl), audio: rehearsalUrl(arrangement.audioUrl) };

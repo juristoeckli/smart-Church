@@ -9,7 +9,7 @@ import type { Contact, ServicePlanItem, ServicePosition, WorshipSong } from "@sm
 import { downloadAgendaView, printAgendaView } from "./print-agenda-view";
 import { getActiveLanguage, translate } from "./i18n";
 import { runSheetSections, songSegmentOverruns } from "./live-run-sheet-schedule";
-import { planSongFields, planArrangement, rehearsalLinks, servicePlanSongDetails } from "./service-plan-song-details";
+import { missingDurationLabels, rehearsalSeconds, planSongFields, planArrangement, rehearsalLinks, servicePlanSongDetails } from "./service-plan-song-details";
 
 const overrunLabels = {
   en: "Over scheduled time by", de: "Geplante Dauer überschritten um",
@@ -70,7 +70,7 @@ const reviewLabels = {
   fr: ["Vérification des chants", "Tonalité manquante", "Tempo manquant", "Mesure manquante", "Arrangement indisponible", "Dépassement de durée"],
   it: ["Controllo brani", "Tonalità mancante", "Tempo mancante", "Metro mancante", "Arrangiamento non disponibile", "Durata superata"],
 };
-const checks = ["key", "tempo", "meter", "unavailable", "overrun"] as const;
+const checks = ["key", "tempo", "meter", "unavailable", "overrun", "duration"] as const;
 const reviewFilters = [...checks, "flagged", "clear"] as const;
 type SongCheck = typeof reviewFilters[number];
 
@@ -96,7 +96,7 @@ export function EventSongSequence({ reviewMissing, onShowCue, plan, viewerContac
   const [roleLabel, allRoles, myRoles] = roleLabels[getActiveLanguage()];
   const [review, setReview] = useState<SongCheck>();
   const [reviewTitle, ...individualLabels] = reviewLabels[getActiveLanguage()];
-  const checkLabels = [...individualLabels, ...{
+  const checkLabels = [...individualLabels, missingDurationLabels[getActiveLanguage()], ...{
     en: ["Any warning", "No warnings"],
     de: ["Mit Warnungen", "Ohne Warnungen"],
     fr: ["Avec avertissements", "Sans avertissement"],
@@ -123,7 +123,7 @@ export function EventSongSequence({ reviewMissing, onShowCue, plan, viewerContac
     const description = servicePlanResponsibilityText(item, role =>
       servicePlanRoleAssignees({ title: item.title, position: role }, positions, contacts).map(name => staffingPlaceholder(name) ?? name));
     const people = [duties, assignees.map(person => staffingPlaceholder(person.name) ?? person.name).join(", "), description].filter(Boolean).join(" · ");
-    return [{ item, index, song, arrangement, people, assignees, duties, description, length: formatArrangementDuration(arrangement?.durationSeconds) }];
+    return [{ item, index, song, arrangement, people, assignees, duties, description, length: formatArrangementDuration(rehearsalSeconds(arrangement)) }];
   });
   const missing = reviewMissing ? plan.flatMap((item, index) =>
     item.songId && !item.songRestricted && !item.isSectionHeading && !catalog.has(item.songId) ? [index] : []) : [];
@@ -133,7 +133,7 @@ export function EventSongSequence({ reviewMissing, onShowCue, plan, viewerContac
     fr: "Chants indisponibles dans ce catalogue", it: "Brani non disponibili in questo catalogo",
   }[getActiveLanguage()];
   const excess = songSegmentOverruns(plan, new Map(selections.map(({ index, arrangement }) =>
-    [index, arrangement?.durationSeconds ?? 0] as const)));
+    [index, rehearsalSeconds(arrangement) ?? 0] as const)));
   const roles = new Map<string, string>();
   for (const { item } of selections) {
     for (const role of effectiveServicePlanRoles(item)) {
@@ -171,6 +171,7 @@ export function EventSongSequence({ reviewMissing, onShowCue, plan, viewerContac
     const flags = {
       key: !unavailable && !fields.key?.trim(), tempo: !unavailable && !fields.bpm,
       meter: !unavailable && !fields.meter?.trim(), unavailable, overrun: Boolean(overrun),
+      duration: !unavailable && !rehearsalSeconds(arrangement),
     };
     const warnings = checks.flatMap((key, i) => flags[key] && key !== "overrun" ? [checkLabels[i]] : []);
     const flagged = checks.some(check => flags[check]);

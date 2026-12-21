@@ -480,6 +480,12 @@ async function test() {
   };
   if (!music.textContent.includes("Missing key (0)") || !music.textContent.includes("Unavailable arrangement (1)"))
     throw Error("Unavailable arrangement inherited song details " + music.textContent);
+  if (!music.textContent.includes("Missing arrangement duration (2)")) throw Error("Incorrect unknown duration count " + music.textContent);
+  changeMusic("duration");
+  await waitFor(() => versions.querySelectorAll(".staffing-person-link").length === 2);
+  versions.querySelector(".rehearsal-export").click();
+  if (!blob.content.includes("Missing arrangement duration") || blob.content.includes("Unavailable arrangement"))
+    throw Error("Missing duration filter included unavailable arrangement");
   changeMusic("unavailable");
   await waitFor(() => versions.querySelectorAll(".staffing-person-link").length === 1);
   if (!versions.querySelector(".staffing-person-link").textContent.includes("unavailable") ||

@@ -9,7 +9,7 @@ import { RehearsalMaterials } from "./EventSongSequence";
 import { scheduleServicePlan, type Contact, type ServiceEvent, type WorshipSong } from "@smart-church/contracts";
 import { matchesTeamStaffing } from "./staffing-directory";
 import { getActiveLanguage, translate } from "./i18n";
-import { planArrangement, planSongFields, servicePlanSongDetails } from "./service-plan-song-details";
+import { missingDurationLabels, rehearsalSeconds, planArrangement, planSongFields, servicePlanSongDetails } from "./service-plan-song-details";
 
 function songStaffing(event: ServiceEvent, roles: string[]) {
   const issues: { kind: "missing" | "unfilled" | "declined" | "awaiting"; role: string; index?: number }[] = [];
@@ -67,7 +67,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
     const durations = new Map<number, number>();
     event.timePlan?.forEach((item, index) => {
       if (!item.songId || item.songRestricted || item.isSectionHeading || item.arrangementUnavailable) return;
-      const seconds = planArrangement(catalog.get(item.songId), item.arrangementId)?.durationSeconds;
+      const seconds = rehearsalSeconds(planArrangement(catalog.get(item.songId), item.arrangementId));
       if (seconds) durations.set(index, seconds);
     });
     const excess = songSegmentOverruns(event.timePlan ?? [], durations);
@@ -83,7 +83,8 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
       if (!group) {
         const fields = planSongFields(song, arrangement, selected, language);
         const gaps = selected === null || (selected && !arrangement?.active) ? ["unavailable"]
-          : [!fields.key?.trim() && "key", !fields.bpm && "tempo", !fields.meter?.trim() && "meter"].filter((value): value is string => !!value);
+          : [!fields.key?.trim() && "key", !fields.bpm && "tempo", !fields.meter?.trim() && "meter",
+              !rehearsalSeconds(arrangement) && "duration"].filter((value): value is string => !!value);
         group = {
           fields, gaps,
           label: servicePlanSongDetails(song, arrangement, selected, language),
@@ -126,7 +127,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
     en: ["Any warning", "No warnings"], de: ["Mit Warnungen", "Ohne Warnungen"],
     fr: ["Avec avertissements", "Sans avertissement"], it: ["Con avvisi", "Senza avvisi"],
   }[language];
-  const musicOptions = Object.entries({ flagged, clear, incomplete, key: missingKey, tempo: missingTempo, meter: missingMeter, unavailable: unavailableVersion, overrun });
+  const musicOptions = Object.entries({ flagged, clear, incomplete, key: missingKey, tempo: missingTempo, meter: missingMeter, unavailable: unavailableVersion, duration: missingDurationLabels[language], overrun });
   const warningText = (gaps: string[]) => musicOptions.filter(([id]) => gaps.includes(id)).map(([, label]) => label).join(", ");
   function matchesMusic(gaps: string[], excess: string, filter: string) {
     switch (filter) {
@@ -168,7 +169,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
       eventLabel(event), cue.label, group.song.title, group.fields.name ?? "", group.fields.key ?? "",
       group.fields.bpm ?? "", group.fields.meter ?? "", cue.roles,
       warningText(group.gaps), event.timePlan?.[cue.index]?.durationMinutes ?? "",
-      formatArrangementDuration(group.arrangement?.durationSeconds), cue.overrun,
+      formatArrangementDuration(rehearsalSeconds(group.arrangement)), cue.overrun,
     ]);
     if (print) {
       const popup = window.open("", "_blank", "width=1100,height=760");
