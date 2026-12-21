@@ -472,6 +472,18 @@ async function check() {
         throw new Error(id + " mismatch in " + format + " output");
       }
     }
+    const gaps = [...document.querySelectorAll("label")].find(el => el.textContent.includes("Only items without visible team notes"));
+    gaps.querySelector("input").click();
+    await waitFor(() => table.innerText.includes("Intro") && !table.innerText.includes(item));
+    if (filter.querySelector("input").checked) throw Error("Conflicting note filters");
+    button("Export my view").click();
+    button("Print my view").click();
+    for (const output of [table.innerText, await blob.text(), printed, JSON.stringify(agendaPdfRows(table, "Notes"))]) {
+      if (!["Opening", "Intro", hidden].every(word => output.includes(word)) || [item, yes, no].some(word => output.includes(word)))
+        throw Error("Incorrect missing notes view " + id);
+    }
+    filter.querySelector("input").click();
+    await waitFor(() => table.innerText.includes(yes) && !table.innerText.includes("Intro"));
   }
   document.querySelector("#event-detail-songs summary").click();
   const assignmentPicker = document.querySelector('option[value="role:video"]').closest("select");

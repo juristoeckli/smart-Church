@@ -54,7 +54,11 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
   const [blocked, setBlocked] = useState(false);
   const [print, warning] = printLabels[getActiveLanguage()];
   const { focus, setFocus } = noteView;
-  const [notesOnly, setNotesOnly] = useState(false);
+  const [notesOnly, setNotesOnly] = useState<"with" | "without" | "">("");
+  const withoutNotes = {
+    en: "Only items without visible team notes", de: "Nur Punkte ohne sichtbare Teamnotizen",
+    fr: "Uniquement les éléments sans notes d’équipe visibles", it: "Solo voci senza note di squadra visibili",
+  }[getActiveLanguage()];
   const [query, setQuery] = useState("");
   const terms = eventSearchTerms(query);
   const [searchLabel, filteredLabel] = {
@@ -64,7 +68,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     it: ["Cerca nella scaletta e nelle note visibili", "Risultati della ricerca"],
   }[getActiveLanguage()];
   const [assignment, setAssignment] = useState("");
-  const [jump, setJump] = useState<{ index: number; trigger: HTMLButtonElement | undefined; origin: "staffing" | "song"; restore?: { query: string; notesOnly: boolean; assignment: string } }>();
+  const [jump, setJump] = useState<{ index: number; trigger: HTMLButtonElement | undefined; origin: "staffing" | "song"; restore?: { query: string; notesOnly: typeof notesOnly; assignment: string } }>();
   useLayoutEffect(() => {
     if (!jump) return;
     const row = table.current?.querySelector<HTMLTableRowElement>(`tr[data-cue-index="${jump.index}"]`);
@@ -196,9 +200,9 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     personOptions.set(key, byName.get(name) === 1 ? name
       : [name, first.time, first.title, "#" + cues.map(i => i + 1).join(", #")].filter(Boolean).join(" · "));
   }
-  const filterNotes = notesOnly && choicesForView.length > 0;
+  const filterNotes = Boolean(notesOnly) && choicesForView.length > 0;
   const filtered = filterNotes || Boolean(assignment) || terms.length > 0;
-  const scope = [selection.label || all, assignments.get(assignment) ?? personOptions.get(assignment) ?? issueOptions.get(assignment), filterNotes && withNotes, terms.length > 0 && filteredLabel].filter(Boolean).join(" · ");
+  const scope = [selection.label || all, assignments.get(assignment) ?? personOptions.get(assignment) ?? issueOptions.get(assignment), filterNotes && (notesOnly === "with" ? withNotes : withoutNotes), terms.length > 0 && filteredLabel].filter(Boolean).join(" · ");
   const visible = new Set<number>();
   const pendingSlots = new Set<number>();
   const sectionTitles = new Map<number, string>();
@@ -228,8 +232,12 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     if (assignment.startsWith("issue:") && !row.staffingIssues?.some(matchesIssue)) continue;
     if (assignment.startsWith("person:") && !row.people?.some(person => "person:" + person.id === assignment)) continue;
     if (assignment.startsWith("role:") && !row.roles?.some(role => "role:" + roleKey(role) === assignment)) continue;
-    if (filterNotes && (!id || !(local.some(column => notes.has(noteKey(id, column.key)))
-      || imported.some(label => importedCells.has(noteKey(id, label)))))) continue;
+    if (filterNotes) {
+      if (!id || row.restricted || (!local.length && !imported.length)) continue;
+      const hasNotes = local.some(column => notes.has(noteKey(id, column.key)))
+        || imported.some(label => importedCells.has(noteKey(id, label)));
+      if (hasNotes !== (notesOnly === "with")) continue;
+    }
     if (heading !== undefined) visible.add(heading);
     if (section) sectionTitles.set(index, section);
     visible.add(index);
@@ -308,7 +316,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
       setJump({ index, trigger, origin, restore: jump?.restore ?? (hidden ? { query, notesOnly, assignment } : undefined) });
       if (hidden) {
         setQuery("");
-        setNotesOnly(false);
+        setNotesOnly("");
         setAssignment("");
       }
     },
@@ -394,8 +402,10 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
       </select></label>
       <AgendaTeamPicker view={noteView} choices={choicesForView} disabled={managingColumns} />
       {!managingColumns && <AgendaTeamPreference view={noteView} missing={missing} />}
-      <label><input type="checkbox" checked={notesOnly} disabled={managingColumns}
-        onChange={event => { setJump(undefined); setNotesOnly(event.target.checked); }} />{withNotes}</label>
+      <label><input type="checkbox" checked={notesOnly === "with"} disabled={managingColumns}
+        onChange={event => { setJump(undefined); setNotesOnly(event.target.checked ? "with" : ""); }} />{withNotes}</label>
+      <label><input type="checkbox" checked={notesOnly === "without"} disabled={managingColumns}
+        onChange={event => { setJump(undefined); setNotesOnly(event.target.checked ? "without" : ""); }} />{withoutNotes}</label>
       </>}
       <button className="button button-secondary" type="button"
         disabled={loading || managingColumns || draftChanged || missing || Boolean(error) || (filtered && !visible.size)}
