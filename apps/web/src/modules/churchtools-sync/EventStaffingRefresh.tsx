@@ -179,6 +179,18 @@ export async function compareStaffing(eventId: string, departmentId: string, sig
   return result;
 }
 
+export const staffingGapKinds = ["positions", "assignments", "vacant", "unverified"] as const;
+
+export function staffingGapCount(row: Comparison["roles"][number], kind: typeof staffingGapKinds[number]) {
+  if (kind === "positions") return Math.max(0, row.source - row.saved);
+  if (kind === "assignments") {
+    const source = row.coverage?.source?.assigned;
+    const saved = row.coverage?.saved?.assigned;
+    return source == null || saved == null ? 0 : Math.max(0, source - saved);
+  }
+  return row.coverage?.proposed?.[kind] ?? 0;
+}
+
 export function StaffingComparison({ comparison, t }: { comparison: Comparison; t: (key: string) => string }) {
   const [issuesOnly, setIssuesOnly] = useState(false);
   const [gap, setGap] = useState("");
@@ -188,13 +200,10 @@ export function StaffingComparison({ comparison, t }: { comparison: Comparison; 
     fr: ["Tous les rôles", "Moins de postes enregistrés", "Moins d’affectations enregistrées", "Vacants après actualisation", "Non vérifiés après actualisation", "L’actualisation concerne tout l’événement.", "Aucun rôle correspondant."],
     it: ["Tutti i ruoli", "Meno posti salvati", "Meno incarichi salvati", "Vacanti dopo l’aggiornamento", "Non verificati dopo l’aggiornamento", "L’aggiornamento riguarda l’intero evento.", "Nessun ruolo corrispondente."],
   }[getActiveLanguage()];
-  const filters = [
-    { id: "positions", label: fewer, rows: comparison.roles.filter(r => r.source > r.saved) },
-    { id: "assignments", label: fewerAssigned, rows: comparison.roles.filter(r =>
-      r.coverage?.source && r.coverage.saved && r.coverage.source.assigned > r.coverage.saved.assigned) },
-    { id: "vacant", label: vacant, rows: comparison.roles.filter(r => r.coverage?.proposed?.vacant) },
-    { id: "unverified", label: unknown, rows: comparison.roles.filter(r => r.coverage?.proposed?.unverified) },
-  ].filter(filter => filter.rows.length);
+  const labels = { positions: fewer, assignments: fewerAssigned, vacant, unverified: unknown };
+  const filters = staffingGapKinds.map(id => ({
+    id, label: labels[id], rows: comparison.roles.filter(row => staffingGapCount(row, id) > 0),
+  })).filter(filter => filter.rows.length);
   const selected = filters.find(filter => filter.id === gap);
   const hasIssues = comparison.roles.some(row => staffingReviewReasons(row.reviewReasons).length > 0);
   const review = hasIssues && issuesOnly;

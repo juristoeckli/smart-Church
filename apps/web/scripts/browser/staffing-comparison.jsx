@@ -103,7 +103,19 @@ async function check() {
   await tick();
   const filter = document.querySelector("select");
   const gaps = document.querySelectorAll("select")[1];
-  for (const [label, expected] of [["Unverified · Band · Audio (1)", true], ["Vacant · Tech · Audio (1)", false]]) {
+  const pastor = [...gaps.options].find(option => option.textContent === "Fewer saved positions · Programm · Predigt (2)");
+  if (!pastor) throw Error("Missing combined pastor shortage");
+  gaps.value = pastor.value;
+  gaps.dispatchEvent(new Event("change", { bubbles: true }));
+  await tick();
+  if (!button("Apply compared rosters (2)") || rows().length !== 4 || calls.length !== 8)
+    throw Error("Expected both compared services without the failed event");
+  for (const [label, expected] of [
+    ["Fewer saved assignments · Tech · Audio (1)", false],
+    ["Fewer saved assignments · Band · Audio (1)", true],
+    ["Unverified after refresh · Band · Audio (1)", true],
+    ["Vacant after refresh · Tech · Audio (1)", false],
+  ]) {
     gaps.value = [...gaps.options].find(option => option.textContent === label).value;
     gaps.dispatchEvent(new Event("change", { bubbles: true }));
     await tick();

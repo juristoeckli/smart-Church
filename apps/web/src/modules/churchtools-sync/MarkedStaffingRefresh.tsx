@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ServiceEvent } from "@smart-church/contracts";
 import { getActiveLanguage } from "../../i18n";
 import { formatUserDate } from "../../date-format";
-import { compareStaffing, StaffingComparison, type Comparison, refreshEventStaffing, type StaffingRefreshReport } from "./EventStaffingRefresh";
+import { staffingGapCount, staffingGapKinds, compareStaffing, StaffingComparison, type Comparison, refreshEventStaffing, type StaffingRefreshReport } from "./EventStaffingRefresh";
 
 const resultLabels = {
   en: ["Staffing results", "All events", "Needs review", "Not checked", "Checked", "Recheck events needing review"],
@@ -74,20 +74,20 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   }[getActiveLanguage()];
   const names = { all, review, failed: failedLabel, pending, checked, changed, unchanged };
   const active = groups[filter].length ? filter : "all";
-  const [coverageLabel, vacant, unverified, wholeEvent] = {
-    en: ["After refresh", "Vacant", "Unverified", "Applying updates the entire event roster."],
-    de: ["Nach der Aktualisierung", "Offen", "Nicht verifiziert", "Die Aktualisierung betrifft den gesamten Dienstplan des Anlasses."],
-    fr: ["Après actualisation", "Vacants", "Non vérifiés", "La mise à jour concerne tout le planning de l’événement."],
-    it: ["Dopo l’aggiornamento", "Liberi", "Non verificati", "L’aggiornamento riguarda tutti i turni dell’evento."],
+  const [coverageLabel, positions, assignments, vacant, unverified, wholeEvent] = {
+    en: ["Staffing gaps", "Fewer saved positions", "Fewer saved assignments", "Vacant after refresh", "Unverified after refresh", "Applying updates the entire event roster."],
+    de: ["Dienstplanlücken", "Weniger gespeicherte Stellen", "Weniger gespeicherte Einteilungen", "Nach Aktualisierung offen", "Nach Aktualisierung ungeprüft", "Die Aktualisierung betrifft den gesamten Dienstplan des Anlasses."],
+    fr: ["Écarts de planning", "Moins de postes enregistrés", "Moins d’affectations enregistrées", "Vacants après actualisation", "Non vérifiés après actualisation", "La mise à jour concerne tout le planning de l’événement."],
+    it: ["Differenze nei turni", "Meno posti salvati", "Meno incarichi salvati", "Vacanti dopo l’aggiornamento", "Non verificati dopo l’aggiornamento", "L’aggiornamento riguarda tutti i turni dell’evento."],
   }[getActiveLanguage()];
   const gaps = new Map<string, { label: string; count: number; ids: Set<string> }>();
   for (const event of groups[active]) {
     for (const row of reports[event.id]?.comparison?.roles ?? []) {
-      for (const kind of ["vacant", "unverified"] as const) {
-        const count = row.coverage?.proposed?.[kind];
+      for (const kind of staffingGapKinds) {
+        const count = staffingGapCount(row, kind);
         if (!count) continue;
         const key = JSON.stringify([kind, row.category, row.role]);
-        const label = [kind === "vacant" ? vacant : unverified, row.category, row.role].filter(Boolean).join(" · ");
+        const label = [{ positions, assignments, vacant, unverified }[kind], row.category, row.role].filter(Boolean).join(" · ");
         const entry = gaps.get(key) ?? { label, count: 0, ids: new Set<string>() };
         entry.count += count;
         entry.ids.add(event.id);
