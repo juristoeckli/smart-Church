@@ -132,14 +132,16 @@ function scheduleIssue(row: ServiceEventCalendarLink) {
   const kind = row.cancelled ? "cancelled" : linkedServiceTiming(row.service, start, row.allDay, instants).mismatch;
   if (!kind) return null;
   const local = instants ? appointmentWallTime(Date.parse(instants.startsAtUtc), row.service.registration_time_zone) : start;
-  return { kind, target: { appointmentId: row.appointmentId, originalStartAt: row.originalStartAt,
+  const localEnd = instants ? appointmentWallTime(Date.parse(instants.endsAtUtc), row.service.registration_time_zone) : null;
+  return { kind, target: { kind, calendarName: row.calendarName,
+    end: localEnd?.slice(0,16), appointmentId: row.appointmentId, originalStartAt: row.originalStartAt,
     date: local.slice(0,10), time: row.allDay ? "" : local.slice(11,16), title: row.title } };
 }
 
 export function buildServiceEventCalendarIndex(occurrences: readonly ServiceEventCalendarLink[]) {
   const calendarNames = new Map<string, string>();
   const links = new Map<string, { eventId: string; calendarId: string; tags: Map<string, string> }>();
-  type Target = { appointmentId: string; originalStartAt: string; date: string; time: string; title: string };
+  type Target = NonNullable<ReturnType<typeof scheduleIssue>>["target"];
   const scheduleIssues = new Map<string, { eventId: string; calendarId: string; kind: string; tags: string[]; targets: Target[] }>();
   for (const row of occurrences) {
     const { eventId, calendarId, calendarName, tags } = row;

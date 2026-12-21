@@ -46,6 +46,7 @@ import { planArrangement, rehearsalLinks } from "./service-plan-song-details";
 import { EventSongSequence } from "./EventSongSequence";
 import { EventAgendaGroupNotes, type AgendaNavigator } from "./EventAgendaGroupNotes";
 import { EventCalendarCreate } from "./EventCalendarCreate";
+import { ScheduleIssueReport } from "./ScheduleIssueReport";
 import { EventListCalendarLinks, ServiceEventCalendarLinks } from "./ServiceEventCalendarLinks";
 import { scopedScheduleIssues, ScheduleIssueLinks, ServiceScheduleFilter, scopedTags, AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, useEventCalendarIndex } from "./EventCalendarFilter";
 import { canEmailAssignedStaff, pendingStaffIndexes, ServiceStaffEmail } from "./ServiceStaffEmail";
@@ -2643,6 +2644,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
               setAppointmentTags(current => scopedTags(calendarIndex, next, current));
             }} />
                 {(calendarIndex?.issues?.length || scheduleIssue) ? <ServiceScheduleFilter matches={issueMatches} value={scheduleIssue} onChange={setScheduleIssue} /> : null}
+                {canManage && scheduleIssue && <ScheduleIssueReport events={staffingReportEvents}
+                  matches={issueMatches.get(scheduleIssue)} zone={departmentTimeZone} onNotice={onNotice} />}
                 <AppointmentTagFilter index={calendarIndex} calendar={calendarFilter} value={appointmentTags} onChange={setAppointmentTags} requireAll={requireAllTags} setRequireAll={setRequireAllTags} />
                 {calendarIndexFailed && <span role="status">{translate("events.calendarFilterUnavailable")}</span>}
                 {roleView && roleOptions.size > 0 && <label className="event-role-category-filter">

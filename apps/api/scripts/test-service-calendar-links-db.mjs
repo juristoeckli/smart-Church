@@ -263,6 +263,7 @@ try {
       const [{targets,...summary}] = rows;
       assert.deepEqual(summary,{eventId:savedEvent,calendarId:publicId,kind,tags:[]});
       assert.deepEqual(targets.map(item => item.appointmentId).sort(),ids.sort());
+      assert.ok(targets.every(item => item.calendarName === "Shared" && item.kind === kind && item.end.startsWith("2026-12-13T")));
       assert.ok(targets.every(item => item.date === "2026-12-13" && item.time === "10:00" &&
         item.originalStartAt === "2026-12-13T10:00:00" && !("signupGroup" in item)));
     }

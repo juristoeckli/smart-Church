@@ -26,7 +26,7 @@ window.fetch = async (url, options) => {
   if (url === "/api/events/staffing-roles") return Response.json({ roles: [{ id: "audio", category: "Tech", name: "Audio" }] });
   if (url.endsWith("/service-events/calendar-index")) return Response.json({
     scheduleIssues: [
-      { eventId: "current", calendarId: "church", kind: "time", tags: ["Choir"], targets: [{appointmentId:"series",originalStartAt,date:today,time:"11:30",title:"Moved rehearsal"}] },
+      { eventId: "current", calendarId: "church", kind: "time", tags: ["Choir"], targets: [{appointmentId:"series",originalStartAt,date:today,time:"11:30",title:"Moved rehearsal",kind:"time",calendarName:"=Community <Hall>",end:today+"T12:45"}] },
       { eventId: "current", calendarId: "church", kind: "time", tags: ["Célébration"] },
       { eventId: "parallel", calendarId: "other", kind: "date", tags: ["Célébration"] },
       { eventId: "hidden", calendarId: "church", kind: "time", tags: [] }],
@@ -219,6 +219,7 @@ async function test() {
   issuePicker.value = "time";
   issuePicker.dispatchEvent(new Event("change", { bubbles: true }));
   const direct = await waitFor(() => document.querySelector(".event-clickable-row .event-calendar-link-actions button"));
+  if (document.body.textContent.includes("Schedule differences · CSV")) throw Error("Member report exposed");
   direct.click();
   if (!direct.textContent.includes("Moved rehearsal") || openedAppointment?.originalStartAt !== originalStartAt ||
       openedAppointment.date !== today || openedAppointment.appointmentId !== "series" || calendarReads)
@@ -273,7 +274,7 @@ async function test() {
       !report.includes("23:55") || !report.includes("00:05") || !report.includes("2026-01-01") ||
       !report.includes("Reprise") || report.includes("Hidden")) throw Error("Incorrect occurrence report " + report);
   let openedPerson;
-  root.render(<ServicesEvents key="planner" onOpenStaffProfile={id => { openedPerson = id; }} departmentId="site" departmentLocation="Hall" departmentTimeZone="UTC"
+  root.render(<ServicesEvents key="planner" onOpenCalendarAppointment={() => {}} onOpenStaffProfile={id => { openedPerson = id; }} departmentId="site" departmentLocation="Hall" departmentTimeZone="UTC"
     canManage canEmailStaff worshipFileAccess={{ canUpload: false }} accountId="planner" contacts={[{ id: "me", firstName: "Jo", lastName: "Lee" }, { id: "singer", firstName: "Kim", lastName: "Song" }]} csrfToken="" onNotice={() => {}} />);
   await waitFor(() => document.querySelector(".schedule-view-toggle"));
   document.querySelectorAll(".schedule-view-toggle button")[0].click();
@@ -282,6 +283,24 @@ async function test() {
   listExport.click();
   if (filename !== "event-staffing.csv" || !blob.content.includes("Lighting") || !blob.content.includes("Band") ||
       !blob.content.includes("Next gathering")) throw Error("Incorrect list export");
+  const reportFilter = (await waitFor(() => document.querySelector('option[value="changed"]'))).closest("select");
+  reportFilter.value = "time";
+  reportFilter.dispatchEvent(new Event("change", { bubbles: true }));
+  const reportAction = text => [...document.querySelectorAll("button")].find(button => button.textContent.includes(text));
+  (await waitFor(() => reportAction("Schedule differences · CSV (1)"))).click();
+  if (filename !== "schedule-differences.csv" || !blob.content.includes("'=Community <Hall>") ||
+      !blob.content.includes("12:45") || !blob.content.includes("Different time") || blob.content.includes("Next gathering"))
+    throw Error("Wrong appointment comparison " + blob.content);
+  let comparison;
+  const previousOpen = window.open;
+  window.open = () => ({ document: { open() {}, write(value) { comparison = value; }, close() {} }, print() {} });
+  reportAction("Print · Schedule differences").click();
+  window.open = previousOpen;
+  if (!comparison?.includes("&lt;Hall&gt;") || !comparison.includes("Moved rehearsal") || comparison.includes("Next gathering"))
+    throw Error("Incorrect print scope");
+  reportFilter.value = "";
+  reportFilter.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => !reportAction("Schedule differences · CSV"));
   document.querySelectorAll(".schedule-view-toggle button")[1].click();
   (await waitFor(() => document.querySelector(".calendar-roster-toggle input"))).click();
   const band = await waitFor(() => document.querySelector('.calendar-roster-slot[aria-label^="Gathering · Band #2"]'));

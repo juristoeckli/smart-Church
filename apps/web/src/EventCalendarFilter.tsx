@@ -7,7 +7,7 @@ import { dutyLabels } from "./modules/church-calendar/duty-labels";
 type Calendar = { id: string; name: string };
 type CalendarLink = { eventId: string; calendarId: string; tags?: string[] };
 
-type IssueTarget = CalendarAppointmentTarget & { title: string; time: string };
+export type IssueTarget = CalendarAppointmentTarget & { title: string; time: string; calendarName: string; end?: string; kind: "date" | "time" | "cancelled" };
 type ScheduleIssue = { targets?: IssueTarget[]; eventId: string; calendarId: string; kind: string; tags: string[] };
 type TagIndex = { label: string; calendarEvents: Map<string, Set<string>> };
 export type EventCalendarIndex = {
