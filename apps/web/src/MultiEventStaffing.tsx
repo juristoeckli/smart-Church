@@ -383,6 +383,14 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
   const included = loadedIds.filter(id => !excluded.some(row => row.eventId === id));
   const [selectedOnly, setSelectedOnly] = useState(false);
   const selectedIds = new Set(included);
+  const [batchSource, setBatchSource] = useState<string[]>([]);
+  const batchIds = batchSource.length ? batchSource : dates.filter(item => selectedIds.has(item.id)).map(item => item.id);
+  const [batchTitle, restoreBatch] = {
+    en: ["Review checked dates in batches", "Restore original selection"],
+    de: ["Markierte Termine in Gruppen prüfen", "Ursprüngliche Auswahl wiederherstellen"],
+    fr: ["Vérifier les dates cochées par lots", "Rétablir la sélection initiale"],
+    it: ["Verifica le date selezionate in gruppi", "Ripristina la selezione iniziale"],
+  }[getActiveLanguage()];
   const comparisonDates = useMemo(() => {
     const excludedIds = new Set(excluded.map(row => row.eventId));
     return dates.filter(item => !excludedIds.has(item.id) && eventIds.includes(item.id) && !item.cancelledAt && !item.importedFrom);
@@ -592,7 +600,8 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
     setError("");
   }
 
-  function chooseDates(ids: readonly string[]) {
+  function chooseDates(ids: readonly string[], source: string[] = []) {
+    setBatchSource(source);
     const chosen = new Set(ids);
     setExcluded(dates.filter(item => !chosen.has(item.id)).map(item => ({
       eventId: item.id, title: item.title, eventDate: item.eventDate, startTime: item.startTime,
@@ -644,6 +653,7 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
           setContactId("");
           setContactSearch("");
         } else {
+          setBatchSource([]);
           setExcluded([]);
           setSelectedOnly(false);
         }
@@ -718,6 +728,21 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
           {!coverageRoleId && <label className="qualification-manager-active"><input type="checkbox" checked={keepSelection}
             onChange={event => setKeepSelection(event.currentTarget.checked)} />{translate("events.multiStaffKeep")}</label>}
         </fieldset>
+        {batchIds.length > maxEvents && <fieldset className="staffing-date-batches" disabled={Boolean(busy)}>
+          <legend>{batchTitle} ({batchIds.length})</legend>
+          {Array.from({ length: Math.ceil(batchIds.length / maxEvents) }, (_, index) => {
+            const ids = batchIds.slice(index * maxEvents, (index + 1) * maxEvents);
+            const first = dates.find(item => item.id === ids[0]);
+            const last = dates.find(item => item.id === ids[ids.length - 1]);
+            return <button key={index} type="button" className="button button-secondary"
+              aria-pressed={ids.length === included.length && ids.every(id => selectedIds.has(id))}
+              onClick={() => { setSelectedOnly(true); chooseDates(ids, batchIds); }}>
+              {index + 1}. {first && formatUserDate(first.eventDate)} – {last && formatUserDate(last.eventDate)} ({ids.length})
+            </button>;
+          })}
+          {batchSource.length > 0 && <button type="button" className="button button-quiet"
+            onClick={() => chooseDates(batchSource)}>{restoreBatch}</button>}
+        </fieldset>}
         <details className="event-staffing-dates">
           <summary>{translate("events.gathering")} ({included.length}/{eventIds.length})</summary>
           <fieldset disabled={Boolean(busy)}>

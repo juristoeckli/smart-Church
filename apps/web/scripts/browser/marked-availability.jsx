@@ -383,6 +383,27 @@ async function check() {
   await until(() => short.disabled && long.checked);
   fixed.querySelector(".button-quiet").click();
   await until(() => short.checked && long.disabled);
+  const series = Array.from({ length: 42 }, (_, i) => ({ ...dates[0], id: "series-" + i,
+    eventDate: new Date(Date.UTC(2028, 0, i + 1)).toISOString().slice(0, 10) })).reverse();
+  root.render(<MultiEventStaffing key="batches" qualifications={[]} schedule={series} markedEvents={series}
+    eventIds={series.map(item => item.id)} roles={[{ id: "audio", name: "Audio" }]}
+    groups={[]} contacts={[]} departmentId="site" csrfToken="test" t={key => key} />);
+  const planner = await until(() => !expiry.isConnected && document.querySelector(".event-multi-staffing"));
+  planner.querySelector("summary").click();
+  (await until(() => planner.querySelector(".event-staffing-dates summary"))).click();
+  const boxes = () => [...planner.querySelectorAll("[data-staffing-date]")];
+  boxes()[1].click();
+  await until(() => !boxes()[1].checked);
+  const parts = () => planner.querySelectorAll(".staffing-date-batches button");
+  parts()[0].click();
+  await until(() => boxes().filter(item => item.checked).length === 40);
+  if (boxes()[1].checked || boxes()[41].checked || !boxes()[40].checked) throw Error("Incorrect first batch");
+  parts()[1].click();
+  await until(() => boxes().filter(item => item.checked).length === 1);
+  if (!boxes()[41].checked) throw Error("Lost final date");
+  parts()[2].click();
+  await until(() => boxes().filter(item => item.checked).length === 41);
+  if (boxes()[1].checked) throw Error("Restored an excluded date");
   document.body.textContent = "PASS marked availability";
 }
 check().catch(error => { document.body.textContent = String(error).slice(0, 360); });
