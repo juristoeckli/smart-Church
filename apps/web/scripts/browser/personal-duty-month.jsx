@@ -10,12 +10,14 @@ const audio = { name: "Audio", contactId: "me", canRespond: true, responseStatus
 const event = { id: "current", title: "Gathering", eventDate: today, kind: "service", startTime: "10:00",
   endTime: "11:00", assetIds: [], location: "Hall", positions: [audio,
     { ...audio, name: "Band", responseStatus: "accepted" }, { name: "Private", contactId: "other" }],
-  timePlan: [{ title: "Line check", startTime: "09:45", position: "Audio", durationMinutes: 10 }] };
+  timePlan: [{ title: "Line check", songId: "hymn", arrangementId: "live", startTime: "09:45", position: "Audio", durationMinutes: 10 }] };
 window.fetch = async (url, options) => {
   if (options?.method && options.method !== "GET") throw Error("Unexpected write");
   if (url.startsWith("/api/events/volunteer-absences?month=")) return Response.json({
     linked: true, rows: [{ startsOn: today, endsOn: today }], conflicts: ["current"],
   });
+  if (url === "/api/worship/songs") return Response.json([{ id: "hymn", title: "Hymn", active: true,
+    arrangements: [{ id: "live", name: "Acoustic", key: "D", bpm: 90, timeSignature: "6/8", active: true }] }]);
   if (url === "/api/events") return Response.json([event,
     { ...event, id: "parallel", title: "Rehearsal", startTime: "10:30", endTime: "11:30",
       positions: [{ ...audio, name: "Lighting", responseStatus: "accepted" }] },
@@ -113,6 +115,14 @@ async function test() {
     closeDetails();
     await waitFor(() => !document.querySelector(".event-my-duty-requests"));
   }
+  const song = await waitFor(() => document.querySelector(".event-clickable-row .event-song-links button"));
+  song.closest("details").open = true;
+  if (!song.textContent.includes("Hymn · Acoustic · Key: D · 90 BPM · 6/8")) throw Error("Missing arrangement");
+  song.click();
+  await waitFor(() => document.getElementById("worship-song-hymn"));
+  document.querySelector(".worship-footer button").click();
+  await waitFor(() => document.activeElement === song);
+  if (document.querySelector(".event-my-duty-requests") || !song.closest("details").open) throw Error("Lost list context");
   root.unmount();
   document.body.textContent = "PASS personal duty month";
 }

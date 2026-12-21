@@ -454,6 +454,11 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
       .then(async response => response.ok ? await response.json() as SongCategories : undefined)
       .then(result => {
         if (controller.signal.aborted) return;
+        if (!Array.isArray(result?.categories)) {
+          setSongCategoryAccess(undefined);
+          setSongCategoryFilter("");
+          return;
+        }
         setSongCategoryAccess(result);
         setSongCategoryFilter(current => result?.categories.some(category => category.id === current) ? current : "");
       }).catch(() => { if (!controller.signal.aborted) setSongCategoryAccess(undefined); });
