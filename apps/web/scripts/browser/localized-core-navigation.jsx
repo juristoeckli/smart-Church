@@ -13,6 +13,7 @@ const cueId = "00000000-0000-4000-8000-000000000004";
 const privateId = "00000000-0000-4000-8000-000000000005";
 const audioId = "00000000-0000-4000-8000-000000000003";
 let fileRequests = 0;
+const cancellations = [];
 let allowFiles = true;
 let hiddenRole = false;
 const department = { id: "00000000-0000-4000-8000-000000000001", location: "Test location", timeZone: "Europe/Zurich", role: "site_admin", enabledModules: [], permissions: [] };
@@ -27,6 +28,10 @@ window.fetch = async (input, options) => {
     if (preference.dateTimeFormat) dateTimeFormat = preference.dateTimeFormat;
     return Response.json({ language, languageIsCustom: true, dateTimeFormat });
   }
+  if (path === "/api/events/" + eventId + "/cancel") {
+    cancellations.push(JSON.parse(options.body));
+    return Response.json({ error: "Schedule conflict" }, { status: 409 });
+  }
   if (path === "/api/events/" + eventId + "/files") {
     fileRequests++;
     return Response.json({ attached: [], available: [] });
@@ -39,7 +44,7 @@ window.fetch = async (input, options) => {
       { title: "Restricted", agendaItemId: privateId, songRestricted: true },
     ] : [],
     positions: [hiddenRole ? { name: "" } : { name: "Audio", staffingRoleId: audioId, contactId: "me", canRespond: true, responseStatus: "pending" }],
-  }, ...["02", "04", "05"].map(day => ({
+  }, ...["02", "04", "05", ...(cancellations.length ? ["06"] : [])].map(day => ({
     id: "date-" + day, seriesId: "series", rosterRevision: "1234567.123456", title: "Service " + day,
     eventDate: "2027-01-" + day, startTime: "10:00", endTime: "11:00", positions: [],
     cancelledAt: day === "05" ? "2026-12-01T10:00:00Z" : null,
@@ -196,6 +201,12 @@ try {
         if (review.textContent.includes("Service 05") || !review.textContent.includes("Linked service") ||
             review.textContent.includes("Service 02") !== (value === "all")) throw Error("Incorrect cancellation dates");
       }
+      const form = review.closest("form");
+      form.elements.reason.value = "Weather";
+      form.requestSubmit();
+      await waitFor(() => form.textContent.includes("Review the updated dates") && review.textContent.includes("Service 06"));
+      if (form.elements.reason.value !== "Weather" || scope.value !== "following" || cancellations.length !== 1 ||
+          cancellations[0].reviewedEvents.map(item => item.id).join() !== [eventId, "date-04"].join()) throw Error("Stale cancellation review");
     }
     const fileButton = () => [...document.querySelectorAll(".event-details-modal button")].find(el => el.textContent === "Copy attachments link");
     if (hash === duty) {

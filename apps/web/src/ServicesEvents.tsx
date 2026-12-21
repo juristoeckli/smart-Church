@@ -1004,7 +1004,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const [cancellationEvent, setCancellationEvent] = useState<ServiceEvent | null>(null);
   const [cancelScope, setCancelScope] = useState<"single" | "following" | "all">("single");
   const [cancelSnapshot, setCancelSnapshot] = useState<ServiceEvent[]>([]);
-  const cancellationDates = serviceEditTargets(cancelSnapshot, cancellationEvent, cancelScope).filter(item => !item.cancelledAt);
+  const cancellationDates = serviceEditTargets(cancelSnapshot, cancelSnapshot.length ? cancellationEvent : null, cancelScope).filter(item => !item.cancelledAt);
   const cancellationReady = cancellationDates.length > 0 && cancellationDates.every(item => !item.importedFrom && item.rosterRevision);
   const [cancellationSaving, setCancellationSaving] = useState(false);
   const [cancellationError, setCancellationError] = useState("");
@@ -1220,7 +1220,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     || localResponsibleContactIds.some(id => !initialLocalResponsibleContactIds.includes(id));
 
 
-  async function loadEvents(signal?: AbortSignal, background = false) {
+  async function loadEvents(signal?: AbortSignal, background = false, onLoaded?: (events: ServiceEvent[]) => void) {
     // Keep the marked roster panel mounted while it reloads. Unmounting aborts its own request.
     if (!background) setIsLoading(true);
     setLoadError("");
@@ -1232,6 +1232,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       }
       if (signal?.aborted) return;
       setEvents(result);
+      onLoaded?.(result);
       setDetailsEvent(current => current ? result.find(event => event.id === current.id) ?? current : null);
       setEventsDepartmentId(departmentId);
       const swapsResponse = await fetch("/api/event-position-swaps", { headers: { "x-department-id": departmentId }, signal });
@@ -2022,10 +2023,27 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     try {
       const response = await fetch(`/api/events/${cancellationEvent.id}/cancel`, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-department-id": departmentId },
+        headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken },
         body: JSON.stringify({ reason, scope, reviewedEvents: cancellationDates.map(({ id, rosterRevision }) => ({ id, rosterRevision })) }),
       });
       const result = await response.json() as { error?: string; cancelledAt?: string; cancelledEventIds?: string[] };
+      if (response.status === 409) {
+        setCancelSnapshot([]);
+        setCancellationError(result.error ?? "Could not cancel the selected gatherings.");
+        await loadEvents(undefined, true, latest => {
+          const anchor = latest.find(item => item.id === cancellationEvent.id);
+          if (!anchor || anchor.importedFrom || anchor.cancelledAt || anchor.seriesId !== cancellationEvent.seriesId) return;
+          setCancellationEvent(anchor);
+          setCancelSnapshot(latest.filter(item => item.id === anchor.id || (anchor.seriesId && item.seriesId === anchor.seriesId)));
+          setCancellationError({
+            en: "The schedule changed. Review the updated dates and assignments before confirming again.",
+            de: "Der Plan wurde geändert. Prüfe die aktualisierten Termine und Dienste vor der erneuten Bestätigung.",
+            fr: "Le planning a changé. Vérifiez les dates et les affectations avant de confirmer à nouveau.",
+            it: "Il calendario è cambiato. Verifica le date e gli incarichi prima di confermare di nuovo.",
+          }[getActiveLanguage()]);
+        });
+        return;
+      }
       if (!response.ok) throw new Error(result.error ?? "Could not cancel the selected gatherings.");
       const ids = new Set(result.cancelledEventIds ?? [cancellationEvent.id]);
       setEvents((current) => current.map((item) => {
