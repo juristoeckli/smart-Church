@@ -789,7 +789,30 @@ async function check() {
       writes[1][1].note !== "Open inputs\n\nCheck levels" || !writes[0][0].endsWith("/item0") || writes[0][1].expectedNote !== null ||
       writes[0][1].note !== "Check levels" || writes[0][1].category !== "audio")
     throw Error("Wrong next note or write scope");
+  if (document.querySelector(".agenda-note-source")) throw Error("Filtered-out notes offered for reuse");
+  button("Cancel").click();
+  await waitFor(() => !nextEditor.isConnected);
+  without.click();
+  const emptyCell = await waitFor(() => document.querySelector('tr[data-cue-index="2"] .event-agenda-note-edit'));
+  emptyCell.click();
+  const reuse = await waitFor(() => document.querySelector(".agenda-note-source"));
+  if (reuse.options.length !== 3 || reuse.options[2].value !== "1") throw Error("Wrong source cues");
+  reuse.value = "1";
+  reuse.dispatchEvent(new Event("change", {bubbles:true}));
+  await waitFor(() => !reuse.isConnected);
+  const reused = document.querySelector(".event-agenda-cell-editor textarea");
+  if (reused.value !== "Local mic" || document.activeElement !== reused || writes.length !== 2)
+    throw Error("Reused note must be a local draft only");
   window.fetch = previousFetch;
+  root.render(<EventAgendaGroupNotes key="restricted" eventId="service" departmentId="demo" title="Sunday"
+    context="Church" csrfToken="" t={text=>text} noteView={{focus:"", setFocus:()=>{}}}
+    rows={rows.map((row,index) => ({...row, restricted:index !== 0}))} />);
+  const onlyCell = await waitFor(() => !reused.isConnected && document.querySelector(".event-agenda-note-edit"));
+  if (document.querySelectorAll(".event-agenda-note-edit").length !== 1 ||
+      document.querySelector("table").innerText.includes("mic")) throw Error("Restricted cue exposed notes or edit action");
+  onlyCell.click();
+  await waitFor(() => document.querySelector(".event-agenda-cell-editor textarea"));
+  if (document.querySelector(".agenda-note-source")) throw Error("Restricted source offered for reuse");
 }
 check().then(() => { document.body.textContent = "PASS agenda exports"; })
   .catch(error => { document.body.textContent = "FAIL " + error; });

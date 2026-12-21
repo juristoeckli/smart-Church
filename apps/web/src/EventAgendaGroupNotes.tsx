@@ -577,9 +577,16 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
                   : label}{team && " · " + team}</small>)}
             </td>
             {local.map(({ key, label }) => {
-              const itemId = row.itemId;
+              const itemId = row.restricted ? undefined : row.itemId;
               const note = itemId ? notes.get(noteKey(itemId, key)) : undefined;
               const active = edit?.itemId === itemId && edit?.key === key ? edit : undefined;
+              const sources = active && !working && !active.review && !active.value && !active.baseNote
+                ? rows.flatMap((source, sourceIndex) => {
+                    if (!source.itemId || source.itemId === itemId || source.isHeading || source.restricted ||
+                        (filtered && !visible.has(sourceIndex))) return [];
+                    const text = notes.get(noteKey(source.itemId, key));
+                    return text?.trim() && text.length <= 4000 ? [{ source, sourceIndex, text }] : [];
+                  }) : [];
               const combined = active?.review && active.baseNote && active.value.trim() && active.value.trim() !== active.baseNote
                 ? [active.baseNote, active.value].join("\n\n") : "";
               return <td key={key} className="event-agenda-category-cell">
@@ -601,6 +608,22 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
                         fr: "Réunir les deux dans le brouillon", it: "Combina entrambe nella bozza" }[getActiveLanguage()]}
                     </button>}
                   </section>}
+                  {sources.length > 0 && <label>
+                    {{en: "Reuse a note from this team", de: "Notiz dieses Teams übernehmen",
+                      fr: "Réutiliser une note de cette équipe", it: "Riutilizza una nota di questa squadra"}[getActiveLanguage()]}
+                    <select className="agenda-note-source" value="" onChange={change => {
+                      const selected = sources.find(item => String(item.sourceIndex) === change.currentTarget.value);
+                      if (!selected) return;
+                      const field = change.currentTarget.form?.querySelector("textarea");
+                      setEdit({ ...active, value: selected.text });
+                      field?.focus();
+                    }}>
+                      <option value="">—</option>
+                      {sources.map(({ source, sourceIndex }) => <option key={sourceIndex} value={sourceIndex} data-no-translate>
+                        #{sourceIndex + 1} · {source.time} · {source.title}
+                      </option>)}
+                    </select>
+                  </label>}
                   <textarea autoFocus rows={3} maxLength={4000} disabled={working} value={active.value}
                     aria-label={t("Note") + " · " + row.title + " · " + label}
                     onChange={change => setEdit({ ...active, value: change.target.value })} />
@@ -625,7 +648,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
               </td>;
             })}
             {imported.map(label => <td key={"import:" + label} className="event-agenda-category-cell">
-              {row.itemId && importedCells.get(noteKey(row.itemId, label))?.map((note, noteIndex) => <p key={noteIndex}>{note}</p>)}
+              {!row.restricted && row.itemId && importedCells.get(noteKey(row.itemId, label))?.map((note, noteIndex) => <p key={noteIndex}>{note}</p>)}
             </td>)}
           </tr>
         </Fragment>)}</tbody>
