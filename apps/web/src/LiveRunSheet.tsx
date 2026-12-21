@@ -163,6 +163,7 @@ export function LiveRunSheetDialog({ onClose, ...props }: LiveRunSheetProps & { 
 export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = [], contacts, timeZone, departmentId, csrfToken, canManage, expanded = false }: LiveRunSheetProps & { expanded?: boolean }) {
   const [open, setOpen] = useState(false);
   const [showCues, setShowCues] = useState(false);
+  const [showGaps, setShowGaps] = useState(false);
   const visible = expanded || open;
   const teamNotes = useLiveTeamNotes(event, departmentId, visible, noteView.focus);
   const [view, all] = viewLabels[getActiveLanguage()];
@@ -224,6 +225,9 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
     en: "Team cues in service order", de: "Teamhinweise im Ablauf",
     fr: "Consignes par ordre de déroulement", it: "Indicazioni in ordine di servizio",
   }[getActiveLanguage()];
+  const gaps = visible && teamNotes.loaded && !teamNotes.missing && teamNotes.choices.length
+    ? event.timePlan.filter(item => item.agendaItemId && !item.songRestricted && !item.isSectionHeading &&
+      !teamNotes.forItem(item.agendaItemId).length) : [];
   const cues = visible && teamNotes.choices.length ? event.timePlan.filter(item =>
     !item.songRestricted && !item.isSectionHeading && teamNotes.forItem(item.agendaItemId).length > 0) : [];
   function upcomingCue(index: number, title: string, agendaItemId?: string) {
@@ -333,6 +337,19 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
           </li>;
         })}
       </ol>)}
+    </details>}
+    {gaps.length > 0 && <details className="live-note-gaps" open={showGaps} onToggle={event => {
+      if (event.target === event.currentTarget) setShowGaps(event.currentTarget.open);
+    }}>
+      <summary>{{ en: "Items without visible team notes", de: "Punkte ohne sichtbare Teamnotizen",
+        fr: "Éléments sans notes d’équipe visibles", it: "Voci senza note di squadra visibili" }[getActiveLanguage()]} ({gaps.length})</summary>
+      {showGaps && <ol>{gaps.map(item => {
+        const row = schedule.get(item);
+        return <li key={item.agendaItemId}>
+          {row && scheduledLabel(row) && <span>{scheduledLabel(row)} · </span>}
+          <strong data-no-translate>{item.title}</strong>{details(item)}
+        </li>;
+      })}</ol>}
     </details>}
   </>;
   if (expanded) return session;

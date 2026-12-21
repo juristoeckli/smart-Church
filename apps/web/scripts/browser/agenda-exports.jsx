@@ -231,14 +231,20 @@ async function check() {
   root.render(<LiveRunSheet expanded event={{ id: "test", title: "Sunday", eventDate: "2099-01-01", startTime: "10:00",
     viewerAgendaContactId: "self", positions: [{ name: "Band", canRespond: true }, { name: "Audio", canRespond: true, responseStatus: "declined" }],
     timePlan: [
-      { title: "Opening block", startTime: "10:00", durationMinutes: 5 },
+      { title: "Opening block", agendaItemId: "start", startTime: "10:00", durationMinutes: 5 },
       { ...cue, position: "Band" },
       { title: "Talk", agendaItemId: "item1", notes: "Bring water", startTime: "10:05", durationMinutes: 10, responsibleContactIds: ["self"] },
-      { title: "Hidden", songRestricted: true, position: "Band" },
+      { title: "Hidden", agendaItemId: "private", songRestricted: true, position: "Band" },
       { title: "Declined", position: "Audio" },
     ] }} noteView={{ focus: "" }} songs={[timedSong]} contacts={[]} timeZone="UTC" departmentId="demo" csrfToken="" canManage={false} />);
   await waitFor(() => document.querySelector(".personal-run-sheet"));
   await waitFor(() => document.querySelector('section[aria-label="Next for me"]'));
+  await waitFor(() => document.querySelector(".live-note-gaps summary"));
+  document.querySelector(".live-note-gaps summary").click();
+  await waitFor(() => document.querySelector(".live-note-gaps li"));
+  const gapsText = document.querySelector(".live-note-gaps").textContent;
+  if (!gapsText.includes("(1)") || !gapsText.includes("Opening block") || !gapsText.includes("10:00") ||
+      /Hidden|Talk|Local mic/.test(gapsText)) throw Error("Wrong live note gaps " + gapsText);
   const liveCue = document.querySelector('section[aria-label="Next for me"]').textContent;
   window.fetch = previousFetch;
   if (!liveCue.includes("Talk") || liveCue.includes("Reprise")) throw Error("Wrong live personal cue");
