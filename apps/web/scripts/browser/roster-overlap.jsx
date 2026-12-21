@@ -271,6 +271,16 @@ async function check() {
   const subset = new DOMParser().parseFromString(reportHtml, "text/html");
   if (subset.querySelectorAll("tbody tr").length !== 2 || reportHtml.includes("Imported") || !subset.title.includes("2/5"))
     throw Error("Selection print " + subset.title);
+  coveragePanel.querySelectorAll("tbody input")[2].click();
+  await pause();
+  const vacancyReview = coveragePanel.querySelector(".coverage-vacancy-review details");
+  vacancyReview.querySelector("summary").click();
+  const alternatives = vacancyReview.querySelectorAll("li button");
+  if (alternatives.length !== 2 || !alternatives[1].textContent.includes("#1 → #2") ||
+      !alternatives[1].textContent.includes("Audio") || fixed.b !== 0) throw Error("Incorrect vacancy review");
+  alternatives[1].click();
+  await pause();
+  if (fixed.a !== 0 || fixed.b !== 1) throw Error("Individual switch changed other dates");
   const switchVacancies = coveragePanel.querySelector(".coverage-switch-vacancies");
   if (!switchVacancies?.textContent.includes("(1)")) throw Error("Wrong vacancy alternative count");
   switchVacancies.click();

@@ -195,10 +195,15 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
   }
   const selected = details.filter(item => (item.roleId || item.mailable) && choices.get(selectionKey(item)) === item.token);
   const selectedKeys = new Set(selected.map(selectionKey));
+  function selectVacancies(items: typeof details) {
+    const next = new Map(choices);
+    for (const item of items) next.set(selectionKey(item), item.token);
+    setChoices(next);
+  }
   const alternatives = selected.flatMap(row => {
     if (!row.roleId || row.status !== "Declined") return [];
     const alternative = roleChoices.get(row.roleId)?.get(row.event.id);
-    return alternative?.status === "Unfilled" ? [alternative] : [];
+    return alternative?.status === "Unfilled" ? [{ from: row, to: alternative }] : [];
   });
   const mailable = details.filter(row => row.mailable);
   const canDraft = mailable.length > 0;
@@ -299,17 +304,25 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
     </div>}
     {selectable && <>
       <p>{hint}</p>
-      {alternatives.length > 0 && <button type="button" className="button button-secondary coverage-switch-vacancies"
-        onClick={() => {
-          const next = new Map(choices);
-          for (const item of alternatives) next.set(selectionKey(item), item.token);
-          setChoices(next);
-        }}>
+      {alternatives.length > 0 && <div className="coverage-vacancy-review">
+        <details>
+          <summary>{{ en: "Review available alternatives", de: "Freie Alternativen prüfen",
+            fr: "Voir les places disponibles", it: "Verifica le alternative disponibili" }[getActiveLanguage()]} ({alternatives.length})</summary>
+          <ul>{alternatives.map(({ from, to }) => <li key={selectionKey(from)}>
+            <button type="button" className="button button-secondary" onClick={() => selectVacancies([to])}>
+              {choose} · <bdi data-no-translate>{from.cells.slice(0, 6).filter(Boolean).join(" · ")}</bdi>
+              {" · "}{slot} #{from.index + 1} → #{to.index + 1}
+            </button>
+          </li>)}</ul>
+        </details>
+        <button type="button" className="button button-secondary coverage-switch-vacancies"
+          onClick={() => selectVacancies(alternatives.map(item => item.to))}>
         {{ en: "Switch selected declines to vacancies for the same role and event",
           de: "Absagen durch freie Plätze im gleichen Dienst und Termin ersetzen",
           fr: "Remplacer les refus sélectionnés par des places libres pour le même rôle et événement",
           it: "Sostituisci i rifiuti selezionati con posti liberi per lo stesso ruolo ed evento" }[getActiveLanguage()]} ({alternatives.length})
-      </button>}
+        </button>
+      </div>}
       <div className="staffing-roster-tools">{[...roleChoices].map(([roleId, group]) => {
         const candidates = [...group.values()];
         const first = candidates[0];
