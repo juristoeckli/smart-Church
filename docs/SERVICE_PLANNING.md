@@ -79,6 +79,8 @@ If an included event changes after preview, check the affected events and follow
 
 In an editable event, expand **Review timing**. Select an item to focus its duration. For a single overlap or event overrun, **Shorten** shows the proposed duration. When at least two durations can be reduced, expand **Review shorter durations for fixed starts and event end** to compare each old and new value before applying the changes to the draft.
 
+Check the music warnings before shortening a slot. For a medley, the minimum includes all linked arrangements in the shared slot. When some proposed changes are too short or cannot be checked, **Apply only changes that fit the music** skips those slots. **Apply shorter durations to draft** includes every listed change, even those with warnings.
+
 Bulk correction keeps start times fixed and skips zero-minute reprises. It leaves conflicts with no positive time available for manual review. It is unavailable for all-day events, restricted items and plans with service phases or imported offsets. Review any remaining warnings before saving.
 
 ## Check the song list before rehearsal

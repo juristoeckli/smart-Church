@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { MissingRunSheetRoles } from "../../src/MissingRunSheetRoles";
 import { buildOwnDutyRows, ownDutyCsv, ownDutyPrintHtml } from "../../src/OwnDutyExports";
 import { EventAgendaGroupNotes } from "../../src/EventAgendaGroupNotes";
-import { FillCueTimes } from "../../src/RunSheetTimingReview";
+import { FillCueTimes, RunSheetTimingReview } from "../../src/RunSheetTimingReview";
 import { FillSongDurations, fillMissingSongDurations, SongTimingReview, servicePlanArrangementPatch, servicePlanSongPatch } from "../../src/WorshipArrangementDuration";
 import { PersonalRunSheets, LiveRunSheet } from "../../src/LiveRunSheet";
 import { returningSongIndex } from "../../src/service-plan-song-details";
@@ -384,6 +384,23 @@ async function check() {
   button("Fill missing song durations").click();
   if (applied[0].durationMinutes !== 3 || applied[1] !== overnight[1] || applied[2] !== overnight[2])
     throw Error("Applied draft did not match selected timing preview");
+  const conflictPlan = [
+    { ...cue, title: "Medley", startTime: "10:00", durationMinutes: 8 }, cue,
+    { title: "Reading", startTime: "10:05", durationMinutes: 8 },
+    { ...cue, title: "Missing", startTime: "10:10", durationMinutes: 8, arrangementUnavailable: true },
+    { ...cue, title: "Final", startTime: "10:15", durationMinutes: 8 },
+  ];
+  let fitted;
+  root.render(<RunSheetTimingReview event={{ startTime: "10:00", endTime: "10:18", timePlan: conflictPlan }}
+    songs={[timedSong]} show={() => {}} onFit={() => {}} onFitAll={changes => { fitted = [...changes]; }} />);
+  await waitFor(() => button("Apply only changes that fit the music (2)"));
+  const bulkFits = document.querySelector(".fit-fixed-slots");
+  if (!bulkFits.textContent.includes("Music needs at least 6 min") ||
+      !bulkFits.textContent.includes("Song duration unknown") || fitted) throw Error("Missing music preview");
+  button("Apply only changes that fit the music").click();
+  if (JSON.stringify(fitted) !== "[[2,5],[4,3]]") throw Error("Unsafe duration applied " + JSON.stringify(fitted));
+  button("Apply shorter durations to draft").click();
+  if (fitted.length !== 4) throw Error("Explicit full correction lost slots");
   let starts;
   root.render(<FillCueTimes event={{ startTime: "23:58", endTime: "00:04",
     timePlan: [{ title: "Opening", durationMinutes: 3 }, overnight[1], { title: "Closing", durationMinutes: 4 }] }}

@@ -1,4 +1,5 @@
-import { isZeroDurationSong, timedRunSheet, type ServiceEvent } from "@smart-church/contracts";
+import { planArrangement, rehearsalSeconds } from "./service-plan-song-details";
+import { isZeroDurationSong, liveSegments, timedRunSheet, type ServiceEvent, type WorshipSong } from "@smart-church/contracts";
 import { getActiveLanguage } from "./i18n";
 
 const labels = {
@@ -146,7 +147,31 @@ export function fitFixedSlots(event: Schedule) {
   return changes;
 }
 
-export function RunSheetTimingReview({ event, show, onFit, onFitAll }: {
+function musicLengths(event: Schedule, songs: readonly WorshipSong[]) {
+  const catalog = new Map(songs.map(song => [song.id, song]));
+  const plan = event.timePlan ?? [];
+  const lengths = new Map<number, number | null>();
+  for (const { start, anchor, end } of liveSegments(plan)) {
+    let seconds = 0;
+    let unknown = false;
+    for (let i = start; i < end; i++) {
+      const cue = plan[i];
+      if (cue.isSectionHeading) continue;
+      if (cue.songRestricted) { unknown = true; continue; }
+      if (!cue.songId) continue;
+      const song = catalog.get(cue.songId);
+      const arrangement = planArrangement(song, cue.arrangementUnavailable ? null : cue.arrangementId);
+      const duration = song?.active && arrangement?.active && rehearsalSeconds(arrangement);
+      if (!duration) unknown = true;
+      else seconds += duration;
+    }
+    if (unknown || seconds) lengths.set(anchor, unknown ? null : seconds);
+  }
+  return lengths;
+}
+
+export function RunSheetTimingReview({ event, show, onFit, onFitAll, songs = [] }: {
+  songs?: readonly WorshipSong[];
   onFitAll?: (changes: ReadonlyMap<number, number>) => void;
   onFit?: (index: number, minutes: number) => void;
   event: Schedule; show: (index: number, trigger: HTMLButtonElement) => void;
@@ -155,6 +180,20 @@ export function RunSheetTimingReview({ event, show, onFit, onFitAll }: {
   if (!warnings.length) return null;
   const text = labels[getActiveLanguage()];
   const changes = onFitAll ? fitFixedSlots(event) : new Map<number, number>();
+  const lengths = onFit || onFitAll ? musicLengths(event, songs) : new Map<number, number | null>();
+  const [unknown, needs, skip] = {
+    en: ["Song duration unknown", "Music needs at least", "Apply only changes that fit the music"],
+    de: ["Lieddauer unbekannt", "Musik benötigt mindestens", "Nur Änderungen mit genug Zeit für die Musik übernehmen"],
+    fr: ["Durée des chants inconnue", "Durée minimale des chants", "Appliquer uniquement les changements laissant assez de temps aux chants"],
+    it: ["Durata dei brani sconosciuta", "Tempo minimo per i brani", "Applica solo le modifiche che lasciano tempo sufficiente ai brani"],
+  }[getActiveLanguage()];
+  function caution(index: number, minutes: number) {
+    const seconds = lengths.get(index);
+    if (seconds === null) return unknown;
+    if (seconds && seconds > minutes * 60) return needs + " " + Math.ceil(seconds / 60) + " min";
+    return "";
+  }
+  const fitting = new Map([...changes].filter(([index, minutes]) => !caution(index, minutes)));
   const [review, apply] = {
     en: ["Review shorter durations for fixed starts and event end", "Apply shorter durations to draft"],
     de: ["Kürzere Dauern für feste Startzeiten und Veranstaltungsende prüfen", "Kürzere Dauern im Entwurf übernehmen"],
@@ -169,6 +208,7 @@ export function RunSheetTimingReview({ event, show, onFit, onFitAll }: {
         onClick={e => show(index, e.currentTarget)} data-no-translate>
         #{index + 1} · {event.timePlan?.[index].title}
       </button>)}
+      {onFit && fit && caution(indices[0], fit) && <strong> · {caution(indices[0], fit)} </strong>}
       {onFit && fit && <button type="button" className="button button-secondary" onClick={() => onFit(indices[0], fit)}>
         {{ en: "Shorten", de: "Kürzen", fr: "Raccourcir", it: "Accorcia" }[getActiveLanguage()]} #{indices[0] + 1} → {fit} min
       </button>}
@@ -177,7 +217,10 @@ export function RunSheetTimingReview({ event, show, onFit, onFitAll }: {
       <summary>{review} ({changes.size})</summary>
       <ul>{[...changes].map(([index, minutes]) => <li key={index}>
         <bdi data-no-translate>#{index + 1} · {event.timePlan?.[index].title}</bdi> · {event.timePlan?.[index].durationMinutes} → {minutes} min
+        {caution(index, minutes) && <strong> · {caution(index, minutes)}</strong>}
       </li>)}</ul>
+      {fitting.size > 0 && fitting.size < changes.size && <button type="button" className="button button-secondary"
+        onClick={() => onFitAll(fitting)}>{skip} ({fitting.size})</button>}
       <button type="button" className="button button-secondary" onClick={() => onFitAll(changes)}>{apply}</button>
     </details>}
   </details>;

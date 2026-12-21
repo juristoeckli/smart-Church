@@ -3507,6 +3507,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
               setTimePlan(current => current !== timePlan ? current : current.map((item, index) => !item.startTime && times.has(index)
                 ? { ...item, startTime: times.get(index) } : item))} />}
           {timePlan.length > 0 && <RunSheetTimingReview event={{ ...draftClock, isAllDay, timePlan }}
+            songs={worshipSongsDepartment === departmentId ? worshipSongs : []}
             show={(index, trigger) => {
               const field = trigger.form?.querySelector<HTMLInputElement>(`[data-plan-duration="${index}"]`);
               field?.focus({ preventScroll: true });
