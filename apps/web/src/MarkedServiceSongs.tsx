@@ -35,7 +35,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
   eventLabel: (event: ServiceEvent) => string;
   openEvent: (event: ServiceEvent) => void;
   openCue: (event: ServiceEvent, index: number, songId: string) => void;
-  openSong: (eventId: string, songId: string, arrangementId: string | undefined, trigger: HTMLButtonElement) => void;
+  openSong: (eventId: string, songId: string, arrangementId: string | null | undefined, trigger: HTMLButtonElement) => void;
 }) {
   const language = getActiveLanguage();
   const [personId, setPersonId] = useState("");
@@ -153,8 +153,8 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
     </button>)}
     {visible.map(({ key, group, services }) => {
       return <div key={key} className="event-duty-quick-filters">
-        <button type="button" className="staffing-person-link" disabled={group.unavailable}
-          onClick={e => openSong(services[0][0].id, group.song.id, group.arrangement?.id, e.currentTarget)}>
+        <button type="button" className="staffing-person-link"
+          onClick={e => openSong(services[0][0].id, group.song.id, group.unavailable ? null : group.arrangement?.id, e.currentTarget)}>
           <bdi data-no-translate>{group.label}</bdi>
         </button>
         {services.map(([event, cues]) => <div key={event.id} className="song-service-cues">

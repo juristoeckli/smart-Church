@@ -276,8 +276,8 @@ const usageExport = {
   it: ["Esporta utilizzo brani", "Brano", "Autori", "CCLI", "Totale eventi", "Data", "Ora", "Evento", "Arrangiamenti"],
 };
 
-function SongArrangementDetails({ song, initialArrangementId, planned, arrangements, files, churchToolsFiles, comments, showAll }: {
-  initialArrangementId?: string;
+export function SongArrangementDetails({ song, initialArrangementId, planned, arrangements, files, churchToolsFiles, comments, showAll }: {
+  initialArrangementId?: string | null;
   planned?: ReadonlySet<string | undefined>;
   song: WorshipSong; arrangements: readonly WorshipSongArrangement[];
   showAll: boolean;
@@ -287,7 +287,8 @@ function SongArrangementDetails({ song, initialArrangementId, planned, arrangeme
 }) {
   const [selectedId, setSelectedId] = useState(initialArrangementId);
   const defaultId = activeDefaultArrangementId(song);
-  const missingLink = Boolean(initialArrangementId && !song.arrangements.some(option => option.id === initialArrangementId));
+  // A missing cue must not silently inherit the version used by another cue of the same song.
+  const missingLink = initialArrangementId === null || Boolean(initialArrangementId && !arrangements.some(option => option.id === initialArrangementId));
   const selected = arrangements.find(arrangement => arrangement.id === selectedId)
     ?? (missingLink ? undefined : arrangements.find(arrangement => arrangement.id === defaultId) ?? arrangements[0]);
   const unavailablePlan = !arrangements.length && requiresPlannedArrangement(planned);
@@ -302,7 +303,7 @@ function SongArrangementDetails({ song, initialArrangementId, planned, arrangeme
   const arrangementLabel = `${translate("events.arrangement")} · ${song.title}`;
 
   return <>
-    {unavailablePlan && !missingLink && <small role="status">{translate("events.agendaSongUnavailable")}</small>}
+    {(initialArrangementId === null || (unavailablePlan && !missingLink)) && <small role="status">{translate("events.agendaSongUnavailable")}</small>}
     {listArrangements ? <ul className="worship-arrangements-list" aria-label={arrangementLabel}>
       {arrangements.map(arrangement => <li key={arrangement.id}>
         <button className="button button-quiet" type="button" aria-pressed={arrangement.id === selected?.id}
@@ -334,7 +335,7 @@ function SongArrangementDetails({ song, initialArrangementId, planned, arrangeme
 const emptyPlan = (): PlanDraft => ({ name: "", description: "", positions: [], items: [], active: true });
 const localizedError = (message: string) => translateModuleMessage("core-events", getActiveLanguage(), message);
 
-export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcliReport, canLookupSongSelect, canViewChurchToolsArrangementFiles, onClose, onChanged, onNotice, selectedSongId, directorySearch, selectedSongRequestId, onSelectedSongHandled, initialTemplate, contacts, staffingRoleCatalog, usageEvents, calendarIndex, today, onOpenUsageEvent, agenda, initialAgendaSong, worshipFileAccess }: { departmentId: string; csrfToken: string; canManage: boolean; onOpenCcliReport?: () => void; canLookupSongSelect?: boolean; canViewChurchToolsArrangementFiles?: boolean; contacts: Contact[]; staffingRoleCatalog: Parameters<typeof MissingRunSheetRoles>[0]["catalog"]; usageEvents?: readonly ServiceEvent[]; calendarIndex?: EventCalendarIndex; today: string; worshipFileAccess?: { canUpload: boolean }; agenda?: Pick<ServiceEvent, "title" | "timePlan">; initialAgendaSong?: { id: string; arrangementId?: string }; onOpenUsageEvent: (eventId: string, cue?: { index: number; songId: string }) => void; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void; selectedSongId?: string; directorySearch?: DirectorySearchNavigation; selectedSongRequestId?: number; onSelectedSongHandled?: (requestId: number) => void; initialTemplate?: Omit<ServicePlanTemplate, "id"> }) {
+export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcliReport, canLookupSongSelect, canViewChurchToolsArrangementFiles, onClose, onChanged, onNotice, selectedSongId, directorySearch, selectedSongRequestId, onSelectedSongHandled, initialTemplate, contacts, staffingRoleCatalog, usageEvents, calendarIndex, today, onOpenUsageEvent, agenda, initialAgendaSong, worshipFileAccess }: { departmentId: string; csrfToken: string; canManage: boolean; onOpenCcliReport?: () => void; canLookupSongSelect?: boolean; canViewChurchToolsArrangementFiles?: boolean; contacts: Contact[]; staffingRoleCatalog: Parameters<typeof MissingRunSheetRoles>[0]["catalog"]; usageEvents?: readonly ServiceEvent[]; calendarIndex?: EventCalendarIndex; today: string; worshipFileAccess?: { canUpload: boolean }; agenda?: Pick<ServiceEvent, "title" | "timePlan">; initialAgendaSong?: { id: string; arrangementId?: string | null }; onOpenUsageEvent: (eventId: string, cue?: { index: number; songId: string }) => void; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void; selectedSongId?: string; directorySearch?: DirectorySearchNavigation; selectedSongRequestId?: number; onSelectedSongHandled?: (requestId: number) => void; initialTemplate?: Omit<ServicePlanTemplate, "id"> }) {
   const staffingRoles = staffingRoleCatalog.roles;
   const filePermissions = worshipFileAccess ? {
     departmentId, csrfToken, canManage, canUpload: canManage && worshipFileAccess.canUpload,

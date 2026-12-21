@@ -24,8 +24,8 @@ function servicePlanDetails(item: NonNullable<ServiceEvent["timePlan"]>[number],
   const text = servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, event.positions ?? [], contacts).map(name => staffingPlaceholder(name) ?? name));
   return notes.length || roles.length || people.length || text || song || item.notes?.trim() ? <small>
     {song && <span style={{ display: "block" }}>
-      {openSong && !item.arrangementUnavailable ? <button type="button" className="staffing-person-link" data-no-translate
-        onClick={() => openSong(song.id, arrangement?.id ?? item.arrangementId)}>{servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage())}</button>
+      {openSong ? <button type="button" className="staffing-person-link" data-no-translate
+        onClick={() => openSong(song.id, item.arrangementUnavailable ? null : arrangement?.id ?? item.arrangementId)}>{servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage())}</button>
         : <span data-no-translate>{servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage())}</span>}
       {chart && <> · <a href={chart} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}
       {audio && <> · <a href={audio} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}
@@ -62,7 +62,7 @@ type LiveRunSheetProps = {
   noteView: NoteView;
   songs?: WorshipSong[];
   openPerson?: (id: string) => void;
-  openSong?: (id: string, arrangementId?: string) => void;
+  openSong?: (id: string, arrangementId?: string | null) => void;
   event: ServiceEvent; contacts: Contact[]; timeZone: string; departmentId: string; csrfToken: string; canManage: boolean;
 };
 

@@ -5,6 +5,7 @@ import { buildOwnDutyRows, ownDutyCsv, ownDutyPrintHtml } from "../../src/OwnDut
 import { EventAgendaGroupNotes } from "../../src/EventAgendaGroupNotes";
 import { SongTimingReview, servicePlanArrangementPatch, servicePlanSongPatch } from "../../src/WorshipArrangementDuration";
 import { PersonalRunSheets, LiveRunSheet } from "../../src/LiveRunSheet";
+import { SongArrangementDetails } from "../../src/WorshipPlanning";
 import { EventSongSequence } from "../../src/EventSongSequence";
 import { sectionItemTotals, ServicePlanHeadingEditor } from "../../src/ServicePlanHeadingEditor";
 import { CopyEventAgenda, insertAgendaItems } from "../../src/CopyEventAgenda";
@@ -128,8 +129,9 @@ async function check() {
   await waitFor(() => document.querySelectorAll("ol li").length === 2);
   button("Over scheduled time (1)").click();
   await waitFor(()=>document.querySelectorAll("ol li").length===1);
+  let catalogTarget;
   root.render(<EventSongSequence key="review" title="Sunday" context="Church" departmentId="demo"
-    timeAt={()=>"10:00"} openSong={()=>{}} songs={[timedSong,{id:"new",title:"New song",active:true,arrangements:[]}]}
+    timeAt={()=>"10:00"} openSong={(id,version)=>{catalogTarget={id,version};}} songs={[timedSong,{id:"new",title:"New song",active:true,arrangements:[]}]}
     plan={[cue,{...cue,arrangementUnavailable:true},{title:"New",songId:"new"},{title:"Hidden",songId:"new",songRestricted:true}]} />);
   await waitFor(()=>!button("Export songs") && document.querySelector("summary"));
   document.querySelector("summary").click();
@@ -148,8 +150,20 @@ async function check() {
   }
   button("Unavailable arrangement (1)").click();
   await waitFor(()=>document.querySelector("ol").textContent.includes("Selected arrangement unavailable"));
+  button("Selected arrangement unavailable").click();
+  if (catalogTarget?.id !== song.id || catalogTarget.version !== null) throw Error("Missing arrangement opened the default");
   button("Unavailable arrangement (1)").click();
   await waitFor(()=>document.querySelectorAll("ol li").length===3);
+  const alternate = {...timedSong.arrangements[0],chartUrl:"https://example.test/alternate"};
+  root.render(<SongArrangementDetails song={timedSong} initialArrangementId={catalogTarget.version}
+    planned={new Set(["band"])} arrangements={[alternate]} showAll={false} />);
+  await waitFor(()=>document.querySelector("details select"));
+  const versionPicker = document.querySelector("details select");
+  if (versionPicker.value || document.querySelector('a[href*="alternate"]') || document.body.innerText.includes("119 BPM"))
+    throw Error("An unavailable cue must require an explicit arrangement choice");
+  versionPicker.value="band";
+  versionPicker.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>document.querySelector('a[href*="alternate"]'));
   const openedPeople = [];
   const direct = viewerContactId => <EventSongSequence key={viewerContactId} viewerContactId={viewerContactId}
     plan={[{ ...cue, title: "Other", responsibleContactIds: ["other"] },

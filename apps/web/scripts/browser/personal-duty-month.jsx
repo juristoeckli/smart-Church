@@ -476,7 +476,7 @@ async function test() {
       versions.querySelector(".worship-files:not(.churchtools-arrangement-files)") || versions.querySelector('a[href*="unsafe"]'))
     throw Error("Incorrect imported rehearsal access");
   if (versions.querySelectorAll(".staffing-person-link").length !== 3 ||
-      !versions.querySelector(".staffing-person-link:disabled")?.textContent.includes("unavailable") ||
+      ![...versions.querySelectorAll(".staffing-person-link:enabled")].some(item=>item.textContent.includes("unavailable")) ||
       !versions.textContent.includes("Key: G") || !versions.textContent.includes("Key: D") ||
       versions.textContent.includes("Cancelled report")) throw Error("Wrong arrangements " + versions.textContent);
   if (versions.querySelector(".song-reminder-draft")) throw Error("Unexpected reminder permission");

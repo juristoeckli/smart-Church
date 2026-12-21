@@ -87,7 +87,7 @@ export function EventSongSequence({ onShowCue, plan, viewerContactId, positions 
   viewerContactId?: string;
   songs: WorshipSong[];
   timeAt: (item: ServicePlanItem, index: number) => string;
-  openSong: (id: string, arrangementId?: string) => void;
+  openSong: (id: string, arrangementId?: string | null) => void;
 }) {
   const [personFilter, setPersonFilter] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
@@ -280,7 +280,7 @@ export function EventSongSequence({ onShowCue, plan, viewerContactId, positions 
       return <li value={order + 1} key={item.agendaItemId ?? index}>
         {context.length > 0 && <div data-no-translate>{context.join(" · ")}</div>}
         <button type="button" className="staffing-person-link" data-no-translate
-          disabled={item.arrangementUnavailable} onClick={() => openSong(song.id, arrangement?.id ?? item.arrangementId)}>{servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage())}</button>
+          onClick={() => openSong(song.id, item.arrangementUnavailable ? null : arrangement?.id ?? item.arrangementId)}>{servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage())}</button>
         {length && <small> · {translate("events.arrangementDurationValue").replace("{duration}", length)}</small>}
         {warnings.length > 0 && <div><strong>{warnings.join(" · ")}</strong></div>}
         {overrun && <div><strong>{overrunLabel} {overrun}</strong></div>}
