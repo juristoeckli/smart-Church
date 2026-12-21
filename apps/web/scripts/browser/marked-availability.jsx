@@ -1,5 +1,6 @@
 import { MultiEventStaffing } from "../../src/MultiEventStaffing";
 import React from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { MarkedAvailabilityReview } from "../../src/VolunteerAvailability";
 
@@ -135,6 +136,23 @@ async function check() {
   await delay(150);
   if (calls.slice(beforeResume).join() !== "3,4,5,6" || !panel.textContent.includes("7 / 7") ||
       panel.querySelectorAll("li").length !== 1) throw Error("Resume lost progress");
+  async function shortReview(departmentId, events) {
+    flushSync(() => root.render(<MarkedAvailabilityReview marked={new Set(["5", "6"])} schedule={events}
+      departmentId={departmentId} onOpenSlot={() => {}} onReload={async () => {}} t={s => s} />));
+    await delay(100);
+    const scanPanel = document.querySelector(".marked-availability-scan");
+    if (!scanPanel || scanPanel.querySelector(".availability-csv")) throw Error("Missing short scan or retained results");
+    return scanPanel;
+  }
+  async function scanShort(scanPanel) {
+    scanPanel.querySelector("button").click();
+    await delay(100);
+    if (!scanPanel.textContent.includes("2 / 2") || !scanPanel.querySelector(".availability-csv"))
+      throw Error("Single page availability scan failed");
+  }
+  await scanShort(await shortReview("d", schedule));
+  await scanShort(await shortReview("other", schedule));
+  const lastPanel = await shortReview("other", schedule.map(event => event.id === "6" ? {...event, rosterRevision:"2"} : event));
   const audio = { name: "Audio", staffingRoleId: "audio", canEditAssignment: true };
   const filled = { ...audio, contactId: "other", responseStatus: "accepted" };
   const declined = { ...filled, responseStatus: "declined", qualificationIds: ["dated"] };
@@ -183,17 +201,17 @@ async function check() {
       reasons: previews.length === 1 ? [] : [["absence", "qualification"], ["qualification"], []][Number(eventId)],
     })) });
   };
-  root.render(<MultiEventStaffing qualifications={[
+  flushSync(() => root.render(<MultiEventStaffing qualifications={[
     { id: "dated", active: true, name: "Sound", contactIds: ["lee"], expirations: { lee: dates[0].eventDate } },
     { id: "pending", active: true, name: "Safety", contactIds: ["lee"], requiresVerification: true },
   ]} schedule={[...dates, otherDuty]} onOpenSlot={(event, index) => { openedConflict = [event.id, index]; }} markedEvents={dates} eventIds={[...dates.map(e => e.id), "missing"]}
     roles={[{ id: "audio", name: "Audio" }]} groups={[]} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example" }, { id: "zoe", firstName: "Zoe", lastName: "Example" }, { id: "old", firstName: "Archived", archivedAt: "2026-01-01" }]}
-    departmentId="site" csrfToken="test" t={key => key} onApplied={(_, keep) => { kept = keep; }} />);
+    departmentId="site" csrfToken="test" t={key => key} onApplied={(_, keep) => { kept = keep; }} />));
   async function until(find) {
     for (let i = 0; i < 100; i++) { const result = find(); if (result) return result; await delay(10); }
     throw Error("Missing " + find + " " + document.body.textContent);
   }
-  const bulk = await until(() => !panel.isConnected && document.querySelector(".event-multi-staffing"));
+  const bulk = await until(() => !lastPanel.isConnected && document.querySelector(".event-multi-staffing"));
   bulk.querySelector("summary").click();
   for (const value of ["audio", "lee"]) {
     const select = await until(() => bulk.querySelector('option[value="' + value + '"]')?.parentElement.closest("select"));

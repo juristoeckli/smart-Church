@@ -204,9 +204,9 @@ export function MarkedAvailabilityReview({ marked, ...props }: ReviewProps & { m
     <summary>{title} · {selected.length}</summary>
     {open && <>
       {marked.size > selected.length && <p>{omitted} · {marked.size - selected.length}</p>}
-      {count > 1 && <MarkedAvailabilityScan schedule={props.schedule} allDay={props.t("All day")} onOpenSlot={props.onOpenSlot} departmentId={props.departmentId} selected={selected}
-        key={JSON.stringify(selected.map(event => [event.id, event.rosterRevision, event.eventDate, event.startTime, event.endTime,
-          event.isAllDay, event.positions?.map(slot => [slot.name, slot.contactId, slot.responseStatus ?? slot.sourceResponseStatus])]))}
+      {count > 0 && <MarkedAvailabilityScan schedule={props.schedule} allDay={props.t("All day")} onOpenSlot={props.onOpenSlot} departmentId={props.departmentId} selected={selected}
+        key={JSON.stringify([props.departmentId, selected.map(event => [event.id, event.rosterRevision, event.eventDate, event.startTime, event.endTime,
+          event.isAllDay, event.positions?.map(slot => [slot.name, slot.category, slot.contactId, slot.responseStatus ?? slot.sourceResponseStatus])])])}
         review={index => { setPage(Math.floor(index / 5)); setRevision(n => n + 1); }} />}
       {count > 0 && <div className="event-actions">
         {count > 1 && <>
