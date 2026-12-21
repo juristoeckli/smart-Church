@@ -1467,10 +1467,11 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     setStaffingComparison(current => ({ ...current, onlyMarked: false }));
   }
   const markedStaffingEventIds = [...staffingComparison.marked].sort();
-  const markedMailEvents = comparisonAvailable && canEmailStaff && eventsDepartmentId === departmentId && markedStaffingEventIds.length
-    ? events.filter(item => staffingComparison.marked.has(item.id) && !item.cancelledAt)
+  const markedScheduleEvents = comparisonAvailable && eventsDepartmentId === departmentId && markedStaffingEventIds.length
+    ? events.filter(item => staffingComparison.marked.has(item.id))
       .sort((a, b) => a.eventDate.localeCompare(b.eventDate) || a.startTime.localeCompare(b.startTime))
     : [];
+  const markedMailEvents = canEmailStaff ? markedScheduleEvents.filter(item => !item.cancelledAt) : [];
   const matchingResponsibleEvents = filteredEvents.filter(event => responsibleMatches(event)
     && (!comparingStaffing || staffingComparison.marked.has(event.id)));
 
@@ -1510,7 +1511,12 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const visibleRosterIds = comparisonAvailable && !isLoading && !loadError && eventsDepartmentId === departmentId
     ? (staffingMatrix ? staffingMatrix.rows.map(row => row.event.id) : (scheduleView === "month" ? calendarEvents : dutyRosterEvents).map(event => event.id)) : [];
   const visibleMarked = visibleRosterIds.filter(id => staffingComparison.marked.has(id)).length;
-  const outsideCount = staffingComparison.marked.size - visibleMarked;
+  const visibleEventIds = new Set(visibleRosterIds);
+  const outsideEvents = markedScheduleEvents.filter(event => !visibleEventIds.has(event.id));
+  const unmarkOutside = {
+    en: "Unmark events outside this view", de: "Markierungen ausserhalb dieser Ansicht aufheben",
+    fr: "Désélectionner les événements hors de cette vue", it: "Deseleziona gli eventi fuori da questa vista",
+  }[getActiveLanguage()];
   const [markVisible, unmarkVisible, outsideLabel] = {
     en: ["Mark visible events", "Unmark visible events", "Marked outside this view"],
     de: ["Sichtbare Anlässe markieren", "Sichtbare Markierungen aufheben", "Ausserhalb dieser Ansicht markiert"],
@@ -2558,8 +2564,20 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                   onClick={() => changeVisibleMarks(true)}>{markVisible} ({visibleRosterIds.length - visibleMarked})</button>}
                 {visibleMarked > 0 && <button className="button button-secondary" type="button"
                   onClick={() => changeVisibleMarks(false)}>{unmarkVisible} ({visibleMarked})</button>}
-                {comparisonAvailable && !isLoading && !loadError && eventsDepartmentId === departmentId && outsideCount > 0 &&
-                  <small role="status">{outsideLabel} · {outsideCount}</small>}
+                {comparisonAvailable && !isLoading && !loadError && eventsDepartmentId === departmentId && outsideEvents.length > 0 &&
+                  <details className="event-outside-selection">
+                    <summary>{outsideLabel} · {outsideEvents.length}</summary>
+                    {outsideEvents.map(event => <div className="event-duty-quick-filters" key={event.id}>
+                      <CompareStaffingEvent event={event} checked onToggle={toggleStaffingEvent} />
+                      <button type="button" className="button button-secondary" onClick={() => openScheduleEvent(event)}>
+                        {formatEventDate(event.eventDate)} · {eventTimeLabel(event)} · <bdi data-no-translate>{event.title}</bdi>
+                      </button>
+                    </div>)}
+                    <button type="button" className="button button-secondary" onClick={() => setStaffingComparison(current => {
+                      const marked = new Set([...current.marked].filter(id => visibleEventIds.has(id)));
+                      return { marked, onlyMarked: marked.size > 0 && current.onlyMarked };
+                    })}>{unmarkOutside} ({outsideEvents.length})</button>
+                  </details>}
                 {comparisonAvailable && staffingComparison.marked.size > 0 && <>
                   {canManage && !isLoading && !loadError && eventsDepartmentId === departmentId && csrfToken &&
                     <MarkedEventCancellation visibleIds={visibleRosterIds} key={JSON.stringify([departmentId, ...markedStaffingEventIds])}

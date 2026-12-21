@@ -237,9 +237,17 @@ async function test() {
   await waitFor(() => marks().every(input => !input.checked) && document.querySelectorAll(".event-multi-staffing").length === 1);
   move(2);
   await waitFor(() => marks()[0]?.checked);
-  marks()[0].click();
   move(0);
   await waitFor(() => marks().length > 1);
+  const outside = () => document.querySelector(".event-outside-selection");
+  if (!outside()?.textContent.includes("Next gathering")) throw Error("Hidden selection missing");
+  outside().querySelector("summary").click();
+  marks()[0].click();
+  await waitFor(() => marks()[0].checked);
+  markAction("Unmark events outside this view").click();
+  await waitFor(() => !outside() && marks()[0].checked);
+  marks()[0].click();
+  await waitFor(() => !markAction("Clear selection"));
   const rosterExport = () => document.querySelector(".month-roster-export").click();
   rosterExport();
   if (filename !== "event-staffing-" + today.slice(0, 7) + ".csv" || !blob.content.includes("Jo Lee") ||
