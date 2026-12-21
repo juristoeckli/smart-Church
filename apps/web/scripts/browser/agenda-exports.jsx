@@ -391,6 +391,23 @@ async function check() {
   await waitFor(() => !button("Add vacant position"));
   root.render(<Fixture />);
   await waitFor(() => button("Export my view") && !button("Export my view").disabled);
+  {
+  const search = [...document.querySelectorAll("label")].find(el => el.textContent.includes("Search run sheet")).querySelector("input");
+  const searchPlan = text => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(search, text);
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  searchPlan("opening imported Pat video");
+  await waitFor(() => document.querySelectorAll("tr[data-cue-index]").length === 1);
+  if (!document.querySelector("table").innerText.includes("Finale")) throw Error("Wrong run sheet search");
+  button("Print my view").click();
+  if (!printed.includes("Finale") || printed.includes("Solo") || printed.includes("opening imported")) throw Error("Wrong search print");
+  searchPlan("local mic");
+  await waitFor(() => !document.querySelector("tr[data-cue-index]"));
+  if (!button("Export my view").disabled) throw Error("Hidden team notes matched");
+  search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await waitFor(() => document.querySelectorAll("tr[data-cue-index]").length === 3);
+  }
   const filter = [...document.querySelectorAll("label")].find(el => el.textContent.includes("Only items with notes"));
   filter.querySelector("input").click();
   for (const [id, yes, no, item, hidden] of [

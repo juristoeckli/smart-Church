@@ -94,6 +94,14 @@ async function test() {
       !["No matching position · Stage", "Declined · Band · #1", "Awaiting response · Video · #4", "Unassigned · Audio · #3"]
         .every(label => affected[0].textContent.includes(label)) ||
       affected.some(row => /Private song|Unassigned · Guest/.test(row.textContent))) throw Error("Incorrect combined review");
+  const cueSearch = document.querySelector('#event-detail-agenda input[type="search"]');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(cueSearch, "missing-role-search");
+  cueSearch.dispatchEvent(new Event("input", { bubbles: true }));
+  await tick();
+  if (document.querySelector("tr[data-cue-index]") || document.body.textContent.includes("Prepare reminders for visible duties"))
+    throw Error("Filtered-out duties remained in reminders");
+  cueSearch.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await tick();
   const followUp = [...document.querySelectorAll("#event-detail-agenda button")].find(el =>
     el.textContent.includes("Prepare reminders for visible duties (1)"));
   if (!followUp || followUp.disabled) throw Error("Missing run sheet reminder");

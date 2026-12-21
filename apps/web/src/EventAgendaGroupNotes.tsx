@@ -5,6 +5,7 @@ import type { CueStaffingIssue } from "./RunSheetStaffing";
 import { roleKey } from "./service-plan-responsibility-ui";
 import { Fragment, useImperativeHandle, useLayoutEffect, type Ref, useRef, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { getActiveLanguage, translate } from "./i18n";
+import { eventSearchTerms } from "./staffing-directory";
 import { ArrowDown, ArrowUp, Pencil, Plus, X } from "lucide-react";
 
 type Column = { key: string; label: string };
@@ -53,8 +54,16 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
   const [print, warning] = printLabels[getActiveLanguage()];
   const { focus, setFocus } = noteView;
   const [notesOnly, setNotesOnly] = useState(false);
+  const [query, setQuery] = useState("");
+  const terms = eventSearchTerms(query);
+  const [searchLabel, filteredLabel] = {
+    en: ["Search run sheet and visible team notes", "Search results"],
+    de: ["Ablauf und sichtbare Teamnotizen durchsuchen", "Suchergebnisse"],
+    fr: ["Rechercher dans le déroulé et les notes visibles", "Résultats de recherche"],
+    it: ["Cerca nella scaletta e nelle note visibili", "Risultati della ricerca"],
+  }[getActiveLanguage()];
   const [assignment, setAssignment] = useState("");
-  const [jump, setJump] = useState<{ index: number; trigger: HTMLButtonElement | undefined; origin: "staffing" | "song"; restore?: { notesOnly: boolean; assignment: string } }>();
+  const [jump, setJump] = useState<{ index: number; trigger: HTMLButtonElement | undefined; origin: "staffing" | "song"; restore?: { query: string; notesOnly: boolean; assignment: string } }>();
   useLayoutEffect(() => {
     if (!jump) return;
     const row = table.current?.querySelector<HTMLTableRowElement>(`tr[data-cue-index="${jump.index}"]`);
@@ -63,6 +72,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
   }, [jump]);
   function returnToSource() {
     if (jump?.restore) {
+      setQuery(jump.restore.query);
       setNotesOnly(jump.restore.notesOnly);
       setAssignment(jump.restore.assignment);
     }
@@ -186,21 +196,31 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
       : [name, first.time, first.title, "#" + cues.map(i => i + 1).join(", #")].filter(Boolean).join(" · "));
   }
   const filterNotes = notesOnly && choicesForView.length > 0;
-  const filtered = filterNotes || Boolean(assignment);
-  const scope = [selection.label || all, assignments.get(assignment) ?? personOptions.get(assignment) ?? issueOptions.get(assignment), filterNotes && withNotes].filter(Boolean).join(" · ");
+  const filtered = filterNotes || Boolean(assignment) || terms.length > 0;
+  const scope = [selection.label || all, assignments.get(assignment) ?? personOptions.get(assignment) ?? issueOptions.get(assignment), filterNotes && withNotes, terms.length > 0 && filteredLabel].filter(Boolean).join(" · ");
   const visible = new Set<number>();
   const pendingSlots = new Set<number>();
   const sectionTitles = new Map<number, string>();
+  let sectionName = "";
   let heading: number | undefined;
   let section: string | undefined;
   if (filtered) for (const [index, row] of rows.entries()) {
     if (row.isHeading) {
+      sectionName = row.title;
       heading = index;
       section = undefined;
       continue;
     }
     // Older plans attach the section label to the first item, which may be filtered out.
-    if (row.section) section = row.section;
+    if (row.section) sectionName = section = row.section;
+    if (terms.length) {
+      const text = eventSearchTerms([sectionName, row.title, row.time, ...(row.roles ?? []),
+        ...(row.people ?? []).map(person => person.name),
+        ...local.map(column => row.itemId && notes.get(noteKey(row.itemId, column.key))),
+        ...imported.flatMap(label => row.itemId ? importedCells.get(noteKey(row.itemId, label)) ?? [] : []),
+      ].filter(Boolean).join(" ")).join(" ");
+      if (!terms.every(term => text.includes(term))) continue;
+    }
     const id = row.itemId;
     if (assignment === "mine" && !row.mine) continue;
     if (assignment.startsWith("issue:") && !row.staffingIssues?.some(matchesIssue)) continue;
@@ -272,8 +292,9 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     show(index, trigger, origin = "song") {
       if (!rows[index] || rows[index].isHeading) return;
       const hidden = filtered && !visible.has(index);
-      setJump({ index, trigger, origin, restore: jump?.restore ?? (hidden ? { notesOnly, assignment } : undefined) });
+      setJump({ index, trigger, origin, restore: jump?.restore ?? (hidden ? { query, notesOnly, assignment } : undefined) });
       if (hidden) {
+        setQuery("");
         setNotesOnly(false);
         setAssignment("");
       }
@@ -316,6 +337,19 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     </details>}
     {missing && !loading && !error && !choicesForView.length && <p role="status">{unavailableTeam()}</p>}
     <div className="form-actions">
+      <label>{searchLabel}
+        <input type="search" value={query} disabled={managingColumns}
+          onChange={event => { setJump(undefined); setQuery(event.target.value); }}
+          onKeyDown={event => {
+            if (event.key === "Enter") event.preventDefault();
+            if (event.key === "Escape" && query) {
+              event.stopPropagation();
+              event.preventDefault();
+              setJump(undefined);
+              setQuery("");
+            }
+          }} />
+      </label>
       {(assignments.size > 0 || personOptions.size > 0 || assignment) && <label>{responsibility}
         <select value={assignment} disabled={managingColumns} onChange={event => {
           setJump(undefined);
@@ -374,7 +408,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
       {pdfState === "failed" && <p role="alert">{pdfFailure}</p>}
       {blocked && <p role="alert">{warning}</p>}
     </div>
-    {filtered && !visible.size && <p role="status">{assignment ? none : empty}</p>}
+    {filtered && !visible.size && <p role="status">{assignment || terms.length ? none : empty}</p>}
     {jump && <button type="button" className="button button-secondary" onClick={returnToSource}>
       {jump.origin === "staffing"
         ? ({ en: "Back to staffing", de: "Zurück zur Besetzung", fr: "Retour aux affectations", it: "Torna agli incarichi" })[getActiveLanguage()]
