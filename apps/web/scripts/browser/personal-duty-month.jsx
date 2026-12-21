@@ -77,7 +77,7 @@ async function test() {
   const calendar = () => document.querySelector(".schedule-calendar");
   const exportButton = () => [...calendar().querySelectorAll("button")].find(b => b.textContent.includes("Export my duties"));
   await waitFor(() => document.querySelector(".schedule-calendar-event"));
-  if (document.querySelector(".calendar-roster-toggle")) throw Error("Manager roster shown to member");
+  if (document.querySelector(".calendar-roster-toggle, .month-roster-export, .month-roster-print")) throw Error("Manager roster shown to member");
   if (exportButton()) throw Error("Unexpected personal export");
   const search = document.querySelector('input[aria-label="Search services and events"]');
   function findServices(query) {
@@ -220,7 +220,29 @@ async function test() {
   (await waitFor(() => document.querySelector(".calendar-roster-toggle input"))).click();
   const band = await waitFor(() => document.querySelector('.calendar-roster-slot[aria-label^="Gathering · Band #2"]'));
   if (!band.textContent.includes("Jo Lee")) throw Error("Missing volunteer label " + band.textContent);
-  band.click();
+  const rosterExport = () => document.querySelector(".month-roster-export").click();
+  rosterExport();
+  if (filename !== "event-staffing-" + today.slice(0, 7) + ".csv" || !blob.content.includes("Jo Lee") ||
+      !blob.content.includes("Lighting") || blob.content.includes("Next gathering")) throw Error("Wrong manager calendar export");
+  const plannerSearch = document.querySelector('input[aria-label="Search services and events"]');
+  const setQuery = value => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(plannerSearch, value);
+    plannerSearch.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  setQuery("Rehearsal");
+  await waitFor(() => document.querySelectorAll(".calendar-roster-slot").length === 1);
+  rosterExport();
+  if (!blob.content.includes("Lighting") || blob.content.includes("Band")) throw Error("Ignored roster filter");
+  let html;
+  const originalOpen = window.open;
+  window.open = () => ({ document: { open() {}, write(text) { html = text; }, close() {} } });
+  document.querySelector(".month-roster-print").click();
+  window.open = originalOpen;
+  const printed = new DOMParser().parseFromString(html, "text/html");
+  if (!printed.querySelector("h1").textContent.includes(today.slice(0, 7)) || printed.querySelectorAll("tbody tr").length !== 1 ||
+      !printed.querySelector("tbody").textContent.includes("Lighting")) throw Error("Incorrect printed month");
+  setQuery("");
+  (await waitFor(() => document.querySelector('.calendar-roster-slot[aria-label^="Gathering · Band #2"]'))).click();
   await waitFor(() => document.activeElement.id === "event-role-row-1" && document.activeElement.textContent.includes("Band"));
   root.unmount();
   document.body.textContent = "PASS personal duty month";
