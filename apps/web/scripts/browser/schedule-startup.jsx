@@ -218,6 +218,30 @@ async function checkSchedule() {
   if (!refreshed?.textContent.includes("Updated Leader") || !refreshed.textContent.includes("New Operator") ||
       /Pastor Example|Guest Example|Second Example/.test(refreshed.textContent))
     throw Error("Open event retained previous pastor after refresh");
+  const normalFetch = window.fetch;
+  window.fetch = async (url, options) => {
+    if (url !== "/api/events") return normalFetch(url, options);
+    requests.push(url);
+    return Response.json({error:"Offline"}, {status:503});
+  };
+  await refreshSchedule(true);
+  if (!document.querySelector(".event-details-modal")?.textContent.includes("Updated Leader"))
+    throw Error("Failed request dismissed the last successful roster");
+  let releaseRetry;
+  const oldRoster = Response.json(events);
+  window.fetch = (url, options) => url === "/api/events"
+    ? new Promise(resolve => { releaseRetry = () => resolve(oldRoster); })
+    : normalFetch(url, options);
+  flushSync(() => document.querySelector(".event-retry").click());
+  window.fetch = normalFetch;
+  events[importedIndex] = {...events[importedIndex], pastorNames:["Latest Leader"],
+    positions:[{name:"Pastor", assigneeName:"Latest Leader"}]};
+  await refreshSchedule(false);
+  releaseRetry();
+  await new Promise(resolve => setTimeout(resolve, 80));
+  const latest = document.querySelector(".event-details-modal");
+  if (!latest?.textContent.includes("Latest Leader") || latest.textContent.includes("New Operator"))
+    throw Error("Slow retry overwrote newer staffing");
   events.splice(importedIndex, 1);
   await refreshSchedule(true);
   if (document.querySelector(".event-details-modal")) throw Error("Removed event retained stale staffing");

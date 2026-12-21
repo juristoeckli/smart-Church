@@ -1241,7 +1241,11 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     || localResponsibleContactIds.some(id => !initialLocalResponsibleContactIds.includes(id));
 
 
+  const scheduleRequest = useRef(0);
   async function loadEvents(signal?: AbortSignal, background = false, onLoaded?: (events: ServiceEvent[]) => void) {
+    if (signal?.aborted) return;
+    const request = ++scheduleRequest.current;
+    const currentRequest = () => request === scheduleRequest.current && !signal?.aborted;
     // Keep the marked roster panel mounted while it reloads. Unmounting aborts its own request.
     if (!background) setIsLoading(true);
     setLoadError("");
@@ -1251,7 +1255,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       if (!response.ok || !Array.isArray(result)) {
         throw new Error(!Array.isArray(result) ? result.error ?? "Could not load services and events." : "Could not load services and events.");
       }
-      if (signal?.aborted) return;
+      if (!currentRequest()) return;
       setEvents(result);
       onLoaded?.(result);
       // A successful refresh can remove an event or revoke access to its roster.
@@ -1260,14 +1264,16 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       setEventsDepartmentId(departmentId);
       const swapsResponse = await fetch("/api/event-position-swaps", { headers: { "x-department-id": departmentId }, signal });
       const swapsData = await swapsResponse.json() as EventPositionSwap[] | { error?: string };
+      if (!currentRequest()) return;
       if (swapsResponse.ok && Array.isArray(swapsData)) setPositionSwaps(swapsData);
       const resourceResponse = await fetch("/api/resources", { headers: { "x-department-id": departmentId }, signal });
       const resourceData = await resourceResponse.json() as BookableResource[];
-      if (resourceResponse.ok && Array.isArray(resourceData)) setResources(resourceData.filter((resource) => resource.active));
+      if (currentRequest() && resourceResponse.ok && Array.isArray(resourceData)) setResources(resourceData.filter((resource) => resource.active));
     } catch (error) {
-      if (!signal?.aborted) setLoadError(error instanceof Error ? error.message : "Could not load services and events.");
+      if (currentRequest()) setLoadError(error instanceof Error ? error.message : "Could not load services and events.");
     } finally {
-      if (!background && !signal?.aborted) setIsLoading(false);
+      // A background refresh can supersede a foreground request that set the loading state.
+      if (request === scheduleRequest.current) setIsLoading(false);
     }
   }
 
