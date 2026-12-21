@@ -311,6 +311,6 @@ export function StaffingRosterMatrix({ onOpenCue, onPendingDraft, departmentId, 
         })}
       </tr>)}</tbody>
     </table></div>
-    <StaffingCoverage onOpenCue={onOpenCue} onPendingDraft={onPendingDraft} renderPlanner={renderPlanner} matrix={matrix} onOpenSlot={onOpenSlot} onNotice={onNotice} />
+    <StaffingCoverage departmentId={departmentId} onOpenCue={onOpenCue} onPendingDraft={onPendingDraft} renderPlanner={renderPlanner} matrix={matrix} onOpenSlot={onOpenSlot} onNotice={onNotice} />
   </section>;
 }

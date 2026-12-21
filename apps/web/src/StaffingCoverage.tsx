@@ -1,4 +1,5 @@
 import { Fragment, useState, type ReactNode } from "react";
+import { RosterTeamNotes } from "./RosterTeamNotes";
 import { scheduledRoleCues } from "./RunSheetStaffing";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage } from "./i18n";
@@ -132,7 +133,8 @@ export type PendingDraft = (slots: { event: ServiceEvent; index: number }[], res
 
 export type OpenRosterCue = (event: ServiceEvent, cue: import("./module-registry").EventCueTarget) => void;
 
-export function StaffingCoverage({ onOpenCue, matrix, onOpenSlot, onNotice, renderPlanner, onPendingDraft }: {
+export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, onNotice, renderPlanner, onPendingDraft }: {
+  departmentId: string;
   onOpenCue?: OpenRosterCue;
   onPendingDraft?: PendingDraft;
   renderPlanner?: CoveragePlanner;
@@ -486,12 +488,16 @@ export function StaffingCoverage({ onOpenCue, matrix, onOpenSlot, onNotice, rend
             ? <button type="button" className="staffing-person-link" aria-label={[value, row.cells[0], row.cells[5], "#" + (row.index + 1)].join(" · ")}
                 onClick={() => onOpenSlot(row.event, row.index)}>{value}</button>
             : showPlan && onOpenCue && i === row.cells.length - 1
-              ? row.cues.map(cue => <div key={cue.index}>
+              ? <>{row.cues.map(cue => <div key={cue.index}>
                 <button type="button" className="staffing-person-link"
                   onClick={() => onOpenCue(row.event, { role: row.roleName, label: cue.label, agendaItemId: cue.agendaItemId })}>
                   {cue.label}
                 </button>
-              </div>) : value}</td>)}
+              </div>)}
+                {row.categoryKey && row.cues.some(cue => cue.agendaItemId) && <RosterTeamNotes
+                  key={JSON.stringify([departmentId, row.event.id, row.event.sharedAgendaSourceId, row.categoryKey, row.index, row.roleName, row.cues.map(cue => cue.agendaItemId)])}
+                  departmentId={departmentId} eventId={row.event.id} category={row.categoryKey} cues={row.cues} />}
+              </> : value}</td>)}
         </tr>)}</tbody>
       </table>
     </div> : <div className="table-scroll"><table className="people-table">

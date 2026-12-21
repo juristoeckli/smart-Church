@@ -12,7 +12,17 @@ const schedule = [early, late, { ...late, id: "c", cancelledAt: "2026-10-01" }, 
 const matrix = buildStaffingMatrix([early], [{ id: "person", firstName: "Lee", lastName: "Example" }],
   () => true, d => d, event => event.startTime);
 let opened, reviewed, calls = 0;
+let noteReads = 0;
 window.fetch = async (path, options) => {
+  if (path === "/api/events/b/agenda-group-notes" && options.headers["x-department-id"] === "dept") {
+    if (++noteReads > 1) return Response.json({}, { status: 403 });
+    return Response.json({ columns: [{ key: "tech", label: "Tech" }, { key: "stage", label: "Stage" }],
+      notes: [{ itemId: "camera-cue", category: "Tech", note: "Local camera note" },
+        { itemId: "other", category: "Tech", note: "Wrong cue" },
+        { itemId: "camera-cue", category: "Stage", note: "Wrong team" }],
+      importedNotes: [{ itemId: "camera-cue", category: "TECH", note: "Imported camera note" },
+        { itemId: "camera-cue", category: "Other", note: "Unrelated source" }] });
+  }
   calls++;
   if (path !== "/api/events/a/volunteer-conflicts" || options.headers["x-department-id"] !== "dept") throw Error("Wrong absence scope");
   const conflict = { positionIndex: 0, name: "Audio", contactId: "person", absent: true };
@@ -373,6 +383,12 @@ async function check() {
   if (cueRows.length !== 2 || !cueRows[0].textContent.includes("Camera <2>") ||
       !cueRows[0].textContent.includes("09:00") || !cueRows[1].textContent.includes("10:00"))
     throw Error("Wrong cue list " + coveragePanel.querySelector("tbody").textContent);
+  if (noteReads) throw Error("Eager team note access");
+  const notePanel = cueRows[1].querySelector(".roster-team-notes");
+  notePanel.querySelector("summary").click();
+  await pause();
+  if (!notePanel.textContent.includes("Local camera note") || !notePanel.textContent.includes("Imported camera note") ||
+      /Wrong|Unrelated/.test(notePanel.textContent)) throw Error("Unexpected note scope " + notePanel.textContent);
   bulkButton("Select all linked duties").click();
   await pause();
   bulkButton("Review email for selected duties").click();
@@ -386,6 +402,11 @@ async function check() {
       !cueCsv.includes("Run sheet cues by role")) throw Error("Cue CSV " + cueCsv);
   bulkButton("Print positions").click();
   if (!reportHtml.includes("Camera &lt;2&gt;") || reportHtml.includes("Hidden cue")) throw Error("Cue print");
+  if (cueCsv.includes("camera note") || reportHtml.includes("camera note")) throw Error("Notes leaked into exports");
+  notePanel.querySelector("button").click();
+  await pause();
+  if (!notePanel.textContent.includes("Notes unavailable") || notePanel.textContent.includes("camera note"))
+    throw Error("Revoked notes retained");
   await filterCues("without");
   if (coveragePanel.querySelectorAll("tbody tr").length !== 4 || coveragePanel.querySelector("tbody input:checked") ||
       coveragePanel.querySelector("tbody").textContent.includes("Hidden cue")) throw Error("Restricted cue or stale selection");
