@@ -384,16 +384,26 @@ try {
     console.log("PASS single occurrence generation, moved dates, extra dates, cancellations, repeat and bulk preview");
     await db.query(`ALTER TABLE church_groups ADD description text, ADD starts_on date, ADD ends_on date;
       CREATE TEMP TABLE group_join_requests(id uuid)`);
-    const signupGroups=()=>calendarApp.inject({method:"POST",url:base+"appointments/"+seriesId+"/registration-groups",payload:{throughDate:"2026-12-03"}});
+    const signupGroups=(preview=false,expectedDates)=>calendarApp.inject({method:"POST",url:base+"appointments/"+seriesId+"/registration-groups"+(preview?"/preview":""),payload:{throughDate:"2026-12-03",expectedDates}});
+    assert.equal((await signupGroups(true)).statusCode,403);
     assert.equal((await signupGroups()).statusCode,403);
     manageGroups=true;
-    const groupsResult=await signupGroups();
+    const previewGroups=await signupGroups(true);
+    assert.equal(previewGroups.statusCode,200,previewGroups.body);
+    const dates=previewGroups.json().eligible.map(({original,startsAt})=>original+"/"+startsAt);
+    assert.equal(dates.length,3);
+    assert.ok(dates.includes(selected+"/2026-12-04T12:00:00"));
+    await db.query(`UPDATE church_calendar_appointment_exceptions SET overrides=overrides || '{"startsAt":"2026-12-04T12:30"}' WHERE appointment_id=$1 AND NOT cancelled`,[seriesId]);
+    assert.equal((await signupGroups(false,dates)).statusCode,409);
+    assert.equal((await db.query("SELECT * FROM church_groups WHERE department_id=$1 AND status='draft'",[dept])).rowCount,0);
+    const refreshedDates=(await signupGroups(true)).json().eligible.map(({original,startsAt})=>original+"/"+startsAt);
+    const groupsResult=await signupGroups(false,refreshedDates);
     assert.equal(groupsResult.statusCode,200,groupsResult.body);
     const drafts=groupsResult.json().generated;
     assert.equal(drafts.length,3);
     assert.equal(groupsResult.json().skippedCancelled,1);
     const movedGroup=drafts.find(group=>group.original===selected);
-    assert.equal(movedGroup.startsAt,"2026-12-04T12:00:00");
+    assert.equal(movedGroup.startsAt,"2026-12-04T12:30:00");
     const savedGroups=await db.query(`SELECT g.status,g.public_signup_enabled,g.starts_on::text,e.overrides->>'linkedEventId' AS service
       FROM church_groups g JOIN church_calendar_appointment_exceptions e ON e.overrides->>'signupGroupId'=g.id::text
       WHERE e.appointment_id=$1 AND g.id=$2`,[seriesId,movedGroup.groupId]);
