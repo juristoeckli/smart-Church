@@ -38,7 +38,7 @@ async function test() {
       { title: "Closing", position: "Moderation" },
     ], positions: [
       { name: "Predigt", contactId: "pastor", sourcePastorName: "Alex Example", sourceResponseStatus: "accepted" },
-      { name: "Band", contactId: "archived", sourceAssigneeName: "Sam Example", sourceResponseStatus: calls.length === 1 ? "pending" : "accepted" },
+      { name: "Band", staffingRoleDescription: "Bring cables\nSoundcheck at 09:00", contactId: "archived", sourceAssigneeName: "Sam Example", sourceResponseStatus: calls.length === 1 ? "pending" : "accepted" },
       { name: "Audio", contactId: "hidden", sourceResponseStatus: "accepted", sourceAssigneeName: "Name hidden in ChurchTools", assigneeName: "Private person" },
       { name: "Video", category: "Média", staffingRoleId: "camera" },
       { name: "Video", category: "Média", staffingRoleId: "camera" },
@@ -68,6 +68,10 @@ async function test() {
     throw Error("Search could submit the appointment editor");
   if (team().includes("Restricted heading") || team().includes("Restricted cue") || document.querySelectorAll(".calendar-role-cues").length !== 5)
     throw Error("Wrong visible run-sheet items");
+  find("band soundcheck");
+  await waitFor(() => document.querySelectorAll(".church-calendar-event-link").length === 1);
+  if (document.querySelector(".staffing-role-description")?.textContent !== "Bring cables\nSoundcheck at 09:00" ||
+      !team().includes("Sam Example")) throw Error("Missing role instructions");
   find("Camera change");
   await waitFor(() => document.querySelectorAll(".church-calendar-event-link").length === 2);
   if (!team().includes("10:15") || team().includes("Welcome")) throw Error("Incorrect role cues");

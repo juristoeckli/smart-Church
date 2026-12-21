@@ -275,7 +275,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
     if (!terms.length) return true;
     const label = staffingLabel(row);
     const response = row.responseStatus ?? row.sourceResponseStatus;
-    const text = eventSearchTerms([row.category, row.name, ...row.cues.map(cue => cue.label), "#" + (row.slot + 1),
+    const text = eventSearchTerms([row.category, row.name, row.staffingRoleDescription, ...row.cues.map(cue => cue.label), "#" + (row.slot + 1),
       staffingPlaceholder(label) || label || (row.contactId ? labels.assigned : labels.unassigned),
       response && labels.status[response]].filter(Boolean).join(" ")).join(" ");
     return terms.every(term => /^#\d+$/.test(term) ? term === "#" + (row.slot + 1) : text.includes(term));
@@ -334,6 +334,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
             ? <button className="staffing-person-link" type="button" data-no-translate onClick={() => onNavigateEntity("person", profileId)}>{name}</button>
             : name ? <bdi data-no-translate>{name}</bdi> : position.contactId ? labels.assigned : labels.unassigned}
             {response && " · " + labels.status[response]}</div>
+          {position.staffingRoleDescription?.trim() && <div className="staffing-role-description" data-no-translate>{position.staffingRoleDescription}</div>}
           {position.cues.length > 0 && <details className="calendar-role-cues">
             <summary>{labels.roleCues} ({position.cues.length})</summary>
             <ul>{position.cues.map(cue => <li key={cue.label} data-no-translate>
