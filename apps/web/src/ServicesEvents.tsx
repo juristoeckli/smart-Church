@@ -309,6 +309,9 @@ function EventPositionStaffNotes({ event, departmentId, canManage, csrfToken }: 
   const [load, setLoad] = useState<"loading" | "failed" | "ready">("loading");
   const [attempt, setAttempt] = useState(0);
   const [saved, setSaved] = useState<Record<number, string>>({});
+  const [revision] = useState(event.rosterRevision);
+  const [conflicts, setConflicts] = useState<Record<number, string | undefined>>({});
+  const stale = !revision || revision !== event.rosterRevision;
   const [notes, setNotes] = useState<Record<number, string>>({});
   const [savingIndex, setSavingIndex] = useState<number | null>(null);
   const [message, setMessage] = useState("");
@@ -330,14 +333,18 @@ function EventPositionStaffNotes({ event, departmentId, canManage, csrfToken }: 
   }, [departmentId, event.id, attempt, canManage]);
 
   async function save(positionIndex: number) {
-    if (!editable || !csrfToken || load !== "ready" || savingIndex !== null) return;
+    if (stale || conflicts[positionIndex] !== undefined || !editable || !csrfToken || load !== "ready" || savingIndex !== null) return;
     setSavingIndex(positionIndex); setMessage(""); setError("");
     try {
       const response = await fetch(`/api/events/${event.id}/positions/${positionIndex}/note`, {
         method: "PUT", headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken },
-        body: JSON.stringify({ note: notes[positionIndex] ?? "" }),
+        body: JSON.stringify({ note: notes[positionIndex] ?? "", expectedNote: saved[positionIndex] ?? "", rosterRevision: revision }),
       });
-      const data = await response.json() as { error?: string; note?: string };
+      const data = await response.json() as { error?: string; note?: string; currentNote?: string };
+      if (response.status === 409 && typeof data.currentNote === "string") {
+        setConflicts(current => ({ ...current, [positionIndex]: data.currentNote }));
+        return;
+      }
       if (!response.ok) throw new Error(data.error ?? "Could not save this staff note.");
       setSaved(current => ({ ...current, [positionIndex]: data.note ?? "" }));
       setNotes(current => ({ ...current, [positionIndex]: data.note ?? "" })); setMessage("Staff note saved.");
@@ -355,6 +362,7 @@ function EventPositionStaffNotes({ event, departmentId, canManage, csrfToken }: 
     .filter(({ positionIndex }) => editable || Boolean(notes[positionIndex]));
   if (!visiblePositions.length) return null;
   return <section className="event-details-section event-staff-notes"><h3>Staff-only role notes</h3>
+    {editable && stale && <p role="alert">Check the latest roster. Copy your draft and reopen the event before saving.</p>}
     {visiblePositions.map(({ position, positionIndex }) => <div className="event-staff-note" key={`${position.name}-${positionIndex}`}>
       <strong id={"staff-note-label-" + positionIndex}>#{positionIndex + 1} · {[position.category, position.name].filter(Boolean).join(" · ")}</strong>
       {editable ? <>
@@ -365,8 +373,19 @@ function EventPositionStaffNotes({ event, departmentId, canManage, csrfToken }: 
             setNotes(current => ({ ...current, [positionIndex]: value }));
           }} placeholder="Visible only to event managers and the assigned volunteer" />
         <button className="button button-secondary" type="button"
-          disabled={!csrfToken || savingIndex !== null || (notes[positionIndex] ?? "").trim() === (saved[positionIndex] ?? "")}
+          disabled={stale || conflicts[positionIndex] !== undefined || !csrfToken || savingIndex !== null || (notes[positionIndex] ?? "").trim() === (saved[positionIndex] ?? "")}
           onClick={() => void save(positionIndex)}>{savingIndex === positionIndex ? "Saving…" : "Save note"}</button>
+        {conflicts[positionIndex] !== undefined && <div role="alert">
+          <strong>Another planner changed this note.</strong>
+          <p>{conflicts[positionIndex] || "The saved note was removed."}</p>
+          {[true, false].map(keep => <button key={String(keep)} type="button" className="button button-secondary"
+            onClick={() => {
+              const latest = conflicts[positionIndex]!;
+              setSaved(current => ({ ...current, [positionIndex]: latest }));
+              if (!keep) setNotes(current => ({ ...current, [positionIndex]: latest }));
+              setConflicts(current => ({ ...current, [positionIndex]: undefined }));
+            }}>{keep ? "Keep my draft" : "Use latest note"}</button>)}
+        </div>}
       </> : <p>{notes[positionIndex]}</p>}
     </div>)}
     {message && <p role="status">{message}</p>}{error && <p role="alert">{error}</p>}

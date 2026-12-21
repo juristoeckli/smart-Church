@@ -17,14 +17,18 @@ const event = {
 let writes = 0;
 let noteReads = 0;
 let savedNote;
-const local = { ...event, id: "local", importedFrom: undefined,
+const local = { ...event, id: "local", importedFrom: undefined, rosterRevision: "123.456",
   positions: [{ name: "Audio", category: "Tech" }, { name: "Audio", category: "Band" }] };
 let saved = { ...event, positions: [] };
 window.fetch = async (url, options) => {
   if ((options?.method ?? "GET") !== "GET") {
     if (url === "/api/events/local/positions/1/note" && options.method === "PUT" &&
         options.headers["x-csrf-token"] === "test" && options.headers["x-department-id"] === "site") {
-      savedNote = JSON.parse(options.body).note.trim();
+      const body = JSON.parse(options.body);
+      if (body.rosterRevision !== local.rosterRevision) throw Error("Missing revision");
+      if (body.expectedNote === "Check microphones") return Response.json({ currentNote: "Updated instructions" }, { status: 409 });
+      if (body.expectedNote !== "Updated instructions") throw Error("Wrong baseline");
+      savedNote = body.note.trim();
       return Response.json({ note: savedNote, saved: true });
     }
     writes++;
@@ -193,6 +197,13 @@ async function check() {
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(field, "Test speakers");
   field.dispatchEvent(new Event("input", { bubbles: true }));
   await tick();
+  save.click();
+  const keep = await waitFor(() => button("Keep my draft"));
+  if (!editor.innerText.includes("Updated instructions") || field.value !== "Test speakers" || !save.disabled || savedNote)
+    throw Error("Conflict lost draft or allowed silent overwrite");
+  keep.click();
+  await tick();
+  if (savedNote) throw Error("Keeping draft wrote changes");
   save.click();
   await waitFor(() => document.querySelector(".event-staff-notes [role=status]"));
   if (savedNote !== "Test speakers" || !save.disabled || writes !== 1) throw Error("Incorrect note save");

@@ -5608,10 +5608,13 @@ app.get<{ Params: { id: string } }>("/api/events/:id/position-notes", {
   return matchingRows.filter((row) => assignedIndexes.has(row.position_index)).map((row) => ({ positionIndex: row.position_index, note: row.note, updatedAt: row.updated_at }));
 });
 
-app.put<{ Params: { id: string; positionIndex: string }; Body: { note: string } }>("/api/events/:id/positions/:positionIndex/note", {
+app.put<{ Params: { id: string; positionIndex: string }; Body: { note: string; expectedNote: string; rosterRevision: string } }>("/api/events/:id/positions/:positionIndex/note", {
   schema: {
     params: { type: "object", additionalProperties: false, required: ["id", "positionIndex"], properties: { id: { type: "string", format: "uuid" }, positionIndex: { type: "string", pattern: "^(0|[1-9]\\d*)$" } } },
-    body: { type: "object", additionalProperties: false, required: ["note"], properties: { note: { type: "string", maxLength: 500 } } },
+    body: { type: "object", additionalProperties: false, required: ["note", "expectedNote", "rosterRevision"], properties: {
+      note: { type: "string", maxLength: 500 }, expectedNote: { type: "string", maxLength: 500 },
+      rosterRevision: { type: "string", minLength: 1, maxLength: 64 },
+    } },
   },
 }, async (request, reply): Promise<{ saved: boolean; note: string } | { error: string }> => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The service plan is unavailable." });
@@ -5623,15 +5626,24 @@ app.put<{ Params: { id: string; positionIndex: string }; Body: { note: string } 
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const event = await client.query<{ positions: ServiceEvent["positions"]; source_system: string | null }>(
-      "SELECT positions,source_system FROM service_events WHERE id=$1 AND department_id=$2 FOR UPDATE",
+    const event = await client.query<{ positions: ServiceEvent["positions"]; source_system: string | null; roster_revision: string }>(
+      "SELECT positions,source_system,extract(epoch FROM updated_at)::text AS roster_revision FROM service_events WHERE id=$1 AND department_id=$2 FOR UPDATE",
       [request.params.id, selectedDepartmentId],
     );
     if (!event.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This gathering could not be found." }); }
     if (event.rows[0].source_system === "churchtools" || event.rows[0].source_system === "elvanto") { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported service assignments are read-only." }); }
     if (!Number.isInteger(positionIndex) || positionIndex < 0 || positionIndex >= (event.rows[0].positions?.length ?? 0)) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This service role could not be found." }); }
     const positionName = event.rows[0].positions![positionIndex].name.trim();
-    const previous = await client.query<{ note: string }>("SELECT note FROM event_position_staff_notes WHERE event_id=$1 AND position_index=$2 FOR UPDATE", [request.params.id, positionIndex]);
+    if (event.rows[0].roster_revision !== request.body.rosterRevision) {
+      await client.query("ROLLBACK");
+      return reply.code(409).send({ error: "The roster changed. Copy your draft and reopen the event before saving." });
+    }
+    const previous = await client.query<{ note: string; position_name: string }>("SELECT note,position_name FROM event_position_staff_notes WHERE event_id=$1 AND position_index=$2 FOR UPDATE", [request.params.id, positionIndex]);
+    const currentNote = previous.rows[0]?.position_name === positionName ? previous.rows[0].note : "";
+    if (currentNote !== request.body.expectedNote) {
+      await client.query("ROLLBACK");
+      return reply.code(409).send({ error: "Another planner changed this note. Review the latest version before saving.", currentNote });
+    }
     if (!note) {
       if (previous.rowCount) {
         await client.query("DELETE FROM event_position_staff_notes WHERE event_id=$1 AND position_index=$2", [request.params.id, positionIndex]);
