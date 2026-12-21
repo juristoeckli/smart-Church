@@ -68,6 +68,7 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
   const [filter, setFilter] = useState("all");
   const [role, setRole] = useState("");
   const controller = useRef<AbortController | null>(null);
+  const [started, setStarted] = useState(false);
   const [running, setRunning] = useState(false);
   const [results, setResults] = useState(new Map<string, Result>());
   useEffect(() => () => controller.current?.abort(), []);
@@ -78,6 +79,7 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
     controller.current?.abort();
     const request = new AbortController();
     controller.current = request;
+    setStarted(true);
     setRunning(true);
     setFilter("all");
     setRole("");
@@ -114,13 +116,23 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
     entry.count++;
     roles.set(key, entry);
   }
+  const [notChecked, clear, checkStatus] = {
+    en: ["Not checked", "No conflicts reported", "Check status"],
+    de: ["Nicht geprüft", "Keine Konflikte gemeldet", "Prüfstatus"],
+    fr: ["Non vérifié", "Aucun conflit signalé", "État de la vérification"],
+    it: ["Non verificato", "Nessun conflitto segnalato", "Stato della verifica"],
+  }[getActiveLanguage()];
+  const eventOnly = (value: string) => ["incomplete", "unchecked", "clear"].includes(value);
+  const isClear = (row: Result) => !row.issue && !row.conflicts.length;
   const visible = selected.flatMap((event, index) => {
     const row = results.get(event.id);
+    if (filter === "unchecked") return row ? [] : [{event, index, status: notChecked, matches: [] as Conflict[]}];
+    if (filter === "clear") return row && isClear(row) ? [{event, index, status: clear, matches: [] as Conflict[]}] : [];
     if (!row || (filter === "incomplete" && !row.issue)) return [];
     const matches = row.conflicts.filter(item => (!role || roleKey(roleParts(event, item.index)) === role)
       && (filter === "absent" ? item.absent : filter === "overlap" ? item.overlap : true));
     if (!matches.length && (role || !row.issue || filter === "absent" || filter === "overlap")) return [];
-    return [{event, index, row, matches}];
+    return [{event, index, status: row.issue ? text[row.issue] : "", matches}];
   });
   const [exportLabel, ...headings] = {
     en: ["Export results", "Date", "Time", "Event", "Team", "Role", "Position"],
@@ -129,10 +141,9 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
     it: ["Esporta risultati", "Data", "Ora", "Evento", "Squadra", "Ruolo", "Posizione"],
   }[getActiveLanguage()];
   function exportResults() {
-    const table: (string | number)[][] = [[...headings, absent, overlap, incomplete]];
-    for (const {event, row, matches} of visible) {
+    const table: (string | number)[][] = [[...headings, absent, overlap, checkStatus]];
+    for (const {event, status: issue, matches} of visible) {
       const details = [event.eventDate, event.isAllDay ? allDay : event.startTime?.slice(0, 5) ?? "", event.title];
-      const issue = row.issue ? text[row.issue] : "";
       if (!matches.length) table.push([...details, "", "", "", "", "", issue]);
       for (const item of matches) table.push([...details, ...roleParts(event, item.index),
         item.index + 1, Number(item.absent), Number(item.overlap), issue]);
@@ -144,32 +155,34 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
       if (running) { controller.current?.abort(); setRunning(false); }
       else void scan(selected);
     }}>{running ? stop : start}</button>
-    {!running && results.size > 0 && unchecked.length > 0 &&
+    {!running && started && unchecked.length > 0 &&
       <button className="button button-quiet" type="button" onClick={() => void scan(unchecked)}>{text.resume} ({unchecked.length})</button>}
     {!running && unfinished.length > 0 &&
       <button className="button button-quiet" type="button" onClick={() => void scan(unfinished)}>{text.retry} ({unfinished.length})</button>}
-    {(running || results.size > 0) && <p role="status">{last} · {results.size} / {selected.length}
+    {(running || started) && <p role="status">{last} · {results.size} / {selected.length}
       {" · "}{conflicts} · {rows.filter(row => row.conflicts.length).length}
       {" · "}{incomplete} · {unfinished.length}</p>}
-    {results.size > 0 && <label>{last}
-      <select value={filter} onChange={event => { setFilter(event.currentTarget.value); if (event.currentTarget.value === "incomplete") setRole(""); }}>
+    {started && <label>{last}
+      <select value={filter} onChange={event => { setFilter(event.currentTarget.value); if (eventOnly(event.currentTarget.value)) setRole(""); }}>
         <option value="all">{all}</option>
         <option value="absent">{absent} ({rows.filter(row => row.conflicts.some(item => item.absent)).length})</option>
         <option value="overlap">{overlap} ({rows.filter(row => row.conflicts.some(item => item.overlap)).length})</option>
+        <option value="unchecked">{notChecked} ({unchecked.length})</option>
+        <option value="clear">{clear} ({rows.filter(isClear).length})</option>
         <option value="incomplete">{incomplete} ({unfinished.length})</option>
       </select>
     </label>}
-    {roles.size > 0 && filter !== "incomplete" && <select aria-label={allRoles} value={role} onChange={event => setRole(event.currentTarget.value)}>
+    {roles.size > 0 && !eventOnly(filter) && <select aria-label={allRoles} value={role} onChange={event => setRole(event.currentTarget.value)}>
       <option value="">{allRoles}</option>
       {[...roles].map(([key, entry]) => <option key={key} value={key} data-no-translate>{entry.label} ({entry.count})</option>)}
     </select>}
-    {results.size > 0 && <button type="button" className="button button-secondary availability-csv"
+    {started && <button type="button" className="button button-secondary availability-csv"
       disabled={running || !visible.length} onClick={exportResults}>{exportLabel} CSV ({visible.length})</button>}
-    <ul>{visible.map(({event, index, row, matches}) => {
+    <ul>{visible.map(({event, index, status, matches}) => {
       return <li key={event.id}>
         <button type="button" className="button button-quiet" onClick={() => review(index)}>
           {formatUserDate(event.eventDate)} {event.startTime?.slice(0, 5)} · <span data-no-translate>{event.title}</span>
-          {matches.length > 0 && " · " + matches.length}{row.issue && " · " + text[row.issue]} · {page}
+          {matches.length > 0 && " · " + matches.length}{status && " · " + status} · {page}
         </button>
         {matches.map(item => <div key={item.index}>
           <button type="button" className="staffing-person-link" onClick={() => onOpenSlot(event, item.index)}>

@@ -122,6 +122,15 @@ async function check() {
   await delay(100);
   if (!aborted || panel.querySelector("li") || !panel.textContent.includes("Resume unchecked events (4)")) throw Error("Stop failed " + panel.textContent);
   const beforeResume = calls.length;
+  await choose("unchecked", 4);
+  const pendingCsv = await scanCsv();
+  if (!pendingCsv.includes("Service 6") || pendingCsv.includes("Service 2") ||
+      pendingCsv.split("Not checked").length !== 5) throw Error("Unchecked export mixed results");
+  await choose("clear", 3);
+  const clearCsv = await scanCsv();
+  if (clearCsv.includes("Service 6") || !clearCsv.includes("Service 2") ||
+      clearCsv.split("No conflicts reported").length !== 4 || calls.length !== beforeResume)
+    throw Error("Unchecked event reported as clear");
   panel.querySelector("button:nth-of-type(2)").click();
   await delay(150);
   if (calls.slice(beforeResume).join() !== "3,4,5,6" || !panel.textContent.includes("7 / 7") ||
