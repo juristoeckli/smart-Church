@@ -95,7 +95,9 @@ export function timingWarnings(event: Schedule) {
         result.push({ kind: 2, minutes: delta, indices: [previous.index, index] });
     }
     if (item.timing !== "before-service" && finish !== start && until > end && until > row.start)
-      result.push({ kind: 3, minutes: until - end, indices: [index] });
+      result.push({ kind: 3, minutes: until - end, indices: [index],
+        fit: !item.timing && item.sourceOffsetMinutes === undefined && duration && duration > 0 && end > row.start
+          ? end - row.start : undefined });
     if (until > row.start && (!previous || until > previous.end)) previous = { index, end: until };
   }
   return result;
@@ -126,13 +128,39 @@ export function DraftTimingImpact({ event, proposed }: {
   </div>;
 }
 
-export function RunSheetTimingReview({ event, show, onFit }: {
+export function fitFixedSlots(event: Schedule) {
+  const plan = event.timePlan ?? [];
+  const changes = new Map<number, number>();
+  if (event.isAllDay || plan.some(item => item.timing || item.sourceOffsetMinutes !== undefined || item.songRestricted))
+    return changes;
+  const start = clockMinutes(event.startTime);
+  const finish = clockMinutes(event.endTime);
+  const end = finish === start || !Number.isFinite(finish) ? Infinity : finish < start ? finish + 1440 : finish;
+  const rows = timedRunSheet(event).filter(row => !isZeroDurationSong(row.item));
+  for (const [i, row] of rows.entries()) {
+    const duration = row.item.durationMinutes;
+    if (!duration || duration <= 0 || row.start >= end) continue;
+    const available = Math.min(end, rows[i + 1]?.start ?? Infinity) - row.start;
+    if (available > 0 && available < duration) changes.set(plan.indexOf(row.item), available);
+  }
+  return changes;
+}
+
+export function RunSheetTimingReview({ event, show, onFit, onFitAll }: {
+  onFitAll?: (changes: ReadonlyMap<number, number>) => void;
   onFit?: (index: number, minutes: number) => void;
   event: Schedule; show: (index: number, trigger: HTMLButtonElement) => void;
 }) {
   const warnings = timingWarnings(event);
   if (!warnings.length) return null;
   const text = labels[getActiveLanguage()];
+  const changes = onFitAll ? fitFixedSlots(event) : new Map<number, number>();
+  const [review, apply] = {
+    en: ["Review shorter durations for fixed starts and event end", "Apply shorter durations to draft"],
+    de: ["Kürzere Dauern für feste Startzeiten und Veranstaltungsende prüfen", "Kürzere Dauern im Entwurf übernehmen"],
+    fr: ["Vérifier les durées réduites selon les débuts fixes et la fin prévue", "Appliquer les durées réduites au brouillon"],
+    it: ["Verifica durate ridotte per orari fissi e fine evento", "Applica durate ridotte alla bozza"],
+  }[getActiveLanguage()];
   return <details className="run-sheet-timing">
     <summary>{text[0]} ({warnings.length})</summary>
     <ul>{warnings.map(({ kind, minutes, indices, fit }, i) => <li key={i}>
@@ -145,5 +173,12 @@ export function RunSheetTimingReview({ event, show, onFit }: {
         {{ en: "Shorten", de: "Kürzen", fr: "Raccourcir", it: "Accorcia" }[getActiveLanguage()]} #{indices[0] + 1} → {fit} min
       </button>}
     </li>)}</ul>
+    {onFitAll && changes.size > 1 && <details className="fit-fixed-slots">
+      <summary>{review} ({changes.size})</summary>
+      <ul>{[...changes].map(([index, minutes]) => <li key={index}>
+        <bdi data-no-translate>#{index + 1} · {event.timePlan?.[index].title}</bdi> · {event.timePlan?.[index].durationMinutes} → {minutes} min
+      </li>)}</ul>
+      <button type="button" className="button button-secondary" onClick={() => onFitAll(changes)}>{apply}</button>
+    </details>}
   </details>;
 }

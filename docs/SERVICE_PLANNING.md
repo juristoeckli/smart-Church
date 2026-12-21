@@ -75,6 +75,12 @@ In the detailed vacancy report, use **Add one vacancy per role and event** to pr
 
 If an included event changes after preview, check the affected events and follow the role links to inspect the current positions. Preview again before applying. A change to an excluded event leaves the preview in place.
 
+## Resolve run-sheet timing conflicts
+
+In an editable event, expand **Review timing**. Select an item to focus its duration. For a single overlap or event overrun, **Shorten** shows the proposed duration. When at least two durations can be reduced, expand **Review shorter durations for fixed starts and event end** to compare each old and new value before applying the changes to the draft.
+
+Bulk correction keeps start times fixed and skips zero-minute reprises. It leaves conflicts with no positive time available for manual review. It is unavailable for all-day events, restricted items and plans with service phases or imported offsets. Review any remaining warnings before saving.
+
 ## Check the song list before rehearsal
 
 Open an event’s song list and choose **Any warning** to review missing keys, tempos, time signatures, unavailable arrangements and timing overruns together. Each run-sheet entry appears once, even if several checks flagged it. **No warnings** shows entries that passed these checks. Printing and CSV export follow the selection.

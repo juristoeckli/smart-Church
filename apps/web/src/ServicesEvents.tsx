@@ -3512,6 +3512,9 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
               field?.focus({ preventScroll: true });
               field?.scrollIntoView({ block: "center" });
             }}
+            onFitAll={editingEvent?.importedFrom || editingEvent?.cancelledAt || editingEvent?.agendaStatus?.locked ? undefined
+              : changes => setTimePlan(current => current !== timePlan ? current : current.map((item, index) =>
+                changes.has(index) ? { ...item, durationMinutes: changes.get(index) } : item))}
             onFit={editingEvent?.importedFrom || editingEvent?.cancelledAt || editingEvent?.agendaStatus?.locked ? undefined
               : (index, durationMinutes) => setTimePlan(current => current.map((item, i) => i === index ? { ...item, durationMinutes } : item))} />}
           {timePlan.length ? <div className="service-timeplan-list">{timePlan.map((item, index) => item.isSectionHeading

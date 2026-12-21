@@ -1,7 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
-import { missingCueTimes } from "../../src/RunSheetTimingReview";
+import { fitFixedSlots, missingCueTimes } from "../../src/RunSheetTimingReview";
 import { MarkedEventCancellation } from "../../src/MarkedEventCancellation";
 import { ServicesEvents } from "../../src/ServicesEvents";
 
@@ -14,6 +14,19 @@ if (JSON.stringify(filled) !== JSON.stringify([[0,"23:45"],[2,"00:00"],[3,"00:00
 if (missingCueTimes({ ...timeline, isAllDay: true }).size ||
     missingCueTimes({ ...timeline, timePlan: [{ timing: "service" }] }).size ||
     missingCueTimes({ ...timeline, timePlan: [{ songRestricted: true }, {}] }).size) throw Error("Ineligible plan");
+const fixedPlan = { ...timeline, timePlan: [
+  { startTime: "23:58", durationMinutes: 10 },
+  { startTime: "23:59", durationMinutes: 0, songId: "reprise" },
+  { startTime: "00:02", durationMinutes: 8 },
+  { startTime: "00:02", durationMinutes: 7 },
+  { startTime: "00:40", durationMinutes: 12 },
+  { startTime: "00:45", durationMinutes: 3 },
+] };
+if (JSON.stringify([...fitFixedSlots(fixedPlan)]) !== "[[0,4],[4,5]]" ||
+    fitFixedSlots({ ...fixedPlan, isAllDay: true }).size ||
+    fitFixedSlots({ ...fixedPlan, timePlan: [...fixedPlan.timePlan, { songRestricted: true }] }).size ||
+    fitFixedSlots({ ...fixedPlan, timePlan: [...fixedPlan.timePlan, { timing: "service" }] }).size)
+  throw Error("Unsafe fixed-slot correction");
 const requests = [];
 let submitted;
 const dateParts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date()).map(({ type, value }) => [type, value]));
@@ -149,6 +162,18 @@ async function checkSchedule() {
   if (!form.querySelector(".run-sheet-timing")?.textContent.includes("Past event end · 2 min")) throw Error("End change ignored");
   fill(form.elements.endTime, "10:17");
   if (form.querySelector(".run-sheet-timing")) throw Error("Stale overrun");
+  fill(duration, "10");
+  fill(form.elements.endTime, "10:15");
+  const bulk = form.querySelector(".fit-fixed-slots");
+  if (!bulk?.textContent.includes("10 → 7 min") || !bulk.textContent.includes("10 → 8 min") || duration.value !== "10")
+    throw Error("Missing overlap and event end preview");
+  flushSync(() => bulk.querySelector("button").click());
+  const secondDuration = form.querySelector('[data-plan-duration="1"]');
+  if (duration.value !== "7" || secondDuration.value !== "8" || form.querySelector(".run-sheet-timing") ||
+      start.value !== "10:00" || form.querySelectorAll(".service-timeplan-row input[type=time]")[1].value !== "10:07" || submitted)
+    throw Error("Bulk timing correction moved starts or saved the draft");
+  fill(secondDuration, "10");
+  fill(form.elements.endTime, "10:17");
   repeat.value = "weekly";
   flushSync(() => repeat.dispatchEvent(new Event("change", { bubbles: true })));
   const skip = form.querySelector('[name="recurrenceExcludedDate"]');
