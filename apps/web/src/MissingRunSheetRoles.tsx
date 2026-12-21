@@ -22,6 +22,11 @@ const roleAliases = [
   ["choir", "chor", "chorale", "coro"],
 ];
 
+export function existingRoleAlternatives(key: string, existing: ReadonlyMap<string, string>) {
+  const group = roleAliases.find(names => names.includes(key));
+  return group?.flatMap(alias => existing.has(alias) ? [existing.get(alias)!] : []) ?? [];
+}
+
 export function runSheetVacancy(name: string, role?: ServiceStaffingRole, template = false): ServicePosition {
   return role
     ? { name: role.name, category: role.category, staffingRoleId: role.id, ...(template ? {} : { onlyAssignFromGroups: role.onlyAssignFromGroups }) }
@@ -55,6 +60,8 @@ export function MissingRunSheetRoles({ plan, positions, catalog, onChange, onRel
   const [undo, setUndo] = useState<{ before: ServicePlanItem[]; after: ServicePlanItem[]; roster: ServicePosition[]; summary: string }>();
   const [batch, setBatch] = useState<{ before: ServicePosition[]; after: ServicePosition[]; plan: ServicePlanItem[] }>();
   const undoBatch = batch?.after === positions && batch.plan === plan;
+  const [similarReview, setSimilarReview] = useState<{ plan: ServicePlanItem[]; positions: ServicePosition[] }>();
+  const includeSimilar = similarReview?.plan === plan && similarReview.positions === positions;
   const [targets, setTargets] = useState(new Map<string, string>());
   const canUndo = onRelink && undo && undo.after === plan && undo.roster === positions;
   const { existing, missing } = runSheetRoleGaps(plan, positions);
@@ -67,9 +74,11 @@ export function MissingRunSheetRoles({ plan, positions, catalog, onChange, onRel
   }[getActiveLanguage()];
   const vacancy = (name: string, role?: ServiceStaffingRole) => runSheetVacancy(name, role, template);
   const byRole = new Map([...missing.keys()].map(key => [key, catalog.roles.filter(role => !role.archivedAt && roleKey(role.name) === key)]));
+  const similar = [...missing].filter(([key]) => !existing.has(targets.get(key) ?? "") &&
+    existingRoleAlternatives(key, existing).length > 0);
   const additions = [...missing].flatMap(([key, { name }]) => {
     const matches = byRole.get(key)!;
-    if (matches.length > 1 || name.length > 80 || existing.has(targets.get(key) ?? "")) return [];
+    if (matches.length > 1 || name.length > 80 || existing.has(targets.get(key) ?? "") || (!includeSimilar && existingRoleAlternatives(key, existing).length > 0)) return [];
     return [vacancy(name, matches[0])];
   });
   const fits = positions.length + additions.length <= serviceRoleSlotLimit;
@@ -95,9 +104,8 @@ export function MissingRunSheetRoles({ plan, positions, catalog, onChange, onRel
   }[getActiveLanguage()];
   const suggestions = [...missing].flatMap(([key, { name }]) => {
     if (existing.has(targets.get(key) ?? "")) return [];
-    const group = roleAliases.find(names => names.includes(key));
-    const matches = group?.filter(alias => existing.has(alias));
-    return matches?.length === 1 ? [{ name, target: existing.get(matches[0])! }] : [];
+    const matches = existingRoleAlternatives(key, existing);
+    return matches.length === 1 ? [{ name, target: matches[0] }] : [];
   });
   const links = [...missing].flatMap(([key, { name }]) => {
     const target = existing.get(targets.get(key) ?? "");
@@ -137,6 +145,12 @@ export function MissingRunSheetRoles({ plan, positions, catalog, onChange, onRel
       onChange(batch.before);
       setBatch(undefined);
     }}>{revert}</button>}
+    {!catalog.loading && !catalog.error && similar.length > 0 && <label>
+      <input className="include-similar-vacancies" type="checkbox" checked={includeSimilar} onChange={e => setSimilarReview(e.currentTarget.checked ? { plan, positions } : undefined)} />
+      {({ en: "Include similar roles when adding vacancies", de: "Ähnliche Dienste beim Hinzufügen berücksichtigen",
+        fr: "Inclure les rôles similaires lors de l’ajout", it: "Includi ruoli simili quando aggiungi posti" })[getActiveLanguage()]}
+      {" · "}<bdi data-no-translate>{similar.map(([, entry]) => entry.name).join(", ")}</bdi>
+    </label>}
     {!catalog.loading && !catalog.error && additions.length > 1 && <div className="form-actions">
       <button type="button" className="button button-secondary" disabled={!fits} onClick={() => {
         const after = [...positions, ...additions];

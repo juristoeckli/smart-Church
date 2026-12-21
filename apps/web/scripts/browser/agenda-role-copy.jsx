@@ -59,6 +59,9 @@ async function test() {
   choose(links[1], "BILD");
   await waitFor(() => document.querySelector(".agenda-role-mapping summary").textContent.includes("2/2"));
   (await waitFor(() => button("Replace draft agenda"))).click();
+  const includeSimilar = await waitFor(() => document.querySelector(".include-similar-vacancies"));
+  if (includeSimilar.checked || button("Add vacant positions (2)")) throw Error("Similar position included by default");
+  includeSimilar.click();
   const many = await waitFor(() => button("Add vacant positions (2)"));
   const editor = many.form;
   many.click();

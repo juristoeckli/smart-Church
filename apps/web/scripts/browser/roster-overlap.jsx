@@ -779,6 +779,24 @@ async function check() {
   await pause();
   if (batchPanel() || document.querySelector(".vacancy-draft") || !document.querySelector(".export-role-gaps").disabled)
     throw Error("Unavailable team silently expanded scope");
+  root.render(<RunSheetRoleReview key="alternatives" catalog={{roles:[...batchCatalog.roles, {id:"stage", name:"Stage"}]}}
+    events={[{...early, positions:[{name:"Ton"},{name:"Sound"}], timePlan:localPlan}]}
+    formatDate={date=>date} onOpenCue={()=>{}} onEdit={(_, draft)=>{ draftPositions=draft; }} />);
+  await pause();
+  const aliases = batchPanel();
+  aliases.open = true;
+  aliases.querySelector("button").click();
+  await pause();
+  aliases.querySelector(".button-primary").click();
+  if (draftPositions.length !== 3 || draftPositions[2].name !== "Stage") throw Error("Duplicate Audio vacancy suggested");
+  document.querySelector('.run-sheet-role-review > label input[type="checkbox"]').click();
+  await pause();
+  document.querySelector(".print-role-gaps").click();
+  document.querySelector(".export-role-gaps").click();
+  for (const output of [await csv.text(), reportHtml]) {
+    if (!output.includes("Possible existing positions") || !output.includes("Ton") || !output.includes("Sound") ||
+        output.includes("Stage")) throw Error("Wrong alternatives report " + output.slice(-200));
+  }
   document.body.textContent = "PASS roster overlaps";
 }
 check().catch(error => { document.body.textContent = String(error); });
