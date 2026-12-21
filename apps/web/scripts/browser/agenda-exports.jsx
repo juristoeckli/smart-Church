@@ -278,6 +278,11 @@ async function check() {
   const gapsText = document.querySelector(".live-note-gaps").textContent;
   if (!gapsText.includes("(1)") || !gapsText.includes("Opening block") || !gapsText.includes("10:00") ||
       /Hidden|Talk|Local mic/.test(gapsText)) throw Error("Wrong live note gaps " + gapsText);
+  const partialNotes = document.querySelector(".live-partial-notes");
+  const talkGap = [...partialNotes.querySelectorAll("li")].find(row => row.textContent.includes("Talk"));
+  if (talkGap?.querySelector("bdi")?.textContent !== "Audio · ChurchTools" || !talkGap.textContent.includes("10:05") ||
+      /Opening block|Hidden|Local mic|Imported mic|Bring water/.test(partialNotes.textContent))
+    throw Error("Wrong partial team notes " + partialNotes.textContent);
   const liveCue = document.querySelector('section[aria-label="Next for me"]').textContent;
   window.fetch = previousFetch;
   if (!liveCue.includes("Talk") || liveCue.includes("Reprise")) throw Error("Wrong live personal cue");

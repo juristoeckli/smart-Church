@@ -2,7 +2,7 @@ import { songSegmentOverruns, songsWithoutScheduledMinutes, missingSlotLabels } 
 import { formatArrangementDuration } from "./WorshipArrangementDuration";
 import { pendingStaffIndexes } from "./ServiceStaffEmail";
 import { AgendaTeamPicker, AgendaTeamPreference, unavailableTeam } from "./AgendaTeamPreference";
-import { teamIds, type NoteView } from "./agenda-note-view";
+import { missingNoteTeams, teamIds, type NoteView } from "./agenda-note-view";
 import { useLiveTeamNotes } from "./use-live-team-notes";
 import { useState } from "react";
 import { csvCell, printHtml } from "./service-exports";
@@ -36,7 +36,6 @@ function RehearsalTeamNotes({ event, departmentId, cues, openCue, noteView }: {
   const current = !multiple && mode === "partial" ? "written" : mode;
   const partialLabel = { en: "Some teams missing notes", de: "Notizen einzelner Teams fehlen",
     fr: "Notes manquantes pour certaines équipes", it: "Note mancanti per alcune squadre" }[getActiveLanguage()];
-  const selectedTeams = new Set(teamIds(focus));
   const [withNotes, withoutNotes] = {
     en: ["With team notes", "Without team notes"],
     de: ["Mit Teamnotizen", "Ohne Teamnotizen"],
@@ -47,8 +46,7 @@ function RehearsalTeamNotes({ event, departmentId, cues, openCue, noteView }: {
     const id = event.timePlan?.[cue.index]?.agendaItemId;
     if (!id) return [];
     const entries = notes.forItem(id);
-    const covered = new Set(entries.map(entry => entry.teamId));
-    const missing = notes.choices.filter(team => selectedTeams.has(team.id) && !covered.has(team.id));
+    const missing = missingNoteTeams(notes.choices, focus, entries);
     return [{ cue, entries, missing }];
   }) : [];
   const written = checked.filter(item => item.entries.length > 0);

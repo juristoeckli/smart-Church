@@ -10,7 +10,7 @@ import { LiveRunSheetSession } from "./LiveRunSheetSession";
 import { nextTeamCue, scheduledTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } from "./live-run-sheet-schedule";
 import { useLiveTeamNotes } from "./use-live-team-notes";
 import { AgendaTeamPicker, AgendaTeamPreference, unavailableTeam } from "./AgendaTeamPreference";
-import { viewLabels, type NoteView } from "./agenda-note-view";
+import { missingNoteTeams, viewLabels, type NoteView } from "./agenda-note-view";
 import { getActiveLanguage, translate } from "./i18n";
 
 function servicePlanDetails(item: NonNullable<ServiceEvent["timePlan"]>[number], event: ServiceEvent, contacts: Contact[], songs: WorshipSong[], teamNotes: ReturnType<typeof useLiveTeamNotes>, openPerson?: (id: string) => void, openSong?: LiveRunSheetProps["openSong"]) {
@@ -278,6 +278,10 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
       !teamNotes.forItem(item.agendaItemId).length) : [];
   const cues = visible && teamNotes.choices.length ? event.timePlan.filter(item =>
     !item.songRestricted && !item.isSectionHeading && teamNotes.forItem(item.agendaItemId).length > 0) : [];
+  const partial = teamNotes.loaded && !teamNotes.missing ? cues.flatMap(item => {
+    const missing = missingNoteTeams(teamNotes.choices, teamNotes.active, teamNotes.forItem(item.agendaItemId));
+    return missing.length ? [{item, missing}] : [];
+  }) : [];
   function upcomingCue(index: number, title: string, agendaItemId?: string) {
     if (!event.timePlan) return null;
     const team = teamNotes.active && !teamNotes.missing && cues.length
@@ -385,6 +389,17 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
           </li>;
         })}
       </ol>)}
+    </details>}
+    {partial.length > 0 && <details className="live-partial-notes">
+      <summary>{{ en: "Some teams missing notes", de: "Notizen einzelner Teams fehlen",
+        fr: "Notes manquantes pour certaines équipes", it: "Note mancanti per alcune squadre" }[getActiveLanguage()]} ({partial.length})</summary>
+      <ol>{partial.map(({item, missing}) => {
+        const row = schedule.get(item);
+        return <li key={item.agendaItemId}>
+          {row && scheduledLabel(row) && <span>{scheduledLabel(row)} · </span>}
+          <strong data-no-translate>{visiblePlanTitle(item)}</strong> · <bdi data-no-translate>{missing.map(team => team.label).join(", ")}</bdi>
+        </li>;
+      })}</ol>
     </details>}
     {gaps.length > 0 && <details className="live-note-gaps" open={showGaps} onToggle={event => {
       if (event.target === event.currentTarget) setShowGaps(event.currentTarget.open);

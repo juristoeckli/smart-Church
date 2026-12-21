@@ -67,6 +67,12 @@ export function indexTeamCues(choices: { id: string; label: string }[], focus: s
   return items;
 }
 
+export function missingNoteTeams(choices: { id: string; label: string }[], focus: string, entries: { teamId: string }[]) {
+  const selected = new Set(teamIds(focus));
+  const covered = new Set(entries.map(entry => entry.teamId));
+  return choices.filter(team => (!focus || selected.has(team.id)) && !covered.has(team.id));
+}
+
 export function noteChoices(columns: { key: string; label: string }[], imported: string[]) {
   return [
     ...columns.map(column => ({ id: "local:" + column.key, label: column.label })),
