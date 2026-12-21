@@ -75,10 +75,11 @@ function slotMap(rows: ReturnType<typeof timedRunSheet>, groups: ReturnType<type
   return schedule;
 }
 
-export function PersonalRunSheets({ events, formatDate, onOpen, timeZone }: {
+export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone }: {
   events: readonly ServiceEvent[];
   formatDate: (date: string) => string;
   onOpen: (event: ServiceEvent) => void;
+  onCue?: (event: ServiceEvent, index: number, trigger: HTMLButtonElement) => void;
   timeZone: string;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -98,7 +99,8 @@ export function PersonalRunSheets({ events, formatDate, onOpen, timeZone }: {
   const options = new Map<string, { label: string; count: number }>();
   const matches = events.flatMap(event => {
     if (event.cancelledAt || !event.timePlan?.length) return [];
-    const items = event.timePlan.filter(personalPlanMatcher(event.positions ?? [], event.viewerAgendaContactId));
+    const matchesItem = personalPlanMatcher(event.positions ?? [], event.viewerAgendaContactId);
+    const items = event.timePlan.flatMap((item, index) => matchesItem(item) ? [{ item, index }] : []);
     return items.length ? [{ event, items }] : [];
   }).sort((a, b) => a.event.eventDate.localeCompare(b.event.eventDate) ||
     (a.event.startTime ?? "").localeCompare(b.event.startTime ?? ""));
@@ -110,7 +112,7 @@ export function PersonalRunSheets({ events, formatDate, onOpen, timeZone }: {
     const date = formatDate(event.eventDate);
     const name = [event.title, event.location, event.room].filter(Boolean).join(" · ");
     const mine = personalRoleKeys(event.positions ?? []);
-    const rows = items.flatMap(item => {
+    const rows = items.flatMap(({ item, index }) => {
       const labels = new Map<string, string>();
       if (event.viewerAgendaContactId && item.responsibleContactIds?.includes(event.viewerAgendaContactId)) labels.set("direct", direct);
       for (const role of effectiveServicePlanRoles(item)) {
@@ -124,7 +126,7 @@ export function PersonalRunSheets({ events, formatDate, onOpen, timeZone }: {
       if (scope && !labels.has(scope)) return [];
       const slot = times.get(item);
       return {
-        date, event: name, time: slot ? scheduledLabel(slot) : untimed,
+        index, date, event: name, time: slot ? scheduledLabel(slot) : untimed,
         title: [sections.get(item), item.title].filter(Boolean).join(" · "),
         roles: scope ? labels.get(scope)! : [...labels.values()].join(", "),
       };
@@ -146,9 +148,12 @@ export function PersonalRunSheets({ events, formatDate, onOpen, timeZone }: {
         <button type="button" className="staffing-person-link" onClick={() => onOpen(event)}>
           <span data-no-translate>{[date, name].join(" · ")}</span>
         </button>
-        <ul>{rows.map((row, index) => <li key={index}>
-          {row.time} · <span data-no-translate>{[row.title, row.roles].filter(Boolean).join(" · ")}</span>
-        </li>)}</ul>
+        <ul>{rows.map(row => {
+          const label = <>{row.time} · <span data-no-translate>{[row.title, row.roles].filter(Boolean).join(" · ")}</span></>;
+          return <li key={row.index}>{onCue
+            ? <button type="button" className="staffing-person-link" onClick={e => onCue(event, row.index, e.currentTarget)}>#{row.index + 1} · {label}</button>
+            : label}</li>;
+        })}</ul>
       </section>;
     })}
   </details>;

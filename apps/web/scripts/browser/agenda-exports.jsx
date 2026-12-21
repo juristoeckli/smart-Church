@@ -345,6 +345,17 @@ async function check() {
           (filter === "direct" ? /Intro|band/i : /Read|Direct assignment/).test(output)) throw Error("Incorrect filtered schedule " + output.slice(-280));
     }
   }
+  let chosenIndex;
+  const repeated = { ...assignment, id: "repeated", timePlan: [assignment.timePlan[0],
+    { ...assignment.timePlan[0], songRestricted: true }, assignment.timePlan[0]] };
+  root.render(<PersonalRunSheets key="repeated" timeZone="UTC" formatDate={date => date} events={[repeated]}
+    onOpen={() => {}} onCue={(_, index) => { chosenIndex = index; }} />);
+  await waitFor(() => !groups[0].isConnected);
+  await waitFor(() => document.querySelector(".personal-run-sheets summary"));
+  document.querySelector(".personal-run-sheets summary").click();
+  await waitFor(() => document.querySelectorAll(".personal-run-sheets li button").length === 2);
+  document.querySelectorAll(".personal-run-sheets li button")[1].click();
+  if (chosenIndex !== 2) throw Error("Lost repeated cue index");
   const shortSong = { ...timedSong, arrangements: [{ ...timedSong.arrangements[0], durationSeconds: 121 }] };
   const missing = { ...cue, title: "Medley", durationMinutes: undefined };
   const shared = [cue, { title: "Part", isSectionHeading: true }, missing, cue,

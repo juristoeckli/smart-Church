@@ -1070,14 +1070,23 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     if (!detailsEvent.cancelledAt && matches.length === 1) agendaNavigator.current?.show(matches[0].index, undefined);
     else document.getElementById("event-detail-agenda")?.focus();
   }, [detailsEvent]);
-  const usageCue = useRef<{ eventId: string; index: number; songId: string } | null>(null);
+  const personalCueTrigger = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (detailsEvent || !personalCueTrigger.current) return;
+    const trigger = personalCueTrigger.current;
+    personalCueTrigger.current = null;
+    if (trigger.isConnected && document.activeElement === document.body && !document.querySelector(".modal-backdrop")) trigger.focus();
+  }, [detailsEvent]);
+  const usageCue = useRef<{ eventId: string; index: number; songId: string } | { eventId: string; index: number; assignment: ServiceEvent } | null>(null);
   useEffect(() => {
     const target = usageCue.current;
     if (!target || !detailsEvent) return;
     usageCue.current = null;
     const item = detailsEvent.timePlan?.[target.index];
-    if (detailsEvent.id === target.eventId && item?.songId === target.songId && !item.songRestricted && !item.isSectionHeading)
-      agendaNavigator.current?.show(target.index, undefined);
+    if (detailsEvent.id !== target.eventId || !item || item.songRestricted || item.isSectionHeading) return;
+    if ("assignment" in target) {
+      if (target.assignment === detailsEvent && !detailsEvent.cancelledAt) agendaNavigator.current?.show(target.index, undefined, "link");
+    } else if (item.songId === target.songId) agendaNavigator.current?.show(target.index, undefined);
   }, [detailsEvent]);
   const reminderComposer = useRef<(slots: Set<number>) => void>(null);
   const cueStaffing = useRunSheetStaffing(detailsEvent, detailsItemTime, (index, trigger) => agendaNavigator.current?.show(index, trigger, "staffing"), staffNames);
@@ -2951,6 +2960,12 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         {scheduleView === "list" && !isLoading && !loadError && eventsDepartmentId === departmentId &&
           <PersonalRunSheets key={departmentId} events={staffingFilter === "mine" && !activeRole && !roleCategoryFilter
             ? matchingResponsibleEvents : dutyRosterEvents} formatDate={formatEventDate} timeZone={departmentTimeZone}
+            onCue={(event, index, trigger) => {
+              personalCueTrigger.current = trigger;
+              usageCue.current = { eventId: event.id, index, assignment: event };
+              setDutyLink(null);
+              setDetailsEvent(event);
+            }}
             onOpen={event => hasLiveRunSheet(event) ? openLiveRunSheet(event) : setDetailsEvent(event)} />}
         {scheduleView === "roster" && canManage ? (!staffingMatrix || isLoading || loadError ? <p className="empty-state">{loadError ? translate("events.scheduleLoadFailed") : translate("events.loading")}</p> : <>
           {qualificationsFailed === false && <RosterQualificationReview key={departmentId} matrix={staffingMatrix}

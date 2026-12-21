@@ -18,7 +18,7 @@ The first import establishes a baseline. Later verified changes to the same visi
 
 ## Export personal run-sheet items
 
-Expand **My run-sheet assignments** to filter across services by direct assignment or a specific role. The list, CSV, print and PDF use the same selection. An item assigned both ways appears only once in the combined list.
+Expand **My run-sheet assignments** to filter across services by direct assignment or a specific role. The list, CSV, print and PDF use the same selection. An item assigned both ways appears only once in the combined list. Select its numbered link to open that exact run-sheet row. Closing the event returns keyboard focus to the link.
 
 In the list or month view, filter to your duties or pending requests. Enable **Include run-sheet items for my roles and direct assignments** before exporting. CSV and print show additional direct assignments once per service in a separate column. The calendar download combines them with role assignments in run-sheet order. Only services with a matching active duty include these items.
 

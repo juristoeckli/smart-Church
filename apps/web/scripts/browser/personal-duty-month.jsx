@@ -249,6 +249,17 @@ async function test() {
     throw Error("Lost original occurrence or opened event details");
   linked.open = false;
   await waitFor(() => !linked.querySelector(".event-calendar-link-actions"));
+  const assignments = document.querySelector(".personal-run-sheets");
+  assignments.open = true;
+  const assignmentLink = await waitFor(() => [...assignments.querySelectorAll("li button")].find(b => b.textContent.includes("Reprise")));
+  assignmentLink.focus();
+  assignmentLink.click();
+  await waitFor(() => document.activeElement?.matches('tr[data-cue-index="2"]'));
+  if (!document.activeElement.textContent.includes("Reprise") || assignments.innerText.includes("Hidden")) throw Error("Wrong personal cue");
+  document.activeElement.closest(".modal-backdrop").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  await waitFor(() => !document.querySelector("#event-detail-agenda"));
+  await waitFor(() => document.activeElement === assignmentLink);
+  if (!assignments.open) throw Error("Lost personal assignments");
   for (const selector of [".event-name-trigger", ".event-details-button", ".event-time-cell"]) {
     (await waitFor(() => document.querySelector(".event-clickable-row " + selector))).click();
     await waitFor(() => document.querySelector(".event-my-duty-requests")?.textContent.includes("Audio"));
