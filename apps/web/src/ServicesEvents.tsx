@@ -302,7 +302,13 @@ function eventPayload(form: HTMLFormElement, draft: EventDescriptionDraft): Crea
   };
 }
 
-function EventPositionStaffNotes({ event, departmentId, canManage }: { event: ServiceEvent; departmentId: string; canManage: boolean }) {
+function EventPositionStaffNotes({ event, departmentId, canManage, csrfToken }: {
+  event: ServiceEvent; departmentId: string; canManage: boolean; csrfToken: string;
+}) {
+  const editable = canManage && event.importedFrom !== "churchtools" && event.importedFrom !== "elvanto";
+  const [load, setLoad] = useState<"loading" | "failed" | "ready">("loading");
+  const [attempt, setAttempt] = useState(0);
+  const [saved, setSaved] = useState<Record<number, string>>({});
   const [notes, setNotes] = useState<Record<number, string>>({});
   const [savingIndex, setSavingIndex] = useState<number | null>(null);
   const [message, setMessage] = useState("");
@@ -310,38 +316,58 @@ function EventPositionStaffNotes({ event, departmentId, canManage }: { event: Se
 
   useEffect(() => {
     const controller = new AbortController();
-    setNotes({}); setMessage(""); setError("");
+    setLoad("loading"); setNotes({}); setMessage(""); setError("");
     void fetch(`/api/events/${event.id}/position-notes`, { headers: { "x-department-id": departmentId }, signal: controller.signal })
       .then(async (response) => ({ response, data: await response.json() as Array<{ positionIndex: number; note: string }> | { error?: string } }))
       .then(({ response, data }) => {
-        if (!response.ok || !Array.isArray(data)) return;
-        setNotes(Object.fromEntries(data.map((item) => [item.positionIndex, item.note])));
-      }).catch(() => {});
+        if (controller.signal.aborted) return;
+        if (response.status === 403 && !canManage) { setLoad("ready"); return; }
+        if (!response.ok || !Array.isArray(data)) throw Error();
+        const loaded = Object.fromEntries(data.map(item => [item.positionIndex, item.note]));
+        setNotes(loaded); setSaved(loaded); setLoad("ready");
+      }).catch(() => { if (!controller.signal.aborted) setLoad("failed"); });
     return () => controller.abort();
-  }, [departmentId, event.id]);
+  }, [departmentId, event.id, attempt, canManage]);
 
   async function save(positionIndex: number) {
+    if (!editable || !csrfToken || load !== "ready" || savingIndex !== null) return;
     setSavingIndex(positionIndex); setMessage(""); setError("");
     try {
       const response = await fetch(`/api/events/${event.id}/positions/${positionIndex}/note`, {
-        method: "PUT", headers: { "content-type": "application/json", "x-department-id": departmentId },
+        method: "PUT", headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken },
         body: JSON.stringify({ note: notes[positionIndex] ?? "" }),
       });
       const data = await response.json() as { error?: string; note?: string };
       if (!response.ok) throw new Error(data.error ?? "Could not save this staff note.");
-      setNotes((current) => ({ ...current, [positionIndex]: data.note ?? "" })); setMessage("Staff note saved.");
+      setSaved(current => ({ ...current, [positionIndex]: data.note ?? "" }));
+      setNotes(current => ({ ...current, [positionIndex]: data.note ?? "" })); setMessage("Staff note saved.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save this staff note."); }
     finally { setSavingIndex(null); }
   }
 
   if (!event.positions?.length) return null;
+  if (load === "loading") return null;
+  if (load === "failed") return <section className="event-details-section event-staff-notes">
+    <p role="alert">Could not load staff-only role notes.</p>
+    <button type="button" className="button button-secondary" onClick={() => setAttempt(value => value + 1)}>Retry loading notes</button>
+  </section>;
   const visiblePositions = event.positions.map((position, positionIndex) => ({ position, positionIndex }))
-    .filter(({ positionIndex }) => canManage || Object.prototype.hasOwnProperty.call(notes, positionIndex));
-  if (!canManage && !visiblePositions.length) return null;
+    .filter(({ positionIndex }) => editable || Boolean(notes[positionIndex]));
+  if (!visiblePositions.length) return null;
   return <section className="event-details-section event-staff-notes"><h3>Staff-only role notes</h3>
     {visiblePositions.map(({ position, positionIndex }) => <div className="event-staff-note" key={`${position.name}-${positionIndex}`}>
-      <strong>{position.name}</strong>
-      {canManage ? <><textarea maxLength={500} rows={3} value={notes[positionIndex] ?? ""} onChange={(change) => setNotes((current) => ({ ...current, [positionIndex]: change.target.value }))} placeholder="Visible only to event managers and the assigned volunteer" /><button className="button button-secondary" type="button" disabled={savingIndex !== null} onClick={() => void save(positionIndex)}>{savingIndex === positionIndex ? "Saving…" : "Save note"}</button></> : <p>{notes[positionIndex]}</p>}
+      <strong id={"staff-note-label-" + positionIndex}>#{positionIndex + 1} · {[position.category, position.name].filter(Boolean).join(" · ")}</strong>
+      {editable ? <>
+        <textarea aria-labelledby={"staff-note-label-" + positionIndex} maxLength={500} rows={3}
+          disabled={savingIndex === positionIndex} value={notes[positionIndex] ?? ""} onChange={change => {
+            const value = change.currentTarget.value;
+            setMessage(""); setError("");
+            setNotes(current => ({ ...current, [positionIndex]: value }));
+          }} placeholder="Visible only to event managers and the assigned volunteer" />
+        <button className="button button-secondary" type="button"
+          disabled={!csrfToken || savingIndex !== null || (notes[positionIndex] ?? "").trim() === (saved[positionIndex] ?? "")}
+          onClick={() => void save(positionIndex)}>{savingIndex === positionIndex ? "Saving…" : "Save note"}</button>
+      </> : <p>{notes[positionIndex]}</p>}
     </div>)}
     {message && <p role="status">{message}</p>}{error && <p role="alert">{error}</p>}
   </section>;
@@ -3348,7 +3374,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         plan={detailsEvent.timePlan ?? []}
         contacts={contacts} openPerson={onOpenStaffProfile}
         songs={sequenceSongs} timeAt={detailsItemTime} openSong={(id, arrangementId, cue) => openServiceSong(detailsEvent.id, id, arrangementId, false, undefined, cue)} />}
-      <EventPositionStaffNotes event={detailsEvent} departmentId={departmentId} canManage={canManage} />{Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle) && <section id="event-detail-agenda" tabIndex={-1} className="event-details-section"><div className="service-planning-heading"><EventAgendaTitle key={detailsEvent.id} event={detailsEvent} departmentId={departmentId} csrfToken={csrfToken}
+      <EventPositionStaffNotes key={JSON.stringify([departmentId, detailsEvent.id, canManage, detailsEvent.positions?.map(slot => [slot.category, slot.name])])} csrfToken={csrfToken} event={detailsEvent} departmentId={departmentId} canManage={canManage} />{Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle) && <section id="event-detail-agenda" tabIndex={-1} className="event-details-section"><div className="service-planning-heading"><EventAgendaTitle key={detailsEvent.id} event={detailsEvent} departmentId={departmentId} csrfToken={csrfToken}
         canRename={canManageAgenda}
         onChanged={title => {
           const update = (event: ServiceEvent) => event.id === detailsEvent.id || event.sharedAgendaSourceId === detailsEvent.id

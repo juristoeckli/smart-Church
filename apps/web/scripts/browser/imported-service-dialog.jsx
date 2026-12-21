@@ -15,9 +15,18 @@ const event = {
   ]
 };
 let writes = 0;
+let noteReads = 0;
+let savedNote;
+const local = { ...event, id: "local", importedFrom: undefined,
+  positions: [{ name: "Audio", category: "Tech" }, { name: "Audio", category: "Band" }] };
 let saved = { ...event, positions: [] };
 window.fetch = async (url, options) => {
   if ((options?.method ?? "GET") !== "GET") {
+    if (url === "/api/events/local/positions/1/note" && options.method === "PUT" &&
+        options.headers["x-csrf-token"] === "test" && options.headers["x-department-id"] === "site") {
+      savedNote = JSON.parse(options.body).note.trim();
+      return Response.json({ note: savedNote, saved: true });
+    }
     writes++;
     if (url.endsWith("/service/staffing/reviewed") && options.method === "POST" &&
         options.headers["x-staffing-revision"] === "a".repeat(64) && options.headers["x-department-id"] === "site") {
@@ -26,7 +35,11 @@ window.fetch = async (url, options) => {
     }
     return Response.json({}, { status: 400 });
   }
-  if (url === "/api/events") return Response.json([saved,
+  if (url === "/api/events/local/position-notes") return ++noteReads === 1
+    ? Response.json({}, { status: 503 }) : Response.json([{ positionIndex: 1, note: "Check microphones" }]);
+  if (url === "/api/events/service/position-notes") return Response.json([{ positionIndex: 0, note: "Reading" }]);
+  if (url === "/api/events/local") return Response.json(local);
+  if (url === "/api/events") return Response.json([local, saved,
     { ...event, title: "Empty roster", id: "empty", eventDate: "2099-11-29", positions: [] },
     { ...event, id: "partial", title: "Missing preacher", eventDate: "2099-11-28", positions: [...event.positions.slice(1),
       { name: "Predigt", sourceAssigneeName: "Name hidden in ChurchTools", contactId: "private" },
@@ -56,7 +69,8 @@ async function waitFor(find) {
   throw Error("Missing " + find + " " + document.body.innerText.slice(-200));
 }
 async function check() {
-  createRoot(document.getElementById("root")).render(<ServicesEvents accountId="manager" departmentId="site"
+  const root = createRoot(document.getElementById("root"));
+  root.render(<ServicesEvents accountId="manager" departmentId="site"
     departmentLocation="Hall" departmentTimeZone="Europe/Zurich" contacts={[]} canManage canViewChurchToolsAttachments
     csrfToken="test" onNotice={() => {}} linkedEventNavigation={{ id: event.id, requestId: 1 }} onLinkedEventHandled={() => {}} />);
   const button = label => [...document.querySelectorAll("button")].find(el => el.textContent.includes(label));
@@ -68,6 +82,9 @@ async function check() {
   button("Refresh ChurchTools staffing").click();
   await waitFor(() => document.getElementById("event-role-row-4"));
   const compare = await waitFor(() => button("Compare ChurchTools staffing"));
+  const note = await waitFor(() => document.querySelector(".event-staff-note"));
+  if (!note.innerText.includes("Reading") || document.querySelector(".event-staff-notes textarea"))
+    throw Error("Imported staff note missing or editable");
   const roster = event.positions.map((slot, index) => {
     const row = document.getElementById("event-role-row-" + index);
     if (!row?.innerText.includes(slot.name) || !row.innerText.includes(slot.sourcePastorName ?? slot.sourceAssigneeName))
@@ -162,6 +179,23 @@ async function check() {
   compareMarked.click();
   await waitFor(() => document.querySelector('option[value="empty"]'));
   if (writes !== 1) throw Error("Review changed roster");
+  root.render(<ServicesEvents key="local" accountId="manager" departmentId="site" contacts={[]} canManage
+    departmentLocation="Hall" departmentTimeZone="Europe/Zurich" csrfToken="test" onNotice={() => {}}
+    linkedEventNavigation={{ id: local.id, requestId: 2 }} onLinkedEventHandled={() => {}} />);
+  const retry = await waitFor(() => button("Retry loading notes"));
+  if (document.querySelector(".event-staff-notes textarea")) throw Error("Failed load offered blank editor");
+  retry.click();
+  const editor = await waitFor(() => document.querySelectorAll(".event-staff-note")[1]);
+  const field = editor.querySelector("textarea");
+  const save = editor.querySelector("button");
+  if (!editor.innerText.includes("#2 · Band · Audio") || field.value !== "Check microphones" || !save.disabled)
+    throw Error("Incorrect role note after retry");
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(field, "Test speakers");
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  await tick();
+  save.click();
+  await waitFor(() => document.querySelector(".event-staff-notes [role=status]"));
+  if (savedNote !== "Test speakers" || !save.disabled || writes !== 1) throw Error("Incorrect note save");
   document.body.textContent = "PASS imported service dialog";
 }
 check().catch(error => { document.body.textContent = String(error); });

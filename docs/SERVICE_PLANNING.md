@@ -2,7 +2,7 @@
 
 Service-plan roles can have separate staff notes. These notes are stored independently from public run-sheet items and are never returned with the general event list. Event managers can read and edit notes for any role. A member assigned to a role can read only that role's note after linking their location membership to the assigned People record; assigned members cannot edit notes. Each change records the actor, timestamp, action, and note length in a location-scoped audit table. Deleting an event cascades its notes and audit history.
 
-Imported ChurchTools and Elvanto event assignments remain read-only, so staff notes cannot be changed on those events. Notes are limited to 500 characters. This first version does not provide separate note visibility groups, attachments, or per-item note threads.
+Imported ChurchTools and Elvanto event assignments remain read-only, so staff notes cannot be changed on those events. Notes are limited to 500 characters. The event dialog labels each note with the slot number, team and role. If the notes fail to load, choose **Retry loading notes**. The editor stays unavailable until the saved notes load. This first version does not provide separate note visibility groups, attachments, or per-item note threads.
 
 ## Find missing teams in imported services
 
