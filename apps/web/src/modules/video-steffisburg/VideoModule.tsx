@@ -73,6 +73,15 @@ type StreamWizard = { step: "choose" | "settings"; service: PlannedEvent; stream
 type YoutubeErrorDialog = { heading: string; message: string; eventTitle?: string; guidance?: string; warning?: boolean };
 
 function YoutubeLiveChat({ broadcast }: { broadcast: YoutubeStudioSelection }) {
+  const [darkTheme, setDarkTheme] = useState(() => document.documentElement.dataset.theme === "dark");
+  useEffect(() => {
+    const root = document.documentElement;
+    const syncTheme = () => setDarkTheme(root.dataset.theme === "dark");
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+    syncTheme();
+    return () => observer.disconnect();
+  }, []);
   const available = broadcast.liveChatAvailable && !["complete", "revoked"].includes(broadcast.status);
   const chatUrl = new URL("https://www.youtube.com/live_chat");
   chatUrl.searchParams.set("v", broadcast.broadcastId);
@@ -80,6 +89,10 @@ function YoutubeLiveChat({ broadcast }: { broadcast: YoutubeStudioSelection }) {
   const popoutUrl = new URL("https://www.youtube.com/live_chat");
   popoutUrl.searchParams.set("v", broadcast.broadcastId);
   popoutUrl.searchParams.set("is_popout", "1");
+  if (darkTheme) {
+    chatUrl.searchParams.set("dark_theme", "1");
+    popoutUrl.searchParams.set("dark_theme", "1");
+  }
   return <section className="video-youtube-live-chat" aria-label="YouTube live chat">
     <div className="video-youtube-live-chat-heading">
       <h3>Live chat</h3>
@@ -89,6 +102,7 @@ function YoutubeLiveChat({ broadcast }: { broadcast: YoutubeStudioSelection }) {
       key={broadcast.broadcastId}
       src={chatUrl.toString()}
       title="YouTube live chat"
+      style={{ colorScheme: darkTheme ? "dark" : "light" }}
       referrerPolicy="strict-origin-when-cross-origin"
     /> : <p>Live chat is unavailable for this broadcast.</p>}
   </section>;

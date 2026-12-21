@@ -7,6 +7,7 @@ const csp = document.createElement("meta");
 csp.httpEquiv = "Content-Security-Policy";
 csp.content = "frame-src 'none'";
 document.head.append(csp);
+document.documentElement.dataset.theme = "light";
 
 const primary = { id: "primary-test", title: "Musical", status: "ready", privacyStatus: "unlisted", startsAt: null, studioUrl: "https://studio.youtube.com/" };
 const second = { id: "second-test", title: "Other broadcast", status: "ready", privacyStatus: "unlisted", startsAt: null, studioUrl: "https://studio.youtube.com/" };
@@ -43,6 +44,14 @@ try {
   const chat = await waitFor(() => studio.querySelector("iframe[title='YouTube live chat']"));
   const url = new URL(chat.src);
   if (url.origin !== "https://www.youtube.com" || url.pathname !== "/live_chat" || url.searchParams.get("v") !== primary.id || url.searchParams.get("embed_domain") !== window.location.hostname) throw new Error("The live chat used the wrong broadcast or embedding domain.");
+  if (url.searchParams.has("dark_theme") || chat.style.colorScheme !== "light") throw new Error("The chat did not initially use light mode.");
+  document.documentElement.dataset.theme = "dark";
+  await waitFor(() => new URL(chat.src).searchParams.get("dark_theme") === "1" && chat.style.colorScheme === "dark");
+  const popout = studio.querySelector(".video-youtube-live-chat-heading a");
+  if (new URL(popout.href).searchParams.get("dark_theme") !== "1") throw new Error("The popout link did not use dark mode.");
+  document.documentElement.dataset.theme = "light";
+  await waitFor(() => !new URL(chat.src).searchParams.has("dark_theme") && chat.style.colorScheme === "light");
+  if (new URL(popout.href).searchParams.has("dark_theme")) throw new Error("The popout link did not return to light mode.");
   const controls = studio.querySelector(".video-youtube-studio-actions");
   if (!button("Go live", controls) || !button("End stream", controls) || !button("Copy link", controls)) throw new Error("The copy action was not placed with the broadcast controls.");
   const header = studio.closest(".video-youtube-studio").querySelector(".video-panel-heading");

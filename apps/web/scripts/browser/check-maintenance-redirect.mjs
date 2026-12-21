@@ -14,6 +14,22 @@ const maintenanceModule = stripTypeScriptTypes(readFileSync(new URL("../../src/m
 const proxyConfig = readFileSync(new URL("../../../../deploy/Caddyfile", import.meta.url), "utf8");
 const page = proxyConfig.match(/respond <<HTML\r?\n([\s\S]*?)\r?\nHTML 503/)?.[1];
 assert.ok(page);
+const layoutCheck = `<script>
+  function verifyLayout() {
+    const root = document.documentElement;
+    const backdrop = document.querySelector('.auth-page').getBoundingClientRect();
+    const card = document.querySelector('.card').getBoundingClientRect();
+    const viewportHeight = root.clientHeight;
+    const viewportWidth = root.clientWidth;
+    const fillsViewport = backdrop.top === 0 && backdrop.left === 0 && backdrop.height >= viewportHeight && backdrop.width === viewportWidth;
+    const fitsDocument = root.scrollHeight === viewportHeight && root.scrollWidth === viewportWidth;
+    const centered = Math.abs(card.top + card.height / 2 - viewportHeight / 2) < 2 && Math.abs(card.left + card.width / 2 - viewportWidth / 2) < 2;
+    if (root.dataset.layoutCheck !== 'failed') root.dataset.layoutCheck = fillsViewport && fitsDocument && centered ? 'passed' : 'failed';
+    root.dataset.layoutDimensions = [viewportWidth, viewportHeight, root.scrollWidth, root.scrollHeight, backdrop.height, card.top + card.height / 2].join(',');
+  }
+  setTimeout(verifyLayout, 500);
+  setTimeout(verifyLayout, 4000);
+</script>`;
 
 let maintenance = false;
 let pageLoads = 0;
@@ -41,7 +57,7 @@ const server = createServer((request, response) => {
       return;
     }
     pageLoads++;
-    if (maintenance) response.writeHead(503, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end(page);
+    if (maintenance) response.writeHead(503, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end(page.replace("</body>", `${layoutCheck}</body>`));
     else if (restored) response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end('<!doctype html><body><script>document.body.textContent = "Workspace restored " + location.hash;</script></body>');
     else response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end(`<!doctype html><body><script type="module">import {installMaintenanceResponseHandler} from '/maintenance.js'; localStorage.setItem('smart-church-theme-preference', 'dark'); installMaintenanceResponseHandler(); await fetch('/api/video/status');</script>Workspace</body>`);
   } else response.writeHead(404).end();
@@ -51,6 +67,7 @@ const profile = mkdtempSync(join(tmpdir(), "smart-church-maintenance-browser-"))
 try {
   await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
   const { stdout } = await promisify(execFile)(chrome, ["--headless", "--no-first-run", `--user-data-dir=${profile}`,
+    process.argv.includes("--portrait") ? "--window-size=1200,1700" : "--window-size=1440,900",
     testRecovery ? "--virtual-time-budget=25000" : "--virtual-time-budget=7000", "--dump-dom", `http://127.0.0.1:${server.address().port}/#video`],
   { windowsHide: true, encoding: "utf8", timeout: 30_000, maxBuffer: 2 * 1024 * 1024 });
   if (testRecovery) {
@@ -63,6 +80,7 @@ try {
     assert.ok(stdout.includes("Wartungsarbeiten"));
     assert.ok(stdout.includes('data-theme="dark"'));
     assert.ok(stdout.includes('class="auth-dove auth-dove-main"'));
+    assert.ok(stdout.includes('data-layout-check="passed"'), `Maintenance layout: ${stdout.match(/data-layout-dimensions="[^"]*"/)?.[0] ?? "no measurements"}`);
     console.log("PASS existing hash-based client reloaded into animated dark maintenance page");
   }
 } finally {
