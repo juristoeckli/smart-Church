@@ -54,7 +54,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
   const [blocked, setBlocked] = useState(false);
   const [print, warning] = printLabels[getActiveLanguage()];
   const { focus, setFocus } = noteView;
-  const [notesOnly, setNotesOnly] = useState<"with" | "without" | "">("");
+  const [notesOnly, setNotesOnly] = useState<"with" | "without" | "partial" | "">("");
   const withoutNotes = {
     en: "Only items without visible team notes", de: "Nur Punkte ohne sichtbare Teamnotizen",
     fr: "Uniquement les éléments sans notes d’équipe visibles", it: "Solo voci senza note di squadra visibili",
@@ -227,9 +227,17 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     personOptions.set(key, byName.get(name) === 1 ? name
       : [name, first.time, first.title, "#" + cues.map(i => i + 1).join(", #")].filter(Boolean).join(" · "));
   }
+  const [partialLabel, fillLabel] = {
+    en: ["Some teams missing notes", "Add first missing local note"],
+    de: ["Notizen einzelner Teams fehlen", "Erste fehlende lokale Notiz ergänzen"],
+    fr: ["Notes manquantes pour certaines équipes", "Ajouter la première note locale manquante"],
+    it: ["Note mancanti per alcune squadre", "Aggiungi la prima nota locale mancante"],
+  }[getActiveLanguage()];
+  const teamCount = local.length + imported.length;
+  let firstGap: { itemId: string; key: string } | undefined;
   const filterNotes = Boolean(notesOnly) && choicesForView.length > 0;
   const filtered = filterNotes || Boolean(assignment) || terms.length > 0;
-  const scope = [selection.label || all, assignments.get(assignment) ?? personOptions.get(assignment) ?? issueOptions.get(assignment), filterNotes && (notesOnly === "with" ? withNotes : withoutNotes), terms.length > 0 && filteredLabel].filter(Boolean).join(" · ");
+  const scope = [selection.label || all, assignments.get(assignment) ?? personOptions.get(assignment) ?? issueOptions.get(assignment), filterNotes && (notesOnly === "partial" ? partialLabel : notesOnly === "with" ? withNotes : withoutNotes), terms.length > 0 && filteredLabel].filter(Boolean).join(" · ");
   const visible = new Set<number>();
   const pendingSlots = new Set<number>();
   const sectionTitles = new Map<number, string>();
@@ -261,9 +269,12 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     if (assignment.startsWith("role:") && !row.roles?.some(role => "role:" + roleKey(role) === assignment)) continue;
     if (filterNotes) {
       if (!id || row.restricted || (!local.length && !imported.length)) continue;
-      const hasNotes = local.some(column => notes.has(noteKey(id, column.key)))
-        || imported.some(label => importedCells.has(noteKey(id, label)));
-      if (hasNotes !== (notesOnly === "with")) continue;
+      const emptyLocal = local.filter(column => !notes.get(noteKey(id, column.key))?.trim());
+      const gaps = emptyLocal.length + imported.filter(label =>
+        !importedCells.get(noteKey(id, label))?.some(value => value.trim())).length;
+      if (notesOnly === "partial" ? gaps === 0 || gaps === teamCount : (gaps < teamCount) !== (notesOnly === "with")) continue;
+      if (!firstGap && emptyLocal.length && !notes.has(noteKey(id, emptyLocal[0].key)))
+        firstGap = { itemId: id, key: emptyLocal[0].key };
     }
     if (heading !== undefined) visible.add(heading);
     if (section) sectionTitles.set(index, section);
@@ -437,6 +448,12 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
       {!managingColumns && <AgendaTeamPreference view={noteView} missing={missing} />}
       <label><input type="checkbox" checked={notesOnly === "with"} disabled={managingColumns}
         onChange={event => { setJump(undefined); setNotesOnly(event.target.checked ? "with" : ""); }} />{withNotes}</label>
+      {(teamCount > 1 || notesOnly === "partial") && <label><input type="checkbox" checked={notesOnly === "partial"}
+        disabled={managingColumns || (teamCount < 2 && notesOnly !== "partial")}
+        onChange={event => { setJump(undefined); setNotesOnly(event.target.checked ? "partial" : ""); }} />{partialLabel}</label>}
+      {canManage && firstGap && <button type="button" className="button button-secondary"
+        disabled={managingColumns || draftChanged || loading || missing || Boolean(error)}
+        onClick={() => { if (firstGap) setEdit({ ...firstGap, baseNote: null, value: "" }); }}>{fillLabel}</button>}
       <label><input type="checkbox" checked={notesOnly === "without"} disabled={managingColumns}
         onChange={event => { setJump(undefined); setNotesOnly(event.target.checked ? "without" : ""); }} />{withoutNotes}</label>
       </>}

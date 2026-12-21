@@ -47,7 +47,8 @@ function Fixture() {
 const button = text => [...document.querySelectorAll("button")].find(el => el.textContent.includes(text));
 async function waitFor(condition) {
   for (let i = 0; i < 100; i++) {
-    if (condition()) return;
+    const result = condition();
+    if (result) return result;
     await new Promise(resolve => setTimeout(resolve, 20));
   }
   throw new Error("Timed out waiting for the selected agenda");
@@ -642,6 +643,25 @@ async function check() {
   if (!button("Export my view").disabled) throw Error("Hidden team notes matched");
   search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   await waitFor(() => document.querySelectorAll("tr[data-cue-index]").length === 3);
+  }
+  {
+    const teams = document.querySelector('option[value="local:audio"]').closest("select");
+    teams.value = "";
+    teams.dispatchEvent(new Event("change", {bubbles:true}));
+    const partial = await waitFor(() => [...document.querySelectorAll("label")].find(el => el.textContent.includes("Some teams missing notes")));
+    partial.querySelector("input").click();
+    await waitFor(() => document.querySelectorAll("tr[data-cue-index]").length === 2);
+    button("Export my view").click();
+    const report = await blob.text();
+    if (!report.includes("Solo") || !report.includes("Finale") || report.includes("Intro")) throw Error("Partial note scope");
+    button("Add first missing local note").click();
+    const editor = await waitFor(()=>document.querySelector(".event-agenda-cell-editor textarea"));
+    if (!editor.getAttribute("aria-label").includes("Finale") || editor.value || document.activeElement !== editor)
+      throw Error("Incorrect local gap target");
+    [...editor.closest("form").querySelectorAll("button")].find(b=>b.textContent==="Cancel").click();
+    await waitFor(()=>!editor.isConnected);
+    partial.querySelector("input").click();
+    await waitFor(()=>document.querySelectorAll("tr[data-cue-index]").length === 3);
   }
   const filter = [...document.querySelectorAll("label")].find(el => el.textContent.includes("Only items with notes"));
   filter.querySelector("input").click();
