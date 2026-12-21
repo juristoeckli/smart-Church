@@ -1,6 +1,7 @@
 import { Fragment, useLayoutEffect, useState } from "react";
-import type { ServiceEvent } from "@smart-church/contracts";
-import { roleKey } from "./service-plan-responsibility-ui";
+import type { ServiceEvent, ServicePlanItem } from "@smart-church/contracts";
+import { runSheetSections } from "./live-run-sheet-schedule";
+import { effectiveServicePlanRoles, roleKey } from "./service-plan-responsibility-ui";
 import { orderStaffingPositions } from "./staffing-role-display";
 import { getActiveLanguage } from "./i18n";
 
@@ -11,7 +12,8 @@ type Visit = {
   current: number;
 };
 
-export function useRunSheetStaffing(event: ServiceEvent | null) {
+export function useRunSheetStaffing(event: ServiceEvent | null, timeAt: (item: ServicePlanItem, index: number) => string,
+  showCue: (index: number, trigger: HTMLButtonElement) => void) {
   const [visit, setVisit] = useState<Visit>();
   const active = visit?.event === event ? visit : undefined;
   const [show, previous, next, back] = {
@@ -37,6 +39,37 @@ export function useRunSheetStaffing(event: ServiceEvent | null) {
     row?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: "center" });
   }, [active, visit]);
+
+  const plan = event?.timePlan ?? [];
+  const sections = runSheetSections(plan);
+  const cues = new Map<string, number[]>();
+  plan.forEach((item, index) => {
+    if (item.isSectionHeading || item.songRestricted) return;
+    for (const key of new Set(effectiveServicePlanRoles(item).map(roleKey))) {
+      if (!slotsByRole.has(key)) continue;
+      const indices = cues.get(key) ?? [];
+      indices.push(index);
+      cues.set(key, indices);
+    }
+  });
+
+  function items(name: string) {
+    const indices = cues.get(roleKey(name));
+    if (!indices) return null;
+    return <details className="staffing-role-description">
+      <summary>{({ en: "Run-sheet items for this role", de: "Ablaufpunkte für diesen Dienst", fr: "Éléments du déroulé pour ce rôle", it: "Voci della scaletta per questo ruolo" })[getActiveLanguage()]} ({indices.length})</summary>
+      {indices.map(index => {
+        const item = plan[index];
+        const label = ["#" + (index + 1), timeAt(item, index), sections.get(item), item.title].filter(Boolean).join(" · ");
+        return <div key={item.agendaItemId ?? index}>
+          <button type="button" className="staffing-person-link" data-no-translate onClick={e => {
+            setVisit(undefined);
+            showCue(index, e.currentTarget);
+          }}>{label}</button>
+        </div>;
+      })}
+    </details>;
+  }
 
   function links(roles: string[]) {
     return roles.map((name, index) => {
@@ -71,5 +104,5 @@ export function useRunSheetStaffing(event: ServiceEvent | null) {
       <button type="button" className="button button-secondary" onClick={returnToCue}>{back}</button>
     </div>;
   }
-  return { links, navigation, returnToCue, current: active?.slots[active.current] };
+  return { items, links, navigation, returnToCue, current: active?.slots[active.current] };
 }

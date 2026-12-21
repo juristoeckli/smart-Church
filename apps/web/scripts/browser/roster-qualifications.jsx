@@ -53,7 +53,8 @@ async function test() {
     if (url === "/api/events") return Response.json([{ ...service, eventDate: "2099-06-01", kind: "service", isAllDay: false,
       endTime: "11:00", viewerAgendaContactId: "lee", assetIds: [], timePlan: [{ title: "Opening", isSectionHeading: true },
         { title: "Song", songId: "music", position: "Audio", responsiblePositions: ["Stage"], responsibleContactIds: ["lee"], durationMinutes: 3 },
-        { title: "Song", songId: "music", durationMinutes: 4 }], positions: [{ name: "Band" }, service.positions[1], { name: "audio", staffingRoleSortOrder: 1 }] }]);
+        { title: "Song", songId: "music", durationMinutes: 4, startTime: "10:03", responsiblePositions: ["AUDIO", "Audio"] },
+        { title: "Private song", songRestricted: true, position: "Audio" }], positions: [{ name: "Band" }, service.positions[1], { name: "audio", staffingRoleSortOrder: 1 }] }]);
     if (url === "/api/events/volunteer-qualifications") { checks++; return Response.json(qualifications); }
     return Response.json([]);
   };
@@ -107,6 +108,19 @@ async function test() {
   document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   await tick();
   if (document.activeElement !== roleLink || !roleLink.isConnected) throw Error("Lost cue on Escape");
+  const cueList = document.querySelector("#event-role-row-2 details.staffing-role-description");
+  if (!cueList || document.querySelector("#event-role-row-0 details.staffing-role-description") ||
+      cueList.querySelectorAll("button").length !== 2 || cueList.textContent.includes("Private song")) throw Error("Wrong role cues");
+  cueList.querySelector("summary").click();
+  const cue = cueList.querySelectorAll("button")[1];
+  if (!cue.textContent.includes("#3 · 10:03 · Opening · Song")) throw Error("Wrong role cue label " + cue.textContent);
+  cue.click();
+  await tick();
+  if (document.activeElement.dataset.cueIndex !== "2") throw Error("Missed hidden role cue");
+  const back = [...document.querySelectorAll("button")].find(el => el.textContent === "Back to staffing");
+  back.click();
+  await tick();
+  if (document.activeElement !== cue || personal.value !== "mine") throw Error("Lost staffing position or filters");
   document.querySelector("#event-detail-songs summary").click();
   await tick();
   const last = [...document.querySelectorAll("#event-detail-songs button")].filter(button => button.textContent === "Show in run sheet").at(-1);

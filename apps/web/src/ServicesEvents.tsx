@@ -761,6 +761,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
         {position.staffingRoleDescription && <small className="staffing-role-description">{position.staffingRoleDescription}</small>}
         {canManage && <DutyReminderTime confirmedAt={position.lastConfirmedReminderEmailSentAt}
           unansweredAt={position.lastUnansweredReminderEmailSentAt} />}
+        {props.cueStaffing.items(position.name)}
         {props.cueStaffing.navigation(index)}
         {props.renderClaim(position, index)}
         {props.renderUndo(position, index)}
@@ -987,8 +988,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     destination?.focus({ preventScroll: true });
     destination?.scrollIntoView({ block: "center" });
   }, [roleJump, detailsEvent]);
-  const cueStaffing = useRunSheetStaffing(detailsEvent);
   const agendaNavigator = useRef<AgendaNavigator>(null);
+  const cueStaffing = useRunSheetStaffing(detailsEvent, detailsItemTime, (index, trigger) => agendaNavigator.current?.show(index, trigger, "staffing"));
   function openRosterSlot(event: ServiceEvent, index: number) {
     const snapshot = event.positions?.[index];
     if (snapshot) setRoleJump({ id: event.id, target: { roleNumber: index + 1, snapshot } });

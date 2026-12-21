@@ -29,7 +29,7 @@ const printLabels = {
 const maximumColumns = 20;
 const noteKey = (id: string, key: string) => id + ":" + key;
 
-export type AgendaNavigator = { show: (index: number, trigger: HTMLButtonElement) => void };
+export type AgendaNavigator = { show: (index: number, trigger: HTMLButtonElement, origin?: "staffing" | "song") => void };
 
 export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csrfToken, rows, t, title, context, noteView }: {
   navigatorRef?: Ref<AgendaNavigator>;
@@ -51,14 +51,14 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
   const { focus, setFocus } = noteView;
   const [notesOnly, setNotesOnly] = useState(false);
   const [assignment, setAssignment] = useState("");
-  const [jump, setJump] = useState<{ index: number; trigger: HTMLButtonElement; restore?: { notesOnly: boolean; assignment: string } }>();
+  const [jump, setJump] = useState<{ index: number; trigger: HTMLButtonElement; origin: "staffing" | "song"; restore?: { notesOnly: boolean; assignment: string } }>();
   useLayoutEffect(() => {
     if (!jump) return;
     const row = table.current?.querySelector<HTMLTableRowElement>(`tr[data-cue-index="${jump.index}"]`);
     row?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: "center" });
   }, [jump]);
-  function returnToSong() {
+  function returnToSource() {
     if (jump?.restore) {
       setNotesOnly(jump.restore.notesOnly);
       setAssignment(jump.restore.assignment);
@@ -69,7 +69,7 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
       const list = target.closest("details");
       if (list) list.open = true;
       target.focus();
-    } else document.querySelector<HTMLElement>("#event-detail-songs summary")?.focus();
+    } else document.querySelector<HTMLElement>(jump?.origin === "staffing" ? "#event-detail-roles" : "#event-detail-songs summary")?.focus();
   }
   const [view, all, withNotes, empty] = viewLabels[getActiveLanguage()];
   const [payload, setPayload] = useState<NotesPayload>();
@@ -243,10 +243,10 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
   }
 
   useImperativeHandle(navigatorRef, () => ({
-    show(index, trigger) {
+    show(index, trigger, origin = "song") {
       if (!rows[index] || rows[index].isHeading) return;
       const hidden = filtered && !visible.has(index);
-      setJump({ index, trigger, restore: jump?.restore ?? (hidden ? { notesOnly, assignment } : undefined) });
+      setJump({ index, trigger, origin, restore: jump?.restore ?? (hidden ? { notesOnly, assignment } : undefined) });
       if (hidden) {
         setNotesOnly(false);
         setAssignment("");
@@ -340,8 +340,10 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
       {blocked && <p role="alert">{warning}</p>}
     </div>
     {filtered && !visible.size && <p role="status">{assignment ? none : empty}</p>}
-    {jump && <button type="button" className="button button-secondary" onClick={returnToSong}>
-      {({ en: "Back to song list", de: "Zurück zur Liedliste", fr: "Retour aux chants", it: "Torna ai brani" })[getActiveLanguage()]}
+    {jump && <button type="button" className="button button-secondary" onClick={returnToSource}>
+      {jump.origin === "staffing"
+        ? ({ en: "Back to staffing", de: "Zurück zur Besetzung", fr: "Retour aux affectations", it: "Torna agli incarichi" })[getActiveLanguage()]
+        : ({ en: "Back to song list", de: "Zurück zur Liedliste", fr: "Retour aux chants", it: "Torna ai brani" })[getActiveLanguage()]}
     </button>}
     <div className="event-agenda-table-scroll" tabIndex={0} role="region" aria-label={t("Run-sheet table")}>
       <table ref={table} className="event-agenda-table">
@@ -363,7 +365,7 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
           <tr data-cue-index={index} tabIndex={-1} onKeyDown={event => {
             if (event.key === "Escape" && jump && event.target === event.currentTarget) {
               event.stopPropagation();
-              returnToSong();
+              returnToSource();
             }
           }}>
             <td>{row.time}</td><td>{row.duration}</td><th scope="row">{row.item}</th><td>{row.responsibility}</td>
