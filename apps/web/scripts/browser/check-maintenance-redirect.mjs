@@ -17,6 +17,9 @@ assert.ok(page);
 
 let maintenance = false;
 let pageLoads = 0;
+let availabilityChecks = 0;
+let restored = false;
+const testRecovery = process.argv.includes("--recover");
 const server = createServer((request, response) => {
   if (request.url === "/maintenance.js") {
     response.writeHead(200, { "Content-Type": "text/javascript" }).end(maintenanceModule);
@@ -24,8 +27,22 @@ const server = createServer((request, response) => {
     maintenance = true;
     response.writeHead(503, { "X-Smart-Church-Maintenance": "1", "Cache-Control": "no-store" }).end();
   } else if (request.url === "/") {
+    if (request.method === "HEAD") {
+      availabilityChecks++;
+      if (!testRecovery || availabilityChecks === 1) {
+        response.writeHead(503, { "X-Smart-Church-Maintenance": "1", "Cache-Control": "no-store" }).end();
+      } else if (availabilityChecks === 2) {
+        response.writeHead(503, { "Cache-Control": "no-store" }).end();
+      } else {
+        maintenance = false;
+        restored = true;
+        response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end();
+      }
+      return;
+    }
     pageLoads++;
     if (maintenance) response.writeHead(503, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end(page);
+    else if (restored) response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end('<!doctype html><body><script>document.body.textContent = "Workspace restored " + location.hash;</script></body>');
     else response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end(`<!doctype html><body><script type="module">import {installMaintenanceResponseHandler} from '/maintenance.js'; localStorage.setItem('smart-church-theme-preference', 'dark'); installMaintenanceResponseHandler(); await fetch('/api/video/status');</script>Workspace</body>`);
   } else response.writeHead(404).end();
 });
@@ -34,13 +51,20 @@ const profile = mkdtempSync(join(tmpdir(), "smart-church-maintenance-browser-"))
 try {
   await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
   const { stdout } = await promisify(execFile)(chrome, ["--headless", "--no-first-run", `--user-data-dir=${profile}`,
-    "--virtual-time-budget=5000", "--dump-dom", `http://127.0.0.1:${server.address().port}/#video`],
+    testRecovery ? "--virtual-time-budget=25000" : "--virtual-time-budget=7000", "--dump-dom", `http://127.0.0.1:${server.address().port}/#video`],
   { windowsHide: true, encoding: "utf8", timeout: 30_000, maxBuffer: 2 * 1024 * 1024 });
-  assert.equal(pageLoads, 2, "A hash-based workspace must make a new document request");
-  assert.ok(stdout.includes("Wartungsarbeiten"));
-  assert.ok(stdout.includes('data-theme="dark"'));
-  assert.ok(stdout.includes('class="auth-dove auth-dove-main"'));
-  console.log("PASS existing hash-based client reloaded into animated dark maintenance page");
+  if (testRecovery) {
+    assert.equal(pageLoads, 3, "Reload only when entering maintenance and once the original page is available");
+    assert.equal(availabilityChecks, 3, "Wait through maintenance and ordinary service failures");
+    assert.ok(stdout.includes("Workspace restored #video"));
+    console.log("PASS maintenance client automatically returned to its original workspace");
+  } else {
+    assert.equal(pageLoads, 2, "A hash-based workspace must make a new document request");
+    assert.ok(stdout.includes("Wartungsarbeiten"));
+    assert.ok(stdout.includes('data-theme="dark"'));
+    assert.ok(stdout.includes('class="auth-dove auth-dove-main"'));
+    console.log("PASS existing hash-based client reloaded into animated dark maintenance page");
+  }
 } finally {
   server.close();
   rmSync(profile, { recursive: true, force: true, maxRetries: 3 });

@@ -20,6 +20,26 @@
 </head>
 <body class="auth-page">
   {{LOGIN_BACKDROP_MARKUP}}
-  <main class="card"><span class="mark">Smart-Church</span><h1>Wartungsarbeiten</h1><p>Smart-Church wird gerade aktualisiert und ist kurzzeitig nicht verfügbar.</p><div class="notice">Bitte laden Sie diese Seite in einigen Minuten erneut. · Please try again in a few minutes.</div></main>
+  <main class="card"><span class="mark">Smart-Church</span><h1>Wartungsarbeiten</h1><p>Smart-Church wird gerade aktualisiert und ist kurzzeitig nicht verfügbar.</p><div class="notice">Die Seite wird automatisch neu geladen, sobald Smart-Church wieder verfügbar ist. · This page will reload automatically when Smart-Church is available again.</div><noscript><p>Bitte laden Sie die Seite später erneut. · Please reload the page later.</p></noscript></main>
+  <script>
+    async function checkAvailability() {
+      try {
+        // The proxy serves maintenance until the updated services are healthy.
+        // Probe the original document without downloading its response body.
+        const response = await fetch(window.location.href, {
+          method: "HEAD", cache: "no-store", credentials: "same-origin",
+          signal: AbortSignal.timeout(4000)
+        });
+        if (response.ok && response.headers.get("X-Smart-Church-Maintenance") !== "1") {
+          window.location.reload();
+          return;
+        }
+      } catch {
+        // The proxy may briefly restart. Keep checking until it is available.
+      }
+      window.setTimeout(checkAvailability, 5000);
+    }
+    window.setTimeout(checkAvailability, 5000);
+  </script>
 </body>
 </html>
