@@ -279,14 +279,16 @@ const missingTeams = {
   missingMusic: serviceRoleFamilies.Music,
   missingModeration: serviceRoleFamilies.Moderation,
 };
-export type ChurchToolsRosterFilter = "emptyChurchTools" | "missingPreaching" | keyof typeof missingTeams;
+export const serviceTeamChecks = ["missingPreaching", "missingAudio", "missingVideo", "missingMusic", "missingModeration"] as const;
+export type ChurchToolsRosterFilter = "emptyChurchTools" | "missingAnyTeam" | typeof serviceTeamChecks[number];
 
 export function isChurchToolsRosterFilter(value: string): value is ChurchToolsRosterFilter {
-  return value === "emptyChurchTools" || value === "missingPreaching" || Object.hasOwn(missingTeams, value);
+  return value === "emptyChurchTools" || value === "missingAnyTeam" || value === "missingPreaching" || Object.hasOwn(missingTeams, value);
 }
 
 export function matchesChurchToolsRoster(event: ServiceEvent, filter: ChurchToolsRosterFilter,
-  directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean) {
+  directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean): boolean {
+  if (filter === "missingAnyTeam") return serviceTeamChecks.some(team => matchesChurchToolsRoster(event, team, directory, isPastor));
   if (filter === "emptyChurchTools") return hasEmptyChurchToolsRoster(event);
   if (filter === "missingPreaching") return missingChurchToolsPreaching(event, directory, isPastor);
   if (event.cancelledAt || event.kind !== "service" || !(event.importedFrom === "churchtools" || event.churchToolsAttachmentSource)) return false;

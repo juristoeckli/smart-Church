@@ -96,6 +96,7 @@ import { DutyCalendarSubscription } from "./DutyCalendarSubscription";
 import { OpenDutyDigestSettings } from "./OpenDutyDigestSettings";
 import { DutyEmailSettings } from "./DutyEmailSettings";
 import { CancellationImpact, MarkedEventCancellation } from "./MarkedEventCancellation";
+import { ServiceTeamReview } from "./modules/churchtools-sync/ServiceTeamReview";
 import { MarkedStaffingRefresh } from "./modules/churchtools-sync/MarkedStaffingRefresh";
 import { EventStaffingRefresh, type StaffingRefreshReport } from "./modules/churchtools-sync/EventStaffingRefresh";
 
@@ -1470,6 +1471,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     it: "Culti ChurchTools senza pastore o predicatore visibile",
   }[getActiveLanguage()];
   const missingTeamLabels = {
+    missingAnyTeam: { en: "ChurchTools services missing any team", de: "ChurchTools-Gottesdienste mit fehlenden Teams", fr: "Cultes ChurchTools avec équipes manquantes", it: "Culti ChurchTools con squadre mancanti" },
     missingAudio: { en: "ChurchTools services without visible audio staff", de: "ChurchTools-Gottesdienste ohne sichtbaren Tondienst", fr: "Cultes ChurchTools sans équipe son visible", it: "Culti ChurchTools senza tecnici audio visibili" },
     missingVideo: { en: "ChurchTools services without visible video or projection staff", de: "ChurchTools-Gottesdienste ohne sichtbaren Bild- oder Videodienst", fr: "Cultes ChurchTools sans équipe vidéo ou projection visible", it: "Culti ChurchTools senza tecnici video o proiezione visibili" },
     missingMusic: { en: "ChurchTools services without visible musicians or band", de: "ChurchTools-Gottesdienste ohne sichtbare Musiker oder Band", fr: "Cultes ChurchTools sans musiciens ou groupe visibles", it: "Culti ChurchTools senza musicisti o gruppo visibili" },
@@ -2888,6 +2890,9 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                       staffing: isChurchToolsRosterFilter(staffingFilter) && !allowRosterReview ? "all" : staffingFilter, showHidden: showHiddenStaffingColumns }} />}
               </div>
             </details>
+            {reviewRoster && staffingFilter === "missingAnyTeam" && visibleRosterIds.length > 0 &&
+              <ServiceTeamReview events={scheduleView === "month" ? calendarEvents : dutyRosterEvents}
+                directory={staffNames} openEvent={openScheduleEvent} />}
             {comparisonAvailable && <details className="event-schedule-disclosure" open={staffingComparison.marked.size > 0 || undefined}>
               <summary><ClipboardList size={16} /><span>{scheduleUi.tools}</span>{staffingComparison.marked.size > 0 && <small>{staffingComparison.marked.size}</small>}<ChevronDown size={15} /></summary>
               <div className="event-advanced-filters">

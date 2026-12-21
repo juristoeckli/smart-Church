@@ -28,6 +28,7 @@ window.fetch = async (url, options) => {
   }
   if (url === "/api/events") return Response.json([saved,
     { ...event, title: "Empty roster", id: "empty", eventDate: "2099-11-29", positions: [] },
+    { ...event, id: "partial", title: "Missing preacher", eventDate: "2099-11-28", positions: event.positions.slice(1) },
     { ...event, title: "Covered roster", id: "covered", eventDate: "2099-11-30" }]);
   if (url === "/api/events/service") return Response.json(saved);
   if (url.endsWith("/empty/staffing/comparison")) return Response.json({ roles: [], sourcePositions: 0, reviewRequired: 0, revision: "b".repeat(64) });
@@ -94,6 +95,19 @@ async function check() {
   let csv = "";
   URL.createObjectURL = blob => { csv = blob.content; return "blob:mock"; };
   HTMLAnchorElement.prototype.click = () => {};
+  filter.value = "missingAnyTeam";
+  filter.dispatchEvent(new Event("change", { bubbles: true }));
+  await tick();
+  const review = document.querySelector(".service-team-review");
+  if (review?.querySelectorAll("li").length !== 2 || !review.textContent.includes("Pastor or preacher (2)") ||
+      !review.textContent.includes("Audio (1)")) throw Error("Wrong team counts");
+  review.open = true;
+  review.querySelector("button").click();
+  if (!csv.includes('"Missing preacher","Pastor or preacher"') || csv.includes("Example") || csv.split("\r\n").length !== 3)
+    throw Error("Combined review leaked names or reported wrong teams " + csv);
+  filter.value = "missingModeration";
+  filter.dispatchEvent(new Event("change", { bubbles: true }));
+  await tick();
   button("Export staffing").click();
   if (!csv.includes("Empty roster") || !csv.includes("No saved positions") || !csv.includes("without a visible host") ||
       csv.includes("Covered roster")) throw Error("Empty service missing in export " + csv.slice(-150));
