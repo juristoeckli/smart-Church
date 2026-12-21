@@ -49,12 +49,12 @@ async function test() {
   window.fetch = async (url, options) => {
     if (options?.method && options.method !== "GET") throw Error("Unexpected write");
     if (url.endsWith("/verifications")) return Response.json({ verifications: {} });
-    if (url === "/api/worship/songs") return Response.json([{ id: "music", title: "Hymn", arrangements: [], active: true }]);
+    if (url === "/api/worship/songs") return Response.json([{ id: "music", title: "Hymn", defaultKey: "F", bpm: 117, timeSignature: "6/8", arrangements: [], active: true }]);
     if (url.includes("agenda-group-notes")) return Response.json({ ownerId: "service", canManage: false, columns: [], columnOptions: [], notes: [], importedNotes: [] });
     if (url === "/api/events") return Response.json([{ ...service, eventDate: "2099-06-01", kind: "service", isAllDay: false,
       endTime: "11:00", viewerAgendaContactId: "lee", assetIds: [], timePlan: [{ title: "Opening", isSectionHeading: true },
         { title: "Song", songId: "music", position: "Audio", responsiblePositions: ["Stage", "Band", "Video", "Guest"], responsibleContactIds: ["lee"], durationMinutes: 3 },
-        { title: "Song", songId: "music", durationMinutes: 4, startTime: "10:03", responsiblePositions: ["AUDIO", "Audio"] },
+        { title: "Song", songId: "music", notes: "Quiet reprise", durationMinutes: 4, startTime: "10:03", responsiblePositions: ["AUDIO", "Audio"] },
         { title: "Private song", songRestricted: true, position: "Audio" }], positions: [{ name: "Band", contactId: "pat", responseStatus: "declined" }, service.positions[1], { name: "audio", staffingRoleSortOrder: 1 },
           { name: "Video", contactId: "jo", responseStatus: "pending" }, { name: "Guest", sourceAssigneeName: "Name hidden in ChurchTools" }, { name: "Lighting" }] }]);
     if (url === "/api/events/volunteer-qualifications") { checks++; return Response.json(qualifications); }
@@ -86,6 +86,13 @@ async function test() {
   const personal = document.querySelector('#event-detail-agenda option[value="mine"]').closest("select");
   if (personal.querySelectorAll('option[value^="person:"]').length !== 2 || !personal.querySelector('[value="person:lee"]'))
     throw Error("Direct and role assignments should share one person");
+  const cueSearch = document.querySelector('#event-detail-agenda input[type="search"]');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(cueSearch, "Private song");
+  cueSearch.dispatchEvent(new Event("input", { bubbles: true }));
+  await tick();
+  if (document.querySelector("tr[data-cue-index]")) throw Error("Restricted song matched search");
+  cueSearch.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await tick();
   personal.value = "issue:all";
   personal.dispatchEvent(new Event("change", { bubbles: true }));
   await tick();
@@ -94,7 +101,11 @@ async function test() {
       !["No matching position · Stage", "Declined · Band · #1", "Awaiting response · Video · #4", "Unassigned · Audio · #3"]
         .every(label => affected[0].textContent.includes(label)) ||
       affected.some(row => /Private song|Unassigned · Guest/.test(row.textContent))) throw Error("Incorrect combined review");
-  const cueSearch = document.querySelector('#event-detail-agenda input[type="search"]');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(cueSearch, "#3 hymn 117 6/8 reprise");
+  cueSearch.dispatchEvent(new Event("input", { bubbles: true }));
+  await tick();
+  if (document.querySelectorAll("tr[data-cue-index]").length !== 1 || !document.querySelector('tr[data-cue-index="2"]') ||
+      document.body.textContent.includes("Prepare reminders for visible duties")) throw Error("Wrong song or reminder search");
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(cueSearch, "missing-role-search");
   cueSearch.dispatchEvent(new Event("input", { bubbles: true }));
   await tick();

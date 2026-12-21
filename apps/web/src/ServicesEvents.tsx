@@ -3107,7 +3107,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         const roles = effectiveServicePlanRoles(item);
         const assignees = servicePlanPeople(item, detailsEvent.positions ?? [], contacts);
         const responsibilityText = servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, detailsEvent.positions ?? [], contacts).map(name => staffingPlaceholder(name) ?? name));
+        const songDetails = song && servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage());
         return { itemId: item.agendaItemId, title: item.title, section, time, isHeading: item.isSectionHeading,
+          restricted: item.songRestricted,
+          searchDetails: item.songRestricted ? undefined : [item.notes, songDetails, responsibilityText, ...assignees.map(person => person.name)].filter(Boolean).join(" "),
           people: canManage && onOpenStaffProfile && !item.songRestricted && !item.isSectionHeading
             ? assignees.flatMap(({ id, name }) => id ? [{ id, name }] : []) : [],
           staffingIssues: canManage && !item.songRestricted && !item.isSectionHeading ? cueStaffing.issues(roles) : [],
@@ -3116,7 +3119,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             : item.durationMinutes !== undefined ? `${item.durationMinutes} ${translate("events.minuteSuffix")}` : "",
           item: <><strong>{item.title}</strong>{item.notes && <small>{item.notes}</small>}{song && <small><button type="button" className="staffing-person-link" disabled={item.arrangementUnavailable} data-no-translate onClick={() => {
             openServiceSong(detailsEvent.id, song.id, arrangement?.id ?? item.arrangementId);
-          }}>{servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage())}</button>
+          }}>{songDetails}</button>
             {chart && <a className="icon-button" href={chart} target="_blank" rel="noreferrer" title={translate("events.chartLink")}
               aria-label={translate("events.chartLink") + " · " + song.title}><FileMusic size={16} /></a>}
             {audio && <a className="icon-button" href={audio} target="_blank" rel="noreferrer" title={translate("events.audioLink")}

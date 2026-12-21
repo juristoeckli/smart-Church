@@ -13,6 +13,7 @@ type ItemNote = { itemId: string; category: string; categoryKey?: string; note: 
 type NotesPayload = { notes: ItemNote[]; importedNotes?: ItemNote[]; canManage: boolean; error?: string;
   columns: Column[]; columnOptions: Column[]; columnSelection: string[] | null; ownerId: string };
 type AgendaRow = {
+  searchDetails?: string; restricted?: boolean;
   staffingIssues?: CueStaffingIssue[]; people?: { id: string; name: string }[]; mine?: boolean; roles?: string[]; itemId?: string; section?: string; isHeading?: boolean; time: string; duration: string;
   title: string; item: ReactNode; responsibility: ReactNode };
 type Edit = { itemId: string; key: string; baseNote: string | null; value: string; review?: boolean };
@@ -206,7 +207,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
   let section: string | undefined;
   if (filtered) for (const [index, row] of rows.entries()) {
     if (row.isHeading) {
-      sectionName = row.title;
+      sectionName = row.restricted ? "" : row.title;
       heading = index;
       section = undefined;
       continue;
@@ -214,12 +215,13 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     // Older plans attach the section label to the first item, which may be filtered out.
     if (row.section) sectionName = section = row.section;
     if (terms.length) {
-      const text = eventSearchTerms([sectionName, row.title, row.time, ...(row.roles ?? []),
+      if (row.restricted) continue;
+      const text = eventSearchTerms([sectionName, row.title, row.time, row.duration, row.searchDetails, ...(row.roles ?? []),
         ...(row.people ?? []).map(person => person.name),
         ...local.map(column => row.itemId && notes.get(noteKey(row.itemId, column.key))),
         ...imported.flatMap(label => row.itemId ? importedCells.get(noteKey(row.itemId, label)) ?? [] : []),
       ].filter(Boolean).join(" ")).join(" ");
-      if (!terms.every(term => text.includes(term))) continue;
+      if (!terms.every(term => /^#\d+$/.test(term) ? term === "#" + (index + 1) : text.includes(term))) continue;
     }
     const id = row.itemId;
     if (assignment === "mine" && !row.mine) continue;
