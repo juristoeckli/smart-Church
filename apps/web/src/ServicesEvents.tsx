@@ -1267,12 +1267,14 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   }, [departmentId, canManage, scheduleRevision]);
 
   const libraryRequest = useRef<AbortController | null>(null);
+  const catalogRequest = useRef<AbortController | null>(null);
+  const [catalogStatus, setCatalogStatus] = useState<"loading" | "ready" | "failed" | "denied">("loading");
   useEffect(() => {
     setServicePlanTemplates([]);
     setWorshipSongs([]);
     setWorshipSongsDepartment("");
     refreshWorshipLibrary();
-    return () => libraryRequest.current?.abort();
+    return () => { libraryRequest.current?.abort(); catalogRequest.current?.abort(); };
   }, [departmentId]);
 
   useEffect(() => {
@@ -1300,8 +1302,12 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     setLiveRunSheet({ departmentId, eventId: event.id });
   }
   const sequenceSongs = worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : [];
-  const hasSongSequence = Boolean(detailsEvent?.timePlan?.some(item => !item.songRestricted && !item.isSectionHeading
-    && item.songId && ((canManage && worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId) || sequenceSongs.some(song => song.id === item.songId))));
+  const hasSongCues = eventsDepartmentId === departmentId && detailsEvent?.timePlan?.some(item =>
+    !item.songRestricted && !item.isSectionHeading && item.songId);
+  const catalogNotice = canManage && hasSongCues && (catalogStatus === "failed" || catalogStatus === "loading");
+  const hasSongSequence = hasSongCues && worshipSongsDepartment === departmentId &&
+    (canManage || detailsEvent?.timePlan?.some(item => !item.songRestricted && !item.isSectionHeading &&
+      sequenceSongs.some(song => song.id === item.songId)));
   const matchesMyCue = personalPlanMatcher(detailsEvent?.positions ?? [], detailsEvent?.viewerAgendaContactId);
   function detailsItemTime(item: ServicePlanItem, index: number) {
     if (!item.timing) return item.startTime ?? "";
@@ -1880,10 +1886,35 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       } catch { /* Keep the last successfully loaded list for this department. */ }
     }
     void loadList<ServicePlanTemplate>("/api/service-plan-templates", setServicePlanTemplates);
-    void loadList<WorshipSong>("/api/worship/songs", songs => {
+    void refreshSongCatalog();
+  }
+
+  async function refreshSongCatalog() {
+    catalogRequest.current?.abort();
+    const controller = new AbortController();
+    catalogRequest.current = controller;
+    setCatalogStatus("loading");
+    try {
+      const response = await fetch("/api/worship/songs", {
+        headers: { "x-department-id": departmentId }, signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      if (response.status === 401 || response.status === 403) {
+        setWorshipSongs([]);
+        setWorshipSongsDepartment("");
+        setCatalogStatus("denied");
+        return;
+      }
+      if (!response.ok) throw new Error();
+      const songs = await response.json();
+      if (controller.signal.aborted) return;
+      if (!Array.isArray(songs)) throw new Error();
       setWorshipSongs(songs);
       setWorshipSongsDepartment(departmentId);
-    });
+      setCatalogStatus("ready");
+    } catch {
+      if (!controller.signal.aborted) setCatalogStatus("failed");
+    }
   }
 
   async function saveEvent(formEvent: FormEvent<HTMLFormElement>) {
@@ -3112,7 +3143,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           t={translateEventText} />}
         {!detailsEvent.cancelledAt && (detailsEvent.canViewAttachments || (canManage && detailsEvent.canManageAttachments)) && <ServiceEventFilesPanel key={`files:${departmentId}:${detailsEvent.id}:${attachmentNavigation?.eventId === detailsEvent.id ? attachmentNavigation.requestId : 0}`} initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} canManage={Boolean(canManage && detailsEvent.canManageAttachments)} />}{detailsEvent.cancelledAt && <span className="event-cancelled-badge">Cancelled</span>}</div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}><X size={19} /></button></div><dl className="event-details-grid"><div><dt>{translate("events.date")}</dt><dd>{formatEventDate(detailsEvent.eventDate)}</dd></div><div><dt>{translate("events.time")}</dt><dd>{eventTimeLabel(detailsEvent)}</dd></div><div><dt>{translate("events.location")}</dt><dd>{detailsEvent.location}{detailsEvent.room ? ` · ${detailsEvent.room}` : ""}</dd></div>{Boolean(detailsEvent.pastorNames?.length) && <div><dt>{detailsEvent.pastorNames!.length === 1 ? "Pastor" : "Pastors"}</dt><dd data-no-translate>{detailsEvent.pastorNames?.join(", ")}</dd></div>}{preachingNames(detailsEvent) && <div><dt>{preachingLabel}</dt><dd data-no-translate>{preachingNames(detailsEvent)}</dd></div>}{responsibleName(detailsEvent) && <div><dt>Responsible person</dt><dd><ResponsiblePeople people={responsiblePeople(detailsEvent, staffNames, unavailableLabel)} openPerson={onOpenStaffProfile} /></dd></div>}</dl><EventSectionLinks absences={onOpenAbsenceConflicts && !detailsEvent.cancelledAt && eventsDepartmentId === departmentId
         ? () => onOpenAbsenceConflicts({ id: detailsEvent.id, title: detailsEvent.title, eventDate: detailsEvent.eventDate }) : undefined}
-        songs={hasSongSequence} facts={canManage} agenda={Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle)} /><EventDetailStaffing copyPosition={eventsDepartmentId === departmentId ? number => void copyPositionLink(detailsEvent, number) : undefined} dutyWarnings={dutyWarnings} cueStaffing={cueStaffing} initialSuggestion={roleJump?.id === detailsEvent.id && roleJump.suggestedContactId && roleJump.target && "snapshot" in roleJump.target
+        songs={Boolean(hasSongSequence || catalogNotice)} facts={canManage} agenda={Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle)} /><EventDetailStaffing copyPosition={eventsDepartmentId === departmentId ? number => void copyPositionLink(detailsEvent, number) : undefined} dutyWarnings={dutyWarnings} cueStaffing={cueStaffing} initialSuggestion={roleJump?.id === detailsEvent.id && roleJump.suggestedContactId && roleJump.target && "snapshot" in roleJump.target
           ? { index: roleJump.target.roleNumber - 1, contactId: roleJump.suggestedContactId, snapshot: roleJump.target.snapshot } : undefined} onOpenStaffProfile={onOpenStaffProfile} roleWatches={staffingRoleWatches} key={detailsEvent.id} event={detailsEvent} rosterEvents={events} contacts={contacts}
         qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} onRefreshed={report => {
           const review = reviewTrigger.current;
@@ -3181,7 +3212,18 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       {canManage && eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && detailsEvent.eventDate <= today &&
         <EventSongUsageReview onSaved={refreshReviews} key={departmentId + ":" + detailsEvent.id} eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken}
           songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}
-      {hasSongSequence && <EventSongSequence reviewMissing={canManage} onShowCue={(index, trigger) => agendaNavigator.current?.show(index, trigger)} viewerContactId={detailsEvent.viewerAgendaContactId} positions={detailsEvent.positions} key={departmentId + ":" + detailsEvent.id} title={detailsEvent.title}
+      {catalogNotice && <section id={hasSongSequence ? undefined : "event-detail-songs"} tabIndex={-1} className="event-details-section song-catalog-notice">
+        <p role="status">{(catalogStatus === "loading" ? {
+          en: "Loading song catalog…", de: "Liedkatalog wird geladen…", fr: "Chargement du catalogue de chants…", it: "Caricamento del catalogo dei brani…",
+        } : {
+          en: "The song catalog could not be updated.", de: "Der Liedkatalog konnte nicht aktualisiert werden.",
+          fr: "Impossible de mettre à jour le catalogue de chants.", it: "Impossibile aggiornare il catalogo dei brani.",
+        })[getActiveLanguage()]}</p>
+        {catalogStatus === "failed" && <button type="button" className="button button-secondary" onClick={() => void refreshSongCatalog()}>
+          {({ en: "Retry song catalog", de: "Liedkatalog erneut laden", fr: "Recharger le catalogue", it: "Ricarica il catalogo" })[getActiveLanguage()]}
+        </button>}
+      </section>}
+      {hasSongSequence && <EventSongSequence reviewMissing={canManage && catalogStatus === "ready"} onShowCue={(index, trigger) => agendaNavigator.current?.show(index, trigger)} viewerContactId={detailsEvent.viewerAgendaContactId} positions={detailsEvent.positions} key={departmentId + ":" + detailsEvent.id} title={detailsEvent.title}
         departmentId={departmentId} localFiles={Boolean(worshipFileAccess)} importedFiles={canViewChurchToolsArrangementFiles}
         context={[formatEventDate(detailsEvent.eventDate), eventTimeLabel(detailsEvent), departmentTimeZone, detailsEvent.location, detailsEvent.room].filter(Boolean).join(" · ")}
         plan={detailsEvent.timePlan ?? []}

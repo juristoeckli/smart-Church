@@ -40,6 +40,8 @@ window.fetch = async (url, options) => {
   const path = String(url).split("?")[0];
   if (path === "/api/events") return Response.json(events);
   if (path === "/api/service-plan-templates") throw Error("Template server unavailable");
+  if (path === "/api/worship/songs" && requests.filter(url => url === path).length === 1)
+    return Response.json({ error: "Unavailable" }, { status: 503 });
   if (path === "/api/worship/songs") return Response.json([{ id: "known", title: "Catalog song", active: true, arrangements: [] }]);
   return ["/api/resources", "/api/service-plan-templates", "/api/worship/songs", "/api/event-position-swaps",
     "/api/events/volunteer-qualifications"].includes(path) ? Response.json([]) : Response.json({}, { status: 404 });
@@ -67,6 +69,14 @@ async function checkSchedule() {
     duty.closest("details").open = true;
     flushSync(() => duty.querySelector("button").click());
     await new Promise(resolve => setTimeout(resolve, 80));
+    if (role === "Stream") {
+      const retry = document.querySelector(".song-catalog-notice button");
+      if (!retry || document.querySelector(".unavailable-song-cues")) throw Error("Catalog outage mistaken for missing songs");
+      retry.click();
+      await new Promise(resolve => setTimeout(resolve, 80));
+      if (document.querySelector(".song-catalog-notice") || requests.filter(url => url === "/api/worship/songs").length !== 2 ||
+          requests.filter(url => url === "/api/service-plan-templates").length !== 1) throw Error("Catalog retry scope");
+    }
     const songs = document.querySelector("#event-detail-songs");
     if (!songs?.querySelector("summary").textContent.includes("Songs unavailable in this catalog (1)"))
       throw Error("Missing catalog warning or restricted item counted");
