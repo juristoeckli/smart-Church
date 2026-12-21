@@ -356,8 +356,8 @@ try {
     await db.query(`INSERT INTO church_calendar_appointment_exceptions(appointment_id,original_start,cancelled,overrides) VALUES
       ($1,'2026-12-02 10:00',true,'{}'),($1,'2026-12-03 10:00',false,'{"startsAt":"2026-12-04T12:00","endsAt":"2026-12-04T13:00"}')`,[seriesId]);
     await db.query("INSERT INTO church_calendar_extra_dates VALUES($1,'2026-12-03 15:00','2026-12-03 16:00')",[seriesId]);
-    const generate = (originalStartAt,preview=true,expectedSchedule,selectedSchedules) => calendarApp.inject({method:"POST",url:base+"appointments/"+seriesId+"/service-events",
-      payload:{originalStartAt,expectedSchedule,selectedSchedules,throughDate:originalStartAt?.slice(0,10) ?? "2026-12-03",templateId,kind:"service",preview}});
+    const generate = (originalStartAt,preview=true,expectedSchedule,selectedSchedules,registrationEnabled) => calendarApp.inject({method:"POST",url:base+"appointments/"+seriesId+"/service-events",
+      payload:{originalStartAt,expectedSchedule,selectedSchedules,registrationEnabled,throughDate:originalStartAt?.slice(0,10) ?? "2026-12-03",templateId,kind:"service",preview}});
     const selected="2026-12-03T10:00:00";
     const one=await generate(selected);
     assert.equal(one.statusCode,200,one.body);
@@ -418,7 +418,12 @@ try {
     assert.equal((await signupGroups()).json().generated.length,2);
     assert.deepEqual((await signupGroups()).json().generated,[]);
     console.log("PASS registration draft links, permission, moved date, disabled signup and existing service preservation");
+    await db.query(`UPDATE church_calendar_appointment_exceptions SET overrides=overrides || '{"internalOnly":true}'
+      WHERE appointment_id=$1 AND original_start='2026-12-01 10:00'`,[seriesId]);
     const serviceChoices=(await generate()).json().dates;
+    assert.deepEqual(serviceChoices.map(item=>item.allowsPublicSignup),[false,true]);
+    assert.equal((await generate(undefined,false,undefined,serviceChoices.map(item=>item.schedule),true)).statusCode,400);
+    assert.equal((await generate(undefined,true,undefined,[serviceChoices[1].schedule],true)).statusCode,200);
     assert.equal(serviceChoices.length,2);
     const extraSchedule=serviceChoices[1].schedule;
     assert.equal((await generate(undefined,false,undefined,[])).statusCode,400);

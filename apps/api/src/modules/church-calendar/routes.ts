@@ -1748,7 +1748,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         await client.query("ROLLBACK");
         return responseError(reply, 400, "Enable public registration to set a capacity.");
       }
-      if (registrationEnabled && (row.calendar_scope !== "community" || row.internal_only || pending.some((start) => byStart.get(start)?.overrides.internalOnly === true))) {
+      const allowsPublicSignup = (original: string) => row.calendar_scope === "community" && !row.internal_only
+        && byStart.get(original)?.overrides.internalOnly !== true;
+      if (registrationEnabled && pending.some(start => !allowsPublicSignup(start))) {
         await client.query("ROLLBACK");
         return responseError(reply, 400, "Public registration requires a community appointment with no internal occurrences to generate.");
       }
@@ -1799,7 +1801,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         await client.query("ROLLBACK");
         return { preview: true, occurrences: starts.length, planned: planned.length,
           ...(single ? { originalStartAt: single, schedule, occurrence: planned[0] ?? null }
-            : { dates: planned.map((item, i) => ({ ...item, schedule: schedules[i] })) }), staffingSlotCount: positions.length,
+            : { dates: planned.map((item, i) => ({ ...item, schedule: schedules[i], allowsPublicSignup: allowsPublicSignup(item.original) })) }), staffingSlotCount: positions.length,
           alreadyLinked: starts.filter((start) => Boolean(effectiveLink(start))).length, skippedCancelled: starts.filter((start) => Boolean(byStart.get(start)?.cancelled)).length, throughDate };
       }
       const generated: { original: string; eventId: string; date: string; startTime: string; allDay: boolean }[] = [];

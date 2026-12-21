@@ -289,7 +289,7 @@ async function test() {
       const body = JSON.parse(options.body);
       generation.push(body);
       if (!body.originalStartAt) {
-        const dates=["08","15","17"].map(hour=>({original:day+"T"+hour+":00:00", date:day, startTime:hour+":00",endTime:hour+":30",schedule:hour})).filter(row=>!body.selectedSchedules || body.selectedSchedules.includes(row.schedule));
+        const dates=["08","15","17"].map(hour=>({original:day+"T"+hour+":00:00", date:day, startTime:hour+":00",endTime:hour+":30",schedule:hour,allowsPublicSignup:hour!=="15"})).filter(row=>!body.selectedSchedules || body.selectedSchedules.includes(row.schedule));
         return Response.json({planned:dates.length,dates,created:body.preview ? 0 : dates.length,alreadyLinked:0,skippedCancelled:0});
       }
       return Response.json({generated:body.preview ? undefined : [{original,date:day,startTime:"11:00",eventId:"new-service"}],planned:1,originalStartAt:original,schedule:"confirmed-time",occurrence:{date:day,startTime:"11:00",endTime:"12:00"},alreadyLinked:0,skippedCancelled:0,created:1});
@@ -387,6 +387,12 @@ async function test() {
   findButton("Clear services").click();
   await waitFor(()=>reviewDates().disabled);
   findButton("Select all services").click();
+  await waitFor(()=>reviewDates().textContent.includes("(3)"));
+  const signupToggle = [...document.querySelectorAll("label")].find(label=>label.textContent.includes("Enable public event registration")).querySelector("input");
+  signupToggle.click();
+  await waitFor(()=>document.querySelectorAll('[aria-label="Planned service dates"] input')[1].disabled);
+  if (!reviewDates().textContent.includes("(2)")) throw Error("Internal service selected for public registration");
+  signupToggle.click();
   await waitFor(()=>reviewDates().textContent.includes("(3)"));
   document.querySelectorAll('[aria-label="Planned service dates"] input')[1].click();
   await waitFor(()=>reviewDates().textContent.includes("(2)"));
