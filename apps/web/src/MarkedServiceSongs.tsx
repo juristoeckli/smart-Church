@@ -1,8 +1,10 @@
+import { RehearsalMaterials } from "./EventSongSequence";
 import type { ServiceEvent, WorshipSong } from "@smart-church/contracts";
 import { getActiveLanguage } from "./i18n";
 import { planArrangement, servicePlanSongDetails } from "./service-plan-song-details";
 
-export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, openSong }: {
+export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, openSong, departmentId, localFiles, importedFiles }: {
+  departmentId: string; localFiles: boolean; importedFiles: boolean;
   events: ServiceEvent[];
   catalog: ReadonlyMap<string, WorshipSong>;
   eventLabel: (event: ServiceEvent) => string;
@@ -11,7 +13,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
 }) {
   const language = getActiveLanguage();
   const groups = new Map<string, {
-    label: string; songId: string; arrangementId?: string; unavailable: boolean;
+    label: string; song: WorshipSong; arrangement?: WorshipSong["arrangements"][number]; unavailable: boolean;
     services: Map<ServiceEvent, number>;
   }>();
   for (const event of events) {
@@ -26,7 +28,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
       if (!group) {
         group = {
           label: servicePlanSongDetails(song, arrangement, selected, language),
-          songId: song.id, arrangementId: arrangement?.id,
+          song, arrangement,
           unavailable: selected === null || (!!selected && !arrangement), services: new Map(),
         };
         groups.set(key, group);
@@ -45,13 +47,15 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
       const services = [...group.services];
       return <div key={key} className="event-duty-quick-filters">
         <button type="button" className="staffing-person-link" disabled={group.unavailable}
-          onClick={e => openSong(services[0][0].id, group.songId, group.arrangementId, e.currentTarget)}>
+          onClick={e => openSong(services[0][0].id, group.song.id, group.arrangement?.id, e.currentTarget)}>
           <bdi data-no-translate>{group.label}</bdi>
         </button>
         {services.map(([event, cues]) => <button key={event.id} type="button" className="button button-secondary"
           onClick={() => openEvent(event)}>
           <bdi data-no-translate>{eventLabel(event)}</bdi> × {cues}
         </button>)}
+        {!group.unavailable && <RehearsalMaterials song={group.song} arrangement={group.arrangement}
+          departmentId={departmentId} localFiles={localFiles} importedFiles={importedFiles} />}
       </div>;
     })}
   </details>;

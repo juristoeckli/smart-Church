@@ -39,8 +39,9 @@ window.fetch = async (url, options) => {
     linked: true, rows: [{ startsOn: today, endsOn: today }], conflicts: ["current"],
   });
   if (url.startsWith("/api/worship/songs")) return Response.json([{ id: "hymn", title: "Hymn", active: true,
-    arrangements: [{ id: "live", name: "Acoustic", key: "D", bpm: 90, timeSignature: "6/8", active: true },
-      { id: "alternate", name: "Organ", key: "G", bpm: 110, timeSignature: "4/4", active: true }] }]);
+    arrangements: [{ id: "live", name: "Acoustic", key: "D", bpm: 90, timeSignature: "6/8", active: true,
+      chartUrl: "https://example.org/chart", audioUrl: "https://example.org/audio" },
+      { id: "alternate", name: "Organ", key: "G", chartUrl: "http://example.org/unsafe", bpm: 110, timeSignature: "4/4", active: true }] }]);
   if (url === "/api/events") return Response.json([event,
     { ...event, id: "missed", title: "Missing report", eventDate: "2001-01-01", attendanceRecordedAt: null,
       timePlan: [{ title: "Alternate", songId: "hymn", arrangementId: "alternate" }, { title: "Unknown", songId: "hymn", arrangementUnavailable: true }] },
@@ -223,7 +224,7 @@ async function test() {
       !report.includes("23:55") || !report.includes("00:05") || !report.includes("2026-01-01") ||
       !report.includes("Reprise") || report.includes("Hidden")) throw Error("Incorrect occurrence report " + report);
   root.render(<ServicesEvents key="planner" departmentId="site" departmentLocation="Hall" departmentTimeZone="UTC"
-    canManage accountId="planner" contacts={[{ id: "me", firstName: "Jo", lastName: "Lee" }]} csrfToken="" onNotice={() => {}} />);
+    canManage worshipFileAccess={{ canUpload: false }} accountId="planner" contacts={[{ id: "me", firstName: "Jo", lastName: "Lee" }]} csrfToken="" onNotice={() => {}} />);
   await waitFor(() => document.querySelector(".schedule-view-toggle"));
   document.querySelectorAll(".schedule-view-toggle button")[0].click();
   const listExport = await waitFor(() => [...document.querySelectorAll("button")].find(button =>
@@ -287,6 +288,9 @@ async function test() {
       !agendas.body.textContent.includes("Jo Lee")) throw Error("Incorrect marked run sheets " + agendas.body.textContent.slice(0, 180));
   const rehearsal = await waitFor(() => document.querySelector(".marked-service-songs"));
   rehearsal.open = true;
+  if (rehearsal.querySelectorAll(".worship-files").length !== 2 || rehearsal.querySelector(".churchtools-arrangement-files") ||
+      [...rehearsal.querySelectorAll("a")].map(a => a.href).join(",") !== "https://example.org/chart,https://example.org/audio")
+    throw Error("Incorrect local rehearsal access");
   if (rehearsal.querySelectorAll(".staffing-person-link").length !== 1 ||
       rehearsal.querySelectorAll(".button").length !== 2 || rehearsal.textContent.includes("Rehearsal") ||
       !rehearsal.textContent.includes("90 BPM") || !rehearsal.textContent.includes("6/8") ||
@@ -352,7 +356,7 @@ async function test() {
   (await waitFor(() => document.querySelector('.calendar-roster-slot[aria-label^="Gathering · Band #2"]'))).click();
   await waitFor(() => document.activeElement.id === "event-role-row-1" && document.activeElement.textContent.includes("Band"));
   root.render(<ServicesEvents key="past-reports" departmentId="site" departmentLocation="Hall" departmentTimeZone="UTC"
-    canManage accountId="reports" contacts={[]} csrfToken="" onNotice={() => {}} />);
+    canManage canViewChurchToolsArrangementFiles accountId="reports" contacts={[]} csrfToken="" onNotice={() => {}} />);
   await waitFor(() => !document.getElementById("event-role-row-1") && document.querySelector(".schedule-view-toggle"));
   document.querySelectorAll(".schedule-view-toggle button")[0].click();
   (await waitFor(() => document.querySelectorAll(".event-toolbar-dates .filter-tabs button")[1])).click();
@@ -360,6 +364,9 @@ async function test() {
   markAction("Mark visible events").click();
   await waitFor(() => document.querySelector(".marked-run-sheets")?.textContent.includes("4/5"));
   const versions = await waitFor(() => document.querySelector(".marked-service-songs"));
+  if (versions.querySelectorAll(".churchtools-arrangement-files").length !== 2 ||
+      versions.querySelector(".worship-files:not(.churchtools-arrangement-files)") || versions.querySelector('a[href*="unsafe"]'))
+    throw Error("Incorrect imported rehearsal access");
   if (versions.querySelectorAll(".staffing-person-link").length !== 3 ||
       !versions.querySelector(".staffing-person-link:disabled")?.textContent.includes("unavailable") ||
       !versions.textContent.includes("Key: G") || !versions.textContent.includes("Key: D") ||

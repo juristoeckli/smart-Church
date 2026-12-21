@@ -45,6 +45,25 @@ const songListLabels = {
   it: ["Stampa scaletta", "Esporta canti (CSV)", "Sezione", "Elemento", "Consenti i popup per stampare la scaletta."],
 };
 
+export function RehearsalMaterials({ song, arrangement, departmentId, localFiles, importedFiles }: {
+  song: WorshipSong; arrangement?: WorshipSong["arrangements"][number];
+  departmentId: string; localFiles: boolean; importedFiles: boolean;
+}) {
+  const active = song.active && arrangement?.active ? arrangement : undefined;
+  const { chart, audio } = rehearsalLinks(song, active);
+  const readOnly = { departmentId, csrfToken: "", canManage: false, canUpload: false };
+  return <>
+    {(chart || audio) && <div className="form-actions">
+      {chart && <a href={chart} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a>}
+      {audio && <a href={audio} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a>}
+    </div>}
+    {departmentId && localFiles && song.active && <WorshipFiles key={song.id} id={song.id} target="songs" {...readOnly} />}
+    {departmentId && localFiles && active && <WorshipFiles key={"arr:" + active.id} id={active.id} target="arrangements" {...readOnly} />}
+    {departmentId && importedFiles && active && <ChurchToolsArrangementFiles key={"ct:" + active.id}
+      arrangementId={active.id} departmentId={departmentId} csrfToken="" />}
+  </>;
+}
+
 export function EventSongSequence({ onShowCue, plan, viewerContactId, positions = [], songs, timeAt, openSong, title, context, contacts = [], openPerson, departmentId, localFiles, importedFiles }: {
   departmentId: string;
   localFiles: boolean;
@@ -224,9 +243,6 @@ export function EventSongSequence({ onShowCue, plan, viewerContactId, positions 
     {expanded && <ol>{entries.map(({ item, index, song, arrangement, overrun, people, assignees, duties, description, length, order }) => {
       const context = [timeAt(item, index), item.durationMinutes != null && item.durationMinutes + " " + translate("events.minuteSuffix"),
         sections.get(item), item.title !== song.title && item.title].filter(Boolean);
-      const active = song.active && arrangement?.active ? arrangement : undefined;
-      const { chart, audio } = rehearsalLinks(song, active);
-      const readOnly = { departmentId, csrfToken: "", canManage: false, canUpload: false };
       return <li value={order + 1} key={item.agendaItemId ?? index}>
         {context.length > 0 && <div data-no-translate>{context.join(" · ")}</div>}
         <button type="button" className="staffing-person-link" data-no-translate
@@ -242,14 +258,8 @@ export function EventSongSequence({ onShowCue, plan, viewerContactId, positions 
           onClick={event => onShowCue(index, event.currentTarget)}>
           {({ en: "Show in run sheet", de: "Im Ablauf anzeigen", fr: "Voir dans le déroulé", it: "Mostra nella scaletta" })[getActiveLanguage()]}
         </button>}
-        {(chart || audio) && <div className="form-actions">
-          {chart && <a href={chart} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a>}
-          {audio && <a href={audio} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a>}
-        </div>}
-        {departmentId && localFiles && song.active && <WorshipFiles key={song.id} id={song.id} target="songs" {...readOnly} />}
-        {departmentId && localFiles && active && <WorshipFiles key={"arr:" + active.id} id={active.id} target="arrangements" {...readOnly} />}
-        {departmentId && importedFiles && active && <ChurchToolsArrangementFiles key={"ct:" + active.id}
-          arrangementId={active.id} departmentId={departmentId} csrfToken="" />}
+        <RehearsalMaterials song={song} arrangement={arrangement} departmentId={departmentId}
+          localFiles={localFiles} importedFiles={importedFiles} />
       </li>;
     })}</ol>}
   </details>;
