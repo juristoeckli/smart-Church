@@ -179,9 +179,23 @@ async function test(){
   range.value = "7";
   range.dispatchEvent(new Event("change",{bubbles:true}));
   await waitFor(()=>panel()?.textContent.includes("Keys"));
+  panel().querySelector('input[type="checkbox"]').click();
+  await waitFor(()=>panel().querySelector('.conflict-comparison button[aria-label^="Tech," i]')?.textContent.trim() === "2 / 2");
+  all().click();
+  await waitFor(()=>panel()?.textContent.includes("Lights"));
   const dateFilter = panel().querySelector('select[aria-label="All conflict dates"]');
-  dateFilter.value = "2027-02-03";
-  dateFilter.dispatchEvent(new Event("change",{bubbles:true}));
+  panel().querySelector('input[type="checkbox"]').click();
+  const matrix = () => panel().querySelector(".conflict-comparison");
+  await waitFor(()=>matrix()?.querySelectorAll("button").length === 3);
+  const music = matrix().querySelector('button[aria-label^="Music,"]');
+  const tech = matrix().querySelector('button[aria-label^="Tech," i]');
+  if (music?.textContent.trim() !== "1 / 2" || tech?.textContent.trim() !== "3 / 3" ||
+      matrix().querySelectorAll("tbody td").length !== 6 || /Sam|Alex/.test(matrix().textContent))
+    throw Error("Incorrect team/date comparison " + matrix().textContent);
+  music.click();
+  await waitFor(()=>!matrix() && dateFilter.value === "2027-02-03" &&
+    panel().querySelector('select[aria-label="All teams"]').value === "team:music");
+  panel().querySelector('input[type="checkbox"]').click();
   await waitFor(()=>panel().querySelector(".conflict-csv").textContent.includes("(2)"));
   panel().querySelector(".conflict-csv").click();
   const midweek = await blob.text();

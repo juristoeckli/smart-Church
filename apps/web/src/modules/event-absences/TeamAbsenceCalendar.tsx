@@ -145,6 +145,17 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
     printCalendar(popup, allLabel ?? heading, rows);
   }
   const [headings, ...summaryRows] = totals && count ? reportRows(true) : [];
+  const comparison = new Map<string, Map<string, { people: number; duties: number }>>();
+  const comparisonDays = new Set<string>();
+  if (totals && visible.length > 1) for (const group of visible) {
+    const id = teamId(group.name);
+    if (!comparison.has(id)) comparison.set(id, new Map());
+    comparisonDays.add(group.day);
+    comparison.get(id)!.set(group.day, {
+      people: new Set(group.duties.map(duty => duty.key)).size,
+      duties: group.duties.length,
+    });
+  }
   return <details className="team-calendar-summary" open={allLabel ? true : undefined}>
     <summary>{allLabel ?? heading} ({groups.reduce((total, group) => total + group.duties.length, 0)})</summary>
     <div className="form-actions">
@@ -174,7 +185,26 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
       <button type="button" className="button button-secondary conflict-print" disabled={!count} onClick={() => report(true)}>{print} ({count})</button>
     </div>
     {blocked && <span role="alert">{allowPopup}</span>}
-    {headings && <div className="table-scroll">
+    {comparison.size > 0 && <div style={{ overflowX: "auto" }}>
+      <table className="conflict-comparison">
+        <caption>{peopleLabel} / {totalLabel}</caption>
+        <thead><tr><th scope="col">{columns[1]}</th>
+          {[...comparisonDays].map(day => <th key={day} scope="col">{formatUserDate(day)}</th>)}
+        </tr></thead>
+        <tbody>{[...comparison].map(([id, cells]) => <tr key={id}>
+          <th scope="row" data-no-translate>{teams.get(id)}</th>
+          {[...comparisonDays].map(day => {
+            const cell = cells.get(day);
+            return <td key={day}>{cell ? <button type="button" className="button button-secondary"
+              aria-label={`${teams.get(id)}, ${formatUserDate(day)}, ${peopleLabel} ${cell.people}, ${totalLabel} ${cell.duties}`}
+              onClick={() => { closePicker(); setReportDate(day); setReportTeam(id); }}>
+              {cell.people} / {cell.duties}
+            </button> : "—"}</td>;
+          })}
+        </tr>)}</tbody>
+      </table>
+    </div>}
+    {headings && <div style={{ overflowX: "auto" }}>
       <table className="conflict-totals" aria-label={allLabel ?? heading}>
         <thead><tr>{headings.map((title, i) => <th scope="col" key={i}>{title}</th>)}</tr></thead>
         <tbody data-no-translate>{summaryRows.map((row, index) => <tr key={index}>
