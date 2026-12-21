@@ -31,6 +31,52 @@ function calendarCell(data: Calendar, person: Calendar["people"][number], day: s
   return { unique, duties };
 }
 
+function ConflictSummary({ data, dates, onReview }: {
+  data: Calendar; dates: string[];
+  onReview?: (day: string, person: string, key: string, category: string, role: string, response: string) => void;
+}) {
+  if (!data.conflicts || data.conflictsTruncated) return null;
+  const [heading, noCategory] = {
+    en: ["Duty conflicts on this page", "No category"],
+    de: ["Dienstkonflikte auf dieser Seite", "Ohne Kategorie"],
+    fr: ["Conflits de service sur cette page", "Sans catégorie"],
+    it: ["Conflitti di servizio in questa pagina", "Senza categoria"],
+  }[getActiveLanguage()];
+  const groups = dates.flatMap(day => {
+    const categories = new Map<string, { name: string; duties: { person: string; key: string; role: string; start: string | null; accepted: boolean }[] }>();
+    for (const person of data.people) {
+      const key = person.dayKeys?.[day];
+      if (!key) continue;
+      for (const duty of data.conflicts?.[key] ?? []) {
+        const name = duty.category?.trim() ?? "";
+        const id = name.normalize("NFC").toLowerCase();
+        const group = categories.get(id) ?? { name, duties: [] };
+        group.duties.push({ ...duty, key, person: person.displayName.trim() });
+        categories.set(id, group);
+      }
+    }
+    return [...categories.values()].map(group => ({ day, ...group }));
+  });
+  if (!groups.length) return null;
+  return <details className="team-calendar-summary">
+    <summary>{heading} ({groups.reduce((total, group) => total + group.duties.length, 0)})</summary>
+    {groups.map(({day, name, duties}) => {
+      const accepted = duties.filter(duty => duty.accepted).length;
+      return <details key={JSON.stringify([day,name])}>
+        <summary>{formatUserDate(day)} · <span data-no-translate>{name || noCategory}</span> · {translate("events.accepted")} ({accepted}) · {translate("events.awaitingResponse")} ({duties.length - accepted})</summary>
+        <ul>{duties.map((duty,index) => {
+          const label = [duty.start ?? translate("events.allDay"), duty.person, duty.role,
+            translate(duty.accepted ? "events.accepted" : "events.awaitingResponse")].join(" · ");
+          return <li key={index} data-no-translate>{onReview && duty.person && duty.person.length <= 120
+            ? <button type="button" className="team-calendar-conflict"
+                onClick={() => onReview(day, duty.person, duty.key, name, duty.role, duty.accepted ? "accepted" : "pending")}>{label}</button>
+            : label}</li>;
+        })}</ul>
+      </details>;
+    })}
+  </details>;
+}
+
 function printCalendar(popup: Window, title: string, rows: string[][]) {
   const doc = popup.document;
   doc.title = title;
@@ -297,6 +343,9 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
     </div>}
     {data && data.people.length > 0 && <CalendarExport key={key} departmentId={departmentId} parameters={parameters}
       dates={dates} time={time} expected={(awayOn ? data.daily?.[awayOn] : data.total) ?? 0} showConflicts={showConflicts} />}
+    {showConflicts && data && <ConflictSummary data={data} dates={dates}
+      onReview={onConflicts && ((day, person, key, group, duty, response) =>
+        onConflicts(day, day, group || category, person, eventOnly, key, duty, response))} />}
     {showConflicts && data?.people.length && (data.conflictsTruncated || !data.conflicts)
       ? <p role="alert">{unavailable}</p> : null}
     {!ready ? <p role="status">{t.loading}</p> : !data ? <p role="alert">{t.failed} <button type="button" className="button button-secondary"

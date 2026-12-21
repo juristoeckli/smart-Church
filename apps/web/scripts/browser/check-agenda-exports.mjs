@@ -11,6 +11,7 @@ const runBrowser = promisify(execFile);
 const browser = process.env.CHROME_PATH || (process.platform === "win32"
   ? "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe" : "google-chrome");
 const fixtures = [
+  ["team-absence-summary.jsx", "team absence summary"],
   ["home-duty-swaps.jsx", "home duty swaps"],
   ["calendar-service-team.jsx", "calendar service team"],
   ["insert-template-items.jsx", "template insertion"],
