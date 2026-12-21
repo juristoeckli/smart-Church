@@ -376,6 +376,26 @@ async function test() {
   await waitFor(()=>createGroups().textContent.includes("(2)"));
   document.querySelectorAll('[aria-label="Planned registration dates"] input')[1].click();
   await waitFor(()=>createGroups().textContent.includes("(1)"));
+  await switchTo("Events");
+  findButton("Preview service dates").click();
+  await waitFor(()=>findButton("Select matching registration dates")?.textContent.includes("(1/1)"));
+  findButton("Select matching registration dates").click();
+  const selectedMask = name => [...document.querySelectorAll('[aria-label="Planned '+name+' dates"] input')].map(el=>Number(el.checked)).join("");
+  await waitFor(()=>selectedMask("service")==="100");
+  document.querySelectorAll('[aria-label="Planned service dates"] input')[2].click();
+  await waitFor(()=>selectedMask("service")==="101");
+  await switchTo("Registration");
+  findButton("Select all dates").click();
+  await waitFor(()=>selectedMask("registration")==="11");
+  const copyDates = findButton("Select matching service dates");
+  if (!copyDates.textContent.includes("(1/2)")) throw Error("Unmatched service counted");
+  copyDates.click();
+  await waitFor(()=>selectedMask("registration")==="10");
+  if (generation.length!==4 || !generation[3].preview) throw Error("Selection created a service");
+  await switchTo("Events");
+  findButton("Close service preview").click();
+  await waitFor(()=>findButton("Preview service dates"));
+  await switchTo("Registration");
   createGroups().click();
   const draftLink = () => [...document.querySelectorAll("summary")].find(s=>s.textContent.includes("Draft registration groups (1)"))?.parentElement;
   await waitFor(()=>draftLink()?.textContent.includes(day + " 11:00"));
@@ -417,16 +437,16 @@ async function test() {
   await waitFor(()=>reviewDates().textContent.includes("(2)"));
   movedService = true;
   reviewDates().click();
-  await waitFor(()=>generation.length===5 && document.body.innerText.includes("Selected service dates changed") && !findButton("Refresh service dates").disabled);
-  if (!generation[4].preview || checkedServices()!=="101") throw Error("Stale review created services or changed selection");
+  await waitFor(()=>generation.length===6 && document.body.innerText.includes("Selected service dates changed") && !findButton("Refresh service dates").disabled);
+  if (!generation[5].preview || checkedServices()!=="101") throw Error("Stale review created services or changed selection");
   findButton("Refresh service dates").click();
-  await waitFor(()=>generation.length===6 && checkedServices()==="100");
-  if (!generation[5].preview || generation[5].selectedSchedules) throw Error("Refresh must preview all dates without creating services");
+  await waitFor(()=>generation.length===7 && checkedServices()==="100");
+  if (!generation[6].preview || generation[6].selectedSchedules) throw Error("Refresh must preview all dates without creating services");
   document.querySelectorAll('[aria-label="Planned service dates"] input')[2].click();
   await waitFor(()=>checkedServices()==="101");
   reviewDates().click();
-  await waitFor(()=>generation.length===8 && checkedServices()==="0" && reviewDates()?.disabled);
-  if (generation[7].preview || !generation[6].preview || generation.slice(-2).some(body=>body.selectedSchedules.join()!=="08,18"))
+  await waitFor(()=>generation.length===9 && checkedServices()==="0" && reviewDates()?.disabled);
+  if (generation[8].preview || !generation[7].preview || generation.slice(-2).some(body=>body.selectedSchedules.join()!=="08,18"))
     throw Error("Wrong service date selection");
   const templateSelect = [...document.querySelectorAll("select")].find(el => el.value==="plan" && el.querySelector('option[value="evening"]'));
   templateSelect.value = "evening";
@@ -435,7 +455,7 @@ async function test() {
   findButton("Select all services").click();
   await waitFor(()=>reviewDates().textContent.includes("(1)") && !reviewDates().disabled);
   reviewDates().click();
-  await waitFor(()=>generation.length===10 && !reviewDates());
+  await waitFor(()=>generation.length===11 && !reviewDates());
   if (generation.slice(-2).some(body=>body.templateId!=="evening" || body.selectedSchedules.join()!=="15" || body.staffAssignments?.length))
     throw Error("Previous template or dates carried over");
   const history = [...document.querySelectorAll("details")].find(item => item.querySelector(":scope > summary")?.textContent.includes("Created services"));

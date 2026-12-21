@@ -716,6 +716,15 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   }
   const chosenSchedules = serviceDates.filter(date => canSelectServiceDate(date) && selectedDates.has(date.schedule)).map(date => date.schedule);
   const [eventRegistrationCapacity, setEventRegistrationCapacity] = useState("");
+  const checkedServiceOriginals = new Set(serviceDates.filter(date => canSelectServiceDate(date) && selectedDates.has(date.schedule)).map(date => date.original));
+  const signupMatches = signupFeedback?.preview?.eligible.filter(item => checkedServiceOriginals.has(item.original)) ?? [];
+  const serviceMatches = serviceDates.filter(date => canSelectServiceDate(date) && signupSelection.has(date.original));
+  const [useServices, useGroups] = {
+    en: ["Select matching service dates", "Select matching registration dates"],
+    de: ["Passende Diensttermine auswählen", "Passende Anmeldetermine auswählen"],
+    fr: ["Sélectionner les dates de service correspondantes", "Sélectionner les dates d’inscription correspondantes"],
+    it: ["Seleziona le date dei servizi corrispondenti", "Seleziona le date di iscrizione corrispondenti"],
+  }[language];
   const [eventGenerationThrough, setEventGenerationThrough] = useState("");
   const [eventTemplateId, setEventTemplateId] = useState("");
   const [eventKind, setEventKind] = useState<"service" | "meeting" | "community" | "other">("service");
@@ -2134,6 +2143,10 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
           onClick={() => setSignupSelection(new Set(signupFeedback.preview?.eligible.map(item => item.original)))}>Select all dates</button>
         <button type="button" className="button button-secondary" disabled={busy}
           onClick={() => setSignupSelection(new Set())}>Clear dates</button>
+        {serviceDates.length > 0 && <button type="button" className="button button-secondary" disabled={busy || !signupMatches.length}
+          onClick={() => setSignupSelection(new Set(signupMatches.map(item => item.original)))}>
+          {useServices} ({signupMatches.length}/{checkedServiceOriginals.size})
+        </button>}
         <ol style={{maxHeight:200,overflowY:"auto"}} aria-label="Planned registration dates">
           {signupFeedback.preview.eligible.map(({original, startsAt}) => <li key={original}>
             <label className="church-calendar-check">
@@ -2189,6 +2202,10 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         <button type="button" disabled={busy} className="button button-secondary"
           onClick={() => setSelectedDates(new Set(serviceDates.map(date => date.schedule)))}>Select all services</button>
         <button type="button" disabled={busy} className="button button-secondary" onClick={() => setSelectedDates(new Set())}>Clear services</button>
+        {Boolean(signupFeedback?.preview?.eligible.length) && <button type="button" className="button button-secondary" disabled={busy || !serviceMatches.length}
+          onClick={() => setSelectedDates(new Set(serviceMatches.map(item => item.schedule)))}>
+          {useGroups} ({serviceMatches.length}/{signupSelection.size})
+        </button>}
         {serviceShortcuts.size > 0 && <select className="service-date-shortcuts" value="" disabled={busy}
           aria-label={{ en: "Select services by weekday or time", de: "Termine nach Wochentag oder Uhrzeit auswählen",
             fr: "Sélectionner par jour ou heure", it: "Seleziona per giorno o orario" }[language]}
