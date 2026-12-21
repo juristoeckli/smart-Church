@@ -695,6 +695,25 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const [registrationTemplateId, setRegistrationTemplateId] = useState("");
   const [eventRegistrationEnabled, setEventRegistrationEnabled] = useState(false);
   const canSelectServiceDate = (date: PlannedService) => !eventRegistrationEnabled || date.allowsPublicSignup === true;
+  const serviceShortcuts = new Map<string, { label: string; schedules: string[]; parents?: string[] }>();
+  if (serviceDates.length > 1) {
+    const weekdays = new Intl.DateTimeFormat(language, { weekday: "long", timeZone: "UTC" });
+    for (const date of serviceDates) {
+      if (!canSelectServiceDate(date)) continue;
+      // Use the effective local service date, including moved occurrences.
+      const localDay = Date.parse(date.date + "T12:00:00Z");
+      if (!Number.isFinite(localDay)) continue;
+      const weekday = weekdays.format(localDay);
+      const time = date.allDay ? labels.allDay : date.startTime;
+      for (const [id, label] of [["day:" + weekday, weekday], ["time:" + time, time], ["both:" + weekday + ":" + time, weekday + " · " + time]]) {
+        if (!label || !id) continue;
+        const option = serviceShortcuts.get(id) ?? { label, schedules: [] as string[],
+          parents: id.startsWith("both:") ? ["day:" + weekday, "time:" + time] : undefined };
+        option.schedules.push(date.schedule);
+        serviceShortcuts.set(id, option);
+      }
+    }
+  }
   const chosenSchedules = serviceDates.filter(date => canSelectServiceDate(date) && selectedDates.has(date.schedule)).map(date => date.schedule);
   const [eventRegistrationCapacity, setEventRegistrationCapacity] = useState("");
   const [eventGenerationThrough, setEventGenerationThrough] = useState("");
@@ -2146,6 +2165,17 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         <button type="button" disabled={busy} className="button button-secondary"
           onClick={() => setSelectedDates(new Set(serviceDates.map(date => date.schedule)))}>Select all services</button>
         <button type="button" disabled={busy} className="button button-secondary" onClick={() => setSelectedDates(new Set())}>Clear services</button>
+        {serviceShortcuts.size > 0 && <select className="service-date-shortcuts" value="" disabled={busy}
+          aria-label={{ en: "Select services by weekday or time", de: "Termine nach Wochentag oder Uhrzeit auswählen",
+            fr: "Sélectionner par jour ou heure", it: "Seleziona per giorno o orario" }[language]}
+          onChange={event => {
+            const group = serviceShortcuts.get(event.currentTarget.value);
+            if (group) setSelectedDates(new Set(group.schedules));
+          }}>
+          <option value="" disabled>{{ en: "Select only…", de: "Nur auswählen…", fr: "Sélectionner uniquement…", it: "Seleziona solo…" }[language]}</option>
+          {[...serviceShortcuts].filter(([, group]) => !group.parents || group.parents.every(parent =>
+            group.schedules.length < (serviceShortcuts.get(parent)?.schedules.length ?? 0))).map(([id, group]) => <option key={id} value={id}>{group.label} ({group.schedules.length})</option>)}
+        </select>}
         <ol aria-label="Planned service dates" style={{maxHeight:240,overflowY:"auto"}}>
           {serviceDates.map(date => <li key={date.original}>
             <label className="church-calendar-check"><input type="checkbox" checked={canSelectServiceDate(date) && selectedDates.has(date.schedule)} disabled={busy || !canSelectServiceDate(date)}
