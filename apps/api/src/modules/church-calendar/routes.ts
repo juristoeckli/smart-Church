@@ -1764,7 +1764,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           ...(single ? { originalStartAt: single, schedule, occurrence: planned[0] ?? null } : {}), staffingSlotCount: positions.length,
           alreadyLinked: starts.filter((start) => Boolean(effectiveLink(start))).length, skippedCancelled: starts.filter((start) => Boolean(byStart.get(start)?.cancelled)).length, throughDate };
       }
-      let created = 0;
+      const generated: { original: string; eventId: string; date: string; startTime: string; allDay: boolean }[] = [];
       const staffedPositions = [...assignmentsByIndex];
       const staffedIndexes = staffedPositions.map(([index]) => index);
       const staffedContacts = staffedPositions.map(([, contactId]) => contactId);
@@ -1799,11 +1799,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           "INSERT INTO church_calendar_event_generations(id,department_id,appointment_id,occurrence_start,service_event_id,template_id,actor_user_id) VALUES($1,$2,$3,$4::timestamp,$5,$6,$7)",
           [randomUUID(), departmentId, row.id, start, eventId, request.body.templateId, userId(request)],
         );
-        created += 1;
+        generated.push({ original: start, eventId, date, startTime, allDay });
       }
       await client.query("COMMIT");
       context.realtime.publish("module:church-calendar:changed", departmentId, { action: "service-events-generated" });
-      return { preview: false, created, alreadyLinked: starts.filter((start) => Boolean(effectiveLink(start))).length, skippedCancelled: starts.filter((start) => Boolean(byStart.get(start)?.cancelled)).length, throughDate };
+      return { preview: false, created: generated.length, generated, alreadyLinked: starts.filter((start) => Boolean(effectiveLink(start))).length, skippedCancelled: starts.filter((start) => Boolean(byStart.get(start)?.cancelled)).length, throughDate };
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
   });

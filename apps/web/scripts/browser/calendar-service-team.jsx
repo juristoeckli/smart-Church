@@ -273,12 +273,12 @@ async function test() {
     if (url.endsWith("/appointments/series/service-events")) {
       const body = JSON.parse(options.body);
       generation.push(body);
-      return Response.json({planned:1,originalStartAt:original,schedule:"confirmed-time",occurrence:{date:day,startTime:"11:00",endTime:"12:00"},alreadyLinked:0,skippedCancelled:0,created:1});
+      return Response.json({generated:body.preview ? undefined : [{original,date:day,startTime:"11:00",eventId:"new-service"}],planned:1,originalStartAt:original,schedule:"confirmed-time",occurrence:{date:day,startTime:"11:00",endTime:"12:00"},alreadyLinked:0,skippedCancelled:0,created:1});
     }
     return Response.json([]);
   };
   root.render(<ChurchCalendarModule departmentId="dept" accountId="me" csrfToken="test" department={{timeZone:"UTC"}}
-    language="en" canManageSite state="" onStateChange={()=>{}} />);
+    language="en" onNavigateEntity={(kind,id)=>{ navigation=[kind,id]; }} canManageSite state="" onStateChange={()=>{}} />);
   const findButton = label => [...document.querySelectorAll("button")].find(item=>item.textContent.includes(label));
   await waitFor(()=>findButton("Moved worship"));
   findButton("Moved worship").click();
@@ -292,6 +292,12 @@ async function test() {
   await waitFor(()=>generation.length === 3);
   if (generation[2].preview || generation[2].expectedSchedule !== "confirmed-time" || generation.some(body=>body.originalStartAt !== original || body.templateId !== "plan" || body.throughDate !== day))
     throw Error("Wrong occurrence request " + JSON.stringify(generation));
+  const createdLink = () => [...document.querySelectorAll("summary")].find(s=>s.textContent.includes("Created services (1)"))?.parentElement.querySelector("button");
+  await waitFor(()=>createdLink() && !createdLink().disabled);
+  if (![...document.querySelectorAll("select")].some(field=>field.value==="new-service" && field.closest("label")?.textContent.includes("Link service/event")))
+    throw Error("Generated event missing from the appointment draft");
+  createdLink().click();
+  if (navigation.join() !== "event,new-service") throw Error("Unexpected generated service link");
   root.unmount();
   document.body.textContent = "PASS calendar service team";
 }

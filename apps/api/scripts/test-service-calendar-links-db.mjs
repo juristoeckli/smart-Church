@@ -374,6 +374,8 @@ try {
     const applied=await generate(selected,false,refreshed.schedule);
     assert.equal(applied.statusCode,200,applied.body);
     assert.equal(applied.json().created,1);
+    const storedId=(await db.query("SELECT id FROM service_events WHERE recurrence_id=$1",[seriesId])).rows[0].id;
+    assert.deepEqual(applied.json().generated,[{original:selected,eventId:storedId,date:"2026-12-04",startTime:"12:00",allDay:false}]);
     assert.equal((await generate(selected,false)).json().alreadyLinked,1);
     assert.equal((await generate()).json().planned,2);
     assert.deepEqual((await db.query("SELECT event_date::text,positions->0->>'name' AS role FROM service_events WHERE recurrence_id=$1",[seriesId])).rows,

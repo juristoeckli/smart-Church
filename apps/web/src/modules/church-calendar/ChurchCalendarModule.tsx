@@ -639,7 +639,15 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     appointmentForm.current = { scope: visibilityScope };
     setAppointmentSaveIssue(undefined);
   }
+  type GeneratedService = { original: string; eventId: string; date: string; startTime: string; allDay: boolean };
+  const generationSession = useRef(0);
+  const [generatedServices, setGeneratedServices] = useState<GeneratedService[]>([]);
+  function resetGeneration() {
+    generationSession.current++;
+    setGeneratedServices([]);
+  }
   function closeAppointmentForm() {
+    resetGeneration();
     resetAppointmentSaveIssue();
     draftImage.reset();
     setShowForm(false);
@@ -1054,6 +1062,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   }
 
   function openNew(date?: Date) {
+    resetGeneration();
     if (!writableCalendars.length) {
       setError("You do not have a calendar that accepts new appointments in this location.");
       return;
@@ -1069,6 +1078,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     setShowForm(true);
   }
   async function openEdit(item: Appointment) {
+    resetGeneration();
     const accessVersion = groupAccessVersion.current;
     resetAppointmentSaveIssue();
     setConfirmRemoval(false);
@@ -1253,7 +1263,10 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
 
   async function generateServiceEvents(single = false) {
     if (!editing?.recurrence || (!single && !eventGenerationThrough) || !eventTemplateId || !seriesPositions || busy) return;
-    const originalStartAt = single ? editing.originalOccurrenceStartAt ?? editing.occurrenceStartAt : undefined;
+    const session = generationSession.current;
+    const access = groupAccessVersion.current;
+    const selectedStart = editing.originalOccurrenceStartAt ?? editing.occurrenceStartAt;
+    const originalStartAt = single ? selectedStart : undefined;
     if (single && !originalStartAt) return;
     if (Object.keys(eventStaffAssignments).some(key => !seriesKeys.includes(key))) {
       setError("The template roles changed. Select the template again and review the assignments.");
@@ -1283,6 +1296,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       ...(choices.canSelectPeople && staffAssignments.length ? { staffAssignments } : {}) };
     try {
       const preview = await api<{ planned: number; originalStartAt?: string; schedule?: string; occurrence?: { date: string; startTime: string; endTime: string | null; allDay: boolean } | null; staffingSlotCount?: number; alreadyLinked: number; skippedCancelled: number }>(`/api/modules/church-calendar/appointments/${editing.appointmentId}/service-events`, { method: "POST", headers: mutationHeaders, body: JSON.stringify({ ...body, preview: true }) });
+      if (session !== generationSession.current || access !== groupAccessVersion.current) return;
       if (single && (preview.originalStartAt !== (originalStartAt?.length === 16 ? originalStartAt + ":00" : originalStartAt) ||
           preview.planned > 1 || (preview.planned === 1 && (!preview.occurrence || !preview.schedule)))) {
         throw new Error("Could not verify the selected occurrence. No events were created.");
@@ -1298,7 +1312,17 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       if (!window.confirm(single && preview.occurrence
         ? `Create one ${eventKind} event on ${preview.occurrence.date} ${preview.occurrence.allDay ? "(all day)" : [preview.occurrence.startTime, preview.occurrence.endTime].filter(Boolean).join("–")} using “${templateName}”?${staffingSummary}${assignmentSummary}${registrationSummary}`
         : `Preview: create ${preview.planned} ${eventKind} events using “${templateName}” through ${eventGenerationThrough}?${staffingSummary}${assignmentSummary}${registrationSummary} ${preview.alreadyLinked} already-linked and ${preview.skippedCancelled} cancelled occurrences will be skipped.`)) return;
-      const result = await api<{ created: number; alreadyLinked: number; skippedCancelled: number }>(`/api/modules/church-calendar/appointments/${editing.appointmentId}/service-events`, { method: "POST", headers: mutationHeaders, body: JSON.stringify(single ? { ...body, expectedSchedule: preview.schedule } : body) });
+      const result = await api<{ generated?: GeneratedService[]; created: number; alreadyLinked: number; skippedCancelled: number }>(`/api/modules/church-calendar/appointments/${editing.appointmentId}/service-events`, { method: "POST", headers: mutationHeaders, body: JSON.stringify(single ? { ...body, expectedSchedule: preview.schedule } : body) });
+      if (access !== groupAccessVersion.current) return;
+      if (session !== generationSession.current) { await load(); return; }
+      if (result.generated?.length) {
+        setGeneratedServices(result.generated);
+        const linked = result.generated.find(item => item.original === (selectedStart.length === 16 ? selectedStart + ":00" : selectedStart));
+        if (linked) {
+          setEditing(current => current && ({ ...current, linkedEventId: linked.eventId }));
+          setDraft(current => current.linkedEventId ? current : { ...current, linkedEventId: linked.eventId });
+        }
+      }
       setNotice(`${result.created} service events created; ${result.alreadyLinked} already-linked occurrences and ${result.skippedCancelled} cancelled occurrences skipped.`);
       await load();
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not generate service events."); }
@@ -1989,7 +2013,15 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         language={language} disabled={busy} onChange={setRegistrationTemplateId} />
       <div><label>Generate through<input type="date" min={editing.seriesStartsAt.slice(0,10)} max={(() => { const date = new Date(`${editing.seriesStartsAt.slice(0,10)}T00:00:00`); date.setFullYear(date.getFullYear() + 5); return dateInput(date); })()} value={registrationThrough} onChange={(event) => setRegistrationThrough(event.target.value)} /></label><button type="button" className="button button-secondary" onClick={() => void generateRegistrationGroups()} disabled={!registrationThrough || busy}><Plus size={14} /> Generate groups</button></div><small>Creates an unpublished group for each occurrence through this date. Signup starts disabled. Up to 500 occurrences are processed.</small>
       {signupFeedback && <small role={signupFeedback.error ? "alert" : "status"}>{signupFeedback.message}</small>}
-      </div>}{editing?.recurrence && canManageEvents && <div className="church-calendar-extra-date wide"><strong>Generate service events from a template</strong><div><label>Service-plan template<select value={eventTemplateId} onChange={(event) => selectEventTemplate(event.target.value)}><option value="">Choose a template…</option>{seriesTemplates.map(template => <option key={template.id} value={template.id}>{serviceTemplateLabel(template)}</option>)}</select></label>{seriesPositions && <StaffingRoleSlotCounts roles={staffingRoles} positions={seriesPositionsWithStaff}
+      </div>}{editing?.recurrence && canManageEvents && <div className="church-calendar-extra-date wide"><strong>Generate service events from a template</strong>
+      {generatedServices.length > 0 && <details open={generatedServices.length === 1}>
+        <summary>Created services ({generatedServices.length})</summary>
+        <ul>{generatedServices.map(service => <li key={service.eventId}>
+          {service.date} · {service.allDay ? "All day" : service.startTime}{" "}
+          {onNavigateEntity && <button type="button" className="church-calendar-event-link"
+            onClick={() => onNavigateEntity("event", service.eventId)}>{labels.openEvent}</button>}
+        </li>)}</ul>
+      </details>}<div><label>Service-plan template<select value={eventTemplateId} onChange={(event) => selectEventTemplate(event.target.value)}><option value="">Choose a template…</option>{seriesTemplates.map(template => <option key={template.id} value={template.id}>{serviceTemplateLabel(template)}</option>)}</select></label>{seriesPositions && <StaffingRoleSlotCounts roles={staffingRoles} positions={seriesPositionsWithStaff}
         onApply={changeSeriesRoleCount} disabled={busy} />}{choices.canSelectPeople && seriesPositions && seriesPositions.length > 0 && <div className="church-calendar-staff-picker"><label className="wide">Search People to assign<input type="search" minLength={2} maxLength={80} value={eventStaffSearch} onChange={(event) => setEventStaffSearch(event.target.value)} placeholder="Enter at least two letters" /></label>{seriesGroupCandidates.incomplete && <p className="wide" role="status">{translateFor(language, seriesGroupCandidates.loading ? "events.strictGroupsLoading" : "events.strictGroupsUnavailable")} {!seriesGroupCandidates.loading && <button type="button" onClick={seriesGroupCandidates.retry}>{translateFor(language, "events.strictGroupsRetry")}</button>}</p>}<div className="church-calendar-staff-roles">{seriesPositions.map((position, index) => {
           const selectedId = eventStaffAssignments[seriesKeys[index]];
           const eligible = eventStaffOptions.filter(person => canAssignSeriesRole(position, person.id)
