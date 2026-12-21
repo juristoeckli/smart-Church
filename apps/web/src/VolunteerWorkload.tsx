@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { useStaffingAvailability } from "./staffing-availability";
 import { Download, Printer } from "lucide-react";
 import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
@@ -49,18 +49,27 @@ const labels = {
 const statuses = ["Confirmed", "Requested", "Declined", "Assigned"] as const;
 const emptyFilters = { link: "" as WorkloadLink | "", fromDate: "", toDate: "", query: "", status: "" };
 
-function VacancyAvailability({ departmentId, eventId, contactId }: {
-  departmentId: string; eventId: string; contactId: string;
+function VacancyAvailability({ departmentId, eventId, contactId, hideOverlaps, hideAbsences, localOverlap, children }: {
+  departmentId?: string; eventId: string; contactId: string; hideOverlaps: boolean; hideAbsences: boolean;
+  localOverlap: boolean; children: ReactNode;
 }) {
-  const result = useStaffingAvailability(departmentId, eventId, contactId);
+  const [attempt, setAttempt] = useState(0);
+  const result = useStaffingAvailability(departmentId ?? "", eventId, departmentId ? contactId : undefined, attempt);
+  if (hideOverlaps && localOverlap) return null;
+  if (!departmentId) return <div>{children}</div>;
+  if (result?.kind === "ready" && ((hideOverlaps && result.overlap) || (hideAbsences && result.absent))) return null;
   const [checking, failed, absent, overlap, clear] = {
     en: ["Checking availability…", "Availability could not be checked", "Recorded absence", "Overlapping duty", "No absence or overlap found"],
     de: ["Verfügbarkeit wird geprüft…", "Verfügbarkeit konnte nicht geprüft werden", "Erfasste Abwesenheit", "Überschneidender Dienst", "Keine Abwesenheit oder Überschneidung gefunden"],
     fr: ["Vérification en cours…", "Disponibilité non vérifiée", "Absence enregistrée", "Service simultané", "Aucune absence ni conflit détecté"],
     it: ["Verifica in corso…", "Disponibilità non verificata", "Assenza registrata", "Servizio sovrapposto", "Nessuna assenza o sovrapposizione rilevata"],
   }[getActiveLanguage()];
-  return <small role="status">{result?.kind === "failed" ? failed : result?.kind !== "ready" ? checking
-    : [result.absent && absent, result.overlap && overlap].filter(Boolean).join(" · ") || clear}</small>;
+  return <div>{children}<small role="status">{result?.kind === "failed" ? failed : result?.kind !== "ready" ? checking
+    : [result.absent && absent, (localOverlap || result.overlap) && overlap].filter(Boolean).join(" · ") || clear}</small>
+    {result?.kind === "failed" && <button type="button" className="button button-secondary" onClick={() => setAttempt(value => value + 1)}>
+      {({ en: "Retry availability check", de: "Verfügbarkeit erneut prüfen", fr: "Revérifier la disponibilité", it: "Ricontrolla disponibilità" })[getActiveLanguage()]}
+    </button>}
+  </div>;
 }
 
 export function VolunteerWorkload({ departmentId, onReviewVacancy, history, today, scheduleRange, events, contacts, matchesCategory, onOpenEvent, openPerson, onNotice }: {
@@ -77,6 +86,7 @@ export function VolunteerWorkload({ departmentId, onReviewVacancy, history, toda
   const invalidRange = Boolean(fromDate && toDate && fromDate > toDate);
   const [eventLimit, setEventLimit] = useState(5);
   const [reviewing, setReviewing] = useState("");
+  const [hideAbsences, setHideAbsences] = useState(false);
   const [hideOverlaps, setHideOverlaps] = useState(false);
   const [showPrevious, setShowPrevious] = useState(false);
   const [previousTitle, previousHelp] = {
@@ -141,7 +151,6 @@ export function VolunteerWorkload({ departmentId, onReviewVacancy, history, toda
   }));
   const byEvent = new Map<string, typeof reviewed>();
   for (const item of reviewed) {
-    if (hideOverlaps && item.overlaps.length) continue;
     const group = byEvent.get(item.event.id) ?? [];
     group.push(item);
     byEvent.set(item.event.id, group);
@@ -307,7 +316,7 @@ export function VolunteerWorkload({ departmentId, onReviewVacancy, history, toda
       <p>{explanation} {shareHelp} {peakHelp} {weeksHelp} {hoursHelp}</p>
     </>}
     <div className="form-actions">
-      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setMinimumDaily(""); setMinimumDays(""); setHideOverlaps(false); setRoleBasis(false); setSort({ column: 2, descending: true }); setExpanded(undefined); }}>{t.reset}</button>
+      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setMinimumDaily(""); setMinimumDays(""); setHideOverlaps(false); setHideAbsences(false); setRoleBasis(false); setSort({ column: 2, descending: true }); setExpanded(undefined); }}>{t.reset}</button>
       <button className="button button-secondary" type="button" onClick={exportWorkload} disabled={!total}><Download size={15} />{t.export}</button>
       <button className="button button-secondary" type="button" onClick={printWorkload} disabled={!total}><Printer size={15} />{t.print}</button>
     </div>
@@ -351,17 +360,19 @@ export function VolunteerWorkload({ departmentId, onReviewVacancy, history, toda
             <p>{conflictHelp}</p>
             <label><input type="checkbox" checked={hideOverlaps} onChange={event => setHideOverlaps(event.target.checked)} />
               {({ en: "Hide roles with overlapping duties", de: "Dienste mit Überschneidungen ausblenden", fr: "Masquer les rôles en conflit", it: "Nascondi i ruoli con sovrapposizioni" })[getActiveLanguage()]}
-              {" (" + reviewed.filter(item => item.overlaps.length).length + ")"}
             </label>
+            {departmentId && <label><input type="checkbox" checked={hideAbsences} onChange={event => setHideAbsences(event.target.checked)} />
+              {({ en: "Hide roles during recorded absences", de: "Dienste während erfasster Abwesenheiten ausblenden", fr: "Masquer les rôles pendant les absences enregistrées", it: "Nascondi ruoli durante le assenze registrate" })[getActiveLanguage()]}
+            </label>}
           {[...byEvent.values()].slice(0, eventLimit).map(group => {
             const { event, overlaps } = group[0];
-            return <div key={event.id}>
+            return <VacancyAvailability key={JSON.stringify([departmentId, id, event.id, event.rosterRevision, event.eventDate, event.startTime, event.endTime, event.isAllDay])}
+              departmentId={departmentId} eventId={event.id} contactId={id} localOverlap={overlaps.length > 0}
+              hideOverlaps={hideOverlaps} hideAbsences={hideAbsences}>
             {group.map(({ index }) => <button key={index} type="button"
             className="button button-secondary" data-no-translate onClick={() => onReviewVacancy(event, index, id)}>
             {formatUserDate(event.eventDate)} {event.isAllDay ? "" : event.startTime} · {event.title} · {event.positions?.[index]?.name} #{index + 1}
           </button>)}
-            {departmentId && <VacancyAvailability key={JSON.stringify([departmentId, id, event.id, event.rosterRevision, event.eventDate, event.startTime, event.endTime])}
-              departmentId={departmentId} eventId={event.id} contactId={id} />}
             {overlaps.length > 0 && <div>
               <strong>{conflictTitle}</strong>
               {overlaps.map(({ event: other, slot }) => <button type="button" className="staffing-person-link" data-no-translate
@@ -369,7 +380,7 @@ export function VolunteerWorkload({ departmentId, onReviewVacancy, history, toda
                 {formatUserDate(other.eventDate)} {other.isAllDay ? "" : other.startTime} · {other.title} · {slot.role}
               </button>)}
             </div>}
-          </div>;
+          </VacancyAvailability>;
           })}
           {byEvent.size > eventLimit && <button type="button" className="button button-secondary" onClick={() => setEventLimit(limit => limit + 5)}>
             {({ en: "Show more events", de: "Weitere Anlässe anzeigen", fr: "Afficher plus d’événements", it: "Mostra altri eventi" })[getActiveLanguage()]} ({byEvent.size - eventLimit})

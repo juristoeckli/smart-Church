@@ -130,10 +130,10 @@ if (days.value || !document.body.innerText.includes("Prior 1")) throw Error("Pre
 checks.length = 0;
 window.fetch = async url => {
   checks.push(url);
-  return url.includes("/slot-5/") ? Response.json({}, { status: 503 }) : Response.json({ absent: false, overlap: false });
+  return url.includes("/slot-5/") && checks.length === 6 ? Response.json({}, { status: 503 }) : Response.json({ absent: url.includes("/slot-1/"), overlap: url.includes("/slot-2/") });
 };
 const upcoming = Array.from({length: 6}, (_, i) => ({ ...events.at(-1), id: "slot-" + i }));
-root.render(<VolunteerWorkload key="pages" departmentId="site" events={upcoming} history={history} today="2027-01-01"
+root.render(<VolunteerWorkload key="pages" departmentId="site" events={upcoming} history={history.slice(0, 2)} today="2027-01-01"
   contacts={contacts} matchesCategory={() => true} onReviewVacancy={() => {}} onOpenEvent={() => {}} onNotice={() => {}} />);
 await tick();
 [...document.querySelectorAll("summary")].find(el => el.textContent.includes("Previous volunteers")).click();
@@ -145,5 +145,18 @@ if (checks.length !== 5 || !more.parentElement.textContent.includes("No absence 
 click("Show more events (1)");
 await tick();
 if (checks.length !== 6 || !more.parentElement.textContent.includes("Availability could not be checked")) throw Error("Missing failed check");
+label("Hide roles with overlapping duties").querySelector("input").click();
+await tick();
+label("Hide roles during recorded absences").querySelector("input").click();
+await tick();
+const visible = () => more.parentElement.querySelectorAll("button[data-no-translate]").length;
+if (visible() !== 4 || checks.length !== 6) throw Error("Remote filters or duplicate lookup");
+click("Retry availability check");
+await tick();
+if (checks.length !== 7 || !checks.at(-1).includes("/slot-5/") || more.parentElement.textContent.includes("Availability could not be checked"))
+  throw Error("Failed retry");
+click("Reset filters");
+await tick();
+if (visible() !== 6 || checks.length !== 7) throw Error("Reset availability filters");
 root.unmount();
 document.body.textContent = "PASS workload peak";

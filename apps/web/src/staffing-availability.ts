@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 
 type Status = { kind: "checking" | "failed" } | { kind: "ready"; absent: boolean; overlap: boolean };
 
-export function useStaffingAvailability(departmentId: string, eventId: string, contactId: string | undefined): Status | undefined {
-  const key = departmentId + ":" + eventId + ":" + contactId;
+export function useStaffingAvailability(departmentId: string, eventId: string, contactId: string | undefined, attempt = 0): Status | undefined {
+  const key = departmentId + ":" + eventId + ":" + contactId + ":" + attempt;
   const [result, setResult] = useState<{ key: string; status: Status }>();
   useEffect(() => {
     if (!contactId) return;
