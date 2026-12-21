@@ -43,11 +43,12 @@ export function servicePlanContactNames(item: Pick<ServicePlanItem, "responsible
   return directPeople(item, contacts).map(person => person.name);
 }
 
-function rolePeople(item: ServicePlanItem, positions: ServicePosition[], contacts: Contact[]): PlanPerson[] {
+function rolePeople(item: ServicePlanItem, positions: ServicePosition[], contacts: Contact[], selectedRole?: string): PlanPerson[] {
   const people: PlanPerson[] = [];
   for (const role of effectiveServicePlanRoles(item)) {
+    if (selectedRole && roleKey(role) !== roleKey(selectedRole)) continue;
     for (const position of positions) {
-      if (position.name.trim().toLocaleLowerCase() !== role.toLocaleLowerCase() || (position.responseStatus ?? position.sourceResponseStatus) === "declined") continue;
+      if (roleKey(position.name) !== roleKey(role) || (position.responseStatus ?? position.sourceResponseStatus) === "declined") continue;
       const hidden = "Name hidden in ChurchTools";
       const unavailable = "Assigned in ChurchTools (name unavailable)";
       const labels = [position.assigneeName?.trim(), position.sourceAssigneeName?.trim(), position.sourcePastorName?.trim(), position.guestAssigneeName?.trim()];
@@ -70,9 +71,11 @@ export function servicePlanRoleAssignees(item: ServicePlanItem, positions: Servi
   return rolePeople(item, positions, contacts).map(person => person.name);
 }
 
-export function servicePlanPeople(item: ServicePlanItem, positions: ServicePosition[], contacts: Contact[]) {
+export function servicePlanPeople(item: ServicePlanItem, positions: ServicePosition[], contacts: Contact[], selectedRole?: string) {
   const unique = new Map<string, PlanPerson>();
-  for (const person of [...rolePeople(item, positions, contacts), ...directPeople(item, contacts)]) {
+  const people = rolePeople(item, positions, contacts, selectedRole);
+  if (!selectedRole) people.push(...directPeople(item, contacts));
+  for (const person of people) {
     unique.set(person.id ? "id:" + person.id : "text:" + person.name, person);
   }
   return [...unique.values()];

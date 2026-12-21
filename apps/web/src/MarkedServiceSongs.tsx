@@ -110,7 +110,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
       const timing = schedule?.[index];
       const offset = timing?.dayOffset ? (timing.dayOffset > 0 ? "+" : "") + timing.dayOffset + "d " : "";
       const time = timing ? offset + timing.startTime : item.startTime;
-      const assigned = servicePlanPeople(item, event.positions ?? [], contacts);
+      const assigned = servicePlanPeople(item, event.positions ?? [], contacts, cueRole);
       if (!personal && openPerson) for (const person of assigned) {
         if (person.id) people.set(person.id, person.name);
       }

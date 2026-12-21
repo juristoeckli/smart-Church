@@ -762,17 +762,20 @@ async function test() {
       !blob.content.includes("After") || /Hidden|Final|Lead/.test(blob.content)) throw Error("Incorrect untimed phase export");
   let roleDraft;
   root.render(<MarkedServiceSongs key="role-scope" departmentId="site"
-    contacts={[{id:"me", firstName:"Sound"},{id:"second", firstName:"Visual"}]}
+    contacts={[{id:"me", firstName:"Sound"},{id:"second", firstName:"Visual"},{id:"direct", firstName:"Coordinator"}]}
     events={[{...event, positions:[audio,{...audio,name:"Video",contactId:"second"}],
-      timePlan:[event.timePlan[0],{...event.timePlan[0],title:"Audio only", responsiblePositions:["Audio"]}]}]}
+      timePlan:[{...event.timePlan[0],responsibleContactIds:["direct"]},{...event.timePlan[0],title:"Audio only", responsiblePositions:["Audio"]}]}]}
     catalog={new Map([["hymn",{id:"hymn",title:"Song",arrangements:[{id:"live",active:true,name:"Live"}]}]])}
     eventLabel={item => item.title} openSlot={()=>{}} onPendingDraft={slots => {roleDraft=slots;}} />);
   await waitFor(() => !medleyFilter.isConnected);
+  const roleNames = () => document.querySelector(".song-service-cues").textContent;
+  if (!["Sound","Visual","Coordinator"].every(name => roleNames().includes(name))) throw Error("Missing shared cue staff");
   const roleFilter = document.querySelector(".rehearsal-role");
   roleFilter.value = [...roleFilter.options].find(option => option.textContent === "Video").value;
   roleFilter.dispatchEvent(new Event("change", {bubbles:true}));
   await waitFor(() => document.querySelectorAll(".song-run-sheet-cue").length === 1);
   document.querySelector(".song-reminder-draft").click();
+  if (!roleNames().includes("Visual") || /Sound|Coordinator/.test(roleNames())) throw Error("Wrong role assignees");
   if (roleDraft?.length !== 1 || roleDraft[0].index !== 1) throw Error("Reminder included another role");
   document.querySelector(".rehearsal-export").click();
   if (!blob.content.includes("Video") || /Audio|Moderation/.test(blob.content)) throw Error("Wrong rehearsal role export");
