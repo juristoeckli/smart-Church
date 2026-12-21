@@ -2972,7 +2972,12 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           setDetailsEvent((current) => current?.id === updated.id ? preservePositionResponses(updated, current, staffingRoleCatalog.roles) : current);
           onNotice("Staffing updated.");
           void loadEvents();
-        }} />{onOpenCalendarAppointment && <ServiceEventCalendarLinks key={detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id} onOpen={onOpenCalendarAppointment} onOpenSignupGroup={onOpenSignupGroup} />}{canEmailStaff && eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <ServiceStaffEmail reminderRef={reminderComposer} key={departmentId + ":" + detailsEvent.id}
+        }} />
+        <EventPositionSwapControls key={departmentId + ":" + detailsEvent.id} today={today} event={detailsEvent}
+          rosterEvents={events} contacts={contacts} swaps={positionSwaps} categoryFilter="" matchesDuty={() => true}
+          onRequest={(index, targets) => requestPositionSwap(detailsEvent, index, targets)}
+          onRespond={(swap, decision) => void respondToPositionSwap(swap, decision)} />
+        {onOpenCalendarAppointment && <ServiceEventCalendarLinks key={detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id} onOpen={onOpenCalendarAppointment} onOpenSignupGroup={onOpenSignupGroup} />}{canEmailStaff && eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <ServiceStaffEmail reminderRef={reminderComposer} key={departmentId + ":" + detailsEvent.id}
         event={detailsEvent} events={events} contacts={contacts} departmentId={departmentId} csrfToken={csrfToken} agendaRequestId={staffAgendaRequestId}
         pendingOnly={rosterMail?.department === departmentId && rosterMail.ids[0] === detailsEvent.id && rosterMail.pendingOnly}
         rosterMatches={rosterMail?.department === departmentId && rosterMail.ids[0] === detailsEvent.id ? rosterMail.matches : undefined}

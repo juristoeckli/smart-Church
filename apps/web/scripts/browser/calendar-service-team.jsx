@@ -12,19 +12,26 @@ async function waitFor(check) {
 }
 
 async function test() {
-  let navigation, profile, cueNavigation;
+  let navigation, profile, cueNavigation, swapBody;
   const calls = [];
   let personal = false, directOnly = false, reassigned = false;
   window.fetch = async (url, options) => {
+    if (url === "/api/events/linked/position-swaps" && options.method === "POST") {
+      swapBody = JSON.parse(options.body);
+      return Response.json({ ids: ["offer"], status: "pending" });
+    }
     if (url !== "/api/events?eventId=linked" && url !== "/api/events") return Response.json([]);
     calls.push(url);
     if (options.headers["x-department-id"] !== "site")
       return Response.json({}, { status: 404 });
-    if (personal) return Response.json([{ id: "linked", positions: [
+    if (personal) return Response.json([{ id: "linked", title: "Service", kind: "service", eventDate: "2099-01-01",
+      startTime: "10:00", endTime: "11:00", location: "Hall", assetIds: [], positions: [
       { name: "Guitar", staffingRoleId: "instrument", canClaim: true },
       { name: "Keys", staffingRoleId: "keys", canClaim: false },
       { name: "Imported", staffingRoleId: "import", canClaim: true, churchToolsManaged: true, canRespond: true },
       { name: "Host", canRespond: true, contactId: "me", responseStatus: "pending" },
+      { name: "Video", contactId: "peer", assigneeName: "Jamie", canSwap: true },
+      { name: "Lighting", contactId: "excluded", assigneeName: "Excluded", canSwap: false },
       { name: "Sound", canRespond: true, contactId: "me", responseStatus: "accepted" },
     ] }]);
     if (directOnly) return Response.json([{ id: "linked", title: "Service", kind: "service", eventDate: "2027-01-01",
@@ -156,8 +163,22 @@ async function test() {
   filter("My pending requests (1)").click();
   await waitFor(() => team().includes("Host"));
   if (team().includes("Sound") || team().includes("Imported") || team().includes("Guitar")) throw Error("Wrong requests");
-  filter("Show all positions (5)").click();
+  filter("Show all positions (7)").click();
   await waitFor(() => team().includes("Keys"));
+  showRoster(8, { roleNumber: 4, role: "Host", contactId: "me", staffingRoleId: null, assignmentLabel: null });
+  await waitFor(() => document.querySelector("#event-detail-roles"));
+  const offers = () => document.querySelector("#event-detail-roles").closest('[role="dialog"]').querySelector(".event-position-swap-request select");
+  await waitFor(offers);
+  const picker = offers();
+  if (picker.options.length !== 2 || !picker.options[1].text.includes("Jamie")) throw Error("Wrong swap candidates");
+  picker.selectedIndex = 1;
+  picker.dispatchEvent(new Event("change", { bubbles: true }));
+  const send = picker.closest(".event-position-swap-request").querySelector(".stack > button.button-secondary");
+  await waitFor(() => !send.disabled && send.textContent === "Request swap");
+  send.click();
+  await waitFor(() => swapBody);
+  if (swapBody.fromPositionIndex !== 3 || swapBody.targets.length !== 1 || swapBody.targets[0].targetContactId !== "peer" ||
+      swapBody.targets[0].targetEventId !== "linked" || swapBody.targets[0].toPositionIndex !== 4) throw Error("Wrong swap offer");
   root.unmount();
   document.body.textContent = "PASS calendar service team";
 }
