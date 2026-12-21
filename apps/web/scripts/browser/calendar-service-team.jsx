@@ -261,6 +261,7 @@ async function test() {
   const original = day + "T08:00:00", moved = day + "T11:00:00", end = day + "T12:00:00";
   const generation = [], confirmations = [];
   let movedService = false;
+  let registrationAttempts = 0;
   let approve = false;
   window.confirm = message => { confirmations.push(message); return approve; };
   window.fetch = async (url, options) => {
@@ -279,9 +280,10 @@ async function test() {
       occurrenceEndAt:end,seriesStartsAt:original,seriesEndsAt:end,startsAt:moved,endsAt:end,displayStartsAt:moved,displayEndsAt:end,
       recurrence:{frequency:"daily",interval:1},timeZone:"UTC",canManage:true,tags:[],resourceBookingIds:[],resourceBookings:[],description:"",place:"Hall",url:"",subtitle:""}]);
     if (url.endsWith("/appointments/series/registration-groups/preview")) return Response.json({
-      eligible:[{original,startsAt:moved},{original:day+"T15:00:00",startsAt:day+"T15:00:00"}],alreadyLinked:0,skippedCancelled:1,skippedInternal:0
+      eligible:[{original,startsAt:moved},{original:day+"T15:00:00",startsAt:day+(registrationAttempts ? "T16:00:00" : "T15:00:00")}],alreadyLinked:0,skippedCancelled:1,skippedInternal:0
     });
     if (url.endsWith("/appointments/series/registration-groups/selected")) {
+      if (++registrationAttempts === 1) return Response.json({ error: "Registration dates changed" }, { status: 409 });
       if (JSON.parse(options.body).expectedDates.join()!==original+"/"+moved) throw Error("Wrong registration date");
       return Response.json({
       created:1,alreadyLinked:0,skippedCancelled:1,skippedInternal:0,generated:[{original,startsAt:moved,groupId:"draft-group"}]
@@ -396,6 +398,17 @@ async function test() {
   findButton("Close service preview").click();
   await waitFor(()=>findButton("Preview service dates"));
   await switchTo("Registration");
+  findButton("Select all dates").click();
+  await waitFor(()=>selectedMask("registration")==="11");
+  createGroups().click();
+  await waitFor(()=>document.body.innerText.includes("Registration dates changed") && createGroups()?.disabled);
+  findButton("Refresh group dates").click();
+  await waitFor(()=>selectedMask("registration")==="10" && !createGroups().disabled);
+  if (registrationAttempts !== 1 || !document.body.innerText.includes("Unchanged dates still selected (1/2)"))
+    throw Error("Changed registration selected or retried automatically");
+  findButton("Refresh group dates").click();
+  await waitFor(()=>document.body.innerText.includes("Unchanged dates still selected (1/1)"));
+  if (selectedMask("registration")!=="10") throw Error("Excluded registration was reselected");
   createGroups().click();
   const draftLink = () => [...document.querySelectorAll("summary")].find(s=>s.textContent.includes("Draft registration groups (1)"))?.parentElement;
   await waitFor(()=>draftLink()?.textContent.includes(day + " 11:00"));

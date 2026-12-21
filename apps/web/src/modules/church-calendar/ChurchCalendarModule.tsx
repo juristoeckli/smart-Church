@@ -1287,15 +1287,22 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     const url = `/api/modules/church-calendar/appointments/${editing.appointmentId}/registration-groups`;
     const body = { throughDate: registrationThrough, templateGroupId: registrationTemplateId || undefined };
     const form = appointmentForm.current;
-    setSignupGenerationFeedback(undefined);
+    const previousDates = signupFeedback?.preview?.eligible;
     setBusy(true); setError(""); setNotice("");
     try {
       if (!preview) {
         const plan = await api<SignupPreview>(url + "/preview", { method: "POST", headers: mutationHeaders, body: JSON.stringify(body) });
         if (appointmentForm.current !== form) return;
-        setSignupSelection(new Set(plan.eligible.map(item => item.original)));
+        const previous = previousDates && new Map(previousDates.map(item => [item.original, item.startsAt]));
+        const kept = plan.eligible.filter(item => !previous ||
+          (signupSelection.has(item.original) && previous.get(item.original) === item.startsAt));
+        setSignupSelection(new Set(kept.map(item => item.original)));
+        const review = !previous ? "" : " " + ({
+          en: "Unchanged dates still selected", de: "Unveränderte Termine weiterhin ausgewählt",
+          fr: "Dates inchangées toujours sélectionnées", it: "Date invariate ancora selezionate",
+        }[language]) + " (" + kept.length + "/" + signupSelection.size + ").";
         setSignupGenerationFeedback({ form, preview: plan,
-          message: `${plan.eligible.length} dates available. Skipping ${plan.alreadyLinked} linked, ${plan.skippedCancelled} cancelled and ${plan.skippedInternal} internal occurrences.` });
+          message: `${plan.eligible.length} dates available. Skipping ${plan.alreadyLinked} linked, ${plan.skippedCancelled} cancelled and ${plan.skippedInternal} internal occurrences.` + review });
         return;
       }
       const expectedDates = preview.eligible.filter(item => signupSelection.has(item.original)).map(item => item.original + "/" + item.startsAt);
@@ -1315,6 +1322,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       if (appointmentForm.current.scope === form.scope) await load();
     } catch (reason) {
       if (appointmentForm.current === form) setSignupGenerationFeedback({ form, error: true,
+        preview: signupFeedback?.preview,
         message: reason instanceof Error ? reason.message : "Could not generate registration groups." });
     }
     finally { setBusy(false); }
@@ -2136,14 +2144,14 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       {editing.calendarScope === "personal" && <CalendarPersonalSignupPrivacy language={language} />}
       <CalendarSignupTemplatePicker templates={choices.registrationFormTemplates ?? []} value={registrationTemplateId}
         language={language} disabled={busy} onChange={id => { setSignupGenerationFeedback(undefined); setRegistrationTemplateId(id); }} />
-      <div><label>Generate through<input type="date" min={editing.seriesStartsAt.slice(0,10)} max={(() => { const date = new Date(`${editing.seriesStartsAt.slice(0,10)}T00:00:00`); date.setFullYear(date.getFullYear() + 5); return dateInput(date); })()} disabled={busy} value={registrationThrough} onChange={(event) => { setSignupGenerationFeedback(undefined); setRegistrationThrough(event.target.value); }} /></label><button type="button" className="button button-secondary" onClick={() => void generateRegistrationGroups()} disabled={!registrationThrough || busy}><Plus size={14} /> Preview groups</button></div><small>Creates an unpublished group for each occurrence through this date. Signup starts disabled. Up to 500 occurrences are processed.</small>
+      <div><label>Generate through<input type="date" min={editing.seriesStartsAt.slice(0,10)} max={(() => { const date = new Date(`${editing.seriesStartsAt.slice(0,10)}T00:00:00`); date.setFullYear(date.getFullYear() + 5); return dateInput(date); })()} disabled={busy} value={registrationThrough} onChange={(event) => { setSignupGenerationFeedback(undefined); setRegistrationThrough(event.target.value); }} /></label><button type="button" className="button button-secondary" onClick={() => void generateRegistrationGroups()} disabled={!registrationThrough || busy}><Plus size={14} /> {signupFeedback?.preview ? ({ en: "Refresh group dates", de: "Gruppentermine aktualisieren", fr: "Actualiser les dates des groupes", it: "Aggiorna date dei gruppi" })[language] : "Preview groups"}</button></div><small>Creates an unpublished group for each occurrence through this date. Signup starts disabled. Up to 500 occurrences are processed.</small>
       {signupFeedback && <small role={signupFeedback.error ? "alert" : "status"}>{signupFeedback.message}</small>}
       {signupFeedback?.preview?.eligible.length ? <div className="wide">
         <button type="button" className="button button-secondary" disabled={busy}
           onClick={() => setSignupSelection(new Set(signupFeedback.preview?.eligible.map(item => item.original)))}>Select all dates</button>
         <button type="button" className="button button-secondary" disabled={busy}
           onClick={() => setSignupSelection(new Set())}>Clear dates</button>
-        {serviceDates.length > 0 && <button type="button" className="button button-secondary" disabled={busy || !signupMatches.length}
+        {serviceDates.length > 0 && <button type="button" className="button button-secondary" disabled={busy || signupFeedback?.error || !signupMatches.length}
           onClick={() => setSignupSelection(new Set(signupMatches.map(item => item.original)))}>
           {useServices} ({signupMatches.length}/{checkedServiceOriginals.size})
         </button>}
@@ -2164,7 +2172,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
           </li>)}
         </ol>
         <p>These groups will be unpublished with public signup disabled.</p>
-        <button type="button" disabled={busy || !signupSelection.size} className="button button-secondary"
+        <button type="button" disabled={busy || signupFeedback.error || !signupSelection.size} className="button button-secondary"
           onClick={() => void generateRegistrationGroups(signupFeedback.preview)}>Create draft groups ({signupSelection.size})</button>
         <button type="button" disabled={busy} className="button button-secondary" onClick={() => setSignupGenerationFeedback(undefined)}>Cancel preview</button>
       </div> : null}
@@ -2202,7 +2210,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         <button type="button" disabled={busy} className="button button-secondary"
           onClick={() => setSelectedDates(new Set(serviceDates.map(date => date.schedule)))}>Select all services</button>
         <button type="button" disabled={busy} className="button button-secondary" onClick={() => setSelectedDates(new Set())}>Clear services</button>
-        {Boolean(signupFeedback?.preview?.eligible.length) && <button type="button" className="button button-secondary" disabled={busy || !serviceMatches.length}
+        {Boolean(signupFeedback?.preview?.eligible.length) && <button type="button" className="button button-secondary" disabled={busy || signupFeedback?.error || !serviceMatches.length}
           onClick={() => setSelectedDates(new Set(serviceMatches.map(item => item.schedule)))}>
           {useGroups} ({serviceMatches.length}/{signupSelection.size})
         </button>}
