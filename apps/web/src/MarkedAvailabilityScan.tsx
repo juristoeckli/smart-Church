@@ -130,17 +130,20 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
     fr: ["Non vérifié", "Aucun conflit signalé", "État de la vérification"],
     it: ["Non verificato", "Nessun conflitto segnalato", "Stato della verifica"],
   }[getActiveLanguage()];
-  const eventOnly = (value: string) => ["incomplete", "unchecked", "clear"].includes(value);
+  const eventOnly = (value: string) => ["incomplete", "unchecked", "clear", "unlinked"].includes(value);
   const isClear = (row: Result) => !row.issue && !row.conflicts.length;
   const visible = selected.flatMap((event, index) => {
     const row = results.get(event.id);
-    if (filter === "unchecked") return row ? [] : [{event, index, status: notChecked, matches: [] as Conflict[]}];
-    if (filter === "clear") return row && isClear(row) ? [{event, index, status: clear, matches: [] as Conflict[]}] : [];
+    if (filter === "unchecked") return row ? [] : [{event, index, status: notChecked, unlinked: [] as number[], matches: [] as Conflict[]}];
+    if (filter === "clear") return row && isClear(row) ? [{event, index, status: clear, unlinked: [] as number[], matches: [] as Conflict[]}] : [];
     if (!row || (filter === "incomplete" && !row.issue)) return [];
+    const unlinked = !role && ["all", "incomplete", "unlinked"].includes(filter) ? row.unverifiedSlots ?? [] : [];
+    if (filter === "unlinked") return row.unverified
+      ? [{event, index, status: text.unlinked, unlinked, matches: [] as Conflict[]}] : [];
     const matches = row.conflicts.filter(item => (!role || roleKey(roleParts(event, item.index)) === role)
       && (filter === "absent" ? item.absent : filter === "overlap" ? item.overlap : true));
     if (!matches.length && (role || !row.issue || filter === "absent" || filter === "overlap")) return [];
-    return [{event, index, status: row.issue ? text[row.issue] : "", matches}];
+    return [{event, index, status: row.issue ? text[row.issue] : "", unlinked, matches}];
   });
   const [exportLabel, ...headings] = {
     en: ["Export results", "Date", "Time", "Event", "Team", "Role", "Position"],
@@ -150,9 +153,11 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
   }[getActiveLanguage()];
   function exportResults() {
     const table: (string | number)[][] = [[...headings, absent, overlap, checkStatus]];
-    for (const {event, status: issue, matches} of visible) {
+    for (const {event, status: issue, matches, unlinked} of visible) {
       const details = [event.eventDate, event.isAllDay ? allDay : event.startTime?.slice(0, 5) ?? "", event.title];
-      if (!matches.length) table.push([...details, "", "", "", "", "", issue]);
+      for (const index of unlinked)
+        table.push([...details, ...roleParts(event, index), index + 1, "", "", text.unlinked]);
+      if (!matches.length && !unlinked.length) table.push([...details, "", "", "", "", "", issue]);
       for (const item of matches) table.push([...details, ...roleParts(event, item.index),
         item.index + 1, Number(item.absent), Number(item.overlap), issue]);
     }
@@ -177,6 +182,7 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
         <option value="overlap">{overlap} ({rows.filter(row => row.conflicts.some(item => item.overlap)).length})</option>
         <option value="unchecked">{notChecked} ({unchecked.length})</option>
         <option value="clear">{clear} ({rows.filter(isClear).length})</option>
+        <option value="unlinked">{text.unlinked} ({rows.filter(row => row.unverified).length})</option>
         <option value="incomplete">{incomplete} ({unfinished.length})</option>
       </select>
     </label>}
@@ -186,12 +192,17 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
     </select>}
     {started && <button type="button" className="button button-secondary availability-csv"
       disabled={running || !visible.length} onClick={exportResults}>{exportLabel} CSV ({visible.length})</button>}
-    <ul>{visible.map(({event, index, status, matches}) => {
+    <ul>{visible.map(({event, index, status, matches, unlinked}) => {
       return <li key={event.id}>
         <button type="button" className="button button-quiet" onClick={() => review(index)}>
           {formatUserDate(event.eventDate)} {event.startTime?.slice(0, 5)} · <span data-no-translate>{event.title}</span>
           {matches.length > 0 && " · " + matches.length}{status && " · " + status} · {page}
         </button>
+        {unlinked.map(position => <div key={"unlinked-" + position}>
+          <button type="button" className="unverified-slot-link button button-quiet" onClick={() => onOpenSlot(event, position)}>
+            <span data-no-translate>{roleParts(event, position).filter(Boolean).join(" · ")}</span> · #{position + 1} · {text.unlinked}
+          </button>
+        </div>)}
         {matches.map(item => <div key={item.index}>
           <button type="button" className="staffing-person-link" onClick={() => onOpenSlot(event, item.index)}>
             <span data-no-translate>{event.positions?.[item.index]?.name}</span> · #{item.index + 1}

@@ -12,7 +12,7 @@ For marked events, use **Staffing gaps** to find services with the same shortage
 
 ## Review assignments without a linked contact
 
-When an event’s availability check cannot verify an assignment, select its team, role and slot number under the warning to inspect the position. The links require a matching roster revision. Vacant and declined positions are excluded.
+When an event’s availability check cannot verify an assignment, select its team, role and slot number under the warning to inspect the position. The links require a matching roster revision. Vacant and declined positions are excluded. In the marked-event scan, choose **Missing linked contact** to isolate these events. The CSV lists each affected slot with blank absence and overlap fields because availability is unknown. When the server supplies only an event warning, the report leaves the position blank.
 
 ## Review marked availability conflicts
 

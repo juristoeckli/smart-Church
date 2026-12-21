@@ -30,7 +30,7 @@ window.fetch = async (path, { signal }) => {
   if (signal.aborted) aborted++;
   if (!recovered && id === "2") return Response.json({}, { status: 403 });
   const item = { positionIndex: 0, contactId: "person", name: "Audio", absent: true };
-  return Response.json({ incomplete: false, unverified: !recovered && id === "4", rosterRevision: !recovered && id === "3" ? "2" : "1",
+  return Response.json({ incomplete: false, unverified: !recovered && id === "4", unverifiedSlots: id === "4" ? [0] : [], rosterRevision: !recovered && id === "3" ? "2" : "1",
     conflicts: id === "6" ? [item, item, { positionIndex: 1, contactId: "second", name: "Video", overlap: true, duties }] : [] });
 };
 const root = createRoot(document.getElementById("root"));
@@ -89,6 +89,15 @@ async function check() {
   if (videoCsv.split("\r\n").length !== 2 || !videoCsv.includes('"Service 6","Tech","Video","2","0","1"') ||
       /Audio|Parallel|person|second|denied/.test(videoCsv)) throw Error("Wrong filtered conflict CSV " + videoCsv);
   if (calls.length !== beforeFilter) throw Error("Role filtering repeated scan");
+  await choose("unlinked", 1);
+  const missingLink = panel.querySelector(".unverified-slot-link");
+  if (!missingLink?.textContent.includes("Audio · #1")) throw Error("Missing unverified audio slot");
+  missingLink.click();
+  if (opened?.join() !== "4,0") throw Error("Wrong unverified event");
+  const missingCsv = await scanCsv();
+  if (missingCsv.split("\r\n").length !== 2 ||
+      !missingCsv.includes('"Service 4","","Audio","1","","","Missing linked contact"') ||
+      /person|second|Video/.test(missingCsv)) throw Error("Incorrect unlinked CSV " + missingCsv);
   await choose("incomplete", 3);
   const issuesCsv = await scanCsv();
   if (issuesCsv.split("\r\n").length !== 4 || !issuesCsv.includes("Access denied") ||
