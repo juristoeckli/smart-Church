@@ -132,8 +132,8 @@ async function check() {
     const ids = input.eventIds;
     previews.push(ids.join());
     return Response.json({ revision: "1", readyCount: 1, rows: ids.map(eventId => ({
-      ...dates[Number(eventId)], eventId, status: eventId === "2" ? "ready" : "ineligible",
-      reasons: [["absence", "qualification"], ["qualification"], []][Number(eventId)],
+      ...dates[Number(eventId)], ...(previews.length === 1 ? { endTime: "10:30" } : {}), eventId, status: previews.length === 1 || eventId === "2" ? "ready" : "ineligible",
+      reasons: previews.length === 1 ? [] : [["absence", "qualification"], ["qualification"], []][Number(eventId)],
     })) });
   };
   root.render(<MultiEventStaffing qualifications={[
@@ -242,6 +242,7 @@ async function check() {
     await until(() => !bulk.querySelector("tbody") && bulk.querySelectorAll(".event-staffing-dates [data-staffing-date]:checked").length === expectedSlots.length);
     bulk.querySelector("form").requestSubmit();
     await until(() => bulk.querySelectorAll("tbody tr").length === expectedSlots.length);
+    if (previews.length === 1 && !bulk.querySelector(".staffing-projection")?.textContent.includes("Events 2 · 0:00 h · Untimed 2 → Events 3 · 1:30 h · Untimed 2")) throw Error("Ready duty missing from projection " + bulk.querySelector(".staffing-projection")?.textContent);
     const input = inputs.at(-1);
     if (input.occupied !== expectedMode || JSON.stringify(input.slotChoices.map(s => [s.eventId, s.positionIndex])) !== JSON.stringify(expectedSlots))
       throw Error("Incorrect slot choices " + JSON.stringify(input));
@@ -282,9 +283,14 @@ async function check() {
     await delay(10);
   }
   bulk.querySelector("form").requestSubmit();
-  (await until(() => [...bulk.querySelectorAll("label")].find(l => l.textContent.includes("Show only exceptions")))).querySelector("input").click();
+  const exceptions = await until(() => [...bulk.querySelectorAll("label")].find(l => l.textContent.includes("Show only exceptions")));
+  const projection = bulk.querySelector(".staffing-projection");
+  if (!projection || !projection.textContent.includes("2026-12") || !projection.textContent.includes("Events 2 · 0:00 h · Untimed 2 → Events 2 · 0:00 h · Untimed 2"))
+    throw Error("Duplicate assignment or exceptions counted " + projection?.textContent);
+  exceptions.querySelector("input").click();
   const reason = await until(() => bulk.querySelector('option[value="absence"]')?.parentElement);
   if (!reason.querySelector('[value="qualification"]').textContent.includes("(2)")) throw Error("Lost multi-cause dates");
+  if (bulk.querySelector(".staffing-projection")) throw Error("Projection shown for exception subset");
   reason.value = "absence";
   reason.dispatchEvent(new Event("change", { bubbles: true }));
   const skip = await until(() => [...bulk.querySelectorAll("button")].find(b => b.textContent.includes("Exclude shown dates (1)")));

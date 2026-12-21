@@ -1,5 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Contact, ServiceEvent } from "@smart-church/contracts";
+import { scheduledDutyTime } from "./event-workload";
+import { visibleDutySlots } from "./staffing-directory";
 import { rotationAbsences } from "./rotation-availability";
 import { rotationSelection, rotationWorkloads, conflictingVolunteerSlots, reviewedStaffingSlot, staffingAssignment, staffingDirectory } from "./staffing-directory";
 import { hasQualifications, type VolunteerQualification } from "./VolunteerQualificationReview";
@@ -33,6 +35,38 @@ type PreviewRow = {
   overlappingEventIds?: string[];
 };
 type Preview = { revision: string; rows: PreviewRow[]; readyCount: number };
+function ProjectedWorkload({ schedule, rows, contactId }: {
+  schedule: ServiceEvent[]; rows: PreviewRow[]; contactId: string;
+}) {
+  const ready = new Map(rows.filter(row => row.status === "ready").map(row => [row.eventId, row]));
+  if (!ready.size || !contactId) return null;
+  const additions = schedule.filter(event => ready.has(event.id) && !event.cancelledAt).map(event => {
+    const row = ready.get(event.id)!;
+    return { ...event, eventDate: row.eventDate ?? event.eventDate, startTime: row.startTime ?? event.startTime,
+      endTime: row.endTime ?? event.endTime, isAllDay: row.allDay ?? event.isAllDay };
+  });
+  if (additions.length !== ready.size) return null;
+  const months = new Set(additions.map(event => event.eventDate.slice(0, 7)));
+  const existing = schedule.filter(event => !event.cancelledAt && months.has(event.eventDate.slice(0, 7))
+    && visibleDutySlots(event).some(slot => slot.contactId === contactId));
+  const [heading, events, untimed, note] = {
+    en: ["Projected workload", "Events", "Untimed", "Visible duties in months with ready assignments. Overlapping minutes count once."],
+    de: ["Voraussichtliche Auslastung", "Termine", "Ohne Zeitangabe", "Sichtbare Dienste in Monaten mit bereiten Zuweisungen. Überschneidungen zählen einmal."],
+    fr: ["Charge prévue", "Événements", "Sans horaire", "Services visibles des mois avec des affectations prêtes. Les chevauchements ne comptent qu’une fois."],
+    it: ["Carico previsto", "Eventi", "Senza orario", "Servizi visibili nei mesi con incarichi pronti. Le sovrapposizioni si contano una sola volta."],
+  }[getActiveLanguage()];
+  function describe(list: ServiceEvent[]) {
+    const time = scheduledDutyTime(list);
+    const duration = Math.floor(time.minutes / 60) + ":" + String(time.minutes % 60).padStart(2, "0");
+    return [events + " " + (time.known.size + time.unknown.size), duration + " h", untimed + " " + time.unknown.size].join(" · ");
+  }
+  return <div className="staffing-projection">
+    <strong>{heading}</strong>
+    <p>{describe(existing)} → {describe([...existing, ...additions])}</p>
+    <small>{note} {[...months].sort().join(", ")}</small>
+  </div>;
+}
+
 type Applied = { applied: number; skipped: number };
 
 const coverLabels = {
@@ -728,6 +762,7 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
         </li>)}</ul>
       </section>}
       {review && <>
+        {review.key === key && !filteredReview && <ProjectedWorkload schedule={schedule} rows={previewRows} contactId={contactId} />}
         {review.key === key && !selectedReason && needsReview.length > 0 && <div className="actions">
           {firstVacancies.length > 0 && <button className="button button-secondary" type="button"
             disabled={Boolean(busy)} onClick={() => {
