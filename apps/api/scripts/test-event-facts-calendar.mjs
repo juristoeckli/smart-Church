@@ -79,6 +79,19 @@ try {
   assert.deepEqual(await counts(own), ["3", null]);
   assert.deepEqual(await counts(calendar + "," + privateId), ["1", "2"]);
   assert.deepEqual(await counts(calendar + "," + own), ["4", "2"]);
+  const markedUrl = "/api/events/recorded-facts-export?from=2023-02-01&to=2024-02-29&eventIds=";
+  for (const invalid of ["", "invalid", Array(101).fill(ids[0]).join(",")]) {
+    assert.equal((await app.inject(markedUrl + invalid)).statusCode, 400);
+  }
+  await db.query("UPDATE service_events SET recorded_facts=$1 WHERE id=$2", [
+    { visitors: 3, firstTimeVisitors: 1, collection: { amount: "123.45", currency: "CHF" } }, ids[2],
+  ]);
+  const marked = await app.inject(markedUrl + [ids[2], ids[2], ids[3], randomUUID()].join(","));
+  assert.equal(marked.headers["x-event-selection"], "marked");
+  assert.equal(marked.body.trim().split(/\r?\n/).length, 2);
+  assert.ok(marked.body.includes(ids[2]));
+  assert.match(marked.body, /123\.45.*CHF/);
+  await checkExport(calendar + "&eventIds=" + [ids[2], ids[0]].join(","), [0]);
   await checkExport(privateId, []);
   await checkExport(calendar + "," + privateId, [1, 0]);
   await checkExport(calendar + "," + own, [1, 2, 0]);

@@ -14,10 +14,14 @@ const event = { id: "current", title: "Gathering", eventDate: today, kind: "serv
   timePlan: [{ title: "Line check", songId: "hymn", arrangementId: "live", startTime: "09:45", position: "Audio", durationMinutes: 10 },
     { title: "Hidden", songId: "hymn", songRestricted: true },
     { title: "Reprise", songId: "hymn", arrangementId: "live" }] };
-let calendarReads = 0, openedAppointment;
+let calendarReads = 0, openedAppointment, factsParams;
 const originalStartAt = "2026-01-01T10:00:00";
 window.fetch = async (url, options) => {
   if (options?.method && options.method !== "GET") throw Error("Unexpected write");
+  if (url.startsWith("/api/events/recorded-facts-export?")) {
+    factsParams = new URL(url, location.href.startsWith("http") ? location.href : "https://example.org").searchParams;
+    return new Response("Visitors", { headers: { "X-Event-Selection": "marked" } });
+  }
   if (url === "/api/events/staffing-roles") return Response.json({ roles: [{ id: "audio", category: "Tech", name: "Audio" }] });
   if (url.endsWith("/service-events/calendar-index")) return Response.json({
     calendars: [{ id: "church", name: "Community" }, { id: "other", name: "Not linked" }],
@@ -250,6 +254,9 @@ async function test() {
   outside().querySelector("summary").click();
   marks()[0].click();
   await waitFor(() => marks()[0].checked);
+  document.querySelector(".marked-facts-export").click();
+  await waitFor(() => filename === "marked-event-facts-" + today + "-to-" + next.toISOString().slice(0, 10) + ".csv");
+  if (factsParams.get("eventIds") !== "current,other" || factsParams.get("includeEmpty") !== "true") throw Error("Wrong facts selection");
   const [exportMarked, printMarked] = document.querySelectorAll(".marked-roster-report button");
   exportMarked.click();
   if (filename !== "event-staffing-marked.csv" || !blob.content.includes("Next gathering") ||

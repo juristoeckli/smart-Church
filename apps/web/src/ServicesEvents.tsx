@@ -51,7 +51,7 @@ import { canEmailAssignedStaff, pendingStaffIndexes, ServiceStaffEmail } from ".
 import { EventFactSelectionFields, useEventFactDefinitions } from "./EventFactSelectionFields";
 import { applyServiceEventDefaults } from "./ServiceEventDefaultsFields";
 import { ServiceResponsiblePeopleFields, ServiceStaffingDelegationField } from "./ServiceResponsiblePeopleFields";
-import { ServiceEventFactsPanel } from "./ServiceEventFactsPanel";
+import { MarkedFactsDownload, ServiceEventFactsPanel } from "./ServiceEventFactsPanel";
 import { ServiceEventFilesPanel } from "./ServiceEventFilesPanel";
 import { ChurchToolsEventAttachments } from "./ChurchToolsEventAttachments";
 import { RosterQualificationReview, type QualificationTarget } from "./RosterQualificationReview";
@@ -2602,6 +2602,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                   <button type="button" className="button button-secondary marked-workload" onClick={() => setScheduleView("workload", true)}>
                     {selectedWorkloadLabel}
                   </button>}
+                {canManage && !isLoading && !loadError && markedScheduleEvents.length > 0 &&
+                  <MarkedFactsDownload key={departmentId + markedStaffingEventIds.join(",")} departmentId={departmentId} events={markedScheduleEvents} />}
                 {canManage && markedReportEvents.length > 0 && <div className="event-duty-quick-filters marked-roster-report">
                   <span>{markedReportLabel}</span>
                   <button type="button" className="button button-secondary" onClick={() => downloadStaffingReport("marked")}>

@@ -288,17 +288,18 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
     } finally { client.release(); }
   });
 
-  app.get<{ Querystring: { from: string; to: string; calendarId?: string; calendarIds?: string; includeEmpty?: boolean } }>("/api/events/recorded-facts-export", {
+  app.get<{ Querystring: { from: string; to: string; calendarId?: string; calendarIds?: string; eventIds?: string; includeEmpty?: boolean } }>("/api/events/recorded-facts-export", {
     schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
       from: { type: "string", format: "date" }, to: { type: "string", format: "date" },
       calendarId: { type: "string", format: "uuid" },
       calendarIds: { type: "string", maxLength: 739, pattern: `^${calendarIdPattern}(?:,${calendarIdPattern}){0,19}$` },
+      eventIds: { type: "string", maxLength: 3699, pattern: `^${calendarIdPattern}(?:,${calendarIdPattern}){0,99}$` },
       includeEmpty: { type: "boolean" },
     } } },
   }, async (request, reply) => {
     const departmentId = await scope(request, reply);
     if (!departmentId) return reply;
-    const { from, to, calendarId, calendarIds, includeEmpty = false } = request.query;
+    const { from, to, calendarId, calendarIds, eventIds, includeEmpty = false } = request.query;
     if (from > to) return reply.code(400).send({ error: "The end date must be on or after the start date." });
     if (calendarId && calendarIds) return reply.code(400).send({ error: "Use either calendarId or calendarIds." });
     const selectedCalendars = calendarIds ? [...new Set(calendarIds.toLowerCase().split(","))] : calendarId ? [calendarId] : [];
@@ -310,11 +311,13 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
           WHERE department_id=$1 AND cancelled_at IS NULL AND event_date BETWEEN $2::date AND $3::date
             AND ($4::boolean OR (recorded_facts IS NOT NULL AND recorded_facts<>'{}'::jsonb))
             AND ($5::uuid[] IS NULL OR event.id=ANY($5))
-          ORDER BY event_date,id LIMIT 10001`, [departmentId, from, to, includeEmpty, linkedEventIds]),
+            AND ($6::uuid[] IS NULL OR event.id=ANY($6))
+          ORDER BY event_date,id LIMIT 10001`, [departmentId, from, to, includeEmpty, linkedEventIds, eventIds?.split(",") ?? null]),
       pool!.query<ServiceEventFactDefinition>(
         "SELECT " + definitionFields + " FROM service_event_fact_definitions WHERE department_id=$1 ORDER BY " + definitionOrder, [departmentId]),
     ]);
     if (events.rows.length > 10000) return reply.code(422).send({ error: "Choose a shorter date range to export up to 10,000 events." });
+    if (eventIds) reply.header("X-Event-Selection", "marked");
     return reply.type("text/csv; charset=utf-8")
       .header("Content-Disposition", `attachment; filename="event-facts-${from}-to-${to}.csv"`)
       .send(csvDocument(

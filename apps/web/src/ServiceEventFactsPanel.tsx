@@ -122,20 +122,54 @@ function FactCalendars({ calendars, calendarIds, setCalendarIds, busy = false }:
 }
 
 async function downloadEventFacts(departmentId: string, from: string, to: string, calendarIds: string[],
-  exportChurchTools = false, includeCancelled = false, includeEmpty = false) {
+  exportChurchTools = false, includeCancelled = false, includeEmpty = false, eventIds?: string[]) {
   const parameters = new URLSearchParams({ from, to });
+  if (eventIds) parameters.set("eventIds", eventIds.join(","));
   if (exportChurchTools && includeCancelled) parameters.set("includeCancelled", "true");
   if (!exportChurchTools && calendarIds.length) parameters.set("calendarIds", calendarIds.join(","));
   if (!exportChurchTools && includeEmpty) parameters.set("includeEmpty", "true");
   const path = exportChurchTools ? "/api/modules/sync/churchtools/recorded-event-facts-export" : "/api/events/recorded-facts-export";
   const response = await fetch(path + "?" + parameters, { headers: { "x-department-id": departmentId } });
   if (!response.ok) await readJson(response);
+  if (eventIds && response.headers.get("X-Event-Selection") !== "marked") throw new Error("Server does not support selected events.");
   const url = URL.createObjectURL(await response.blob());
   const link = document.createElement("a");
   link.href = url;
-  link.download = `${exportChurchTools ? "churchtools-" : ""}event-facts-${from}-to-${to}.csv`;
+  link.download = `${eventIds ? "marked-" : exportChurchTools ? "churchtools-" : ""}event-facts-${from}-to-${to}.csv`;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function MarkedFactsDownload({ departmentId, events }: {
+  departmentId: string; events: { id: string; eventDate: string; cancelledAt?: string | null }[];
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const selected = events.filter(event => !event.cancelledAt);
+  if (!selected.length) return null;
+  const [label, limit] = {
+    en: ["Export marked event facts", "Select up to 100 events"],
+    de: ["Fakten markierter Anlässe exportieren", "Bis zu 100 Anlässe auswählen"],
+    fr: ["Exporter les statistiques des événements sélectionnés", "Sélectionnez 100 événements au maximum"],
+    it: ["Esporta dati degli eventi selezionati", "Seleziona al massimo 100 eventi"],
+  }[getActiveLanguage()];
+  async function download() {
+    setBusy(true);
+    setError("");
+    try {
+      const dates = selected.map(event => event.eventDate).sort();
+      await downloadEventFacts(departmentId, dates[0], dates[dates.length - 1], [], false, false, true, selected.map(event => event.id));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not export event facts.");
+    } finally { setBusy(false); }
+  }
+  return <>
+    <button className="button button-secondary marked-facts-export" type="button" disabled={busy || selected.length > 100} onClick={download}>
+      {busy ? "…" : label} · CSV ({selected.length})
+    </button>
+    {selected.length > 100 && <small>{limit}</small>}
+    {error && <span role="alert">{error}</span>}
+  </>;
 }
 
 function MonthDownload({ departmentId, period, calendarIds = [], imported = false }: {
