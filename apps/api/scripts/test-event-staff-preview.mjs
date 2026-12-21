@@ -157,6 +157,16 @@ const id = "7b6d2ab0-aab0-4bd2-83ae-16859991caaa";
   assert.deepEqual(lines(repeated, [{ ...slot, index: 3 }]), ["• Audio · #4 · Awaiting response"]);
   assert.deepEqual(lines(repeated), ["• AUDIO · #3 · Awaiting response", "• Audio · #4 · Awaiting response"]);
   assert.deepEqual(lines(current({ contactId: id }), [{ ...slot, index: 3 }]), ["• Audio · Awaiting response"]);
+  const confirmed = { ...slot, expectedResponse: "accepted" };
+  const accepted = current({ pending: false, accepted: true });
+  assert.equal(normalizeStaffEmailScope({ ...scope, pendingDuties: [{ ...slot, expectedResponse: "declined" }] }), null);
+  assert.deepEqual(normalizeStaffEmailScope({ ...scope, pendingDuties: [confirmed] }).pendingDuties, [confirmed]);
+  assert.ok(pendingDutiesCurrent([confirmed], recipients, accepted));
+  assert.equal(pendingDutiesCurrent([confirmed], recipients, current({})), false);
+  assert.equal(pendingDutiesCurrent([slot], recipients, accepted), false);
+  assert.equal(pendingDutiesCurrent([confirmed], recipients, current({ accepted: true, contactId: id })), false);
+  assert.deepEqual(lines(accepted, [confirmed]), ["• Audio · #3 · Confirmed"]);
+  assert.deepEqual(lines(current({}), [confirmed]), []);
   assert.ok(pendingDutiesCurrent([slot], recipients, current({})));
   assert.ok(pendingDutiesCurrent(undefined, recipients, current({ pending: false })));
   for (const change of [{ pending: false }, { contactId: id }, { index: 4 }, { name: "Video" }]) {

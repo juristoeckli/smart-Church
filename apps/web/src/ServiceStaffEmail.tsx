@@ -67,16 +67,19 @@ function eventLabel(event: ServiceEvent) {
   return `${event.eventDate} · ${event.title}${event.isAllDay ? " · All day" : ` · ${event.startTime}`}`;
 }
 
-export function ServiceStaffEmail({ reminderRef, event, events, contacts, departmentId, csrfToken, agendaRequestId, initialEventIds, rosterMatches, pendingOnly: rosterPending, fromEditor }: {
+export function ServiceStaffEmail({ reminderRef, event, events, contacts, departmentId, csrfToken, agendaRequestId, initialEventIds, rosterMatches, pendingOnly: rosterPending, confirmedOnly, fromEditor }: {
   reminderRef?: Ref<(slots: Set<number>) => void>;
   rosterMatches?: (position: ServicePosition, event: ServiceEvent, index: number) => boolean;
   pendingOnly?: boolean;
+  confirmedOnly?: boolean;
   event: ServiceEvent; events: ServiceEvent[]; contacts: Contact[]; departmentId: string; csrfToken: string; agendaRequestId?: number; initialEventIds?: readonly string[]; fromEditor?: boolean;
 }) {
   const [reminder, setReminder] = useState<{
     filters: string[]; slots: Set<string>; selected: string[]; dates: Map<string, string[]>; includeDuties: boolean;
   }>();
-  const pendingOnly = rosterPending || Boolean(reminder);
+  const scopedDuties = confirmedOnly || rosterPending || Boolean(reminder);
+  const confirmedLabel = { en: "Only selected confirmed duties", de: "Nur ausgewählte bestätigte Dienste",
+    fr: "Services confirmés sélectionnés uniquement", it: "Solo turni confermati selezionati" }[getActiveLanguage()];
   const [selectedEventIds, setSelectedEventIds] = useState<string[]>(() => initialEventIds ? [...initialEventIds] : [event.id]);
   const [excludedSlots, setExcludedSlots] = useState(new Set<string>());
   const [dateChoices, setDateChoices] = useState(new Map<string, string[]>());
@@ -91,7 +94,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   const [includeAgendaLinks, setIncludeAgendaLinks] = useState(false);
   const [includeAttachmentLinks, setIncludeAttachmentLinks] = useState(false);
   const [includeDutyLinks, setIncludeDutyLinks] = useState(false);
-  const [includeDuties, setIncludeDuties] = useState(Boolean(pendingOnly));
+  const [includeDuties, setIncludeDuties] = useState(Boolean(scopedDuties));
   const [includeSongList, setIncludeSongList] = useState(false);
   const [title, setTitle] = useState(() => event.title.slice(0, 120));
   const [body, setBody] = useState("");
@@ -122,6 +125,8 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   const matchPosition = reminder
     ? (role: ServicePosition, item: ServiceEvent, index: number) =>
         reminder.slots.has(slotKey(item, index)) && (role.responseStatus ?? role.sourceResponseStatus ?? "pending") === "pending"
+    : confirmedOnly ? (role: ServicePosition, item: ServiceEvent, index: number) =>
+      (role.responseStatus ?? role.sourceResponseStatus) === "accepted" && Boolean(rosterMatches?.(role, item, index))
     : rosterPending || limitToRoster ? rosterMatches : undefined;
   const assignments = staffAssignments(selectedEvents, matchPosition).filter(slot => !reminder || canRemind(slot.event, slot.index));
   const assigned = new Set(assignments.map(role => role.contactId));
@@ -206,17 +211,17 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   const needsDate = personIds.some(id => !eventChoices.get(id)?.length);
   const pendingByDate = new Map<string, typeof assignments>();
   const dateKey = (contactId: string, eventId: string) => JSON.stringify([contactId, eventId]);
-  if (pendingOnly) for (const slot of assignments) {
+  if (scopedDuties) for (const slot of assignments) {
     const key = dateKey(slot.contactId, slot.event.id);
     const entries = pendingByDate.get(key) ?? [];
     entries.push(slot);
     pendingByDate.set(key, entries);
   }
   const included = (slot: typeof assignments[number]) => !excludedSlots.has(slotKey(slot.event, slot.index));
-  const needsDuty = pendingOnly && personIds.some(id => eventChoices.get(id)?.some(eventId =>
+  const needsDuty = scopedDuties && personIds.some(id => eventChoices.get(id)?.some(eventId =>
     !pendingByDate.get(dateKey(id, eventId))?.some(included)));
-  const pendingDuties = pendingOnly ? assignments.filter(included).flatMap(({ event, index, contactId, name }) =>
-    eventChoices.get(contactId)?.includes(event.id) ? [{ eventId: event.id, index, contactId, name }] : []) : undefined;
+  const pendingDuties = scopedDuties ? assignments.filter(included).flatMap(({ event, index, contactId, name }) =>
+    eventChoices.get(contactId)?.includes(event.id) ? [{ eventId: event.id, index, contactId, name, ...(confirmedOnly ? { expectedResponse: "accepted" } : {}) }] : []) : undefined;
   const recipientEvents = matchPosition || personIds.some(id => dateChoices.has(id))
     ? personIds.map(contactId => ({ contactId, eventIds: eventChoices.get(contactId)! })) : undefined;
   const datePrompt = ({
@@ -356,7 +361,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     it: ["Esporta verifica destinatari (CSV)", "Destinatario", "Ruoli", "Idoneità", "Invio non disponibile"],
   }[getActiveLanguage()];
   function recipientRoles(id: string, eventId: string) {
-    return pendingOnly
+    return scopedDuties
       ? pendingByDate.get(dateKey(id, eventId))?.filter(included).map(slot =>
         [slot.category, slot.name, "#" + (slot.index + 1)].filter(Boolean).join(" · ")).join(", ") || "—"
       : duties.get(id)?.get(eventId)?.join(", ") ?? "";
@@ -539,7 +544,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   useImperativeHandle(reminderRef, () => (indices: Set<number>) => {
     const details = composer.current;
     if (!details) return;
-    if (!busy && !rosterPending && !rosterMatches) {
+    if (!busy && !confirmedOnly && !rosterPending && !rosterMatches) {
       const slots = new Set<string>();
       const ids = new Set<string>();
       const activeIds = new Set(contacts.filter(person => !person.archivedAt).map(person => person.id));
@@ -582,7 +587,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
               onChange={(change) => changeEvents(change.target.checked ? [...selectedEventIds, candidate.id] : selectedEventIds.filter((id) => id !== candidate.id))} />
             {eventLabel(candidate)}{candidate.id === event.id ? " · Opened event" : ""}
           </label>)}
-          {!pendingOnly && availableEvents.filter((candidate) => candidate.id !== event.id && !selectedEventIds.includes(candidate.id)).length > 0 && <details>
+          {!scopedDuties && availableEvents.filter((candidate) => candidate.id !== event.id && !selectedEventIds.includes(candidate.id)).length > 0 && <details>
             <summary>Add another event</summary>
             <div>{availableEvents.filter((candidate) => candidate.id !== event.id && !selectedEventIds.includes(candidate.id)).map((candidate) => <label key={candidate.id}>
               <input type="checkbox" disabled={selectedEventIds.length >= 10} onChange={() => changeEvents([...selectedEventIds, candidate.id])} />{eventLabel(candidate)}
@@ -601,8 +606,8 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
           setPreview(undefined); setStatus(""); setError("");
         }}>{({ en: "Restore previous selection", de: "Vorherige Auswahl wiederherstellen",
           fr: "Rétablir la sélection précédente", it: "Ripristina selezione precedente" })[getActiveLanguage()]}</button>}
-        {pendingOnly && <p>{({ en: "Only selected pending duties", de: "Nur ausgewählte offene Anfragen", fr: "Demandes en attente sélectionnées uniquement", it: "Solo richieste in attesa selezionate" })[getActiveLanguage()]}</p>}
-        {rosterMatches && !pendingOnly && <label>
+        {scopedDuties && <p>{confirmedOnly ? confirmedLabel : ({ en: "Only selected pending duties", de: "Nur ausgewählte offene Anfragen", fr: "Demandes en attente sélectionnées uniquement", it: "Solo richieste in attesa selezionate" })[getActiveLanguage()]}</p>}
+        {rosterMatches && !scopedDuties && <label>
           <input type="checkbox" checked={limitToRoster} onChange={change => {
             setLimitToRoster(change.target.checked);
             setDateChoices(new Map()); setSelected([]);
@@ -630,7 +635,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
           <button className="button button-secondary" type="button" disabled={!recipientQuery && !responseFilter && !effectiveCategory && !effectiveRole}
             onClick={() => { setRecipientQuery(""); setRoleCategory(""); setRoleFilter(""); setResponseFilter(""); }}>{labels[6]}</button>
         </div>}
-        {!pendingOnly && responseFilter === "pending" && reminderSlots.size > 0 &&
+        {!scopedDuties && responseFilter === "pending" && reminderSlots.size > 0 &&
           <button type="button" className="button button-secondary" disabled={reminderIds.size > maxStaffRecipients}
             onClick={() => prepareReminder(reminderSlots, reminderIds)}>
             {({ en: "Prepare reminders for matching duties", de: "Erinnerungen für passende Dienste vorbereiten",
@@ -793,17 +798,17 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
         </div>
         <label><input type="checkbox" checked={includeAgendaLinks} onChange={(change) => { setIncludeAgendaLinks(change.target.checked); setPreview(undefined); }} /> Include signed-in run-sheet links</label>
         <label><input type="checkbox" checked={includeAttachmentLinks} onChange={(change) => { setIncludeAttachmentLinks(change.target.checked); setPreview(undefined); }} /> Include signed-in event attachment links</label>
-        <label><input type="checkbox" checked={includeDutyLinks} onChange={change => {
+        {!confirmedOnly && <label><input type="checkbox" checked={includeDutyLinks} onChange={change => {
           setIncludeDutyLinks(change.currentTarget.checked); setPreview(undefined);
         }} /> {({
           en: "Include response links for pending Smart-Church duties",
           de: "Antwortlinks für offene Dienstanfragen in Smart-Church einfügen",
           fr: "Inclure les liens de réponse aux demandes de service en attente dans Smart-Church",
           it: "Includi i link per rispondere alle richieste di servizio in sospeso in Smart-Church",
-        })[getActiveLanguage()]}</label>
+        })[getActiveLanguage()]}</label>}
         <label><input type="checkbox" checked={includeDuties} onChange={change => {
           setIncludeDuties(change.currentTarget.checked); setPreview(undefined);
-        }} /> {pendingOnly ? ({
+        }} /> {confirmedOnly ? confirmedLabel : scopedDuties ? ({
           en: "Include only the selected unanswered duties",
           de: "Nur ausgewählte unbeantwortete Dienstanfragen einfügen",
           fr: "Inclure uniquement les demandes sélectionnées sans réponse",
@@ -819,7 +824,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
         }} /> {translate("events.staffMailIncludeSongList")}</label>
       </fieldset>
       {needsDate && <p role="alert">{datePrompt}</p>}
-      {needsDuty && <p role="alert">{({
+      {needsDuty && <p role="alert">{confirmedOnly ? ({ en: "Select a confirmed duty for each date.", de: "Für jeden Termin einen bestätigten Dienst auswählen.", fr: "Sélectionnez un service confirmé par date.", it: "Seleziona un turno confermato per data." })[getActiveLanguage()] : ({
         en: "Choose at least one pending duty for each selected date in the recipient review.",
         de: "Wähle in der Empfängerliste für jeden ausgewählten Termin mindestens eine offene Anfrage.",
         fr: "Choisissez au moins un service en attente pour chaque date sélectionnée dans la liste des destinataires.",

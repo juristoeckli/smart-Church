@@ -8,7 +8,8 @@ import { worshipSongCategoryAccessSql } from "../../worship-song-category-access
 
 import type { StaffEmailRecipient } from "./staff-email-format.js";
 
-export type PendingDuty = { eventId: string; contactId: string; index: number; name: string };
+// Existing drafts without an expected response always require a pending request.
+export type PendingDuty = { expectedResponse?: "accepted" | "pending"; eventId: string; contactId: string; index: number; name: string };
 export type EventStaffMailScope = { pendingDuties?: PendingDuty[]; eventIds: string[]; includeAgendaLinks: boolean; includeAttachmentLinks?: boolean; includeSongList?: boolean; includeDuties?: boolean; includeDutyLinks?: boolean; format?: "rich" };
 
 export async function loadStaffEmailRecipients(db: Pick<PoolClient, "query">, departmentId: string, contactIds: readonly string[]) {
@@ -166,8 +167,9 @@ function staffEventLabel(event: EventStaffMail) {
 }
 
 function includedDuty(duty: StaffDuty, eventId: string, contactId: string, selection?: readonly PendingDuty[]) {
-  return duty.contactId === contactId && (!selection || (duty.pending && selection.some(slot =>
-    slot.contactId === contactId && slot.eventId === eventId && slot.index === duty.index && slot.name === duty.name)));
+  return duty.contactId === contactId && (!selection || selection.some(slot =>
+    slot.contactId === contactId && slot.eventId === eventId && slot.index === duty.index && slot.name === duty.name &&
+    (slot.expectedResponse === "accepted" ? duty.accepted : duty.pending)));
 }
 
 export function staffDutyText(events: ReadonlyMap<string, EventStaffMail>, eventIds: readonly string[], contactId: string, language: UserLanguage,

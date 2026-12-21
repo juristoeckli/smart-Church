@@ -256,6 +256,26 @@ async function check() {
   const slots = requests[before]?.eventStaff.pendingDuties;
   if (!requests[before]?.eventStaff.includeDuties || slots?.length !== 1 || slots[0].eventId !== "Second" || slots[0].contactId !== "Lee" ||
     slots[0].index !== 1 || slots[0].name !== "Band" || requests[0].eventStaff.pendingDuties) throw Error("Wrong pending guard");
+  const confirmed = { ...events[1], positions: [
+    { name: "Audio", contactId: "Lee", sourceResponseStatus: "accepted" },
+    { name: "Band", contactId: "Lee", responseStatus: "pending" },
+    { name: "Video", contactId: "Lee", responseStatus: "accepted" }
+  ] };
+  root.render(<ServiceStaffEmail key="confirmed" event={confirmed} events={[confirmed]} contacts={contacts}
+    confirmedOnly initialEventIds={["Second"]} rosterMatches={(_, item, index) => index < 2}
+    departmentId="site" csrfToken="" />);
+  await tick();
+  if (!document.body.innerText.includes("Only selected confirmed duties") || !document.body.innerText.includes("Lee Example · Audio")
+      || /Band|Video|Include response links/.test(document.body.innerText)) throw Error("Confirmed role scope");
+  document.querySelector(".event-staff-email-recipients input").click();
+  await tick();
+  for (const field of document.querySelectorAll("input[required],textarea[required]")) input(field, "Confirmed team");
+  await tick();
+  document.querySelector('button[type="submit"]').click();
+  await tick();
+  const guarded = requests.at(-1)?.eventStaff.pendingDuties;
+  if (guarded?.length !== 1 || guarded[0].index !== 0 || guarded[0].expectedResponse !== "accepted")
+    throw Error("Confirmed duty missing response guard");
   const duplicate = { ...events[1], positions: [...events[1].positions, { name: "Band", contactId: "Lee" }] };
   root.render(<ServiceStaffEmail key="separate" event={duplicate} events={[duplicate, events[0]]} contacts={contacts}
     pendingOnly initialEventIds={["Second", "First"]} rosterMatches={position => position.contactId === "Lee"}

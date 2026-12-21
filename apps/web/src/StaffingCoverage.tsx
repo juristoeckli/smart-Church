@@ -127,7 +127,7 @@ function pendingBatches<T extends { event: ServiceEvent; contactId?: string }>(r
   return batches;
 }
 
-export type PendingDraft = (slots: { event: ServiceEvent; index: number }[]) => void;
+export type PendingDraft = (slots: { event: ServiceEvent; index: number }[], response?: "pending" | "accepted") => void;
 
 export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, onPendingDraft }: {
   onPendingDraft?: PendingDraft;
@@ -162,6 +162,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
   const lineup = ["all", "Confirmed", "Assigned"].includes(filter);
   const statuses = new Map([["all", allPositions], ["Confirmed", columns[6]], ["Assigned", columns[7]], ["Unfilled", columns[3]], ["Declined", columns[4]], ["Requested", columns[5]],
     ["sent", sent], ["missing", missing], ["external", external]]);
+  const confirmedReport = filter === "Confirmed";
   const pendingReport = ["Requested", "sent", "missing", "external"].includes(filter);
   const details = byEvent ? matrix.rows.flatMap(row => row.event.cancelledAt ? [] : matrix.categories.flatMap(category =>
     (row.roles.get(category.key) ?? []).flatMap(role => {
@@ -175,7 +176,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
       } else if (filter !== "all" && role.status !== filter) return [];
       return [{
         event: row.event, index: role.index, status: role.status,
-        mailable: pendingReport && Boolean(onPendingDraft && role.contactId),
+        mailable: (pendingReport || confirmedReport) && Boolean(onPendingDraft && role.contactId),
         assignee: role.assignee, contactId: role.contactId,
         roleId: lineup || role.status === "Requested" ? undefined : editableRole(row.event, role.index),
         token: JSON.stringify([role.index, role.name, role.status, row.event.positions?.[role.index]?.contactId]),
@@ -286,7 +287,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
     {canDraft && <div className="staffing-roster-tools">
       <button type="button" className="button button-secondary" disabled={selected.length === mailable.length}
         onClick={() => setChoices(new Map(mailable.map(row => [selectionKey(row), row.token])))}>
-        {selectRequests} ({mailable.length})
+        {confirmedReport ? ({ en: "Select all linked confirmations", de: "Alle verknüpften Zusagen auswählen", fr: "Sélectionner toutes les confirmations liées", it: "Seleziona tutte le conferme collegate" })[getActiveLanguage()] : selectRequests} ({mailable.length})
       </button>
       {batches.length > 1 && <label>{batchLabel}
         <select value={batches.findIndex(batch => batch.rows.length === selected.length &&
@@ -305,8 +306,8 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
         onClick={() => setChoices(new Map())}>{clear}</button>
       <span role="status">{peopleLabel} · {selectedPeople.size} · {eventLabel} · {selectedDates.size}{draftLimit && " · " + limitLabel}</span>
       <button type="button" className="button button-secondary"
-        disabled={!selected.length || draftLimit} onClick={() => onPendingDraft?.(selected)}>
-      {({ en: "Review email for selected requests", de: "E-Mail für ausgewählte Anfragen prüfen", fr: "Vérifier le courriel pour les demandes sélectionnées", it: "Verifica email per le richieste selezionate" })[getActiveLanguage()]} ({selected.length})
+        disabled={!selected.length || draftLimit} onClick={() => onPendingDraft?.(selected, confirmedReport ? "accepted" : "pending")}>
+      {confirmedReport ? ({ en: "Review email for confirmed staff", de: "E-Mail für bestätigte Mitarbeitende prüfen", fr: "Vérifier le courriel aux équipiers confirmés", it: "Verifica email per i collaboratori confermati" })[getActiveLanguage()] : ({ en: "Review email for selected requests", de: "E-Mail für ausgewählte Anfragen prüfen", fr: "Vérifier le courriel pour les demandes sélectionnées", it: "Verifica email per le richieste selezionate" })[getActiveLanguage()]} ({selected.length})
       </button>
     </div>}
     {selectable && <>
@@ -363,7 +364,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
               if (e.target.checked) next.set(selectionKey(row), row.token);
               else next.delete(selectionKey(row));
               setChoices(next);
-            }} />{row.mailable && <span data-no-translate>{row.assignee}</span>}</label>}</td>}
+            }} />{row.mailable && !lineup && <span data-no-translate>{row.assignee}</span>}</label>}</td>}
           {row.cells.map((value, i) => <td key={i} data-no-translate>{i === 2
             ? <button type="button" className="staffing-person-link" aria-label={[value, row.cells[0], row.cells[5], "#" + (row.index + 1)].join(" · ")}
                 onClick={() => onOpenSlot(row.event, row.index)}>{value}</button>

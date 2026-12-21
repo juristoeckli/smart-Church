@@ -148,12 +148,19 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   const afterReply = await loadEventStaffMail(db,dept,[eventId],true);
   assert.ok(afterReply.get(eventId).staffIds.has(people[0]));
   assert.equal(pendingDutiesCurrent(pendingDuty, addresses, afterReply), false);
-  console.log("PASS pending follow-up blocked after acceptance while still assigned");
+  const confirmedDuty = [{ ...pendingDuty[0], expectedResponse: "accepted" }];
+  assert.ok(pendingDutiesCurrent(confirmedDuty, addresses, afterReply));
+  const confirmationText = staffDutyText(afterReply, [eventId], people[0], "en", confirmedDuty);
+  assert.match(confirmationText, /Band.*Confirmed/);
+  assert.equal(confirmationText.split("\n").filter(line => line.startsWith("•")).length, 1);
+  console.log("PASS pending follow-up blocked after acceptance and confirmed mail restricted to one duty");
   // Recheck the current roster under the delivery lock after a preview.
   for (const [index,remaining] of [[3,1],[8,0]]) {
     await db.query("DELETE FROM event_position_responses WHERE event_id=$1 AND position_index=$2",[eventId,index]);
     await db.query("INSERT INTO event_position_responses VALUES($1,$2,$3,'declined')",[eventId,index,people[0]]);
     const updated=await loadEventStaffMail(db,dept,[eventId],true);
+    assert.equal(pendingDutiesCurrent(confirmedDuty, addresses, updated), false);
+    assert.doesNotMatch(staffDutyText(updated, [eventId], people[0], "en", confirmedDuty), /Band/);
     assert.equal(updated.get(eventId).staffIds.size,remaining);
     assert.equal((await loadStaffSongLists(db,dept,[eventId])).size,remaining);
   }

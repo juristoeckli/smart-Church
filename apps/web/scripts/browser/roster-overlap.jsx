@@ -274,6 +274,21 @@ async function check() {
     if (printed.querySelectorAll("tbody tr").length !== 5 || !printed.body.textContent.includes("Alex <Guest>") ||
         printed.body.textContent.includes("Restricted")) throw Error("Incorrect printed lineup");
   }
+  const acceptedDates = [early, late].map(event => ({ ...event, positions: [
+    { ...role, sourceResponseStatus: "accepted" }, role, { name: "Guest", sourceResponseStatus: "accepted", sourceAssigneeName: "Sam" }
+  ] }));
+  let approvedDraft;
+  render(buildStaffingMatrix(acceptedDates, [{ id: "person", firstName: "Lee", lastName: "Example" }],
+    () => true, d => d, event => event.startTime), acceptedDates, (slots, response) => { approvedDraft = { slots, response }; });
+  await pause();
+  requestFilter.value = "Confirmed";
+  requestFilter.dispatchEvent(new Event("change", { bubbles: true }));
+  await pause();
+  bulkButton("Select all linked confirmations").click();
+  await pause();
+  bulkButton("Review email for confirmed staff").click();
+  if (approvedDraft?.response !== "accepted" || approvedDraft.slots.length !== 2 ||
+      approvedDraft.slots.some(s => s.index !== 0 || s.contactId !== "person")) throw Error("Incorrect confirmed draft");
   const opening = { name: "Audio", staffingRoleId: "sound", canEditAssignment: true, category: "Tech" };
   const declinedSlot = { ...opening, contactId: "person", responseStatus: "declined" };
   const vacancies = [{ ...early, positions: [declinedSlot, opening] }, { ...both[1], positions: [declinedSlot, opening] },
