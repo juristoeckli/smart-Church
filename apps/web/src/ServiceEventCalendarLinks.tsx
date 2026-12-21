@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import type { CalendarAppointmentTarget } from "./module-registry";
 import { formatUserDate } from "./date-format";
-import { translate } from "./i18n";
+import { ChevronDown } from "lucide-react";
+import { getActiveLanguage, translate } from "./i18n";
 import { GroupSignupQr } from "./EventRegistrationQr";
 
 type Link = CalendarAppointmentTarget & {
@@ -12,22 +13,37 @@ type Link = CalendarAppointmentTarget & {
   publicSignup?: { name: string; token: string };
 };
 
-export function ServiceEventCalendarLinks({ departmentId, eventId, onOpen, onOpenSignupGroup }: {
+type CalendarLinkProps = {
   departmentId: string; eventId: string; onOpen: (target: CalendarAppointmentTarget) => void;
   onOpenSignupGroup?: (groupId: string) => void;
+};
+
+export function EventListCalendarLinks({ calendars, ...props }: CalendarLinkProps & { calendars: string[] }) {
+  const [expanded, setExpanded] = useState(false);
+  return <details className="event-row-disclosure event-row-calendars" onToggle={event => {
+    if (event.target === event.currentTarget) setExpanded(event.currentTarget.open);
+  }}>
+    <summary>{translate("events.linkedCalendarAppointments")}<small data-no-translate>{calendars.join(" · ")}</small><ChevronDown size={14} /></summary>
+    {expanded && <ServiceEventCalendarLinks {...props} showStatus />}
+  </details>;
+}
+
+export function ServiceEventCalendarLinks({ departmentId, eventId, onOpen, onOpenSignupGroup, showStatus }: CalendarLinkProps & {
+  showStatus?: boolean;
 }) {
-  const [links, setLinks] = useState<Link[]>([]);
+  const [links, setLinks] = useState<Link[]>();
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     setError(false);
-    setLinks([]);
+    setLinks(undefined);
     void fetch("/api/modules/church-calendar/service-events/" + eventId + "/calendar-links", {
       headers: { "x-department-id": departmentId }, cache: "no-store", signal: controller.signal,
     }).then(async response => {
       if (!response.ok) throw new Error();
       const result = await response.json() as Link[];
+      if (!Array.isArray(result) || result.some(link => !link?.appointmentId || !link.originalStartAt || !link.date)) throw new Error();
       if (!controller.signal.aborted) setLinks(result);
     }).catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => controller.abort();
@@ -36,7 +52,9 @@ export function ServiceEventCalendarLinks({ departmentId, eventId, onOpen, onOpe
     <button type="button" className="button button-secondary" onClick={() => setAttempt(current => current + 1)}>
       {translate("events.strictGroupsRetry")}
     </button></p>;
-  if (!links.length) return null;
+  if (!links?.length) return showStatus ? <p role="status">{links
+    ? ({ en: "No visible appointments", de: "Keine sichtbaren Termine", fr: "Aucun rendez-vous visible", it: "Nessun appuntamento visibile" })[getActiveLanguage()]
+    : translate("events.linkedCalendarAppointments") + "…"}</p> : null;
   const openCalendar = translate("events.openLinkedCalendar");
   const manageGroup = translate("events.manageLinkedSignupGroup");
   const openForm = translate("events.openLinkedSignupForm");

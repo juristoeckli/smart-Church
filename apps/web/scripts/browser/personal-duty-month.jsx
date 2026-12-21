@@ -14,8 +14,20 @@ const event = { id: "current", title: "Gathering", eventDate: today, kind: "serv
   timePlan: [{ title: "Line check", songId: "hymn", arrangementId: "live", startTime: "09:45", position: "Audio", durationMinutes: 10 },
     { title: "Hidden", songId: "hymn", songRestricted: true },
     { title: "Reprise", songId: "hymn", arrangementId: "live" }] };
+let calendarReads = 0, openedAppointment;
+const originalStartAt = "2026-01-01T10:00:00";
 window.fetch = async (url, options) => {
   if (options?.method && options.method !== "GET") throw Error("Unexpected write");
+  if (url.endsWith("/service-events/calendar-index")) return Response.json({
+    calendars: [{ id: "church", name: "Community" }, { id: "other", name: "Not linked" }],
+    links: [{ eventId: "current", calendarId: "church" }],
+  });
+  if (url.endsWith("/service-events/current/calendar-links")) {
+    calendarReads++;
+    if (calendarReads === 1) return Response.json({}, { status: 503 });
+    return Response.json([{ appointmentId: "series", originalStartAt, date: today, time: "11:30",
+      calendarName: "Community", title: "Moved service" }]);
+  }
   if (url.startsWith("/api/events/volunteer-absences?month=")) return Response.json({
     linked: true, rows: [{ startsOn: today, endsOn: today }], conflicts: ["current"],
   });
@@ -59,7 +71,7 @@ async function test() {
     throw Error("Incorrect all-day, overnight, DST or private duty handling");
   const root = createRoot(document.getElementById("root"));
   root.render(<ServicesEvents departmentId="site" departmentLocation="Hall" departmentTimeZone="UTC"
-    canManage={false} accountId="member" contacts={[]} csrfToken="" onNotice={() => {}} />);
+    canManage={false} onOpenCalendarAppointment={target => { openedAppointment = target; }} accountId="member" contacts={[]} csrfToken="" onNotice={() => {}} />);
   const calendar = () => document.querySelector(".schedule-calendar");
   const exportButton = () => [...calendar().querySelectorAll("button")].find(b => b.textContent.includes("Export my duties"));
   await waitFor(() => document.querySelector(".schedule-calendar-event"));
@@ -119,7 +131,21 @@ async function test() {
     .dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
   closeDetails();
   await waitFor(() => !document.querySelector(".event-my-duty-requests"));
+  calendarReads = 0;
   document.querySelector(".schedule-view-toggle button").click();
+  const linked = await waitFor(() => document.querySelector(".event-row-calendars"));
+  if (calendarReads || !linked.textContent.includes("Community") || linked.textContent.includes("Not linked"))
+    throw Error("Wrong linked calendar or eager appointment fetch");
+  linked.querySelector("summary").click();
+  (await waitFor(() => linked.querySelector('[role="status"] button'))).click();
+  const appointment = await waitFor(() => linked.querySelector(".event-calendar-link-actions button"));
+  if (!appointment.textContent.includes("11:30")) throw Error("Missing moved time");
+  appointment.click();
+  if (openedAppointment?.originalStartAt !== originalStartAt || openedAppointment.date !== today ||
+      openedAppointment.appointmentId !== "series" || calendarReads !== 2 || document.querySelector(".event-my-duty-requests"))
+    throw Error("Lost original occurrence or opened event details");
+  linked.open = false;
+  await waitFor(() => !linked.querySelector(".event-calendar-link-actions"));
   for (const selector of [".event-name-trigger", ".event-details-button", ".event-time-cell"]) {
     (await waitFor(() => document.querySelector(".event-clickable-row " + selector))).click();
     await waitFor(() => document.querySelector(".event-my-duty-requests")?.textContent.includes("Audio"));
