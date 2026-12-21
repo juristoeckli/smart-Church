@@ -310,7 +310,11 @@ function focusStaffingItem(id: string) {
   target?.scrollIntoView({ block: "center" });
 }
 
-function EventPositionStaffNotes({ event, departmentId, canManage, csrfToken, onLinks }: {
+type RoleNoteDraft = { value: string; original: string };
+type RoleNoteDrafts = Map<string, Map<number, RoleNoteDraft>>;
+
+function EventPositionStaffNotes({ event, departmentId, canManage, csrfToken, onLinks, drafts }: {
+  drafts: RoleNoteDrafts;
   onLinks: (links: RoleNoteLinks | undefined) => void;
   event: ServiceEvent; departmentId: string; canManage: boolean; csrfToken: string;
 }) {
@@ -321,6 +325,14 @@ function EventPositionStaffNotes({ event, departmentId, canManage, csrfToken, on
   const [revision] = useState(event.rosterRevision);
   const [conflicts, setConflicts] = useState<Record<number, string | undefined>>({});
   const stale = !revision || revision !== event.rosterRevision;
+  const draftKey = JSON.stringify([event.id, revision]);
+  function remember(index: number, value: string, original: string) {
+    const entries = drafts.get(draftKey) ?? new Map<number, RoleNoteDraft>();
+    if (value.trim() === original) entries.delete(index);
+    else entries.set(index, { value, original });
+    if (entries.size) drafts.set(draftKey, entries);
+    else drafts.delete(draftKey);
+  }
   const [notes, setNotes] = useState<Record<number, string>>({});
   const [savingIndex, setSavingIndex] = useState<number | null>(null);
   const [message, setMessage] = useState("");
@@ -341,10 +353,26 @@ function EventPositionStaffNotes({ event, departmentId, canManage, csrfToken, on
           return item.roleName !== undefined && (slot?.name.trim() !== item.roleName || (slot?.category?.trim() ?? "") !== item.category);
         })) { setLoad("outdated"); return; }
         const loaded = Object.fromEntries(data.map(item => [item.positionIndex, item.note]));
-        setNotes(loaded); setSaved(loaded); setLoad("ready");
+        const current = { ...loaded };
+        const changed: Record<number, string> = {};
+        const entries = editable && revision ? drafts.get(draftKey) : undefined;
+        if (entries) {
+          for (const [index, draft] of entries) {
+            if (!event.positions?.[index]?.name) continue;
+            const latest = loaded[index] ?? "";
+            if (draft.value.trim() === latest) { entries.delete(index); continue; }
+            current[index] = draft.value;
+            if (draft.original !== latest) {
+              changed[index] = latest;
+              loaded[index] = draft.original;
+            }
+          }
+          if (entries.size) setMessage("Unsaved role notes restored. Review each draft before saving.");
+        }
+        setConflicts(changed); setNotes(current); setSaved(loaded); setLoad("ready");
       }).catch(() => { if (!controller.signal.aborted) setLoad("failed"); });
     return () => controller.abort();
-  }, [departmentId, event.id, attempt, canManage, revision]);
+  }, [departmentId, event.id, attempt, canManage, revision, editable, drafts, draftKey]);
 
   useEffect(() => {
     if (canManage || !event.positions?.length) return;
@@ -370,6 +398,7 @@ function EventPositionStaffNotes({ event, departmentId, canManage, csrfToken, on
 
   async function save(positionIndex: number) {
     if (stale || conflicts[positionIndex] !== undefined || !editable || !csrfToken || load !== "ready" || savingIndex !== null) return;
+    const submitted = drafts.get(draftKey)?.get(positionIndex);
     setSavingIndex(positionIndex); setMessage(""); setError("");
     try {
       const response = await fetch(`/api/events/${event.id}/positions/${positionIndex}/note`, {
@@ -382,6 +411,10 @@ function EventPositionStaffNotes({ event, departmentId, canManage, csrfToken, on
         return;
       }
       if (!response.ok) throw new Error(data.error ?? "Could not save this staff note.");
+      if (submitted && drafts.get(draftKey)?.get(positionIndex) === submitted) {
+        drafts.get(draftKey)?.delete(positionIndex);
+        if (!drafts.get(draftKey)?.size) drafts.delete(draftKey);
+      }
       setSaved(current => ({ ...current, [positionIndex]: data.note ?? "" }));
       setNotes(current => ({ ...current, [positionIndex]: data.note ?? "" })); setMessage("Staff note saved.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save this staff note."); }
@@ -419,17 +452,27 @@ function EventPositionStaffNotes({ event, departmentId, canManage, csrfToken, on
           disabled={savingIndex === positionIndex} value={notes[positionIndex] ?? ""} onChange={change => {
             const value = change.currentTarget.value;
             setMessage(""); setError("");
+            remember(positionIndex, value, saved[positionIndex] ?? "");
             setNotes(current => ({ ...current, [positionIndex]: value }));
           }} placeholder="Visible only to event managers and the assigned volunteer" />
         <button className="button button-secondary" type="button"
           disabled={stale || conflicts[positionIndex] !== undefined || !csrfToken || savingIndex !== null || (notes[positionIndex] ?? "").trim() === (saved[positionIndex] ?? "")}
           onClick={() => void save(positionIndex)}>{savingIndex === positionIndex ? "Saving…" : "Save note"}</button>
+        {conflicts[positionIndex] === undefined && (notes[positionIndex] ?? "").trim() !== (saved[positionIndex] ?? "") &&
+          <button className="button button-quiet discard-role-note" type="button" disabled={savingIndex === positionIndex}
+            onClick={() => {
+              const original = saved[positionIndex] ?? "";
+              remember(positionIndex, original, original);
+              setNotes(current => ({ ...current, [positionIndex]: original }));
+              setMessage(""); setError("");
+            }}>Discard draft</button>}
         {conflicts[positionIndex] !== undefined && <div role="alert">
           <strong>Another planner changed this note.</strong>
           <p>{conflicts[positionIndex] || "The saved note was removed."}</p>
           {[true, false].map(keep => <button key={String(keep)} type="button" className="button button-secondary"
             onClick={() => {
               const latest = conflicts[positionIndex]!;
+              remember(positionIndex, keep ? notes[positionIndex] ?? "" : latest, latest);
               setSaved(current => ({ ...current, [positionIndex]: latest }));
               if (!keep) setNotes(current => ({ ...current, [positionIndex]: latest }));
               setConflicts(current => ({ ...current, [positionIndex]: undefined }));
@@ -1098,6 +1141,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   }
   const [showMonthRoster, setShowMonthRoster] = useState(false);
   const [calendarMonth, setCalendarMonth] = useState(() => departmentDateString(departmentTimeZone).slice(0, 7));
+  const roleNoteDrafts = useMemo<RoleNoteDrafts>(() => new Map(), [departmentId, accountId, canManage]);
   const [noteLinks, setNoteLinks] = useState<RoleNoteLinks>();
   const [detailsRecord, setDetailsEvent] = useState<ServiceEvent | null>(null);
   const detailsEvent = useMemo(() => detailsRecord && withVisiblePastors(detailsRecord, staffNames, isPastorServiceRole), [detailsRecord, staffNames]);
@@ -3455,7 +3499,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         plan={detailsEvent.timePlan ?? []}
         contacts={contacts} openPerson={onOpenStaffProfile}
         songs={sequenceSongs} timeAt={detailsItemTime} openSong={(id, arrangementId, cue) => openServiceSong(detailsEvent.id, id, arrangementId, false, undefined, cue)} />}
-      <EventPositionStaffNotes onLinks={setNoteLinks} key={JSON.stringify([departmentId, accountId, detailsEvent.id, canManage, detailsEvent.positions?.map(slot => [slot.category, slot.name, slot.staffingRoleId, canManage ? null : slot.contactId])])} csrfToken={csrfToken} event={detailsEvent} departmentId={departmentId} canManage={canManage} />{Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle) && <section id="event-detail-agenda" tabIndex={-1} className="event-details-section"><div className="service-planning-heading"><EventAgendaTitle key={detailsEvent.id} event={detailsEvent} departmentId={departmentId} csrfToken={csrfToken}
+      <EventPositionStaffNotes drafts={roleNoteDrafts} onLinks={setNoteLinks} key={JSON.stringify([departmentId, accountId, detailsEvent.id, canManage, detailsEvent.positions?.map(slot => [slot.category, slot.name, slot.staffingRoleId, canManage ? null : slot.contactId])])} csrfToken={csrfToken} event={detailsEvent} departmentId={departmentId} canManage={canManage} />{Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle) && <section id="event-detail-agenda" tabIndex={-1} className="event-details-section"><div className="service-planning-heading"><EventAgendaTitle key={detailsEvent.id} event={detailsEvent} departmentId={departmentId} csrfToken={csrfToken}
         canRename={canManageAgenda}
         onChanged={title => {
           const update = (event: ServiceEvent) => event.id === detailsEvent.id || event.sharedAgendaSourceId === detailsEvent.id

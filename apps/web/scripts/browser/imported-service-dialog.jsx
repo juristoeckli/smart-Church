@@ -42,7 +42,8 @@ window.fetch = async (url, options) => {
   }
   if (url === "/api/events/local/position-notes" && memberResponse) return memberResponse();
   if (url === "/api/events/local/position-notes") return ++noteReads === 1
-    ? Response.json({}, { status: 503 }) : Response.json([{ positionIndex: 1, note: "Check microphones" }]);
+    ? Response.json({}, { status: 503 }) : Response.json([{ positionIndex: 1, note: savedNote ?? "Check microphones" }],
+        { headers: { "x-roster-revision": local.rosterRevision } });
   if (url === "/api/events/service/position-notes") return Response.json([{ positionIndex: 0, note: "Reading" }]);
   if (url === "/api/events/local") return Response.json(local);
   if (url === "/api/events") return Response.json([local, saved,
@@ -185,14 +186,15 @@ async function check() {
   compareMarked.click();
   await waitFor(() => document.querySelector('option[value="empty"]'));
   if (writes !== 1) throw Error("Review changed roster");
-  root.render(<ServicesEvents key="local" accountId="manager" departmentId="site" contacts={[]} canManage
+  const openLocal = requestId => root.render(<ServicesEvents key="local" accountId="manager" departmentId="site" contacts={[]} canManage
     departmentLocation="Hall" departmentTimeZone="Europe/Zurich" csrfToken="test" onNotice={() => {}}
-    linkedEventNavigation={{ id: local.id, requestId: 2 }} onLinkedEventHandled={() => {}} />);
+    linkedEventNavigation={{ id: local.id, requestId }} onLinkedEventHandled={() => {}} />);
+  openLocal(2);
   const retry = await waitFor(() => button("Retry loading notes"));
   if (document.querySelector(".event-staff-notes textarea")) throw Error("Failed load offered blank editor");
   retry.click();
-  const editor = await waitFor(() => document.querySelectorAll(".event-staff-note")[1]);
-  const field = editor.querySelector("textarea");
+  let editor = await waitFor(() => document.querySelectorAll(".event-staff-note")[1]);
+  let field = editor.querySelector("textarea");
   const openNote = await waitFor(() => document.querySelector("#event-role-row-1 .staff-note-jump"));
   if (!openNote.innerText.includes("Open staff note") ||
       !document.querySelector("#event-role-row-0 .staff-note-jump")?.innerText.includes("Add staff note"))
@@ -201,12 +203,22 @@ async function check() {
   if (document.activeElement !== field) throw Error("Wrong Audio editor");
   editor.querySelector(".button-quiet").click();
   if (document.activeElement.id !== "event-role-row-1") throw Error("Wrong Audio return position");
-  const save = editor.querySelector("button");
+  let save = editor.querySelector("button");
   if (!editor.innerText.includes("#2 · Band · Audio") || field.value !== "Check microphones" || !save.disabled)
     throw Error("Incorrect role note after retry");
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(field, "Test speakers");
   field.dispatchEvent(new Event("input", { bubbles: true }));
   await tick();
+  escape();
+  await tick();
+  if (field.isConnected) throw Error("Escape did not close role editor");
+  openLocal(4);
+  await waitFor(() => document.body.innerText.includes("Unsaved role notes restored"));
+  editor = document.querySelectorAll(".event-staff-note")[1];
+  field = editor.querySelector("textarea");
+  save = editor.querySelector("button");
+  if (field.value !== "Test speakers" || savedNote || !editor.querySelector(".discard-role-note"))
+    throw Error("Reopening changed draft or saved automatically");
   save.click();
   const keep = await waitFor(() => button("Keep my draft"));
   if (!editor.innerText.includes("Updated instructions") || field.value !== "Test speakers" || !save.disabled || savedNote)
@@ -217,6 +229,23 @@ async function check() {
   save.click();
   await waitFor(() => document.querySelector(".event-staff-notes [role=status]"));
   if (savedNote !== "Test speakers" || !save.disabled || writes !== 1) throw Error("Incorrect note save");
+  function editNote(value) {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  editNote("Discard this");
+  await tick();
+  editor.querySelector(".discard-role-note").click();
+  await tick();
+  if (field.value !== savedNote || !save.disabled) throw Error("Discard failed to restore saved text");
+  editNote("Previous roster draft");
+  await tick();
+  escape();
+  await tick();
+  local.rosterRevision = "456.789";
+  openLocal(5);
+  await waitFor(() => document.body.innerText.includes("roster changed before staff notes loaded"));
+  if (document.querySelector(".event-staff-note textarea")) throw Error("Old draft attached to a different roster");
   memberResponse = () => Response.json([{ positionIndex: 1, roleName: "Audio", category: "Band", note: "Member note" }]);
   root.render(<ServicesEvents key="member" accountId="member" departmentId="site" contacts={[]} canManage={false}
     departmentLocation="Hall" departmentTimeZone="Europe/Zurich" csrfToken="test" onNotice={() => {}}
