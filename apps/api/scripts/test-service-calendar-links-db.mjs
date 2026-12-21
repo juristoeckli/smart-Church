@@ -24,9 +24,9 @@ try {
     CREATE TEMP TABLE church_calendar_event_generations(appointment_id uuid,department_id uuid,occurrence_start timestamp,service_event_id uuid);
     CREATE TEMP TABLE church_calendar_calendars(id uuid,department_id uuid,name text,scope text,owner_user_id uuid,group_id uuid,archived_at timestamp);
     CREATE TEMP TABLE church_calendar_appointments(id uuid,calendar_id uuid,department_id uuid,title text,starts_at timestamp,all_day boolean,
-      linked_event_id uuid,tags text[],recurrence jsonb,signup_group_id uuid,internal_only boolean,archived_at timestamp,time_zone text);
+      linked_event_id uuid,tags text[],recurrence jsonb,signup_group_id uuid,internal_only boolean,archived_at timestamp,time_zone text,ends_at timestamp);
     CREATE TEMP TABLE church_calendar_appointment_exceptions(appointment_id uuid,original_start timestamp,overrides jsonb,cancelled boolean);
-    CREATE TEMP TABLE church_calendar_extra_dates(appointment_id uuid,starts_at timestamp);
+    CREATE TEMP TABLE church_calendar_extra_dates(appointment_id uuid,starts_at timestamp,ends_at timestamp);
     CREATE TEMP TABLE church_groups(id uuid,department_id uuid,status text,source_system text,name text,public_signup_enabled boolean,public_signup_token text);
     CREATE TEMP TABLE department_memberships(user_id uuid,contact_id uuid,department_id uuid);
     CREATE TEMP TABLE group_members(group_id uuid,contact_id uuid,status text);
@@ -41,13 +41,19 @@ try {
   for (const [title,calendar,allDay] of [["Moved",publicId,true],["All day",publicId,false],["Private",privateId,false],["Cancelled",publicId,false]]) {
     const id = randomUUID();
     await db.query("INSERT INTO church_calendar_appointments VALUES ($1,$2,$3,$4,'2026-12-06 10:00',$5,$6)", [id,calendar,dept,title,allDay,event]);
-    const override = title === "Moved" ? { startsAt:"2026-12-13T11:15", allDay:false } : {allDay:true};
+    const override = title === "Moved" ? { startsAt:"2026-12-13T11:15", endsAt:"2026-12-13T12:45", allDay:false } : {allDay:true};
     await db.query("INSERT INTO church_calendar_appointment_exceptions VALUES ($1,'2026-12-06 10:00',$2,$3)",[id,override,title==="Cancelled"]);
   }
   const records = calendarLinksForService(await loadServiceEventCalendarLinks(db,dept,event,viewer,false));
   assert.deepEqual(records.map(link => [link.calendarName,link.title,link.date,link.time]), [
     ["Shared","All day","2026-12-06",""], ["Shared","Moved","2026-12-13","11:15"],
   ]);
+  assert.equal(records[0].endTime,undefined);
+  assert.equal(records[1].endTime,"12:45");
+  await db.query("UPDATE church_calendar_appointment_exceptions SET overrides=overrides-'endsAt' WHERE appointment_id=$1",[records[1].appointmentId]);
+  await db.query("INSERT INTO church_calendar_extra_dates VALUES ($1,'2026-12-06 10:00','2026-12-13 14:30')",[records[1].appointmentId]);
+  assert.equal(calendarLinksForService(await loadServiceEventCalendarLinks(db,dept,event,viewer,false))[1].endTime,"14:30");
+  await db.query("DELETE FROM church_calendar_extra_dates WHERE appointment_id=$1",[records[1].appointmentId]);
   assert.equal(records[1].originalStartAt,"2026-12-06T10:00:00");
   assert.deepEqual(await loadServiceEventCalendarLinks(db,randomUUID(),event,viewer,true),[]);
   console.log("PASS PostgreSQL moved and all-day overrides, private calendars, cancellations and location isolation");
@@ -189,7 +195,7 @@ try {
   console.log("PASS local service time cutoff for open and all-day duties");
 
   await db.query(`ALTER TABLE church_calendar_appointments
-    ADD updated_at timestamp, ADD subtitle text, ADD description text, ADD ends_at timestamp, ADD place text, ADD url text,
+    ADD updated_at timestamp, ADD subtitle text, ADD description text, ADD place text, ADD url text,
     ADD responsible_contact_id uuid, ADD created_by uuid, ADD description_markdown text`);
   // Keep route transactions inside this fixture's rollback.
   const commands = { BEGIN:"SAVEPOINT create_link", COMMIT:"RELEASE SAVEPOINT create_link", ROLLBACK:"ROLLBACK TO SAVEPOINT create_link" };
@@ -302,6 +308,7 @@ try {
     assert.deepEqual(local.map(item=>[item.date,item.time,item.endDate,item.endTime]),[["2026-12-15","03:30","2026-12-15","04:45"]]);
     assert.equal((await linkExisting(local[0].version)).statusCode,200);
     const converted=(await calendarApp.inject({url:base+"service-events/"+targetEvent+"/calendar-links"})).json();
+    assert.deepEqual(converted.map(item=>[item.endDate,item.endTime]),[["2026-12-15","04:45"]]);
     assert.deepEqual(converted.map(item=>[item.date,item.time,item.originalStartAt]),[["2026-12-15","03:30","2026-12-14T21:30:00"]]);
     console.log("PASS appointment date rollover in local time, end time and original occurrence identity");
     console.log("PASS unlink after rescheduling, stale version, wrong event, read-only and record preservation");

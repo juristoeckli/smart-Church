@@ -13,9 +13,12 @@ export function linkedServiceTiming(event: LinkedServiceTiming, occurrence: stri
   const localStart = instants ? appointmentWallTime(Date.parse(instants.startsAtUtc),zone) : occurrence;
   const localEnd = instants ? appointmentWallTime(Date.parse(instants.endsAtUtc),zone) : null;
   const dateChanged = localStart.slice(0,10) !== event.service_date;
+  const endDate = event.service_end && event.service_end < event.service_start
+    ? new Date(Date.parse(event.service_date + "T00:00:00Z") + 86400000).toISOString().slice(0,10)
+    : event.service_date;
   const timeChanged = allDay !== event.service_all_day || (!allDay && (!localEnd
     || event.service_start !== localStart.slice(11,16)
-    || (event.service_end !== null && event.service_date + "T" + event.service_end !== localEnd.slice(0,16))));
+    || (event.service_end !== null && endDate + "T" + event.service_end !== localEnd.slice(0,16))));
   return {
     date: event.service_date, timeZone: zone,
     start: event.service_all_day ? null : event.service_start,

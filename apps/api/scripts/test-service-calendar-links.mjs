@@ -8,6 +8,10 @@ const timing = {service_date:"2026-12-06", service_start:"00:30", service_end:"0
 const occurrence = {startsAtUtc:"2026-12-05T23:30:00Z",endsAtUtc:"2026-12-06T00:30:00Z"};
 const compare = overrides => linkedServiceTiming({...timing,...overrides},"2026-12-05T23:30",false,occurrence).mismatch;
 assert.equal(compare({}),null);
+const night = { ...timing, service_start: "23:30", service_end: "00:30" };
+const overnight = { startsAtUtc: "2026-12-06T22:30:00Z", endsAtUtc: "2026-12-06T23:30:00Z" };
+assert.equal(linkedServiceTiming(night,"2026-12-06T23:30",false,overnight).mismatch,null);
+assert.equal(linkedServiceTiming({...night, service_end:"00:31"},"2026-12-06T23:30",false,overnight).mismatch,"time");
 assert.equal(compare({service_date:"2026-12-13"}),"date");
 assert.equal(compare({service_start:"00:45"}),"time");
 assert.equal(compare({service_end:"02:00"}),"time");

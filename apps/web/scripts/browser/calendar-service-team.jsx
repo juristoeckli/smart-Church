@@ -238,6 +238,7 @@ async function test() {
   let opened;
   const originalStartAt = "2099-01-01T10:00:00";
   window.fetch = async () => Response.json(["10:00", "11:00", "", "10:00"].map((time,i) => ({
+    ...(i === 0 ? { endDate: "2099-01-02", endTime: "00:30" } : {}),
     appointmentId: String(i), originalStartAt, date: i === 3 ? "2099-01-02" : "2099-01-01", time, title: "Worship"
   })));
   const showLinks = service => root.render(<EventListCalendarLinks service={{ eventDate: "2099-01-01", startTime: "10:00:00", ...service }}
@@ -249,6 +250,11 @@ async function test() {
   await waitFor(() => warnings() === "Different start time,Different start time,Different date");
   document.querySelectorAll(".event-calendar-link-actions button")[3].click();
   if (opened.originalStartAt !== originalStartAt || opened.date !== "2099-01-02") throw Error("Wrong moved appointment");
+  showLinks({endTime: "00:45"});
+  await waitFor(() => warnings().startsWith("Different end time,"));
+  if (!document.querySelector(".event-calendar-link-actions button").textContent.includes("00:30")) throw Error("Missing end time");
+  showLinks({endTime: "00:30"});
+  await waitFor(() => warnings() === "Different start time,Different start time,Different date");
   showLinks({cancelledAt: "2098-12-30"});
   await waitFor(() => warnings() === Array(4).fill("Service cancelled").join());
   root.unmount();

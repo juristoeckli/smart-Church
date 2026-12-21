@@ -15,6 +15,8 @@ type ServiceEventCalendarLink = {
   starts_at: string;
   recurrence: Recurrence | null;
   overrideStart: string | null;
+  overrideEnd?: string | null;
+  occurrenceEnd?: string | null;
   appointmentZone?: string | null;
   locationZone?: string | null;
   allDay: boolean;
@@ -51,6 +53,9 @@ export async function loadServiceEventCalendarLinks(db: Pick<Pool, "query">, dep
            CASE WHEN jsonb_typeof(exception.overrides->'allDay')='boolean'
              THEN (exception.overrides->>'allDay')::boolean ELSE appointment.all_day END AS "allDay",
            appointment.time_zone AS "appointmentZone",department.time_zone AS "locationZone",
+           ${eventId ? `exception.overrides->>'endsAt' AS "overrideEnd",
+             to_char(COALESCE(extra.ends_at,candidate.occurrence_start + (appointment.ends_at - appointment.starts_at)),
+               'YYYY-MM-DD"T"HH24:MI:SS') AS "occurrenceEnd",` : ""}
            exception.overrides->>'startsAt' AS "overrideStart",extra.starts_at IS NOT NULL AS extra,
            CASE WHEN $5 AND smart_church_group_visible(signup_group.id,signup_group.department_id,$3)
              THEN jsonb_build_object('id',signup_group.id,'name',signup_group.name) END AS "signupGroup",
@@ -90,12 +95,18 @@ export function calendarLinksForService(rows: readonly ServiceEventCalendarLink[
   return rows.map(row => {
     const source = cleanLocalDateTime(row.overrideStart) ?? row.originalStartAt;
     const zone = !row.allDay && row.appointmentZone && canonicalTimeZone(row.appointmentZone);
-    const instant = zone ? appointmentInstants(source, source, zone) : null;
-    const startsAt = instant ? appointmentWallTime(Date.parse(instant.startsAtUtc), canonicalTimeZone(row.locationZone) ?? "UTC") : source;
+    const end = row.allDay ? null : cleanLocalDateTime(row.overrideEnd ?? null) ?? cleanLocalDateTime(row.occurrenceEnd ?? null);
+    const locationZone = canonicalTimeZone(row.locationZone) ?? "UTC";
+    const range = zone && end ? appointmentInstants(source, end, zone) : null;
+    const instant = range ?? (zone ? appointmentInstants(source, source, zone) : null);
+    const startsAt = instant ? appointmentWallTime(Date.parse(instant.startsAtUtc), locationZone) : source;
+    const endsAt = range ? appointmentWallTime(Date.parse(range.endsAtUtc), locationZone)
+      : !zone && end && end >= source ? end : null;
     return {
       appointmentId: row.appointmentId, title: row.title, calendarName: row.calendarName,
       originalStartAt: row.originalStartAt, date: startsAt.slice(0, 10),
       time: row.allDay ? "" : startsAt.slice(11, 16),
+      ...(endsAt ? { endDate: endsAt.slice(0,10), endTime: endsAt.slice(11,16) } : {}),
       ...(row.signupGroup ? { signupGroup: row.signupGroup } : {}),
       ...(row.publicSignup ? { publicSignup: row.publicSignup } : {}),
     };
