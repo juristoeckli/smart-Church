@@ -1,9 +1,11 @@
+import { personalPlanMatcher } from "./service-plan-responsibility-ui";
 import { RehearsalMaterials } from "./EventSongSequence";
 import type { ServiceEvent, WorshipSong } from "@smart-church/contracts";
 import { getActiveLanguage } from "./i18n";
 import { planArrangement, servicePlanSongDetails } from "./service-plan-song-details";
 
-export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, openSong, departmentId, localFiles, importedFiles }: {
+export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, openSong, departmentId, localFiles, importedFiles, personal }: {
+  personal?: { matches: (position: NonNullable<ServiceEvent["positions"]>[number]) => boolean; pending: boolean };
   departmentId: string; localFiles: boolean; importedFiles: boolean;
   events: ServiceEvent[];
   catalog: ReadonlyMap<string, WorshipSong>;
@@ -17,7 +19,10 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
     services: Map<ServiceEvent, number>;
   }>();
   for (const event of events) {
+    const mine = personal && personalPlanMatcher((event.positions ?? []).filter(personal.matches),
+      personal.pending ? undefined : event.viewerAgendaContactId);
     event.timePlan?.forEach(item => {
+      if (mine && !mine(item)) return;
       if (!item.songId || item.songRestricted || item.isSectionHeading) return;
       const song = catalog.get(item.songId);
       if (!song) return;
@@ -37,11 +42,11 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
     });
   }
   if (!groups.size) return null;
-  const title = {
+  const title = personal ? { en: "My songs", de: "Meine Lieder", fr: "Mes chants", it: "I miei canti" }[language] : {
     en: "Songs by arrangement", de: "Lieder nach Arrangement",
     fr: "Chants par arrangement", it: "Canti per arrangiamento",
   }[language];
-  return <details className="marked-service-songs">
+  return <details className={personal ? "personal-service-songs" : "marked-service-songs"}>
     <summary>{title} ({groups.size})</summary>
     {[...groups].map(([key, group]) => {
       const services = [...group.services];

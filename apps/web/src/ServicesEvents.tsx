@@ -1511,6 +1511,14 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const ownDutyRows = (scheduleView === "list" || scheduleView === "month") && showMyDuties && !isLoading && !loadError && eventsDepartmentId === departmentId
     ? buildOwnDutyRows(scheduleView === "month" ? calendarEvents : dutyRosterEvents, dutyPositionMatches, showMyRequests, eventTimeLabel)
     : [];
+  const songScope = showMyRequests || activeRole || roleCategoryFilter ? dutyRosterEvents : matchingResponsibleEvents;
+  const personalSongs = showMyDuties && !isLoading && !loadError && eventsDepartmentId === departmentId && <MarkedServiceSongs departmentId={departmentId}
+    personal={{ matches: dutyPositionMatches, pending: showMyRequests }}
+    events={songScope.filter(event => !event.cancelledAt && (scheduleView !== "month" || event.eventDate.startsWith(calendarMonth)))}
+    localFiles={Boolean(worshipFileAccess)} importedFiles={canViewChurchToolsArrangementFiles}
+    catalog={searchSongs} openEvent={openScheduleEvent}
+    eventLabel={event => [formatEventDate(event.eventDate), eventTimeLabel(event), event.title].join(" · ")}
+    openSong={(eventId, songId, arrangementId, trigger) => openServiceSong(eventId, songId, arrangementId, false, trigger)} />;
   const staffingMatrix = canManage && scheduleView === "roster" && eventsDepartmentId === departmentId
     ? buildStaffingMatrix(dutyRosterEvents, contacts, dutyPositionMatches, formatEventDate, eventTimeLabel, staffingCategories, unavailableLabel) : null;
   const visibleRosterIds = comparisonAvailable && !isLoading && !loadError && eventsDepartmentId === departmentId
@@ -2716,6 +2724,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                       onNotice(translate("events.multiStaffApplied").replace("{applied}", String(result.applied)).replace("{skipped}", String(result.skipped)));
                       void loadEvents();
                     }} />}
+                {scheduleView === "list" && personalSongs}
                 {showMyDuties && scheduleView === "list" && <OwnDutyExports timeZone={departmentTimeZone} rows={ownDutyRows} departmentLocation={departmentLocation} pendingOnly={showMyRequests} onNotice={onNotice} />}
                 {canManage && scheduleView === "list" && <><button className="button button-secondary" type="button" onClick={() => downloadStaffingReport()} disabled={!hasReportRows}><Download size={15} />Export staffing</button><button className="button button-secondary" type="button" onClick={() => printStaffingReport()} disabled={!hasReportRows}><Printer size={15} />Print staffing</button></>}
               </div>
@@ -2810,6 +2819,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         </div> : scheduleView === "month" ? <div className="schedule-calendar" aria-label={translate("events.calendarLabel")}>
           <div className="schedule-calendar-toolbar"><div><strong>{new Intl.DateTimeFormat(document.documentElement.lang || "en", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${calendarMonth}-01T12:00:00Z`))}</strong><span>{translate("events.gatheringCount").replace("{count}", String(calendarEventCount))}</span></div><div><button className="community-row-action" type="button" aria-label={translate("events.previousMonth")} onClick={() => moveCalendarMonth(-1)}><ArrowLeft size={16} /></button><button className="button button-secondary" type="button" onClick={() => { setCalendarMonth(today.slice(0, 7)); }}>{translate("events.today")}</button><button className="community-row-action" type="button" aria-label={translate("events.nextMonth")} onClick={() => moveCalendarMonth(1)}><ArrowRight size={16} /></button></div></div>
           {showMyDuties && <div className="event-duty-quick-filters">
+            {personalSongs}
             <OwnDutyExports timeZone={departmentTimeZone} rows={ownDutyRows} month={calendarMonth} departmentLocation={departmentLocation} pendingOnly={showMyRequests} onNotice={onNotice} />
           </div>}
           {canManage && <div className="event-duty-quick-filters"><label className="calendar-roster-toggle">

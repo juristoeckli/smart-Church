@@ -8,12 +8,12 @@ const today = new Date().toISOString().slice(0, 10);
 const next = new Date(today.slice(0, 7) + "-01T12:00:00Z");
 next.setUTCMonth(next.getUTCMonth() + 1);
 const audio = { name: "Audio", contactId: "me", canRespond: true, responseStatus: "pending" };
-const event = { attendanceRecordedAt: today + "T10:00:00Z", attendanceAdults: 43, attendanceChildren: 7, id: "current", title: "Gathering", eventDate: today, kind: "service", startTime: "10:00",
+const event = { viewerAgendaContactId: "me", attendanceRecordedAt: today + "T10:00:00Z", attendanceAdults: 43, attendanceChildren: 7, id: "current", title: "Gathering", eventDate: today, kind: "service", startTime: "10:00",
   endTime: "11:00", assetIds: [], location: "Hall", positions: [audio,
     { ...audio, name: "Band", responseStatus: "accepted" }, { name: "Private", contactId: "other" }],
   timePlan: [{ title: "Line check", songId: "hymn", arrangementId: "live", startTime: "09:45", position: "Audio", durationMinutes: 10 },
     { title: "Hidden", songId: "hymn", songRestricted: true },
-    { title: "Reprise", songId: "hymn", arrangementId: "live" }] };
+    { title: "Reprise", responsibleContactIds: ["me"], songId: "hymn", arrangementId: "live" }] };
 let calendarReads = 0, openedAppointment, factsParams;
 const originalStartAt = "2026-01-01T10:00:00";
 window.fetch = async (url, options) => {
@@ -44,7 +44,7 @@ window.fetch = async (url, options) => {
       { id: "alternate", name: "Organ", key: "G", chartUrl: "http://example.org/unsafe", bpm: 110, timeSignature: "4/4", active: true }] }]);
   if (url === "/api/events") return Response.json([event,
     { ...event, id: "missed", title: "Missing report", eventDate: "2001-01-01", attendanceRecordedAt: null,
-      timePlan: [{ title: "Alternate", songId: "hymn", arrangementId: "alternate" }, { title: "Unknown", songId: "hymn", arrangementUnavailable: true }] },
+      positions: [], timePlan: [{ title: "Alternate", responsibleContactIds: ["me"], songId: "hymn", arrangementId: "alternate" }, { title: "Unknown", songId: "hymn", arrangementUnavailable: true }] },
     { ...event, id: "cancelled", title: "Cancelled report", eventDate: "2001-01-02", cancelledAt: today + "T10:00:00Z" },
     { ...event, id: "parallel", title: "Rehearsal", startTime: "10:30", endTime: "11:30",
       positions: [{ ...audio, name: "Lighting", responseStatus: "accepted" }] },
@@ -124,6 +124,10 @@ async function test() {
   const filters = document.querySelectorAll(".event-toolbar-main .event-duty-quick-filters button");
   filters[1].click();
   await waitFor(() => calendar().textContent.includes("My duties (3)"));
+  const mySongs = () => document.querySelector(".personal-service-songs");
+  await waitFor(() => mySongs()?.textContent.includes("Acoustic"));
+  if (!mySongs().textContent.includes("Gathering × 2") || !mySongs().textContent.includes("Rehearsal × 1") ||
+      mySongs().textContent.includes("Next gathering") || mySongs().querySelector(".worship-files")) throw Error("Incorrect personal songs " + mySongs().textContent);
   const badge = selector => calendar().querySelector(".schedule-calendar-event .schedule-calendar-own-duty " + selector)?.textContent;
   if (!badge(".is-requested")?.includes("Audio") || !badge(".is-confirmed")?.includes("Band") ||
       badge(".is-requested").includes("Band")) throw Error("Roles did not match their replies");
@@ -144,6 +148,7 @@ async function test() {
   filters[2].click();
   await waitFor(() => calendar().textContent.includes("My duties (1)"));
   exportButton().click();
+  if (!mySongs()?.textContent.includes("Gathering × 1") || mySongs().textContent.includes("Rehearsal")) throw Error("Incorrect pending songs");
   const pair = calendar().querySelector(".personal-duty-overlaps");
   if (!pair?.textContent.includes("Overlaps my other duties (1)") || !pair.textContent.includes("Lighting #1") ||
       pair.textContent.includes("Private") || !calendar().querySelector(".schedule-calendar-event").textContent.includes("Overlaps my other duties"))
@@ -176,6 +181,7 @@ async function test() {
   calendarReads = 0;
   document.querySelector(".schedule-view-toggle button").click();
   const linked = await waitFor(() => document.querySelector(".event-row-calendars"));
+  if (!mySongs()?.textContent.includes("Next gathering × 1")) throw Error("List did not include next month's pending song");
   if (calendarReads || !linked.textContent.includes("Community") || linked.textContent.includes("Not linked"))
     throw Error("Wrong linked calendar or eager appointment fetch");
   linked.querySelector("summary").click();
@@ -375,6 +381,11 @@ async function test() {
   await waitFor(() => document.querySelector(".missing-attendance"));
   if (attendanceRows().length !== 3 || document.querySelector(".attendance-report").textContent.includes("Cancelled report") ||
       !document.querySelector(".missing-attendance").textContent.includes("Missing report")) throw Error("Missing or cancelled report included in totals");
+  document.querySelectorAll(".schedule-view-toggle button")[0].click();
+  await waitFor(() => document.querySelector(".event-toolbar-main .event-duty-quick-filters button"));
+  document.querySelectorAll(".event-toolbar-main .event-duty-quick-filters button")[1].click();
+  await waitFor(() => mySongs()?.textContent.includes("Missing report × 1"));
+  if (mySongs().textContent.includes("Cancelled report")) throw Error("Cancelled personal assignment");
   root.unmount();
   document.body.textContent = "PASS personal duty month";
 }
