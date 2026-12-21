@@ -42,6 +42,8 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
 }) {
   const language = getActiveLanguage();
   const [personId, setPersonId] = useState("");
+  const [cueRole, setCueRole] = useState("");
+  const cueRoles = new Map<string, string>();
   const [serviceId, setServiceId] = useState("");
   const [linkFilter, setLinkFilter] = useState("");
   const [search, setSearch] = useState("");
@@ -68,7 +70,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
   const people = new Map<string, string>();
   const groups = new Map<string, {
     fields: ReturnType<typeof planSongFields>; gaps: string[]; label: string; song: WorshipSong; arrangement?: WorshipSong["arrangements"][number]; unavailable: boolean;
-    services: Map<ServiceEvent, { index: number; unscheduled: boolean; overrun: string; label: string; roles: string; issues: ReturnType<typeof songStaffing>; assigned: ReturnType<typeof servicePlanPeople> }[]>;
+    services: Map<ServiceEvent, { index: number; unscheduled: boolean; overrun: string; label: string; roles: string; roleKeys: string[]; issues: ReturnType<typeof songStaffing>; assigned: ReturnType<typeof servicePlanPeople> }[]>;
   }>();
   for (const event of events) {
     const mine = personal && personalPlanMatcher((event.positions ?? []).filter(personal.matches),
@@ -113,9 +115,11 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
         if (person.id) people.set(person.id, person.name);
       }
       const roles = effectiveServicePlanRoles(item);
-      const issues = openSlot ? songStaffing(event, roles) : [];
+      for (const role of roles) if (!cueRoles.has(roleKey(role))) cueRoles.set(roleKey(role), role);
+      const scopedRoles = cueRole ? roles.filter(role => roleKey(role) === cueRole) : roles;
+      const issues = openSlot ? songStaffing(event, scopedRoles) : [];
       for (const kind of new Set(issues.map(i => i.kind))) counts.set(kind, (counts.get(kind) ?? 0) + 1);
-      cues.push({ index, unscheduled: unscheduled.has(index), overrun: formatArrangementDuration(excess.get(index)) || "", assigned, issues, roles: roles.join(", "), label: ["#" + (index + 1), time, item.title].filter(Boolean).join(" · ") });
+      cues.push({ index, unscheduled: unscheduled.has(index), overrun: formatArrangementDuration(excess.get(index)) || "", assigned, issues, roleKeys: roles.map(roleKey), roles: scopedRoles.join(", "), label: ["#" + (index + 1), time, item.title].filter(Boolean).join(" · ") });
       group.services.set(event, cues);
     });
   }
@@ -132,7 +136,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
     || a.startTime.localeCompare(b.startTime) || a.id.localeCompare(b.id);
   const matching = [...groups].flatMap(([key, group]) => {
     const services = [...group.services].filter(([event]) => !serviceId || event.id === serviceId).map(([event, cues]) => [event,
-      cues.filter(cue => (!selected || cue.assigned.some(person => person.id === selected))
+      cues.filter(cue => (!cueRole || cue.roleKeys.includes(cueRole)) && (!selected || cue.assigned.some(person => person.id === selected))
         && (!activeIssue || cue.issues.some(i => i.kind === activeIssue))
         && matchesSearch(group.label, event, cue.label))] as const)
       .filter(([, cues]) => cues.length);
@@ -273,7 +277,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
     drafts[drafts.length - 1].push(...indexes.map(index => ({ event, index })));
   }
   return <details className={personal ? "personal-service-songs" : "marked-service-songs"}>
-    <summary>{title} ({visible.length}{(selected || serviceId || activeIssue || musicFilter || linkFilter || terms.length > 0) && " / " + groups.size})</summary>
+    <summary>{title} ({visible.length}{(selected || serviceId || cueRole || activeIssue || musicFilter || linkFilter || terms.length > 0) && " / " + groups.size})</summary>
     <label>
       {{ en: "Search songs, arrangements and cues", de: "Lieder, Arrangements und Ablaufpunkte suchen",
         fr: "Rechercher des chants, versions et éléments", it: "Cerca canti, arrangiamenti e voci" }[language]}
@@ -288,6 +292,15 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
         </option>}
         {[...people].sort((a, b) => a[1].localeCompare(b[1], language)).map(([id, name]) =>
           <option key={id} value={id} data-no-translate>{name}</option>)}
+      </select>
+    </label>}
+    {(cueRoles.size > 0 || cueRole) && <label>
+      {{ en: "Run-sheet role", de: "Dienst im Ablaufplan", fr: "Rôle du déroulé", it: "Ruolo in scaletta" }[language]}
+      <select className="rehearsal-role" value={cueRole} onChange={e => setCueRole(e.target.value)}>
+        <option value="">{{ en: "All roles", de: "Alle Dienste", fr: "Tous les rôles", it: "Tutti i ruoli" }[language]}</option>
+        {cueRole && !cueRoles.has(cueRole) && <option value={cueRole} disabled>— (0)</option>}
+        {[...cueRoles].sort((a,b) => a[1].localeCompare(b[1], language)).map(([key, label]) =>
+          <option key={key} value={key} data-no-translate>{label}</option>)}
       </select>
     </label>}
     {(counts.size > 0 || activeIssue) && <label>
