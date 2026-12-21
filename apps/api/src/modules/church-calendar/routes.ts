@@ -1620,9 +1620,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     finally { client.release(); }
   });
 
-  app.post<{ Params: { id: string }; Body: { originalStartAt?: string; expectedSchedule?: string; throughDate: string; templateId: string; kind: "service" | "meeting" | "community" | "other"; preview?: boolean; registrationEnabled?: boolean; registrationCapacity?: number; roleSlotCounts?: StaffingRoleSlotCount[]; staffAssignments?: Array<{ positionIndex: number; positionName: string; contactId: string; expectedStaffingRoleId?: string | null }> } }>("/api/modules/church-calendar/appointments/:id/service-events", { schema: {
+  app.post<{ Params: { id: string }; Body: { originalStartAt?: string; expectedSchedule?: string; selectedSchedules?: string[]; throughDate: string; templateId: string; kind: "service" | "meeting" | "community" | "other"; preview?: boolean; registrationEnabled?: boolean; registrationCapacity?: number; roleSlotCounts?: StaffingRoleSlotCount[]; staffAssignments?: Array<{ positionIndex: number; positionName: string; contactId: string; expectedStaffingRoleId?: string | null }> } }>("/api/modules/church-calendar/appointments/:id/service-events", { schema: {
     params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
-    body: { type: "object", additionalProperties: false, required: ["throughDate", "templateId", "kind"], properties: { originalStartAt: { type: "string", minLength: 16, maxLength: 19 }, expectedSchedule: { type: "string", maxLength: 100 }, throughDate: { type: "string", format: "date" }, templateId: { type: "string", format: "uuid" }, kind: { type: "string", enum: ["service", "meeting", "community", "other"] }, preview: { type: "boolean" }, registrationEnabled: { type: "boolean" }, registrationCapacity: { type: "integer", minimum: 1, maximum: 100000 }, roleSlotCounts: roleSlotCountsSchema, staffAssignments: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["positionIndex", "positionName", "contactId"], properties: { positionIndex: { type: "integer", minimum: 0, maximum: 39 }, positionName: { type: "string", minLength: 1, maxLength: 80 }, contactId: { type: "string", format: "uuid" }, expectedStaffingRoleId: { type: ["string", "null"], format: "uuid" } } } } } },
+    body: { type: "object", additionalProperties: false, required: ["throughDate", "templateId", "kind"], properties: { originalStartAt: { type: "string", minLength: 16, maxLength: 19 }, expectedSchedule: { type: "string", maxLength: 100 }, selectedSchedules: { type: "array", minItems: 1, maxItems: 500, uniqueItems: true, items: { type: "string", maxLength: 100 } }, throughDate: { type: "string", format: "date" }, templateId: { type: "string", format: "uuid" }, kind: { type: "string", enum: ["service", "meeting", "community", "other"] }, preview: { type: "boolean" }, registrationEnabled: { type: "boolean" }, registrationCapacity: { type: "integer", minimum: 1, maximum: 100000 }, roleSlotCounts: roleSlotCountsSchema, staffAssignments: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["positionIndex", "positionName", "contactId"], properties: { positionIndex: { type: "integer", minimum: 0, maximum: 39 }, positionName: { type: "string", minLength: 1, maxLength: 80 }, contactId: { type: "string", format: "uuid" }, expectedStaffingRoleId: { type: ["string", "null"], format: "uuid" } } } } } },
   } }, async (request, reply) => {
     if (!context.pool || !context.isDatabaseReady()) return unavailable(reply);
     if (!context.validateMutation(request, reply)) return reply;
@@ -1727,7 +1727,21 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const override = byStart.get(start)?.overrides ?? {};
         return Object.prototype.hasOwnProperty.call(override, "linkedEventId") ? override.linkedEventId : row.linked_event_id;
       };
-      const pending = starts.filter((start) => !byStart.get(start)?.cancelled && !effectiveLink(start));
+      const requestedSchedules = request.body.selectedSchedules;
+      const selectedStarts = new Set<string>();
+      if (requestedSchedules) {
+        for (const value of requestedSchedules) {
+          let record: unknown;
+          try { record = JSON.parse(value); } catch { record = null; }
+          if (single || !Array.isArray(record) || typeof record[0] !== "string" || selectedStarts.has(record[0])) {
+            await client.query("ROLLBACK");
+            return responseError(reply, 400, "Select valid service dates only once.");
+          }
+          selectedStarts.add(record[0]);
+        }
+      }
+      const pending = starts.filter(start => (!requestedSchedules || selectedStarts.has(start)) &&
+        !byStart.get(start)?.cancelled && !effectiveLink(start));
       const registrationEnabled = request.body.registrationEnabled === true;
       const registrationCapacity = request.body.registrationCapacity ?? null;
       if (!registrationEnabled && registrationCapacity !== null) {
@@ -1760,8 +1774,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         if (endTime <= startTime) { await client.query("ROLLBACK"); return responseError(reply, 400, "The appointment duration is not valid for a service event."); }
         planned.push({ original, date, startTime, endTime, allDay });
       }
-      const selected = single && planned[0];
-      const schedule = selected ? JSON.stringify([selected.original, selected.date, selected.startTime, selected.endTime, selected.allDay]) : undefined;
+      const schedules = planned.map(item => JSON.stringify([item.original, item.date, item.startTime, item.endTime, item.allDay]));
+      if (requestedSchedules && (requestedSchedules.length !== schedules.length || schedules.some((value, i) => requestedSchedules[i] !== value))) {
+        await client.query("ROLLBACK");
+        return responseError(reply, 409, "Selected service dates changed. Preview the dates again.");
+      }
+      const schedule = single ? schedules[0] : undefined;
       if (!request.body.preview && ((schedule && schedule !== request.body.expectedSchedule) || (!single && request.body.expectedSchedule))) {
         await client.query("ROLLBACK");
         return responseError(reply, 409, "The appointment schedule changed. Preview the occurrence again.");
@@ -1780,7 +1798,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (request.body.preview) {
         await client.query("ROLLBACK");
         return { preview: true, occurrences: starts.length, planned: planned.length,
-          ...(single ? { originalStartAt: single, schedule, occurrence: planned[0] ?? null } : {}), staffingSlotCount: positions.length,
+          ...(single ? { originalStartAt: single, schedule, occurrence: planned[0] ?? null }
+            : { dates: planned.map((item, i) => ({ ...item, schedule: schedules[i] })) }), staffingSlotCount: positions.length,
           alreadyLinked: starts.filter((start) => Boolean(effectiveLink(start))).length, skippedCancelled: starts.filter((start) => Boolean(byStart.get(start)?.cancelled)).length, throughDate };
       }
       const generated: { original: string; eventId: string; date: string; startTime: string; allDay: boolean }[] = [];

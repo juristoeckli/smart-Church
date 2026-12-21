@@ -288,6 +288,10 @@ async function test() {
     if (url.endsWith("/appointments/series/service-events")) {
       const body = JSON.parse(options.body);
       generation.push(body);
+      if (!body.originalStartAt) {
+        const dates=["08","15","17"].map(hour=>({original:day+"T"+hour+":00:00", date:day, startTime:hour+":00",endTime:hour+":30",schedule:hour})).filter(row=>!body.selectedSchedules || body.selectedSchedules.includes(row.schedule));
+        return Response.json({planned:dates.length,dates,created:body.preview ? 0 : dates.length,alreadyLinked:0,skippedCancelled:0});
+      }
       return Response.json({generated:body.preview ? undefined : [{original,date:day,startTime:"11:00",eventId:"new-service"}],planned:1,originalStartAt:original,schedule:"confirmed-time",occurrence:{date:day,startTime:"11:00",endTime:"12:00"},alreadyLinked:0,skippedCancelled:0,created:1});
     }
     return Response.json([]);
@@ -376,6 +380,20 @@ async function test() {
     throw Error("Draft signup group missing or published");
   draftLink().querySelector("button").click();
   if (navigation.join() !== "group,draft-group") throw Error("Wrong draft group link");
+  await switchTo("Events");
+  findButton("Preview service dates").click();
+  const reviewDates=()=>findButton("Review selected services");
+  await waitFor(()=>reviewDates()?.textContent.includes("(3)"));
+  findButton("Clear services").click();
+  await waitFor(()=>reviewDates().disabled);
+  findButton("Select all services").click();
+  await waitFor(()=>reviewDates().textContent.includes("(3)"));
+  document.querySelectorAll('[aria-label="Planned service dates"] input')[1].click();
+  await waitFor(()=>reviewDates().textContent.includes("(2)"));
+  reviewDates().click();
+  await waitFor(()=>generation.length===6 && !reviewDates());
+  if (generation[5].preview || !generation[4].preview || generation.slice(-2).some(body=>body.selectedSchedules.join()!=="08,17"))
+    throw Error("Wrong service date selection");
   root.unmount();
   document.body.textContent = "PASS calendar service team";
 }

@@ -648,7 +648,11 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const [generatedServices, setGeneratedServices] = useState<GeneratedService[]>([]);
   type AppointmentSection = "All" | "Calendar" | "Registration" | "Events" | "Resources";
   const [appointmentSection, setAppointmentSection] = useState<AppointmentSection>("All");
+  type PlannedService = Omit<GeneratedService, "eventId"> & { endTime: string | null; schedule: string };
+  const [serviceDates, setServiceDates] = useState<PlannedService[]>([]);
+  const [selectedDates, setSelectedDates] = useState<Set<string>>(new Set());
   function resetGeneration() {
+    setServiceDates([]);
     setAppointmentSection("All");
     generationSession.current++;
     setGeneratedServices([]);
@@ -1105,6 +1109,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     const maximumRegistrationDate = new Date(seriesStart); maximumRegistrationDate.setFullYear(maximumRegistrationDate.getFullYear() + 5);
     const registrationDefault = item.recurrence?.endsOn ? (item.recurrence.endsOn < dateInput(maximumRegistrationDate) ? item.recurrence.endsOn : dateInput(maximumRegistrationDate)) : (() => { const date = new Date(seriesStart); date.setFullYear(date.getFullYear() + 1); return dateInput(date); })();
     setRegistrationThrough(registrationDefault);
+    setEventGenerationThrough((item.originalOccurrenceStartAt ?? item.occurrenceStartAt).slice(0,10));
     setRegistrationTemplateId("");
     setDraft({ timeZone: item.seriesTimeZone ?? "", calendarId: item.calendarId, title: item.title, subtitle: item.subtitle, description: item.description, descriptionMarkdown: item.descriptionMarkdown ?? null, startsAt: item.occurrenceStartAt.slice(0,16), endsAt: item.occurrenceEndAt.slice(0,16), allDay: item.allDay, place: item.place, url: item.url, internalOnly: item.internalOnly, tags: item.tags.join(", "), repeat: Boolean(item.recurrence), frequency: item.recurrence?.frequency ?? "weekly", interval: item.recurrence?.interval ?? 1, weekdays: item.recurrence?.weekdays ?? [], weekday: item.recurrence?.weekday ?? new Date(`${item.occurrenceStartAt.slice(0,10)}T00:00:00`).getDay(), weekOfMonth: item.recurrence?.weekOfMonth ?? monthlyWeekdayParts(new Date(`${item.occurrenceStartAt.slice(0,10)}T00:00:00`)).weekOfMonth, endsOn: item.recurrence?.endsOn ?? "", count: item.recurrence?.count ? String(item.recurrence.count) : "", manualDates: item.recurrence?.dates?.join(", ") ?? "", linkedEventId: item.linkedEventId ?? "", resourceBookingIds: item.resourceBookingIds, signupGroupId: item.signupGroupId ?? "", responsibleContactId: item.responsibleContactId ?? "" });
     if (item.canManage) {
@@ -1285,7 +1290,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     finally { setBusy(false); }
   }
 
-  async function generateServiceEvents(single = false) {
+  async function generateServiceEvents(single = false, selectedSchedules?: string[]) {
     if (!editing?.recurrence || (!single && !eventGenerationThrough) || !eventTemplateId || !seriesPositions || busy) return;
     const session = generationSession.current;
     const access = groupAccessVersion.current;
@@ -1314,12 +1319,13 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       return contactId ? [{ positionIndex: index, positionName: position.name, contactId,
         expectedStaffingRoleId: position.staffingRoleId ?? null }] : [];
     });
-    const body = { throughDate: originalStartAt?.slice(0,10) ?? eventGenerationThrough, ...(originalStartAt ? { originalStartAt } : {}), templateId: eventTemplateId, kind: eventKind,
+    if (!selectedSchedules) setServiceDates([]);
+    const body = { ...(selectedSchedules ? { selectedSchedules } : {}), throughDate: originalStartAt?.slice(0,10) ?? eventGenerationThrough, ...(originalStartAt ? { originalStartAt } : {}), templateId: eventTemplateId, kind: eventKind,
       ...(seriesRoleSlotCounts.length ? { roleSlotCounts: seriesRoleSlotCounts } : {}),
       ...(eventRegistrationEnabled ? { registrationEnabled: true, registrationCapacity } : {}),
       ...(choices.canSelectPeople && staffAssignments.length ? { staffAssignments } : {}) };
     try {
-      const preview = await api<{ planned: number; originalStartAt?: string; schedule?: string; occurrence?: { date: string; startTime: string; endTime: string | null; allDay: boolean } | null; staffingSlotCount?: number; alreadyLinked: number; skippedCancelled: number }>(`/api/modules/church-calendar/appointments/${editing.appointmentId}/service-events`, { method: "POST", headers: mutationHeaders, body: JSON.stringify({ ...body, preview: true }) });
+      const preview = await api<{ planned: number; dates?: PlannedService[]; originalStartAt?: string; schedule?: string; occurrence?: { date: string; startTime: string; endTime: string | null; allDay: boolean } | null; staffingSlotCount?: number; alreadyLinked: number; skippedCancelled: number }>(`/api/modules/church-calendar/appointments/${editing.appointmentId}/service-events`, { method: "POST", headers: mutationHeaders, body: JSON.stringify({ ...body, preview: true }) });
       if (session !== generationSession.current || access !== groupAccessVersion.current) return;
       if (single && (preview.originalStartAt !== (originalStartAt?.length === 16 ? originalStartAt + ":00" : originalStartAt) ||
           preview.planned > 1 || (preview.planned === 1 && (!preview.occurrence || !preview.schedule)))) {
@@ -1328,6 +1334,18 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       if (preview.planned === 0) {
         setNotice(`Preview: no new events. ${preview.alreadyLinked} occurrences are already linked; ${preview.skippedCancelled} are cancelled.`);
         return;
+      }
+      if (!single) {
+        const dates = preview.dates;
+        if (!dates || dates.length !== preview.planned || dates.some(date => !date.schedule)
+          || (selectedSchedules && (dates.length !== selectedSchedules.length || dates.some((date, i) => date.schedule !== selectedSchedules[i])))) {
+          throw new Error("Could not verify service dates. No events were created.");
+        }
+        if (!selectedSchedules) {
+          setServiceDates(dates);
+          setSelectedDates(new Set(dates.map(date => date.schedule)));
+          return;
+        }
       }
       const templateName = selectedServiceTemplate ? serviceTemplateLabel(selectedServiceTemplate) : "the selected template";
       const staffingSummary = ` Each event will have ${preview.staffingSlotCount ?? seriesPositions.length} staffing slots.`;
@@ -1339,6 +1357,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       const result = await api<{ generated?: GeneratedService[]; created: number; alreadyLinked: number; skippedCancelled: number }>(`/api/modules/church-calendar/appointments/${editing.appointmentId}/service-events`, { method: "POST", headers: mutationHeaders, body: JSON.stringify(single ? { ...body, expectedSchedule: preview.schedule } : body) });
       if (access !== groupAccessVersion.current) return;
       if (session !== generationSession.current) { await load(); return; }
+      setServiceDates([]);
       if (result.generated?.length) {
         setGeneratedServices(result.generated);
         const linked = result.generated.find(item => item.original === (selectedStart.length === 16 ? selectedStart + ":00" : selectedStart));
@@ -2118,7 +2137,33 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
             && (person.id === selectedId || (position.qualificationIds ?? []).every(id => person.qualificationIds?.includes(id.toLowerCase()))));
           return <label className="church-calendar-staff-role" key={seriesKeys[index]}><span>{position.name}{position.category ? ` · ${position.category}` : ""}{position.qualificationIds?.length ? " · Qualified volunteers only" : ""}</span><select value={eventStaffAssignments[seriesKeys[index]] ?? ""} onChange={(event) => assignEventStaff(index, event.target.value)}><option value="">Unassigned</option>{eligible.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
           {selectedId && !eligible.some(person => person.id === selectedId) && <option value={selectedId} disabled>{eventStaffLabels[selectedId]} · {translateFor(language, "events.strictGroupsExisting")}</option>}</select></label>;
-        })}</div><small className="wide">Selected volunteers are assigned to the matching template role in every generated event. Leave a role unassigned to keep it open.</small></div>}<label>Event kind<select value={eventKind} onChange={(event) => setEventKind(event.target.value as typeof eventKind)}><option value="service">Service</option><option value="meeting">Meeting</option><option value="community">Community</option><option value="other">Other</option></select></label><label className="church-calendar-check"><input type="checkbox" checked={eventRegistrationEnabled} onChange={(event) => setEventRegistrationEnabled(event.target.checked)} /> Enable public event registration</label>{eventRegistrationEnabled && <label>Capacity per event<input type="number" min={1} max={100000} step={1} value={eventRegistrationCapacity} onChange={(event) => setEventRegistrationCapacity(event.target.value)} placeholder="Unlimited" /><small>Public registration requires a community appointment. Find each generated registration link in Services &amp; events.</small></label>}<button type="button" className="button button-secondary" onClick={() => void generateServiceEvents(true)} disabled={!seriesPositions || busy}><Plus size={14} /> Preview this occurrence only</button><label>Generate through<input type="date" min={editing.seriesStartsAt.slice(0,10)} max={(() => { const date = new Date(`${editing.seriesStartsAt.slice(0,10)}T00:00:00`); date.setFullYear(date.getFullYear() + 5); return dateInput(date); })()} value={eventGenerationThrough} onChange={(event) => setEventGenerationThrough(event.target.value)} /></label><button type="button" className="button button-secondary" onClick={() => void generateServiceEvents()} disabled={!eventGenerationThrough || !seriesPositions || busy}><Plus size={14} /> Preview and generate</button></div><small>Shows a preview before creating events. Existing links and cancelled occurrences are skipped. Up to 500 occurrences are processed.</small></div>}</div><div data-appointment-section="Calendar" style={sectionStyle("Calendar")}>{editing?.recurrence && <div className="church-calendar-extra-date wide"><strong>Add an extra date to this series</strong><div><input aria-label="Extra date starts" type="datetime-local" value={extraStart} onChange={(event) => setExtraStart(event.target.value)} /><input aria-label="Extra date ends" type="datetime-local" value={extraEnd} onChange={(event) => setExtraEnd(event.target.value)} /><button type="button" className="button button-secondary" onClick={() => void addExtraDate()} disabled={!extraStart || !extraEnd || busy}><Plus size={14} /> Add date</button></div>{extraDates.length ? <ul className="church-calendar-extra-date-list">{extraDates.map((date) => <li key={date.startsAt}><span>{date.startsAt.replace("T", " ").slice(0,16)} – {date.endsAt.slice(11,16)}</span><button type="button" className="button button-secondary" onClick={() => void removeExtraDate(date)} disabled={busy}>Remove</button></li>)}</ul> : <small>No extra dates have been added.</small>}</div>}</div></div>{confirmRemoval && editing?.canManage && <CalendarRemoval
+        })}</div><small className="wide">Selected volunteers are assigned to the matching template role in every generated event. Leave a role unassigned to keep it open.</small></div>}<label>Event kind<select value={eventKind} onChange={(event) => setEventKind(event.target.value as typeof eventKind)}><option value="service">Service</option><option value="meeting">Meeting</option><option value="community">Community</option><option value="other">Other</option></select></label><label className="church-calendar-check"><input type="checkbox" checked={eventRegistrationEnabled} onChange={(event) => setEventRegistrationEnabled(event.target.checked)} /> Enable public event registration</label>{eventRegistrationEnabled && <label>Capacity per event<input type="number" min={1} max={100000} step={1} value={eventRegistrationCapacity} onChange={(event) => setEventRegistrationCapacity(event.target.value)} placeholder="Unlimited" /><small>Public registration requires a community appointment. Find each generated registration link in Services &amp; events.</small></label>}<button type="button" className="button button-secondary" onClick={() => void generateServiceEvents(true)} disabled={!seriesPositions || busy}><Plus size={14} /> Preview this occurrence only</button><label>Generate through<input type="date" min={editing.seriesStartsAt.slice(0,10)} max={(() => { const date = new Date(`${editing.seriesStartsAt.slice(0,10)}T00:00:00`); date.setFullYear(date.getFullYear() + 5); return dateInput(date); })()} value={eventGenerationThrough} disabled={busy} onChange={(event) => { setServiceDates([]); setEventGenerationThrough(event.target.value); }} /></label><button type="button" className="button button-secondary" onClick={() => void generateServiceEvents()} disabled={!eventGenerationThrough || !seriesPositions || busy}><Plus size={14} /> Preview service dates</button></div>
+      {serviceDates.length > 0 && <div className="wide">
+        <button type="button" disabled={busy} className="button button-secondary"
+          onClick={() => setSelectedDates(new Set(serviceDates.map(date => date.schedule)))}>Select all services</button>
+        <button type="button" disabled={busy} className="button button-secondary" onClick={() => setSelectedDates(new Set())}>Clear services</button>
+        <ol aria-label="Planned service dates" style={{maxHeight:240,overflowY:"auto"}}>
+          {serviceDates.map(date => <li key={date.original}>
+            <label className="church-calendar-check"><input type="checkbox" checked={selectedDates.has(date.schedule)} disabled={busy}
+              onChange={event => {
+                const checked = event.target.checked;
+                setSelectedDates(current => {
+                  const next = new Set(current);
+                  if (checked) next.add(date.schedule); else next.delete(date.schedule);
+                  return next;
+                });
+              }} />
+              {date.date} · {date.allDay ? labels.allDay : [date.startTime,date.endTime].filter(Boolean).join("–")}
+              {date.original.slice(0,16) !== date.date + "T" + date.startTime && <small> (original {date.original.replace("T"," ").slice(0,16)})</small>}
+            </label>
+          </li>)}
+        </ol>
+        <button type="button" className="button button-secondary" disabled={busy || !selectedDates.size || !seriesPositions}
+          onClick={() => void generateServiceEvents(false, serviceDates.filter(date => selectedDates.has(date.schedule)).map(date => date.schedule))}>
+          Review selected services ({selectedDates.size})</button>
+        <button type="button" disabled={busy} className="button button-secondary" onClick={() => setServiceDates([])}>Close service preview</button>
+      </div>}
+      <small>Shows a preview before creating events. Existing links and cancelled occurrences are skipped. Up to 500 occurrences are processed.</small></div>}</div><div data-appointment-section="Calendar" style={sectionStyle("Calendar")}>{editing?.recurrence && <div className="church-calendar-extra-date wide"><strong>Add an extra date to this series</strong><div><input aria-label="Extra date starts" type="datetime-local" value={extraStart} onChange={(event) => setExtraStart(event.target.value)} /><input aria-label="Extra date ends" type="datetime-local" value={extraEnd} onChange={(event) => setExtraEnd(event.target.value)} /><button type="button" className="button button-secondary" onClick={() => void addExtraDate()} disabled={!extraStart || !extraEnd || busy}><Plus size={14} /> Add date</button></div>{extraDates.length ? <ul className="church-calendar-extra-date-list">{extraDates.map((date) => <li key={date.startsAt}><span>{date.startsAt.replace("T", " ").slice(0,16)} – {date.endsAt.slice(11,16)}</span><button type="button" className="button button-secondary" onClick={() => void removeExtraDate(date)} disabled={busy}>Remove</button></li>)}</ul> : <small>No extra dates have been added.</small>}</div>}</div></div>{confirmRemoval && editing?.canManage && <CalendarRemoval
       key={JSON.stringify([departmentId,accountId,editing.appointmentId,scope,editing.originalOccurrenceStartAt ?? editing.occurrenceStartAt])}
       appointmentId={editing.appointmentId} scope={scope} original={editing.originalOccurrenceStartAt ?? editing.occurrenceStartAt}
       departmentId={departmentId} csrfToken={csrfToken} busy={busy} onBusy={setBusy} onBack={() => setConfirmRemoval(false)}

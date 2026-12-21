@@ -356,8 +356,8 @@ try {
     await db.query(`INSERT INTO church_calendar_appointment_exceptions(appointment_id,original_start,cancelled,overrides) VALUES
       ($1,'2026-12-02 10:00',true,'{}'),($1,'2026-12-03 10:00',false,'{"startsAt":"2026-12-04T12:00","endsAt":"2026-12-04T13:00"}')`,[seriesId]);
     await db.query("INSERT INTO church_calendar_extra_dates VALUES($1,'2026-12-03 15:00','2026-12-03 16:00')",[seriesId]);
-    const generate = (originalStartAt,preview=true,expectedSchedule) => calendarApp.inject({method:"POST",url:base+"appointments/"+seriesId+"/service-events",
-      payload:{originalStartAt,expectedSchedule,throughDate:originalStartAt?.slice(0,10) ?? "2026-12-03",templateId,kind:"service",preview}});
+    const generate = (originalStartAt,preview=true,expectedSchedule,selectedSchedules) => calendarApp.inject({method:"POST",url:base+"appointments/"+seriesId+"/service-events",
+      payload:{originalStartAt,expectedSchedule,selectedSchedules,throughDate:originalStartAt?.slice(0,10) ?? "2026-12-03",templateId,kind:"service",preview}});
     const selected="2026-12-03T10:00:00";
     const one=await generate(selected);
     assert.equal(one.statusCode,200,one.body);
@@ -418,6 +418,21 @@ try {
     assert.equal((await signupGroups()).json().generated.length,2);
     assert.deepEqual((await signupGroups()).json().generated,[]);
     console.log("PASS registration draft links, permission, moved date, disabled signup and existing service preservation");
+    const serviceChoices=(await generate()).json().dates;
+    assert.equal(serviceChoices.length,2);
+    const extraSchedule=serviceChoices[1].schedule;
+    assert.equal((await generate(undefined,false,undefined,[])).statusCode,400);
+    assert.equal((await generate(undefined,false,undefined,[extraSchedule,extraSchedule])).statusCode,400);
+    assert.equal((await generate(undefined,false,undefined,[extraSchedule.replace("16:00","16:30")])).statusCode,409);
+    const extraPreview=(await generate(undefined,true,undefined,[extraSchedule])).json();
+    assert.equal(extraPreview.planned,1);
+    assert.equal(extraPreview.dates[0].original,"2026-12-03T15:00:00");
+    const extraCreated=(await generate(undefined,false,undefined,[extraSchedule])).json();
+    assert.equal(extraCreated.created,1);
+    assert.equal(extraCreated.generated[0].original,extraPreview.dates[0].original);
+    assert.equal((await generate(undefined,false,undefined,[extraSchedule])).statusCode,409);
+    assert.equal((await generate()).json().dates[0].original,"2026-12-01T10:00:00");
+    console.log("PASS selected service dates, stale times, extra date and repeat rejection");
   } finally { await calendarApp.close(); }
 } finally {
   await db.query("ROLLBACK");
