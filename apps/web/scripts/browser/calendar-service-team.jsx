@@ -269,7 +269,7 @@ async function test() {
     if (url.includes("/appointments?")) return Response.json([{appointmentId:"series",calendarId:"public",calendarScope:"community",
       calendarName:"Community",calendarColor:"#112233",title:"Moved worship",originalOccurrenceStartAt:original,occurrenceStartAt:moved,
       occurrenceEndAt:end,seriesStartsAt:original,seriesEndsAt:end,startsAt:moved,endsAt:end,displayStartsAt:moved,displayEndsAt:end,
-      recurrence:{frequency:"daily",interval:1},timeZone:"UTC",canManage:true,tags:[],resourceBookings:[],description:"",place:"Hall",url:"",subtitle:""}]);
+      recurrence:{frequency:"daily",interval:1},timeZone:"UTC",canManage:true,tags:[],resourceBookingIds:[],resourceBookings:[],description:"",place:"Hall",url:"",subtitle:""}]);
     if (url.endsWith("/appointments/series/service-events")) {
       const body = JSON.parse(options.body);
       generation.push(body);
@@ -284,6 +284,33 @@ async function test() {
   findButton("Moved worship").click();
   const single = () => findButton("Preview this occurrence only");
   await waitFor(()=>single() && !single().disabled);
+  const section = label => [...document.querySelectorAll('[aria-label="Appointment sections"] button')].find(b=>b.textContent===label);
+  const switchTo = async name => {
+    section(name).click();
+    await waitFor(()=>section(name).getAttribute("aria-pressed")==="true");
+  };
+  const title = document.querySelector('[data-appointment-section="Calendar"] input[maxlength="160"][required]');
+  const scope = [...document.querySelectorAll("select")].find(s=>s.querySelector('option[value="occurrence"]'));
+  if (section("Resources")) throw Error("Unexpected empty resource section");
+  scope.value="series";
+  scope.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>section("Resources"));
+  await switchTo("Resources");
+  if (single().getClientRects().length || title.getClientRects().length) throw Error("Unrelated fields visible in resources");
+  scope.value="occurrence";
+  scope.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>!section("Resources") && section("All").getAttribute("aria-pressed")==="true");
+  await switchTo("Registration");
+  if (!document.querySelector('[data-appointment-section="Registration"] select').getClientRects().length) throw Error("Missing registration");
+  await switchTo("Events");
+  title.setCustomValidity("Check calendar title");
+  title.form.reportValidity();
+  await waitFor(()=>title.getClientRects().length && section("All").getAttribute("aria-pressed")==="true");
+  title.setCustomValidity("");
+  await switchTo("Calendar");
+  if (!title.getClientRects().length || single().getClientRects().length) throw Error("Unexpected calendar fields");
+  await switchTo("Events");
+  if (!single().getClientRects().length || title.getClientRects().length || title.value!=="Moved worship") throw Error("Draft changed while switching sections");
   single().click();
   await waitFor(()=>confirmations.length && !single().disabled);
   if (generation.length !== 1 || !generation[0].preview || !confirmations[0].includes("11:00–12:00")) throw Error("Unexpected preview " + confirmations);
