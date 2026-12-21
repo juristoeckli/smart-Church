@@ -1056,6 +1056,11 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     setDetailsEvent(event);
   }
   const [dutyLink, setDutyLink] = useState<{ id: string; numbers?: number[] } | null>(null);
+  function hasAttachmentAccess(target: ServiceEvent) {
+    return !target.cancelledAt && Boolean(target.churchToolsSavedAttachmentSource ||
+      (canViewChurchToolsAttachments && (target.importedFrom === "churchtools" || target.churchToolsAttachmentSource)) ||
+      target.canViewAttachments || (canManage && target.canManageAttachments));
+  }
   const [attachmentNavigation, setAttachmentNavigation] = useState<{ eventId: string; requestId: number } | null>(null);
   const [query, setQuery] = useState("");
   const [draftLocation, setDraftLocation] = useState(departmentLocation);
@@ -1116,9 +1121,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       setDetailsEvent(target);
       if (linkedEventNavigation.openPositions || linkedEventNavigation.roleTarget) setRoleJump({ id: target.id, target: linkedEventNavigation.roleTarget });
       setDutyLink(linkedEventNavigation.openDuties ? { id: target.id, numbers: linkedEventNavigation.dutyNumbers } : null);
-      const mayViewAttachments = !target.cancelledAt && (target.churchToolsSavedAttachmentSource ||
-        (canViewChurchToolsAttachments && (target.importedFrom === "churchtools" || target.churchToolsAttachmentSource)) ||
-        target.canViewAttachments || (canManage && target.canManageAttachments));
+      const mayViewAttachments = hasAttachmentAccess(target);
       setAttachmentNavigation(linkedEventNavigation.openAttachments && mayViewAttachments
         ? { eventId: target.id, requestId: linkedEventNavigation.requestId }
         : null);
@@ -2283,12 +2286,19 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     fr: ["Copier le lien de l’événement", "Lien de l’événement copié.", "Impossible de copier le lien de l’événement."],
     it: ["Copia link evento", "Link evento copiato.", "Impossibile copiare il link dell’evento."],
   }[getActiveLanguage()];
-  async function copyServicePlanLink(eventId: string, eventOnly = false) {
+  const [copyFilesLabel, filesCopied, filesCopyFailed] = {
+    en: ["Copy attachments link", "Attachments link copied. Recipients need access.", "Could not copy the attachments link."],
+    de: ["Link zu Anhängen kopieren", "Link kopiert. Empfänger benötigen Zugriff.", "Link zu Anhängen konnte nicht kopiert werden."],
+    fr: ["Copier le lien des pièces jointes", "Lien copié. Les destinataires doivent avoir accès.", "Impossible de copier le lien des pièces jointes."],
+    it: ["Copia link agli allegati", "Link copiato. I destinatari devono avere accesso.", "Impossibile copiare il link agli allegati."],
+  }[getActiveLanguage()];
+  async function copyServicePlanLink(eventId: string, destination: "event" | "plan" | "attachments" = "plan") {
+    const files = destination === "attachments";
     try {
-      await navigator.clipboard.writeText(servicePlanLinkUrl(window.location.href, departmentId, eventId));
-      onNotice(eventOnly ? eventCopied : "Service plan link copied.");
+      await navigator.clipboard.writeText(servicePlanLinkUrl(window.location.href, departmentId, eventId, files));
+      onNotice(files ? filesCopied : destination === "event" ? eventCopied : "Service plan link copied.");
     } catch {
-      onNotice(eventOnly ? eventCopyFailed : "Could not copy the service plan link.");
+      onNotice(files ? filesCopyFailed : destination === "event" ? eventCopyFailed : "Could not copy the service plan link.");
     }
   }
 
@@ -2991,8 +3001,12 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         onClose={() => setLiveRunSheet(undefined)} />}
       {detailsEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setDetailsEvent(null); setAttachmentNavigation(null); } }}><section className="modal event-details-modal" role="dialog" aria-modal="true" aria-labelledby="event-details-title"><div className="modal-heading"><div><span className={`event-kind event-kind-${detailsEvent.kind}`}>{eventKindLabel(detailsEvent.kind)}</span><h2 id="event-details-title">{detailsEvent.title}</h2>
         {eventsDepartmentId === departmentId && !detailsEvent.timePlan?.length &&
-          <button className="button button-quiet" type="button" onClick={() => void copyServicePlanLink(detailsEvent.id, true)}>
+          <button className="button button-quiet" type="button" onClick={() => void copyServicePlanLink(detailsEvent.id, "event")}>
             <Link2 size={15} />{copyEventLabel}
+          </button>}
+        {eventsDepartmentId === departmentId && hasAttachmentAccess(detailsEvent) &&
+          <button className="button button-quiet" type="button" onClick={() => void copyServicePlanLink(detailsEvent.id, "attachments")}>
+            <Link2 size={15} />{copyFilesLabel}
           </button>}
         {!detailsEvent.cancelledAt && (detailsEvent.churchToolsSavedAttachmentSource ||
           (canViewChurchToolsAttachments && (detailsEvent.importedFrom === "churchtools" || detailsEvent.churchToolsAttachmentSource))) && <ChurchToolsEventAttachments

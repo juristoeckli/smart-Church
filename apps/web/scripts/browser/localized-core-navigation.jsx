@@ -7,6 +7,8 @@ let language = "de";
 let dateTimeFormat = "DD.MM.YYYY HH:MM";
 let rejectPreference = false;
 const eventId = "00000000-0000-4000-8000-000000000002";
+let fileRequests = 0;
+let allowFiles = true;
 const department = { id: "00000000-0000-4000-8000-000000000001", location: "Test location", timeZone: "Europe/Zurich", role: "site_admin", enabledModules: [], permissions: [] };
 const menuPreferences = { order: [], hidden: [], hiddenSections: [], sections: [{ id: "custom", name: "Custom shortcuts", itemIds: ["duplicate-resource"] }], duplicates: [{ id: "duplicate-resource", targetId: "core:Resources" }] };
 window.fetch = async (input, options) => {
@@ -19,8 +21,12 @@ window.fetch = async (input, options) => {
     if (preference.dateTimeFormat) dateTimeFormat = preference.dateTimeFormat;
     return Response.json({ language, languageIsCustom: true, dateTimeFormat });
   }
+  if (path === "/api/events/" + eventId + "/files") {
+    fileRequests++;
+    return Response.json({ attached: [], available: [] });
+  }
   if (path === "/api/events" && location.hash.includes("/" + eventId)) return Response.json([{
-    id: eventId, title: "Linked service", eventDate: "2027-01-03", startTime: "10:00", endTime: "11:00",
+    id: eventId, canViewAttachments: allowFiles, title: "Linked service", eventDate: "2027-01-03", startTime: "10:00", endTime: "11:00",
     kind: "service", location: "Hall", assetIds: [], timePlan: [],
     positions: [{ name: "Audio", contactId: "me", canRespond: true, responseStatus: "pending" }],
   }]);
@@ -99,14 +105,18 @@ try {
   let copied;
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async value => { copied = value; } } });
   const duty = "#services-events/" + department.id + "/" + eventId + "/duties/1";
-  for (const [hash, target, key] of [
+  const attachments = duty.replace("/duties/1", "/attachments");
+  for (const [hash, target, key, denied] of [
     [duty, duty, "nav.events"],
     [duty.replace("/duties/1", ""), duty.replace("/duties/1", ""), "nav.events"],
+    [attachments, attachments, "nav.events"],
+    [attachments, attachments, "nav.events", true],
     ["#services-events", "#services-events", "nav.events"],
     ["", "#resources", "nav.resources"],
   ]) {
     window.history.replaceState(null, "", window.location.pathname + (hash === duty ? "?source=mail" : "") + hash);
-    root.render(<App key={"start-" + hash} />);
+    allowFiles = !denied;
+    root.render(<App key={"start-" + hash + denied} />);
     await waitFor(() => document.querySelector(".brand-location")?.textContent.includes(department.location));
     await waitFor(() => location.hash === target && navButtons(key).some(button => button.getAttribute("aria-current") === "page"))
       .catch(error => { throw Error(target + " " + error.message + " " + document.querySelector(".main-nav [aria-current=page]")?.textContent); });
@@ -125,6 +135,22 @@ try {
     if (hash === new URL(copied).hash) {
       await waitFor(() => document.querySelector("#event-details-title")?.textContent === "Linked service");
       if (document.querySelector(".event-my-duty-requests")) throw Error("Personal requests opened from event link");
+    }
+    const fileButton = () => [...document.querySelectorAll(".event-details-modal button")].find(el => el.textContent === "Copy attachments link");
+    if (hash === duty) {
+      const original = copied;
+      fileButton().click();
+      await waitFor(() => copied !== original);
+      if (new URL(copied).hash !== attachments || new URL(copied).search || fileRequests) throw Error("Incorrect attachment link");
+      copied = original;
+    }
+    if (hash === attachments && !denied) {
+      await waitFor(() => fileRequests === 1);
+      if (![...document.querySelectorAll('button[aria-expanded=true]')].some(el => el.textContent.includes("Event attachments"))) throw Error("Attachments not open");
+    }
+    if (denied) {
+      await waitFor(() => document.body.textContent.includes("Event attachments are unavailable."));
+      if (fileButton() || fileRequests !== 1) throw Error("File access after revocation");
     }
     if (location.hash !== target) throw Error("Start page replaced " + target + " with " + location.hash);
   }
