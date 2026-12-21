@@ -1,4 +1,5 @@
 import React from "react";
+import { MissingRunSheetRoles } from "../../src/MissingRunSheetRoles";
 import { updateServicePlanRoleReference } from "../../src/StaffingRoleSlotCounts";
 import { createRoot } from "react-dom/client";
 import { ServicesEvents } from "../../src/ServicesEvents";
@@ -53,7 +54,14 @@ async function test() {
   choose(links[1], "BILD");
   await waitFor(() => document.querySelector(".agenda-role-mapping summary").textContent.includes("2/2"));
   (await waitFor(() => button("Replace draft agenda"))).click();
-  const add = await waitFor(() => button("Add vacant position"));
+  const many = await waitFor(() => button("Add vacant positions (2)"));
+  const editor = many.form;
+  many.click();
+  await waitFor(() => editor.querySelectorAll(".service-position-row").length === 3);
+  if (editor.textContent.includes("Run-sheet roles without positions")) throw new Error("Added roles still flagged as missing");
+  (await waitFor(() => button("Undo added positions"))).click();
+  await waitFor(() => editor.querySelectorAll(".service-position-row").length === 1);
+  const add = await waitFor(() => button("Add vacant position · Tech"));
   const form = add.form;
   add.click();
   await waitFor(() => form.querySelectorAll(".service-position-row").length === 2);
@@ -77,6 +85,25 @@ async function test() {
     responsibilityText: "Bild [BILD]? [Audio]", responsibleContactIds: ["person"] }], target.positions, "Bild", "Video");
   if (updated.responsibilityText !== "Bild [Video]? [Audio]" || updated.responsiblePositions.join() !== "Video,Audio" ||
       updated.responsibleContactIds.join() !== "person") throw Error("Incorrect responsibility references");
+  const catalog = { roles: [
+    { name: "Audio", id: "audio", onlyAssignFromGroups: true },
+    { name: "Band", id: "band1" }, { name: "BAND", id: "band2" },
+  ] };
+  const plan = [...source.timePlan, { title: "Song", position: "Band" },
+    { title: "Hidden", position: "Private", songRestricted: true }];
+  let result;
+  const render = count => root.render(<MissingRunSheetRoles catalog={catalog} plan={plan}
+    positions={Array.from({ length: count }, (_, i) => ({ name: "Role " + i }))}
+    onChange={next => { result = next; }} />);
+  render(39);
+  await waitFor(() => button("Add vacant positions (2)")?.disabled);
+  button("Add vacant positions (2)").click();
+  if (result) throw Error("Exceeded capacity");
+  render(38);
+  await waitFor(() => button("Add vacant positions (2)")?.disabled === false);
+  button("Add vacant positions (2)").click();
+  if (result?.length !== 40 || !result[38].onlyAssignFromGroups || result[38].staffingRoleId !== "audio" ||
+      result[39].name !== "Bild" || result[39].staffingRoleId) throw Error("Incorrect batch draft");
   root.unmount();
   document.body.textContent = "PASS agenda role copy";
 }

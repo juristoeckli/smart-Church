@@ -13,6 +13,8 @@ export function MissingRunSheetRoles({ plan, positions, catalog, onChange, onRel
   onChange: (positions: ServicePosition[]) => void;
 }) {
   const [undo, setUndo] = useState<{ before: ServicePlanItem[]; after: ServicePlanItem[]; roster: ServicePosition[]; name: string; target: string }>();
+  const [batch, setBatch] = useState<{ before: ServicePosition[]; after: ServicePosition[]; plan: ServicePlanItem[] }>();
+  const undoBatch = batch?.after === positions && batch.plan === plan;
   const [targets, setTargets] = useState(new Map<string, string>());
   const canUndo = onRelink && undo && undo.after === plan && undo.roster === positions;
   const existing = new Map(positions.filter(position => position.name.trim()).map(position => [roleKey(position.name), position.name.trim()]));
@@ -27,7 +29,23 @@ export function MissingRunSheetRoles({ plan, positions, catalog, onChange, onRel
       missing.set(key, entry);
     }
   }
-  if (!missing.size && !canUndo) return null;
+  if (!missing.size && !canUndo && !undoBatch) return null;
+  const [addMany, revert] = {
+    en: ["Add vacant positions", "Undo added positions"],
+    de: ["Freie Positionen hinzufügen", "Hinzugefügte Positionen rückgängig machen"],
+    fr: ["Ajouter les postes vacants", "Annuler les ajouts"],
+    it: ["Aggiungi posizioni vacanti", "Annulla le aggiunte"],
+  }[getActiveLanguage()];
+  const vacancy = (name: string, role?: ServiceStaffingRole): ServicePosition => role
+    ? { name: role.name, category: role.category, staffingRoleId: role.id, onlyAssignFromGroups: role.onlyAssignFromGroups }
+    : { name };
+  const byRole = new Map([...missing.keys()].map(key => [key, catalog.roles.filter(role => !role.archivedAt && roleKey(role.name) === key)]));
+  const additions = [...missing].flatMap(([key, { name }]) => {
+    const matches = byRole.get(key)!;
+    if (matches.length > 1 || name.length > 80 || existing.has(targets.get(key) ?? "")) return [];
+    return [vacancy(name, matches[0])];
+  });
+  const fits = positions.length + additions.length <= serviceRoleSlotLimit;
   const [choose, apply, restore] = {
     en: ["Choose existing position", "Link all listed items", "Undo role link"],
     de: ["Vorhandene Position wählen", "Alle aufgeführten Punkte verknüpfen", "Verknüpfung rückgängig machen"],
@@ -47,11 +65,24 @@ export function MissingRunSheetRoles({ plan, positions, catalog, onChange, onRel
       setUndo(undefined);
     }}>{restore} · <span data-no-translate>{undo.name} → {undo.target}</span></button>}
     {missing.size > 0 && <strong>{heading} ({missing.size})</strong>}
+    {undoBatch && <button type="button" className="button button-secondary" onClick={() => {
+      onChange(batch.before);
+      setBatch(undefined);
+    }}>{revert}</button>}
+    {!catalog.loading && !catalog.error && additions.length > 1 && <div className="form-actions">
+      <button type="button" className="button button-secondary" disabled={!fits} onClick={() => {
+        const after = [...positions, ...additions];
+        setBatch({ before: positions, after, plan });
+        onChange(after);
+      }}>{addMany} ({additions.length})</button>
+      <span data-no-translate>{additions.map(position => position.name).join(", ")}</span>
+      {!fits && !atLimit && <small role="status">{positions.length} + {additions.length} &gt; {serviceRoleSlotLimit}</small>}
+    </div>}
     {missing.size > 0 && atLimit && <p role="status">{full} ({serviceRoleSlotLimit})</p>}
     {missing.size > 0 && catalog.error && <p role="alert">{failed} <button type="button" className="button button-quiet" onClick={catalog.retry}>{translate("events.tryAgain")}</button></p>}
     {[...missing].map(([key, { name, titles }]) => {
       const target = existing.get(targets.get(key) ?? "");
-      const matches = catalog.roles.filter(role => !role.archivedAt && roleKey(role.name) === key);
+      const matches = byRole.get(key)!;
       return <div key={key} className="form-actions">
         <span data-no-translate><strong>{name}</strong> · {titles.join(", ")}</span>
         {onRelink && existing.size > 0 && <>
@@ -73,8 +104,7 @@ export function MissingRunSheetRoles({ plan, positions, catalog, onChange, onRel
         {catalog.loading ? <small>{translate("events.loading")}</small> : !catalog.error &&
           (matches.length ? matches : [undefined]).map(role => <button type="button" key={role?.id ?? key}
             className="button button-secondary" disabled={atLimit || name.length > 80}
-            onClick={() => onChange([...positions, role ? { name: role.name, category: role.category,
-              staffingRoleId: role.id, onlyAssignFromGroups: role.onlyAssignFromGroups } : { name }])}>
+            onClick={() => onChange([...positions, vacancy(name, role)])}>
             {local}{role && <span data-no-translate> · {[role.category, role.name].filter(Boolean).join(" · ")}</span>}
           </button>)}
       </div>;
