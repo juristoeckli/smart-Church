@@ -135,6 +135,7 @@ const announcementSchema = {
           type: "object", required: ["eventId", "contactId", "index", "name"], additionalProperties: false, properties: {
             eventId: { type: "string", format: "uuid" }, contactId: { type: "string", format: "uuid" },
             index: { type: "integer", minimum: 0 }, name: { type: "string", minLength: 1, maxLength: 512 },
+            expectedCategory: { type: "string", maxLength: 512 }, expectedRoleId: { type: "string", maxLength: 128 },
             expectedResponse: { enum: ["accepted", "pending"] },
           },
         } },

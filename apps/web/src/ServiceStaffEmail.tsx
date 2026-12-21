@@ -125,7 +125,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   const [limitToRoster, setLimitToRoster] = useState(true);
   const slotKey = (item: ServiceEvent, index: number) => {
     const position = item.positions![index];
-    return JSON.stringify([item.id, index, position.contactId, position.name, position.staffingRoleId]);
+    return JSON.stringify([item.id, index, position.contactId, position.name, position.staffingRoleId, position.category?.trim()]);
   };
   const matchPosition = reminder
     ? (role: ServicePosition, item: ServiceEvent, index: number) =>
@@ -226,8 +226,10 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   const included = (slot: typeof assignments[number]) => !excludedSlots.has(slotKey(slot.event, slot.index));
   const needsDuty = scopedDuties && personIds.some(id => eventChoices.get(id)?.some(eventId =>
     !pendingByDate.get(dateKey(id, eventId))?.some(included)));
-  const pendingDuties = scopedDuties ? assignments.filter(included).flatMap(({ event, index, contactId, name, response }) =>
-    eventChoices.get(contactId)?.includes(event.id) ? [{ eventId: event.id, index, contactId, name, ...(confirmedOnly || (mixed && response === "accepted") ? { expectedResponse: "accepted" } : {}) }] : []) : undefined;
+  const pendingDuties = scopedDuties ? assignments.filter(included).flatMap(({ event, index, contactId, name, response, category }) =>
+    eventChoices.get(contactId)?.includes(event.id) ? [{ eventId: event.id, index, contactId, name,
+      expectedCategory: category, expectedRoleId: event.positions?.[index]?.staffingRoleId ?? "",
+      ...(confirmedOnly || (mixed && response === "accepted") ? { expectedResponse: "accepted" } : {}) }] : []) : undefined;
   const recipientEvents = matchPosition || personIds.some(id => dateChoices.has(id))
     ? personIds.map(contactId => ({ contactId, eventIds: eventChoices.get(contactId)! })) : undefined;
   const datePrompt = ({

@@ -161,6 +161,14 @@ const id = "7b6d2ab0-aab0-4bd2-83ae-16859991caaa";
   const accepted = current({ pending: false, accepted: true });
   assert.equal(normalizeStaffEmailScope({ ...scope, pendingDuties: [{ ...slot, expectedResponse: "declined" }] }), null);
   assert.deepEqual(normalizeStaffEmailScope({ ...scope, pendingDuties: [confirmed] }).pendingDuties, [confirmed]);
+  const scoped = { ...confirmed, expectedCategory: "Tech", expectedRoleId: id };
+  const assigned = { pending: false, accepted: true, category: "Tech", roleId: id };
+  assert.ok(pendingDutiesCurrent([scoped], recipients, current(assigned)));
+  for (const change of [{ category:"Stage" }, { roleId:contactId }, { roleId:null }]) {
+    const changed = current({ ...assigned, ...change });
+    assert.equal(pendingDutiesCurrent([scoped], recipients, changed), false);
+    assert.deepEqual(lines(changed, [scoped]), []);
+  }
   const mixed = [confirmed, { ...slot, index: 3 }];
   assert.ok(pendingDutiesCurrent(mixed, recipients, accepted));
   assert.deepEqual(lines(accepted, mixed), ["• Audio · #3 · Confirmed", "• Audio · #4 · Awaiting response"]);

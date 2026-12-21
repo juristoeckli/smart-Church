@@ -257,7 +257,7 @@ async function check() {
   if (!requests[before]?.eventStaff.includeDuties || slots?.length !== 1 || slots[0].eventId !== "Second" || slots[0].contactId !== "Lee" ||
     slots[0].index !== 1 || slots[0].name !== "Band" || requests[0].eventStaff.pendingDuties) throw Error("Wrong pending guard");
   const confirmed = { ...events[1], positions: [
-    { name: "Audio", contactId: "Lee", sourceResponseStatus: "accepted" },
+    { name: "Audio", contactId: "Lee", sourceResponseStatus: "accepted", category:"Tech", staffingRoleId:"sound" },
     { name: "Band", contactId: "Lee", responseStatus: "pending" },
     { name: "Video", contactId: "Lee", responseStatus: "accepted" }
   ] };
@@ -274,7 +274,7 @@ async function check() {
   document.querySelector('button[type="submit"]').click();
   await tick();
   const guarded = requests.at(-1)?.eventStaff.pendingDuties;
-  if (guarded?.length !== 1 || guarded[0].index !== 0 || guarded[0].expectedResponse !== "accepted")
+  if (guarded?.length !== 1 || guarded[0].index !== 0 || guarded[0].expectedCategory !== "Tech" || guarded[0].expectedRoleId !== "sound" || guarded[0].expectedResponse !== "accepted")
     throw Error("Confirmed duty missing response guard");
   root.render(<ServiceStaffEmail key="mixed" event={confirmed} events={[confirmed]} contacts={contacts}
     dutyScope="mixed" initialEventIds={["Second"]} rosterMatches={(_, item, index) => index < 2}

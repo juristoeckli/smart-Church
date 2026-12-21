@@ -1720,7 +1720,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     const dates = [...new Map(slots.map(({ event }) => [event.id, event])).values()];
     if (!dates.length || dates.length > 10) return onNotice(translate("events.markedMailLimit"));
     const key = (position: ServicePosition, item: ServiceEvent, index: number) =>
-      JSON.stringify([item.id, index, position.contactId, position.name, position.staffingRoleId,
+      JSON.stringify([item.id, index, position.contactId, position.name, position.staffingRoleId, position.category?.trim(),
         position.responseStatus ?? position.sourceResponseStatus ?? "pending"]);
     const selected = new Set(slots.map(({ event, index }) => key(event.positions![index], event, index)));
     setRosterMail({ department: departmentId, ids: dates.map(item => item.id), dutyScope: response,

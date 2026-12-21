@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import type { EventStaffMailScope, PendingDuty } from "./event-staff-mail.js";
+import { matchesSelectedDuty, type EventStaffMailScope, type PendingDuty } from "./event-staff-mail.js";
 
 const maxEvents = 10;
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -39,13 +39,12 @@ export function staffRecipientEvents(eventIds: readonly string[], personIds: rea
 
 export function pendingDutiesCurrent(slots: readonly PendingDuty[] | undefined,
   recipients: ReadonlyMap<string, readonly string[]>,
-  events: ReadonlyMap<string, { duties: readonly { index: number; name: string | null; contactId: string; pending: boolean; accepted?: boolean }[] }>) {
+  events: ReadonlyMap<string, { duties: readonly Parameters<typeof matchesSelectedDuty>[1][] }>) {
   if (!slots) return true;
   const covered = new Set<string>();
   for (const slot of slots) {
     if (!recipients.get(slot.contactId)?.includes(slot.eventId) ||
-      !events.get(slot.eventId)?.duties.some(duty => duty.index === slot.index && duty.name === slot.name &&
-        duty.contactId === slot.contactId && (slot.expectedResponse === "accepted" ? duty.accepted : duty.pending))) return false;
+      !events.get(slot.eventId)?.duties.some(duty => matchesSelectedDuty(slot, duty))) return false;
     covered.add(slot.contactId + ":" + slot.eventId);
   }
   return [...recipients].every(([id, dates]) => dates.every(date => covered.has(id + ":" + date)));
@@ -66,6 +65,8 @@ export function normalizeStaffEmailScope(value: unknown): EventStaffMailScope | 
   if (slots !== undefined && (!Array.isArray(slots) || !slots.length || slots.length > 400 ||
     slots.some(slot => !slot || typeof slot.eventId !== "string" || !eventIds.includes(slot.eventId) ||
       typeof slot.contactId !== "string" || !uuid.test(slot.contactId) || !Number.isInteger(slot.index) ||
+      (slot.expectedCategory !== undefined && typeof slot.expectedCategory !== "string") ||
+      (slot.expectedRoleId !== undefined && typeof slot.expectedRoleId !== "string") ||
       (slot.expectedResponse !== undefined && !["accepted", "pending"].includes(slot.expectedResponse)) ||
       slot.index < 0 || typeof slot.name !== "string" || !slot.name.trim()))) return null;
   return eventIds.length === scope.eventIds.length ? {

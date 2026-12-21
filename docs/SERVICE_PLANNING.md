@@ -44,6 +44,23 @@ An event manager can choose one location People record and assign that volunteer
 
 In the event list and roster matrix, managers can mark several events and assign one volunteer to a catalog role across them. The preview identifies unavailable events, occupied and repeated slots, and scheduling or qualification conflicts. Choose a slot for repeated roles, whether to skip or replace occupied slots, and whether to request or confirm the assignments. The server rechecks the preview before applying the batch. Replaced assignments preserve request history and cancel pending swaps for the replaced slots.
 
+## Review several services in the roster
+
+Open **Services & Events**, select **Roster**, then expand **Role coverage** and choose **Positions by event**. Counts cover visible positions in the current event list. Cancelled services are excluded.
+
+- Choose **Pending and confirmed** to prepare one update for both groups. Under **Filter by team and role**, select whole teams or individual roles. Audio in two different teams can be selected separately. Changing the filter clears the prior selection. If you remove the last role, choose **Show all roles** to restore the list.
+- Use **Confirmed** to see the last visible confirmed-duty reminder. An absent timestamp can also mean you lack permission to see it. Imported events have a separate filter.
+- Use **Duties without a visible contact** to check name-only assignments. The follow-up CSV is separate from the email eligibility report. A linked contact may still be ineligible for email.
+- Select linked duties, choose **Review email for selected duties**, then check the recipients and their dates in the composer. Review the preview before sending. Each email batch allows up to 10 events, 100 people and 400 duties. If a selected role changes teams or the response changes, refresh the roster and prepare a new preview.
+
+### Check run-sheet assignments
+
+In **Run sheet cues by role**, choose **With visible cues**. Open a timed item to see it in the run sheet. Expand **Team notes** for local and imported notes matching that team and item. Selecting a note opens its column without changing your saved preference. Notes stay out of roster CSV and printouts.
+
+**Run-sheet roles without a position** lists roles mentioned in the plan that have no matching position, even when the service has no positions yet. An existing vacant position already counts as a match. Filter by source and role to export affected items for follow-up.
+
+For local events, use **Review new vacancy** for one catalog match. For several matches, open **Prepare vacancies**, choose **Select unique matches**, then choose the team for any ambiguous names. Review the editor before saving. To verify the workflow without changing the event, cancel the editor. Imported services must be corrected at their source.
+
 ## Staffing slot counts
 
 Set the number of people needed for each catalog role in an event or its reusable template. Additional slots inherit the first slot’s category, qualifications, and swap setting. Reducing a count removes unassigned slots first. Clear any additional assignments individually before reducing the count further. Run-sheet items stay linked to a role while any slot with that name remains. New recurring gatherings use the same slot counts throughout the series. When Calendar generates an event or a series from a service-plan template, the manager can adjust the role counts for that generation and keep the original template.

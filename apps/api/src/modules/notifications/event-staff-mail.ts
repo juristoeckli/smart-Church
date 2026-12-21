@@ -9,7 +9,7 @@ import { worshipSongCategoryAccessSql } from "../../worship-song-category-access
 import type { StaffEmailRecipient } from "./staff-email-format.js";
 
 // Existing drafts without an expected response always require a pending request.
-export type PendingDuty = { expectedResponse?: "accepted" | "pending"; eventId: string; contactId: string; index: number; name: string };
+export type PendingDuty = { expectedCategory?: string; expectedRoleId?: string; expectedResponse?: "accepted" | "pending"; eventId: string; contactId: string; index: number; name: string };
 export type EventStaffMailScope = { pendingDuties?: PendingDuty[]; eventIds: string[]; includeAgendaLinks: boolean; includeAttachmentLinks?: boolean; includeSongList?: boolean; includeDuties?: boolean; includeDutyLinks?: boolean; format?: "rich" };
 
 export async function loadStaffEmailRecipients(db: Pick<PoolClient, "query">, departmentId: string, contactIds: readonly string[]) {
@@ -32,7 +32,7 @@ const eligiblePositions = `
    AND ${identifiableAssignmentSql("position.item", "$3", "$4")}`;
 
 const eligibleStaffSql = `SELECT DISTINCT person.id ${eligiblePositions}`;
-type StaffDuty = { index: number; pending: boolean; contactId: string; name: string | null; accepted: boolean; canRespond: boolean };
+type StaffDuty = { category?: string | null; roleId?: string | null; index: number; pending: boolean; contactId: string; name: string | null; accepted: boolean; canRespond: boolean };
 type EventStaffMail = { duties: StaffDuty[]; id: string; title: string; eventDate: string; startTime: string | null; hasAgenda: boolean; staffIds: Set<string> };
 
 export async function loadEventStaffMail(
@@ -58,6 +58,7 @@ export async function loadEventStaffMail(
       CASE WHEN jsonb_typeof(event.time_plan)='array' THEN jsonb_array_length(event.time_plan)>0 ELSE false END AS "hasAgenda",
       (SELECT COALESCE(jsonb_agg(jsonb_build_object(
         'contactId',person.id,'name',position.item->>'name','index',position.ordinal-1,
+        'category',position.item->>'category','roleId',position.item->>'staffingRoleId',
         'pending',COALESCE(response.status,position.item->>'sourceResponseStatus','pending')='pending',
         'canRespond',event.source_system IS NULL AND COALESCE(position.item->>'churchToolsManaged','false')='false'
           AND COALESCE(response.status,position.item->>'sourceResponseStatus','pending')='pending',
@@ -166,10 +167,16 @@ function staffEventLabel(event: EventStaffMail) {
     .filter(Boolean).join(" · ");
 }
 
+export function matchesSelectedDuty(slot: PendingDuty, duty: Omit<StaffDuty, "canRespond" | "accepted"> & { accepted?: boolean }) {
+  return slot.contactId === duty.contactId && slot.index === duty.index && slot.name === duty.name &&
+    (slot.expectedCategory === undefined || slot.expectedCategory === (duty.category ?? "").trim()) &&
+    (slot.expectedRoleId === undefined || slot.expectedRoleId === (duty.roleId ?? "")) &&
+    (slot.expectedResponse === "accepted" ? duty.accepted === true : duty.pending);
+}
+
 function includedDuty(duty: StaffDuty, eventId: string, contactId: string, selection?: readonly PendingDuty[]) {
   return duty.contactId === contactId && (!selection || selection.some(slot =>
-    slot.contactId === contactId && slot.eventId === eventId && slot.index === duty.index && slot.name === duty.name &&
-    (slot.expectedResponse === "accepted" ? duty.accepted : duty.pending)));
+    slot.eventId === eventId && matchesSelectedDuty(slot, duty)));
 }
 
 export function staffDutyText(events: ReadonlyMap<string, EventStaffMail>, eventIds: readonly string[], contactId: string, language: UserLanguage,

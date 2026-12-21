@@ -150,6 +150,15 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   assert.equal(pendingDutiesCurrent(pendingDuty, addresses, afterReply), false);
   const confirmedDuty = [{ ...pendingDuty[0], expectedResponse: "accepted" }];
   assert.ok(pendingDutiesCurrent(confirmedDuty, addresses, afterReply));
+  const snapshot = afterReply.get(eventId).duties.find(duty => duty.index === 3);
+  const lockedTeam = [{ ...confirmedDuty[0], expectedCategory: snapshot.category?.trim() ?? "", expectedRoleId: snapshot.roleId ?? "" }];
+  assert.ok(pendingDutiesCurrent(lockedTeam, addresses, afterReply));
+  await db.query("SAVEPOINT switch_team");
+  await db.query("UPDATE service_events SET positions=jsonb_set(positions,'{3,category}',to_jsonb('Different team'::text)) WHERE id=$1", [eventId]);
+  const changedTeam = await loadEventStaffMail(db,dept,[eventId],true);
+  assert.equal(pendingDutiesCurrent(lockedTeam, addresses, changedTeam), false);
+  assert.ok(pendingDutiesCurrent(confirmedDuty, addresses, changedTeam));
+  await db.query("ROLLBACK TO SAVEPOINT switch_team");
   const confirmationText = staffDutyText(afterReply, [eventId], people[0], "en", confirmedDuty);
   assert.match(confirmationText, /Band.*Confirmed/);
   assert.equal(confirmationText.split("\n").filter(line => line.startsWith("•")).length, 1);
