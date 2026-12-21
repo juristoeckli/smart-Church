@@ -156,6 +156,13 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
     unfilled: translate("events.unassigned"), declined: translate("events.declined"), awaiting: translate("events.awaitingResponse"),
   };
   const issueOptions = new Map<string, string>();
+  const affected = rows.filter(row => row.staffingIssues?.length).length;
+  if (affected) {
+    const label = { en: "All staffing issues", de: "Alle offenen Dienstfragen",
+      fr: "Tous les problèmes d’affectation", it: "Tutti i problemi di assegnazione" }[getActiveLanguage()];
+    issueOptions.set("issue:all", label + " (" + affected + ")");
+  }
+  const matchesIssue = (issue: CueStaffingIssue) => assignment === "issue:all" || assignment === "issue:" + issue.kind;
   for (const [kind, label] of Object.entries(issueLabels)) {
     const count = rows.filter(row => row.staffingIssues?.some(issue => issue.kind === kind)).length;
     if (count) issueOptions.set("issue:" + kind, label + " (" + count + ")");
@@ -194,7 +201,7 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
     if (row.section) section = row.section;
     const id = row.itemId;
     if (assignment === "mine" && !row.mine) continue;
-    if (assignment.startsWith("issue:") && !row.staffingIssues?.some(issue => assignment === "issue:" + issue.kind)) continue;
+    if (assignment.startsWith("issue:") && !row.staffingIssues?.some(matchesIssue)) continue;
     if (assignment.startsWith("person:") && !row.people?.some(person => "person:" + person.id === assignment)) continue;
     if (assignment.startsWith("role:") && !row.roles?.some(role => "role:" + roleKey(role) === assignment)) continue;
     if (filterNotes && (!id || !(local.some(column => notes.has(noteKey(id, column.key)))
@@ -384,8 +391,8 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
             }
           }}>
             <td>{row.time}</td><td>{row.duration}</td><th scope="row">{row.item}</th><td>{row.responsibility}
-              {assignment.startsWith("issue:") && row.staffingIssues?.filter(issue => assignment === "issue:" + issue.kind)
-                .map(({ kind, open, label }) => <small key={label} data-no-translate>{issueLabels[kind]} · {open
+              {assignment.startsWith("issue:") && row.staffingIssues?.filter(matchesIssue)
+                .map(({ kind, open, label }) => <small key={kind + ":" + label} data-no-translate>{issueLabels[kind]} · {open
                   ? <button type="button" className="staffing-person-link" onClick={e => open(e.currentTarget)}>{label}</button>
                   : label}</small>)}
             </td>

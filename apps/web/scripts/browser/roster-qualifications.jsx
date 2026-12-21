@@ -85,6 +85,22 @@ async function test() {
   const personal = document.querySelector('#event-detail-agenda option[value="mine"]').closest("select");
   if (personal.querySelectorAll('option[value^="person:"]').length !== 1 || !personal.querySelector('[value="person:lee"]'))
     throw Error("Direct and role assignments should share one person");
+  personal.value = "issue:all";
+  personal.dispatchEvent(new Event("change", { bubbles: true }));
+  await tick();
+  const affected = [...document.querySelectorAll("tr[data-cue-index]")];
+  if (personal.selectedOptions[0]?.textContent !== "All staffing issues (2)" || affected.length !== 2 ||
+      !["No matching position · Stage", "Declined · Band · #1", "Awaiting response · Video · #4", "Unassigned · Audio · #3"]
+        .every(label => affected[0].textContent.includes(label)) ||
+      affected.some(row => /Private song|Unassigned · Guest/.test(row.textContent))) throw Error("Incorrect combined review");
+  let exported;
+  URL.createObjectURL = value => { exported = value; return "blob:test"; };
+  HTMLAnchorElement.prototype.click = () => {};
+  [...document.querySelectorAll("#event-detail-agenda button")].find(b => b.textContent.includes("Export my view")).click();
+  const reviewCsv = await exported.text();
+  if (!["No matching position · Stage", "Declined · Band · #1", "Awaiting response · Video · #4", "Unassigned · Audio · #3"]
+      .every(label => reviewCsv.includes(label)) || /Private song|Unassigned · Guest/.test(reviewCsv))
+    throw Error("Incorrect combined export " + reviewCsv);
   for (const [kind, count, label] of [["missing", 1, "No matching position · Stage"], ["declined", 1, "Declined · Band · #1"],
     ["awaiting", 1, "Awaiting response · Video · #4"], ["unfilled", 2, "Unassigned · Audio · #3"]]) {
     personal.value = "issue:" + kind;
