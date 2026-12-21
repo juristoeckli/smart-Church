@@ -29,19 +29,20 @@ type Props = {
   positions: Position[];
   groupId?: string;
   contacts: readonly Contact[];
+  labels?: ReadonlyMap<string, string>;
   selectedId: string;
   disabled: boolean;
   onChoose: (id: string) => void;
   t: (message: string) => string;
 };
 
-export function EventStaffingSuggestions({ departmentId, eventId, positions, groupId, contacts, selectedId, disabled, onChoose, t }: Props) {
+export function EventStaffingSuggestions({ departmentId, eventId, positions, groupId, contacts, labels, selectedId, disabled, onChoose, t }: Props) {
   const key = JSON.stringify([departmentId, eventId, groupId ?? "", positions]);
   const [result, setResult] = useState<Result>();
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), [key]);
   const current = result?.key === key ? result : undefined;
-  const available = new Map(contacts.map(person => [person.id, [person.firstName, person.lastName].join(" ").trim()]));
+  const available = new Map(contacts.map(person => [person.id, labels?.get(person.id) ?? [person.firstName, person.lastName].join(" ").trim()]));
   const points = new Intl.NumberFormat(getActiveLanguage(), { signDisplay: "exceptZero" });
 
   async function load() {

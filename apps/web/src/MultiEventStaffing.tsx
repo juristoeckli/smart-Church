@@ -11,7 +11,7 @@ import { csvCell } from "./service-exports";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage, translate } from "./i18n";
 import type { ServiceStaffingRole } from "./StaffingRoleCatalog";
-import { ServiceVolunteerOptions, type StaffingCandidateGroup } from "./ServiceVolunteerOptions";
+import { duplicateVolunteerLabels, ServiceVolunteerOptions, type StaffingCandidateGroup } from "./ServiceVolunteerOptions";
 import { restrictedStaffingRoleIds, useStaffingRoleCandidates } from "./staffing-role-candidates";
 
 const endpoint = "/api/events/staffing-bulk";
@@ -451,25 +451,6 @@ function StaffingRotation({ dates, choose }: {
     <button type="button" className="button button-secondary" disabled={!matches.length || matches.length === dates.length}
       onClick={() => { setFrom(start); choose(matches.map(item => item.id)); }}>{keep} ({matches.length})</button>
   </details>;
-}
-
-function duplicateVolunteerLabels(people: Contact[]) {
-  const groups = new Map<string, Contact[]>();
-  for (const person of people) {
-    const key = personName(person).normalize("NFC").trim().replace(/\s+/gu, " ").toLowerCase();
-    const group = groups.get(key) ?? [];
-    group.push(person);
-    groups.set(key, group);
-  }
-  const labels = new Map<string, string>();
-  for (const [name, group] of groups) {
-    if (name && group.length === 1) continue;
-    let length = 6;
-    const limit = Math.max(...group.map(person => person.id.length));
-    while (length < limit && new Set(group.map(person => person.id.slice(0, length))).size < group.length) length++;
-    for (const person of group) labels.set(person.id, [personName(person).trim(), "#" + person.id.slice(0, length)].filter(Boolean).join(" · "));
-  }
-  return labels;
 }
 
 export function MultiEventStaffing({ openProfile, qualifications = [], schedule, onOpenSlot, coverageRoleId, fixedSlots, eventIds, markedEvents, roles, contacts, groups, departmentId, csrfToken, t, onApplied }: {

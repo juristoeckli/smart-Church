@@ -1,3 +1,5 @@
+import { duplicateVolunteerLabels, ServiceVolunteerOptions } from "../../src/ServiceVolunteerOptions";
+import { EventStaffingSuggestions } from "../../src/EventStaffingSuggestions";
 import { MultiEventStaffing } from "../../src/MultiEventStaffing";
 import React from "react";
 import { flushSync } from "react-dom";
@@ -617,6 +619,26 @@ async function check() {
   window.fetch = beforePreview;
   if (previewPerson !== "abcdef222" || !replacements.textContent.includes("Chris Lee · #abcdef2"))
     throw Error("Replacement preview lost contact reference");
+  const labels = duplicateVolunteerLabels([...duplicates, {...duplicates[1], id:"abcdef233", archivedAt:"2026-01-01"}]);
+  const eligible = duplicates.slice(1);
+  let chosen;
+  const positions = [{index:1,name:"Audio"}];
+  window.fetch = async () => Response.json({positions,total:2,
+    candidates:duplicates.map(person => ({contactId:person.id,score:10,reasons:[]}))});
+  flushSync(() => root.render(<div className="single-volunteer-test">
+    <select><ServiceVolunteerOptions contacts={eligible} labels={labels} roles={[]} groups={[]} positions={positions} t={s=>s} /></select>
+    <EventStaffingSuggestions contacts={eligible} labels={labels} eventId="0" departmentId="site"
+      positions={positions} t={s=>s} onChoose={id=>{chosen=id;}} selectedId="" disabled={false} />
+  </div>));
+  const single = document.querySelector(".single-volunteer-test");
+  single.querySelector("button").click();
+  const suggestion = await until(() => single.querySelector("li button"));
+  window.fetch = beforePreview;
+  suggestion.click();
+  if (chosen !== "abcdef222" || single.querySelectorAll("li").length !== 1 ||
+      single.querySelector("option").textContent !== "Chris Lee · #abcdef2" ||
+      single.querySelector("strong").textContent !== "Chris Lee · #abcdef2")
+    throw Error("Filtered suggestions changed visible identity");
   const series = Array.from({ length: 42 }, (_, i) => ({ ...dates[0], id: "series-" + i,
     eventDate: new Date(Date.UTC(2028, 0, i + 1)).toISOString().slice(0, 10) })).reverse();
   let changedTarget;
@@ -624,7 +646,7 @@ async function check() {
     eventIds={series.map(item => item.id)} roles={[{ id: "audio", name: "Audio" }]}
     groups={[]} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example" }]} departmentId="site" csrfToken="test" t={key => key} />);
   renderSeries(series);
-  const planner = await until(() => !duplicatePanel.isConnected && document.querySelector(".event-multi-staffing"));
+  const planner = await until(() => !single.isConnected && document.querySelector(".event-multi-staffing"));
   planner.querySelector("summary").click();
   (await until(() => planner.querySelector(".event-staffing-dates summary"))).click();
   const batchRequests = [];

@@ -15,7 +15,7 @@ import { EventOrganizerRegistration } from "./EventOrganizerRegistration";
 import { EventParticipantUpdates } from "./EventParticipantUpdates";
 import { ServiceEventChat } from "./ServiceEventChat";
 import { StaffingRoleCatalog, StaffingRolePicker, useServiceStaffingRoles, type ServiceStaffingRole } from "./StaffingRoleCatalog";
-import { ServiceVolunteerOptions, type StaffingCandidateGroup } from "./ServiceVolunteerOptions";
+import { duplicateVolunteerLabels, ServiceVolunteerOptions, type StaffingCandidateGroup } from "./ServiceVolunteerOptions";
 import { orderStaffingPositions } from "./staffing-role-display";
 import { EventDutyRequestHistory } from "./EventDutyRequestHistory";
 import { DutyReminderTime } from "./DutyReminderTime";
@@ -533,6 +533,7 @@ function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, roste
     : unfilled.filter(({ positionIndex }) => selectedIndices.includes(positionIndex))
       .map(({ positionIndex, position }) => ({ index: positionIndex, name: position.name }));
   const groupFilter = staffingGroups.find((group) => group.id === staffingGroupId);
+  const volunteerLabels = useMemo(() => duplicateVolunteerLabels(contacts), [contacts]);
   const eligibleContacts = contacts.filter((person) => !person.archivedAt && (!isReplacement || person.id !== expectedContactId) && (!staffingGroupId || groupFilter?.memberIds.has(person.id))
     && hasQualifications(person.id, requiredForSelection, qualifications, event.eventDate) && groupCandidates.allowed(person.id));
   const guest = guestName.trim();
@@ -597,13 +598,13 @@ function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, roste
     </select></label>}
     {groupCandidates.incomplete && <p role="status">{translate(groupCandidates.loading ? "events.strictGroupsLoading" : "events.strictGroupsUnavailable")} {!groupCandidates.loading && <button type="button" onClick={groupCandidates.retry}>{translate("events.strictGroupsRetry")}</button>}</p>}
     {staffingGroupId && !eligibleContacts.length && <p role="status">No eligible volunteers match this group and the selected roles.</p>}
-    {canManage && suggestedPositions.length > 0 && <EventStaffingSuggestions departmentId={departmentId} eventId={event.id} positions={suggestedPositions}
+    {canManage && suggestedPositions.length > 0 && <EventStaffingSuggestions labels={volunteerLabels} departmentId={departmentId} eventId={event.id} positions={suggestedPositions}
       groupId={staffingGroupId || undefined} contacts={eligibleContacts} selectedId={contactId}
       disabled={busy || staleReplacement} onChoose={chooseContact} t={translateEventText} />}
     <label>{isReplacement ? "Replacement volunteer" : "Volunteer"}<select autoFocus={directRoleIndex !== undefined} value={contactId} onChange={(change) => chooseContact(change.target.value)}><option value="">Choose a volunteer</option>
-      <ServiceVolunteerOptions contacts={eligibleContacts} positions={selectedPositions} roles={staffingRoles} groups={staffingGroups}
+      <ServiceVolunteerOptions labels={volunteerLabels} contacts={eligibleContacts} positions={selectedPositions} roles={staffingRoles} groups={staffingGroups}
         unavailableContact={contactId && !candidate ? { id: contactId,
-          name: unavailableCandidate ? unavailableCandidate.firstName + " " + unavailableCandidate.lastName : translateEventText("Selected volunteer"),
+          name: unavailableCandidate ? volunteerLabels.get(unavailableCandidate.id) ?? unavailableCandidate.firstName + " " + unavailableCandidate.lastName : translateEventText("Selected volunteer"),
           reason: "Unavailable" } : undefined} t={translateEventText} />
     </select>{requiredForSelection.length > 0 && <small>Showing only volunteers with every qualification needed for the selected roles.</small>}</label>
     {canSetGuest && <label>{translateEventText("Guest name")}<input maxLength={160} value={guestName} disabled={busy}
@@ -636,7 +637,7 @@ function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, roste
           </li>)}</ul>)}
       <p>{context.nextDuty ? <>{translateEventText("Next duty from this service date")}: {formatEventDate(context.nextDuty.event.eventDate)} · {context.nextDuty.event.title} · {context.nextDuty.position.name} · {translateEventText(context.nextDuty.status)}</> : translateEventText("No duty from this service date in the loaded roster.")}</p>
       {csrfToken && <button className="button button-secondary" type="button" onClick={() => setCandidatePreferences({
-        id: candidate.id, name: [candidate.firstName, candidate.lastName].filter(Boolean).join(" "),
+        id: candidate.id, name: volunteerLabels.get(candidate.id) ?? [candidate.firstName, candidate.lastName].filter(Boolean).join(" "),
         staffingRoleId: targetPosition?.staffingRoleId ?? selectedPositions[0]?.staffingRoleId,
       })}>{translateEventText("Duty preferences")}</button>}
       <EventDutyRequestHistory key={candidate.id} departmentId={departmentId} eventId={event.id} contactId={candidate.id} revision={event} t={translateEventText} />
@@ -878,6 +879,7 @@ export function ServicesEvents(props: Parameters<typeof LocationServicesEvents>[
 }
 
 function LocationServicesEvents({ departmentId, accountId, departmentLocation, departmentTimeZone, csrfToken, contacts, canManage, canConfigureDutyReminders = false, worshipFileAccess, canViewChurchToolsAttachments = false, canViewChurchToolsArrangementFiles = false, canLookupSongSelect = false, onOpenCcliReport, canEmailStaff, canInviteEventChat, onOpenStaffProfile, onOpenAbsenceConflicts, onOpenEventChat, onOpenCalendarAppointment, onOpenSignupGroup, onOpenDescriptionReference, onNotice, linkedSongNavigation, songSearchNavigation, onLinkedSongHandled, linkedEventNavigation, onLinkedEventHandled }: { departmentId: string; accountId?: string; departmentLocation: string; departmentTimeZone: string; csrfToken: string; contacts: Contact[]; canManage: boolean; canConfigureDutyReminders?: boolean; worshipFileAccess?: { canUpload: boolean }; canViewChurchToolsAttachments?: boolean; canViewChurchToolsArrangementFiles?: boolean; canLookupSongSelect?: boolean; onOpenCcliReport?: () => void; canEmailStaff?: boolean; canInviteEventChat?: boolean; onOpenStaffProfile?: (id: string) => void; onOpenAbsenceConflicts?: (origin?: { id: string; title: string; eventDate: string }) => void; onOpenEventChat?: (conversationId: string) => void; onOpenCalendarAppointment?: (target: import("./module-registry").CalendarAppointmentTarget) => void; onOpenSignupGroup?: (groupId: string) => void; onOpenDescriptionReference?: (reference: EventDescriptionReference) => void; onNotice: (message: string) => void; linkedSongNavigation?: { id: string; requestId: number } | null; songSearchNavigation?: DirectorySearchNavigation; onLinkedSongHandled?: (requestId: number) => void; linkedEventNavigation?: { id: string; requestId: number; cueTarget?: import("./module-registry").EventCueTarget; roleTarget?: import("./module-registry").EventRoleTarget; openAttachments?: boolean; openDuties?: boolean; dutyNumbers?: number[]; linkedCueId?: string; positionLink?: { number: number; revision?: string; roleId?: string }; openPositions?: boolean } | null; onLinkedEventHandled?: (requestId: number) => void }) {
+  const volunteerLabels = useMemo(() => duplicateVolunteerLabels(contacts), [contacts]);
   const staffNames = useMemo(() => staffingDirectory(contacts), [contacts]);
   const [eventRecords, setEvents] = useState<ServiceEvent[]>([]);
   const events = useMemo(() => eventRecords.map(event => withVisiblePastors(event, staffNames, isPastorServiceRole)), [eventRecords, staffNames]);
@@ -1888,12 +1890,12 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     const current = currentId ? contacts.find((person) => person.id === currentId) : undefined;
     const unavailableContact = currentId && !eligible.some((person) => person.id === currentId) ? {
       id: currentId,
-      name: current ? current.firstName + " " + current.lastName : position.assigneeName ?? translateEventText("Current volunteer"),
+      name: current ? volunteerLabels.get(current.id) ?? current.firstName + " " + current.lastName : position.assigneeName ?? translateEventText("Current volunteer"),
       reason: restrictedRoles.length && !draftRoleCandidates.allowed(currentId, restrictedRoles)
         ? translate("events.strictGroupsExisting")
         : current && !current.archivedAt ? "Missing or expired qualification" : "Unavailable",
     } : undefined;
-    return <ServiceVolunteerOptions contacts={eligible} positions={[position]} roles={staffingRoleCatalog.roles} groups={staffingGroups}
+    return <ServiceVolunteerOptions labels={volunteerLabels} contacts={eligible} positions={[position]} roles={staffingRoleCatalog.roles} groups={staffingGroups}
       unavailableContact={unavailableContact} t={translateEventText} />;
   }
 
