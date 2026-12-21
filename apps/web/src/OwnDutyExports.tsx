@@ -1,5 +1,8 @@
 import { Download, Printer } from "lucide-react";
-import type { ServiceEvent, ServicePosition } from "@smart-church/contracts";
+import { useState } from "react";
+import { getActiveLanguage } from "./i18n";
+import { runSheetRoleCues } from "./RunSheetStaffing";
+import { scheduleServicePlan, type ServiceEvent, type ServicePosition } from "@smart-church/contracts";
 import { csvCell, printHtml } from "./service-exports";
 
 type OwnDuty = {
@@ -10,21 +13,34 @@ type OwnDuty = {
   role: string;
   status: string;
   cancelled: boolean;
+  cues: string[];
 };
 
 export function buildOwnDutyRows(events: readonly ServiceEvent[], matchesPosition: (position: ServicePosition) => boolean, pendingOnly: boolean, formatTime: (event: ServiceEvent) => string): OwnDuty[] {
   return events.flatMap((event) => {
     if (pendingOnly && event.cancelledAt) return [];
+    const plan = event.timePlan ?? [];
+    let roleCues: ReturnType<typeof runSheetRoleCues> | undefined;
     return (event.positions ?? []).flatMap((position) => {
       if (!position.canRespond || !position.contactId || !matchesPosition(position)) return [];
-      const status = position.responseStatus ?? "pending";
+      const status = position.responseStatus ?? position.sourceResponseStatus ?? "pending";
       if (pendingOnly && status !== "pending") return [];
+      if (!roleCues && plan.length && !event.cancelledAt && status !== "declined") {
+        const schedule = event.isAllDay ? null : scheduleServicePlan(plan, event.startTime);
+        roleCues = runSheetRoleCues(plan, (item, index) => {
+          const timing = schedule?.[index];
+          if (!timing) return item.startTime ?? "";
+          const day = timing.dayOffset;
+          return (day ? (day > 0 ? "+" : "") + day + "d " : "") + timing.startTime;
+        });
+      }
       return [{
         date: event.eventDate,
         event: event.title,
         time: formatTime(event),
         location: [event.location, event.room].filter(Boolean).join(" · "),
         role: position.name,
+        cues: status !== "declined" && roleCues ? roleCues(position.name).map(cue => cue.label) : [],
         status: status === "accepted" ? "Confirmed" : status === "declined" ? "Declined" : "Requested",
         cancelled: Boolean(event.cancelledAt),
       }];
@@ -33,21 +49,22 @@ export function buildOwnDutyRows(events: readonly ServiceEvent[], matchesPositio
 }
 
 const headings = ["Date", "Event", "Time", "Location", "My role", "Response", "Event status"];
-const values = (duty: OwnDuty) => [duty.date, duty.event, duty.time, duty.location, duty.role, duty.status, duty.cancelled ? "Cancelled" : ""];
+const columns = (include: boolean) => include ? [...headings, "Run-sheet items"] : headings;
+const values = (duty: OwnDuty, include: boolean) => [duty.date, duty.event, duty.time, duty.location, duty.role, duty.status, duty.cancelled ? "Cancelled" : "", ...(include ? [duty.cues.join("\n")] : [])];
 
-export function ownDutyCsv(rows: readonly OwnDuty[]) {
-  return `\uFEFF${[headings, ...rows.map(values)].map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
+export function ownDutyCsv(rows: readonly OwnDuty[], include = false) {
+  return `\uFEFF${[columns(include), ...rows.map(row => values(row, include))].map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
 }
 
-export function ownDutyPrintHtml(rows: readonly OwnDuty[], departmentLocation: string, pendingOnly: boolean) {
+export function ownDutyPrintHtml(rows: readonly OwnDuty[], departmentLocation: string, pendingOnly: boolean, include = false) {
   const title = pendingOnly ? "My pending duties" : "My service schedule";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title>
     <style>@page{margin:12mm}body{font:12px/1.4 Arial,sans-serif;color:#17211a}h1{font-size:22px}table{width:100%;border-collapse:collapse}
     caption{text-align:left;padding:6px 0}thead{display:table-header-group}tr{break-inside:avoid}
-    th,td{text-align:left;overflow-wrap:anywhere;vertical-align:top;border:1px solid #cfd6d0;padding:6px}th{background:#f1f5f1}
+    td{white-space:pre-line}th,td{text-align:left;overflow-wrap:anywhere;vertical-align:top;border:1px solid #cfd6d0;padding:6px}th{background:#f1f5f1}
     @media print{button{display:none}}</style></head><body><button id="print-own-duty" type="button">Print schedule</button>
-    <h1>${title}</h1><p>${printHtml(departmentLocation)}</p><table><caption>Your selected assignments</caption><thead><tr>${headings.map((heading) => `<th scope="col">${heading}</th>`).join("")}</tr></thead>
-    <tbody>${rows.map((duty) => `<tr>${values(duty).map((value) => `<td>${printHtml(value)}</td>`).join("")}</tr>`).join("")}</tbody></table></body></html>`;
+    <h1>${title}</h1><p>${printHtml(departmentLocation)}</p><table><caption>Your selected assignments</caption><thead><tr>${columns(include).map((heading) => `<th scope="col">${heading}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map((duty) => `<tr>${values(duty, include).map((value) => `<td>${printHtml(value)}</td>`).join("")}</tr>`).join("")}</tbody></table></body></html>`;
 }
 
 export function OwnDutyExports({ rows, departmentLocation, pendingOnly, onNotice }: {
@@ -56,8 +73,11 @@ export function OwnDutyExports({ rows, departmentLocation, pendingOnly, onNotice
   pendingOnly: boolean;
   onNotice: (message: string) => void;
 }) {
+  const [withCues, setWithCues] = useState(false);
+  const available = rows.some(row => row.cues.length);
+  const include = available && withCues;
   function download() {
-    const url = URL.createObjectURL(new Blob([ownDutyCsv(rows)], { type: "text/csv;charset=utf-8" }));
+    const url = URL.createObjectURL(new Blob([ownDutyCsv(rows, include)], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
     link.download = pendingOnly ? "my-pending-duties.csv" : "my-service-schedule.csv";
@@ -75,12 +95,16 @@ export function OwnDutyExports({ rows, departmentLocation, pendingOnly, onNotice
     }
     popup.opener = null;
     popup.document.open();
-    popup.document.write(ownDutyPrintHtml(rows, departmentLocation, pendingOnly));
+    popup.document.write(ownDutyPrintHtml(rows, departmentLocation, pendingOnly, include));
     popup.document.close();
     popup.document.getElementById("print-own-duty")?.addEventListener("click", () => popup.print());
   }
 
   return <>
+    {available && <label><input type="checkbox" checked={include} onChange={e => setWithCues(e.currentTarget.checked)} />
+      {({ en: "Include run-sheet items for my roles", de: "Ablaufpunkte für meine Dienste einschließen",
+        fr: "Inclure les éléments du déroulé pour mes rôles", it: "Includi le voci della scaletta per i miei ruoli" })[getActiveLanguage()]}
+    </label>}
     <button className="button button-secondary" type="button" disabled={!rows.length} onClick={download}><Download size={15} />Export my duties</button>
     <button className="button button-secondary" type="button" disabled={!rows.length} onClick={print}><Printer size={15} />Print my duties</button>
   </>;

@@ -15,6 +15,25 @@ type Visit = {
   current: number;
 };
 
+export function runSheetRoleCues(plan: ServicePlanItem[], timeAt: (item: ServicePlanItem, index: number) => string) {
+  const sections = runSheetSections(plan);
+  const cues = new Map<string, number[]>();
+  plan.forEach((item, index) => {
+    if (item.isSectionHeading || item.songRestricted) return;
+    for (const key of new Set(effectiveServicePlanRoles(item).map(roleKey))) {
+      if (!key) continue;
+      const indices = cues.get(key) ?? [];
+      indices.push(index);
+      cues.set(key, indices);
+    }
+  });
+  return (name: string) => (cues.get(roleKey(name)) ?? []).map(index => {
+    const item = plan[index];
+    const label = ["#" + (index + 1), timeAt(item, index), sections.get(item), item.title].filter(Boolean).join(" · ");
+    return { index, label };
+  });
+}
+
 export function useRunSheetStaffing(event: ServiceEvent | null, timeAt: (item: ServicePlanItem, index: number) => string,
   showCue: (index: number, trigger: HTMLButtonElement) => void) {
   const [visit, setVisit] = useState<Visit>();
@@ -44,26 +63,15 @@ export function useRunSheetStaffing(event: ServiceEvent | null, timeAt: (item: S
   }, [active, visit]);
 
   const plan = event?.timePlan ?? [];
-  const sections = runSheetSections(plan);
-  const cues = new Map<string, number[]>();
-  plan.forEach((item, index) => {
-    if (item.isSectionHeading || item.songRestricted) return;
-    for (const key of new Set(effectiveServicePlanRoles(item).map(roleKey))) {
-      if (!slotsByRole.has(key)) continue;
-      const indices = cues.get(key) ?? [];
-      indices.push(index);
-      cues.set(key, indices);
-    }
-  });
+  const roleCues = runSheetRoleCues(plan, timeAt);
 
   function items(name: string) {
-    const indices = cues.get(roleKey(name));
-    if (!indices) return null;
+    const indices = roleCues(name);
+    if (!indices.length) return null;
     return <details className="staffing-role-description">
       <summary>{({ en: "Run-sheet items for this role", de: "Ablaufpunkte für diesen Dienst", fr: "Éléments du déroulé pour ce rôle", it: "Voci della scaletta per questo ruolo" })[getActiveLanguage()]} ({indices.length})</summary>
-      {indices.map(index => {
+      {indices.map(({ index, label }) => {
         const item = plan[index];
-        const label = ["#" + (index + 1), timeAt(item, index), sections.get(item), item.title].filter(Boolean).join(" · ");
         return <div key={item.agendaItemId ?? index}>
           <button type="button" className="staffing-person-link" data-no-translate onClick={e => {
             setVisit(undefined);

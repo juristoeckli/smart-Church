@@ -1,6 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { MissingRunSheetRoles } from "../../src/MissingRunSheetRoles";
+import { buildOwnDutyRows, ownDutyCsv, ownDutyPrintHtml } from "../../src/OwnDutyExports";
 import { EventAgendaGroupNotes } from "../../src/EventAgendaGroupNotes";
 import { SongTimingReview, servicePlanArrangementPatch, servicePlanSongPatch } from "../../src/WorshipArrangementDuration";
 import { PersonalRunSheets, LiveRunSheet } from "../../src/LiveRunSheet";
@@ -164,6 +165,23 @@ async function check() {
   await waitFor(() => document.querySelectorAll("ol li").length === 2);
   if (document.querySelector("ol li div button") || document.querySelectorAll("#event-detail-songs select").length > 1) throw Error("Unexpected profile link without navigation access");
   if (document.querySelector('#event-detail-songs option[value="mine"]')) throw Error("Unlinked viewer has personal duties");
+  const personalEvent = { title: "Sunday", eventDate: "2099-01-01", startTime: "00:05",
+    positions: [{ name: "Audio", canRespond: true, contactId: "self" },
+      { name: "Band", canRespond: true, contactId: "self", responseStatus: "declined" }],
+    timePlan: [
+      { timing: "before-service", title: "Line <check>", durationMinutes: 10, responsiblePositions: ["Audio", "audio"] },
+      { timing: "service", title: "Hidden track", position: "Audio", songRestricted: true, durationMinutes: 3 },
+      { timing: "service", title: "Talk", position: "Audio", durationMinutes: 5, notes: "Private text" },
+      { timing: "service", title: "Practice", position: "Band", durationMinutes: 4 },
+    ] };
+  const exportedDuties = buildOwnDutyRows([personalEvent], () => true, false, event => event.startTime);
+  if (exportedDuties.length !== 2 || exportedDuties[0].cues.length !== 2 || exportedDuties[1].cues.length ||
+      ownDutyCsv(exportedDuties).includes("Line <check>")) throw Error("Incorrect duty cue selection");
+  for (const output of [ownDutyCsv(exportedDuties, true), ownDutyPrintHtml(exportedDuties, "Demo", false, true)]) {
+    if (!output.includes("#1 · -1d 23:55 · Line") || !output.includes("#3 · 00:08 · Talk") ||
+        /Practice|Hidden track|Private text/.test(output)) throw Error("Incorrect duty export " + output.slice(-360));
+  }
+  if (!ownDutyPrintHtml(exportedDuties, "Demo", false, true).includes("Line &lt;check&gt;")) throw Error("Unsafe cue title");
   const previousFetch = window.fetch;
   window.fetch = async url => url.includes("agenda-group-notes") ? previousFetch(url) : Response.json({ active: { mode: "running", title: "Opening block", index: 0, remainingMs: null } });
   root.render(<LiveRunSheet expanded event={{ id: "test", title: "Sunday", eventDate: "2099-01-01", startTime: "10:00",
