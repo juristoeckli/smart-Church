@@ -30,11 +30,16 @@ window.fetch = async (input, options) => {
   }
   if (path === "/api/events/" + eventId + "/cancel") {
     cancellations.push(JSON.parse(options.body));
+    if (cancellations.length === 2) return Response.json({ error: "Removed" }, { status: 404 });
     return Response.json({ error: "Schedule conflict" }, { status: 409 });
   }
   if (path === "/api/events/" + eventId + "/files") {
     fileRequests++;
     return Response.json({ attached: [], available: [] });
+  }
+  if (path === "/api/events" && cancellations.length === 2) {
+    cancellations.push("refreshed");
+    return Response.json([]);
   }
   if (path === "/api/events" && location.hash.includes("/" + eventId)) return Response.json([{
     id: eventId, seriesId: "series", rosterRevision: allowFiles ? "1234567.123456" : undefined, canViewAttachments: allowFiles, title: "Linked service", eventDate: "2027-01-03", startTime: "10:00", endTime: "11:00",
@@ -207,6 +212,12 @@ try {
       await waitFor(() => form.textContent.includes("Review the updated dates") && review.textContent.includes("Service 06"));
       if (form.elements.reason.value !== "Weather" || scope.value !== "following" || cancellations.length !== 1 ||
           cancellations[0].reviewedEvents.map(item => item.id).join() !== [eventId, "date-04"].join()) throw Error("Stale cancellation review");
+      form.requestSubmit();
+      await waitFor(() => form.textContent.includes("no longer available for cancellation") && !form.querySelector("button[type=button]").disabled);
+      if (!scope.disabled || !form.querySelector("button[type=submit]").disabled || review.querySelector("li")) throw Error("Removed date still selectable");
+      form.querySelector("button[type=button]").click();
+      await waitFor(() => !document.querySelector(".cancellation-review"));
+      if (document.querySelector("#event-details-title")) throw Error("Reopened a removed event");
     }
     const fileButton = () => [...document.querySelectorAll(".event-details-modal button")].find(el => el.textContent === "Copy attachments link");
     if (hash === duty) {

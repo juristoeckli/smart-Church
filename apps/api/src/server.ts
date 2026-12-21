@@ -4319,7 +4319,7 @@ app.post<{ Params: { id: string }; Body: { reason: string; scope?: "single" | "f
       let reviewedRows: { id: string; roster_revision: string; cancelled_at: Date | null }[] = [anchor];
       targetIds = [anchor.id];
       if (scope !== "single") {
-        if (!anchor.recurrence_id) { await client.query("ROLLBACK"); return reply.code(400).send({ error: "This gathering is not part of a recurring series." }); }
+        if (!anchor.recurrence_id) { await client.query("ROLLBACK"); return reply.code(request.body.reviewedEvents ? 409 : 400).send({ error: "This gathering is not part of a recurring series." }); }
         const series = await lockServiceSeries(client, selectedDepartmentId, anchor.recurrence_id);
         const index = series.findIndex((row) => row.id === anchor.id);
         if (index < 0) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This series changed while you were editing it. Refresh the schedule and try again." }); }

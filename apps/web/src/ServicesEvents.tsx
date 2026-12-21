@@ -2008,7 +2008,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
 
   function closeEventCancellation() {
     if (cancellationSaving) return;
-    setDetailsEvent(cancellationEvent);
+    setDetailsEvent(cancelSnapshot.length ? events.find(item => item.id === cancellationEvent?.id) ?? null : null);
     setCancellationEvent(null);
   }
 
@@ -2027,12 +2027,20 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         body: JSON.stringify({ reason, scope, reviewedEvents: cancellationDates.map(({ id, rosterRevision }) => ({ id, rosterRevision })) }),
       });
       const result = await response.json() as { error?: string; cancelledAt?: string; cancelledEventIds?: string[] };
-      if (response.status === 409) {
+      if ([403, 404, 409].includes(response.status)) {
         setCancelSnapshot([]);
         setCancellationError(result.error ?? "Could not cancel the selected gatherings.");
         await loadEvents(undefined, true, latest => {
           const anchor = latest.find(item => item.id === cancellationEvent.id);
-          if (!anchor || anchor.importedFrom || anchor.cancelledAt || anchor.seriesId !== cancellationEvent.seriesId) return;
+          if (response.status !== 409 || !anchor || anchor.importedFrom || anchor.cancelledAt || anchor.seriesId !== cancellationEvent.seriesId) {
+            setCancellationError({
+              en: "This event is no longer available for cancellation. Close this dialog and check the schedule.",
+              de: "Dieser Termin kann nicht mehr abgesagt werden. Schließe den Dialog und prüfe den Terminplan.",
+              fr: "Cet événement ne peut plus être annulé. Fermez cette fenêtre et consultez le planning.",
+              it: "Non è più possibile annullare questo evento. Chiudi la finestra e controlla il calendario.",
+            }[getActiveLanguage()]);
+            return;
+          }
           setCancellationEvent(anchor);
           setCancelSnapshot(latest.filter(item => item.id === anchor.id || (anchor.seriesId && item.seriesId === anchor.seriesId)));
           setCancellationError({
@@ -3256,7 +3264,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           </div>
           <form onSubmit={(event) => void submitEventCancellation(event)}>
             {cancellationEvent.seriesId && <label>{translateModuleText("Cancel", eventTranslations, getActiveLanguage())}
-              <select name="scope" value={cancelScope} disabled={cancellationSaving}
+              <select name="scope" value={cancelScope} disabled={cancellationSaving || !cancelSnapshot.length}
                 onChange={change => { setCancelScope(change.currentTarget.value as typeof cancelScope); setCancellationError(""); }}>
                 <option value="single">{translateModuleText("This gathering", eventTranslations, getActiveLanguage())}</option>
                 <option value="following">{translateModuleText("This and following gatherings", eventTranslations, getActiveLanguage())}</option>
@@ -3269,7 +3277,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                 {formatEventDate(item.eventDate)} · {eventTimeLabel(item)} · {item.title}
               </li>)}</ol>
               <CancellationImpact affected={cancellationDates} directory={staffNames} swaps={positionSwaps} />
-              {!cancellationReady && <p role="alert">{{ en: "Refresh the schedule to review eligible dates.", de: "Terminplan aktualisieren und Termine prüfen.",
+              {!cancellationReady && cancelSnapshot.length > 0 && <p role="alert">{{ en: "Refresh the schedule to review eligible dates.", de: "Terminplan aktualisieren und Termine prüfen.",
                 fr: "Actualisez le planning pour vérifier les dates.", it: "Aggiorna il calendario per verificare le date." }[getActiveLanguage()]}</p>}
             </section>
             <label>{translateModuleText("Cancellation reason", eventTranslations, getActiveLanguage())}
