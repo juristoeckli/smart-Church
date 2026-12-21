@@ -1,3 +1,5 @@
+import { songSegmentOverruns } from "./live-run-sheet-schedule";
+import { formatArrangementDuration } from "./WorshipArrangementDuration";
 import { pendingStaffIndexes } from "./ServiceStaffEmail";
 import { useState } from "react";
 import { csvCell, printHtml } from "./service-exports";
@@ -56,12 +58,19 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
   const people = new Map<string, string>();
   const groups = new Map<string, {
     fields: ReturnType<typeof planSongFields>; gaps: string[]; label: string; song: WorshipSong; arrangement?: WorshipSong["arrangements"][number]; unavailable: boolean;
-    services: Map<ServiceEvent, { index: number; label: string; roles: string; issues: ReturnType<typeof songStaffing>; assigned: ReturnType<typeof servicePlanPeople> }[]>;
+    services: Map<ServiceEvent, { index: number; overrun: string; label: string; roles: string; issues: ReturnType<typeof songStaffing>; assigned: ReturnType<typeof servicePlanPeople> }[]>;
   }>();
   for (const event of events) {
     const mine = personal && personalPlanMatcher((event.positions ?? []).filter(personal.matches),
       personal.pending ? undefined : event.viewerAgendaContactId);
     const schedule = event.isAllDay ? null : scheduleServicePlan(event.timePlan ?? [], event.startTime);
+    const durations = new Map<number, number>();
+    event.timePlan?.forEach((item, index) => {
+      if (!item.songId || item.songRestricted || item.isSectionHeading || item.arrangementUnavailable) return;
+      const seconds = planArrangement(catalog.get(item.songId), item.arrangementId)?.durationSeconds;
+      if (seconds) durations.set(index, seconds);
+    });
+    const excess = songSegmentOverruns(event.timePlan ?? [], durations);
     event.timePlan?.forEach((item, index) => {
       if (mine && !mine(item)) return;
       if (!item.songId || item.songRestricted || item.isSectionHeading) return;
@@ -73,7 +82,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
       let group = groups.get(key);
       if (!group) {
         const fields = planSongFields(song, arrangement, selected, language);
-        const gaps = selected === null || (selected && !arrangement) ? ["unavailable"]
+        const gaps = selected === null || (selected && !arrangement?.active) ? ["unavailable"]
           : [!fields.key?.trim() && "key", !fields.bpm && "tempo", !fields.meter?.trim() && "meter"].filter((value): value is string => !!value);
         group = {
           fields, gaps,
@@ -94,7 +103,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
       const roles = effectiveServicePlanRoles(item);
       const issues = openSlot ? songStaffing(event, roles) : [];
       for (const kind of new Set(issues.map(i => i.kind))) counts.set(kind, (counts.get(kind) ?? 0) + 1);
-      cues.push({ index, assigned, issues, roles: roles.join(", "), label: ["#" + (index + 1), time, item.title].filter(Boolean).join(" · ") });
+      cues.push({ index, overrun: formatArrangementDuration(excess.get(index)) || "", assigned, issues, roles: roles.join(", "), label: ["#" + (index + 1), time, item.title].filter(Boolean).join(" · ") });
       group.services.set(event, cues);
     });
   }
@@ -112,15 +121,38 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
       .filter(([, cues]) => cues.length);
     return services.length ? [{ key, group, services }] : [];
   });
-  const musicOptions = Object.entries({ incomplete, key: missingKey, tempo: missingTempo, meter: missingMeter, unavailable: unavailableVersion });
-  const matchesMusic = (gaps: string[], filter: string) => filter === "incomplete" ? gaps.length > 0 : gaps.includes(filter);
-  const visible = musicFilter ? matching.filter(({ group }) => matchesMusic(group.gaps, musicFilter)) : matching;
+  const overrun = { en: "Over scheduled time", de: "Zeitüberschreitung", fr: "Dépassement de durée", it: "Durata superata" }[language];
+  const [flagged, clear] = {
+    en: ["Any warning", "No warnings"], de: ["Mit Warnungen", "Ohne Warnungen"],
+    fr: ["Avec avertissements", "Sans avertissement"], it: ["Con avvisi", "Senza avvisi"],
+  }[language];
+  const musicOptions = Object.entries({ flagged, clear, incomplete, key: missingKey, tempo: missingTempo, meter: missingMeter, unavailable: unavailableVersion, overrun });
+  const warningText = (gaps: string[]) => musicOptions.filter(([id]) => gaps.includes(id)).map(([, label]) => label).join(", ");
+  function matchesMusic(gaps: string[], excess: string, filter: string) {
+    switch (filter) {
+      case "overrun": return !!excess;
+      case "incomplete": return gaps.length > 0;
+      case "flagged": return gaps.length > 0 || !!excess;
+      case "clear": return !gaps.length && !excess;
+      default: return gaps.includes(filter);
+    }
+  }
+  function filterMusic(filter: string) {
+    if (!filter) return matching;
+    return matching.flatMap(entry => {
+      const services = entry.services.map(([event, cues]) => [event, cues.filter(cue => matchesMusic(entry.group.gaps, cue.overrun, filter))] as const)
+        .filter(([, cues]) => cues.length);
+      return services.length ? [{ ...entry, services }] : [];
+    });
+  }
+  const visible = filterMusic(musicFilter);
   const [exportLabel, ...headings] = {
     en: ["Export rehearsal list (CSV)", "Event", "Cue", "Song", "Arrangement", "Key", "BPM", "Time signature", "Roles", "Missing details"],
     de: ["Probenliste exportieren (CSV)", "Anlass", "Ablaufpunkt", "Lied", "Arrangement", "Tonart", "BPM", "Taktart", "Dienste", "Fehlende Angaben"],
     fr: ["Exporter la liste de répétition (CSV)", "Événement", "Élément", "Chant", "Arrangement", "Tonalité", "BPM", "Mesure", "Rôles", "Détails manquants"],
     it: ["Esporta elenco prove (CSV)", "Evento", "Voce", "Canto", "Arrangiamento", "Tonalità", "BPM", "Metro", "Ruoli", "Dati mancanti"],
   }[language];
+  headings.push(translate("events.durationInMinutes"), translate("events.arrangementDuration") + " (m:ss)", overrun + " (m:ss)");
   const [printLabel, popupMessage] = {
     en: ["Print rehearsal list", "Allow pop-ups to print the rehearsal list."],
     de: ["Probenliste drucken", "Erlaube Pop-ups zum Drucken der Probenliste."],
@@ -135,7 +167,8 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
     const rows = occurrences.map(({ event, cue, group }) => [
       eventLabel(event), cue.label, group.song.title, group.fields.name ?? "", group.fields.key ?? "",
       group.fields.bpm ?? "", group.fields.meter ?? "", cue.roles,
-      musicOptions.filter(([id]) => group.gaps.includes(id)).map(([, label]) => label).join(", "),
+      warningText(group.gaps), event.timePlan?.[cue.index]?.durationMinutes ?? "",
+      formatArrangementDuration(group.arrangement?.durationSeconds), cue.overrun,
     ]);
     if (print) {
       const popup = window.open("", "_blank", "width=1100,height=760");
@@ -211,7 +244,8 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
       <select className="song-details-filter" value={musicFilter} onChange={e => setMusicFilter(e.target.value)}>
         <option value="">{allMusic} ({matching.length})</option>
         {musicOptions.map(([value, label]) => <option key={value} value={value}>
-          {label} ({matching.filter(({ group }) => matchesMusic(group.gaps, value)).length})
+          {label} ({matching.filter(({ group, services }) =>
+            services.some(([, cues]) => cues.some(cue => matchesMusic(group.gaps, cue.overrun, value)))).length})
         </option>)}
       </select>
     </label>
@@ -231,6 +265,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
           onClick={e => openSong(services[0][0].id, group.song.id, group.unavailable ? null : group.arrangement?.id, e.currentTarget)}>
           <bdi data-no-translate>{group.label}</bdi>
         </button>
+        {group.gaps.length > 0 && <strong className="song-detail-warnings">{warningText(group.gaps)}</strong>}
         {services.map(([event, cues]) => <div key={event.id} className="song-service-cues">
           <button type="button" className="button button-secondary" onClick={() => openEvent(event)}>
             <bdi data-no-translate>{eventLabel(event)}</bdi> × {cues.length}
@@ -240,6 +275,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
               aria-label={eventLabel(event) + " · " + cue.label} onClick={() => openCue(event, cue.index, group.song.id)}>
               <bdi data-no-translate>{cue.label}</bdi>
             </button>
+            {cue.overrun && <strong> · {overrun} {cue.overrun}</strong>}
             <small><bdi data-no-translate>{cue.roles}</bdi>{cue.roles && cue.assigned.length > 0 && " · "}
               <ServicePlanPeople people={cue.assigned} openPerson={openPerson} />
             </small>

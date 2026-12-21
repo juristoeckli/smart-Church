@@ -512,14 +512,14 @@ async function test() {
   await waitFor(() => mySongs()?.textContent.includes("Missing report × 1"));
   if (mySongs().textContent.includes("Cancelled report")) throw Error("Cancelled personal assignment");
   const batches = [];
-  const renderDrafts = person => root.render(<MarkedServiceSongs departmentId="site"
+  const renderDrafts = (person, complete = false) => root.render(<MarkedServiceSongs departmentId="site"
     contacts={[{ id: person, firstName: "Example", lastName: person }]}
-    catalog={new Map([["hymn", { id: "hymn", title: "Song", arrangements: [{ id: "live", active: true, name: "Live" }] }]])}
+    catalog={new Map([["hymn", { id: "hymn", title: "Song", ...(complete ? { defaultKey: "G", bpm: 98, timeSignature: "4/4" } : {}), arrangements: [{ id: "live", active: true, name: "Live", durationSeconds: 150 }] }]])}
     openSlot={() => {}} openPerson={() => {}} eventLabel={item => item.title}
     onPendingDraft={slots => batches.push(slots.map(slot => slot.event.id))}
     events={Array.from({ length: 11 }, (_, i) => ({
       ...event, id: String(i), eventDate: "2027-01-" + String(i + 1).padStart(2, "0"),
-      positions: [{ ...audio, contactId: person }], timePlan: [event.timePlan[0], event.timePlan[0]],
+      positions: [{ ...audio, contactId: person }], timePlan: [event.timePlan[0], { ...event.timePlan[0], durationMinutes: i === 0 ? 2 : 4 }],
     }))} />);
   renderDrafts("first");
   const draftButtons = () => [...document.querySelectorAll(".song-reminder-draft")];
@@ -527,6 +527,19 @@ async function test() {
   const draftMusic = document.querySelector(".marked-service-songs .song-details-filter");
   for (const label of ["Missing key (1)", "Missing tempo (1)", "Missing time signature (1)", "Incomplete details (1)"])
     if (!draftMusic.textContent.includes(label)) throw Error("Count each arrangement once " + draftMusic.textContent);
+  if (!document.querySelector(".song-detail-warnings")?.textContent.includes("Missing tempo"))
+    throw Error("Rehearsal warning text unavailable");
+  draftMusic.value = "overrun";
+  draftMusic.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => document.querySelectorAll(".marked-service-songs .song-run-sheet-cue").length === 1);
+  if (!draftMusic.textContent.includes("Over scheduled time (1)") || draftButtons().length !== 1 ||
+      !document.querySelector(".song-service-cues").textContent.includes("0:30")) throw Error("Wrong rehearsal timing filter");
+  document.querySelector(".marked-service-songs .rehearsal-export").click();
+  const timingRows = blob.content.split("\r\n");
+  if (timingRows.length !== 2 || !timingRows[1].includes("#2") || !timingRows[1].includes("2:30") || !timingRows[1].includes("0:30"))
+    throw Error("Wrong overrun export");
+  draftButtons()[0].click();
+  if (batches.pop().join() !== "0") throw Error("Timing filter included unrelated reminders");
   draftMusic.value = "unavailable";
   draftMusic.dispatchEvent(new Event("change", { bubbles: true }));
   await waitFor(() => !draftButtons().length);
@@ -541,7 +554,8 @@ async function test() {
   window.open = beforePrint;
   const printedList = new DOMParser().parseFromString(rehearsalHtml, "text/html");
   if (!printedSongs || printedList.querySelectorAll("tbody tr").length !== 22 ||
-      printedList.querySelectorAll("tr.service").length !== 11 || !printedList.body.textContent.includes("Missing tempo"))
+      printedList.querySelectorAll("tr.service").length !== 11 || !printedList.body.textContent.includes("Missing tempo") ||
+      !printedList.body.textContent.includes("2:30") || !printedList.body.textContent.includes("0:30"))
     throw Error("Incorrect printed rehearsal list");
   const rehearsalRows = blob.content.split("\r\n");
   if (rehearsalRows.length !== 23 || !rehearsalRows[1].includes("#1") || !rehearsalRows[2].includes("#2") ||
@@ -558,6 +572,36 @@ async function test() {
   person.value = "";
   person.dispatchEvent(new Event("change", { bubbles: true }));
   await waitFor(() => draftButtons().length === 2);
+  renderDrafts("second", true);
+  await waitFor(() => draftMusic.textContent.includes("Missing key (0)"));
+  for (const [value, expected] of [["flagged", 1], ["clear", 21]]) {
+    draftMusic.value = value;
+    draftMusic.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => document.querySelectorAll(".marked-service-songs .song-run-sheet-cue").length === expected);
+    document.querySelector(".marked-service-songs .rehearsal-export").click();
+    if (blob.content.split("\r\n").length !== expected + 1 || blob.content.includes("0:30") !== (value === "flagged"))
+      throw Error("Combined rehearsal checks " + value);
+  }
+  const medley = { ...event, timePlan: [
+    { ...event.timePlan[0], title: "Lead", durationMinutes: 4 },
+    { ...event.timePlan[0], title: "Hidden", durationMinutes: 0, songRestricted: true },
+    { ...event.timePlan[0], title: "Final", durationMinutes: 0 },
+    { ...event.timePlan[0], title: "After", durationMinutes: 0, timing: "after" },
+  ] };
+  let target;
+  root.render(<MarkedServiceSongs key="medley" departmentId="site" contacts={[]} events={[medley]}
+    eventLabel={item => item.title} openCue={(item, index) => { target = [item, index]; }}
+    catalog={new Map([["hymn", { id: "hymn", title: "Song", arrangements: [
+      { id: "live", active: true, name: "Live", durationSeconds: 150 },
+    ] }]])} />);
+  await waitFor(() => !draftMusic.isConnected);
+  const medleyFilter = document.querySelector(".marked-service-songs .song-details-filter");
+  medleyFilter.value = "overrun";
+  medleyFilter.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => document.querySelectorAll(".song-run-sheet-cue").length === 1);
+  document.querySelector(".song-run-sheet-cue").click();
+  if (target?.[0] !== medley || target[1] !== 2 || !document.querySelector(".song-service-cues").textContent.includes("1:00"))
+    throw Error("Shared timing included a restricted song, another phase or the wrong reprise");
   root.unmount();
   document.body.textContent = "PASS personal duty month";
 }
