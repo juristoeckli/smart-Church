@@ -163,6 +163,7 @@ async function test() {
     throw Error("Stream did not get its own reminder");
   [...document.querySelectorAll("#event-detail-agenda button")].find(b => b.textContent.includes("Export my view")).click();
   const streamCsv = await exported.text();
+  if (/Choose position|#3 · Hall · Unassigned|#2 · Stream · Lee Example/.test(streamCsv)) throw Error("Selector text in CSV " + streamCsv.slice(0, 300));
   if (!streamCsv.includes("Awaiting response · Video · #4 · Stream") || /Unassigned · Audio|Declined · Band|Quiet reprise/.test(streamCsv))
     throw Error("Incorrect team CSV " + streamCsv);
   if (!["No matching position · Stage", "Declined · Band · #1", "Awaiting response · Video · #4", "Unassigned · Audio · #3"]

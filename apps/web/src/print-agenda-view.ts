@@ -1,8 +1,21 @@
 import { csvCell } from "./service-exports";
 
+// Chromium includes every option label in innerText, even for closed menus.
+function agendaCellText(cell: HTMLTableCellElement) {
+  const menus = Array.from(cell.querySelectorAll("select"));
+  if (!menus.length) return cell.innerText;
+  const displays = menus.map(menu => menu.style.display);
+  try {
+    menus.forEach(menu => { menu.style.display = "none"; });
+    return cell.innerText;
+  } finally {
+    menus.forEach((menu, index) => { menu.style.display = displays[index]; });
+  }
+}
+
 export function agendaViewCsv(table: HTMLTableElement) {
   return Array.from(table.rows, row => Array.from(row.cells, cell => {
-    const text = cell.innerText.trim();
+    const text = agendaCellText(cell).trim();
     return [text, ...Array<string>(cell.colSpan - 1).fill("")];
   }).flat().map(csvCell).join(",")).join("\r\n");
 }
@@ -36,10 +49,13 @@ function cueParts(note: string) {
 
 export function agendaPdfRows(table: HTMLTableElement, notesHeading: string) {
   const [header, ...body] = Array.from(table.rows);
-  const text = (row: HTMLTableRowElement) => Array.from(row.cells, cell => cell.innerText.trim());
+  const text = (row: HTMLTableRowElement) => Array.from(row.cells, cell => agendaCellText(cell).trim());
   const labels = text(header);
   const combine = labels.length > 6 || body.some(row => Array.from(row.cells).slice(4)
-    .some(cell => cell.innerText.length > 420 || cell.innerText.split("\n").length > 10));
+    .some(cell => {
+      const value = agendaCellText(cell);
+      return value.length > 420 || value.split("\n").length > 10;
+    }));
   const headings = combine ? [...labels.slice(0, 4), notesHeading] : labels;
   const widths = headings.length === 6 ? ["9%", "10%", "25%", "16%", "20%", "20%"]
     : headings.length === 5 ? ["9%", "10%", "30%", "18%", "33%"] : ["10%", "12%", "48%", "30%"];
@@ -118,7 +134,7 @@ export function printAgendaView(table: HTMLTableElement, title: string, context:
         const copy = doc.createElement(cell.tagName === "TH" ? "th" : "td");
         copy.colSpan = cell.colSpan;
         if (cell.dataset.printNoWrap === "true") copy.style.whiteSpace = "nowrap";
-        copy.textContent = cell.innerText.trim();
+        copy.textContent = agendaCellText(cell).trim();
         line.append(copy);
       }
     }
