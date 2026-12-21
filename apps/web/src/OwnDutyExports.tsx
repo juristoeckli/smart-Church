@@ -1,8 +1,8 @@
 import { Download, Printer } from "lucide-react";
 import { useState } from "react";
 import { getActiveLanguage } from "./i18n";
-import { runSheetRoleCues } from "./RunSheetStaffing";
-import { scheduleServicePlan, type ServiceEvent, type ServicePosition } from "@smart-church/contracts";
+import { scheduledRoleCues } from "./RunSheetStaffing";
+import type { ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { csvCell, printHtml } from "./service-exports";
 
 import { calendarSnapshot } from "./modules/church-calendar/appointment-export";
@@ -34,19 +34,13 @@ export function buildOwnDutyRows(events: readonly ServiceEvent[], matchesPositio
   return events.flatMap((event) => {
     if (pendingOnly && event.cancelledAt) return [];
     const plan = event.timePlan ?? [];
-    let roleCues: ReturnType<typeof runSheetRoleCues> | undefined;
+    let roleCues: ReturnType<typeof scheduledRoleCues> | undefined;
     return (event.positions ?? []).flatMap((position, index) => {
       if (!position.canRespond || !position.contactId || !matchesPosition(position)) return [];
       const status = position.responseStatus ?? position.sourceResponseStatus ?? "pending";
       if (pendingOnly && status !== "pending") return [];
       if (!roleCues && plan.length && !event.cancelledAt && status !== "declined") {
-        const schedule = event.isAllDay ? null : scheduleServicePlan(plan, event.startTime);
-        roleCues = runSheetRoleCues(plan, (item, index) => {
-          const timing = schedule?.[index];
-          if (!timing) return item.startTime ?? "";
-          const day = timing.dayOffset;
-          return (day ? (day > 0 ? "+" : "") + day + "d " : "") + timing.startTime;
-        });
+        roleCues = scheduledRoleCues(event);
       }
       return [{
         eventId: event.id, start: event.startTime?.slice(0, 5) ?? "", end: event.endTime?.slice(0, 5), allDay: Boolean(event.isAllDay),

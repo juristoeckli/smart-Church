@@ -19,7 +19,15 @@ async function test() {
     calls.push(url);
     if (options.headers["x-department-id"] !== "site")
       return Response.json({}, { status: 404 });
-    return Response.json([{ id: "linked", title: "Service", kind: "service", eventDate: "2027-01-01", startTime: "10:00", endTime: "11:00", location: "Hall", assetIds: [], importedFrom: "churchtools", positions: [
+    return Response.json([{ id: "linked", title: "Service", kind: "service", eventDate: "2027-01-01", startTime: "10:00", endTime: "11:00", location: "Hall", assetIds: [], importedFrom: "churchtools", timePlan: [
+      { title: "Welcome", startTime: "09:55", position: "Moderation" },
+      { title: "Restricted cue", songRestricted: true, position: "Video" },
+      { title: "Opening", startTime: "10:05", responsiblePositions: ["Video", "Band"] },
+      { title: "Camera change", startTime: "10:15", position: "video" },
+      { title: "Message", position: "Predigt" },
+      { title: "Restricted heading", isSectionHeading: true, songRestricted: true },
+      { title: "Closing", position: "Moderation" },
+    ], positions: [
       { name: "Predigt", contactId: "pastor", sourcePastorName: "Alex Example", sourceResponseStatus: "accepted" },
       { name: "Band", contactId: "archived", sourceAssigneeName: "Sam Example", sourceResponseStatus: calls.length === 1 ? "pending" : "accepted" },
       { name: "Audio", contactId: "hidden", sourceResponseStatus: "accepted", sourceAssigneeName: "Name hidden in ChurchTools", assigneeName: "Private person" },
@@ -49,6 +57,14 @@ async function test() {
   };
   if (search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })))
     throw Error("Search could submit the appointment editor");
+  if (team().includes("Restricted heading") || team().includes("Restricted cue") || document.querySelectorAll(".calendar-role-cues").length !== 5)
+    throw Error("Wrong visible run-sheet items");
+  find("Camera change");
+  await waitFor(() => document.querySelectorAll(".church-calendar-event-link").length === 2);
+  if (!team().includes("10:15") || team().includes("Welcome")) throw Error("Incorrect role cues");
+  find("#5");
+  await waitFor(() => document.querySelectorAll(".church-calendar-event-link").length === 1);
+  if (team().includes("Predigt") || !team().includes("Video")) throw Error("Cue number confused with slot");
   find("alex predigt");
   await waitFor(() => team().includes("Alex Example") && !team().includes("Band"));
   find("Private person");

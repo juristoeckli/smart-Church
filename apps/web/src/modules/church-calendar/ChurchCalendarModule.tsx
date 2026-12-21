@@ -42,9 +42,10 @@ import { applyAppointmentTemplate, signupDraftFromTemplate, signupSettingsFromDr
 import { appointmentRecurrenceFromDraft, captureAppointmentTemplateTiming, matchesMonthlyTemplateStart, reviewAppointmentSeriesAdjustments, seriesAdjustmentsFromAppointmentTemplate, timingFromAppointmentTemplate,
   type AppointmentRecurrence, type AppointmentTimingDraft } from "./appointment-template-timing";
 import { StaffingRoleSlotCounts } from "../../StaffingRoleSlotCounts";
-import { applyServiceRoleSlotCounts, eventDescriptionPlainText, type CalendarTemplateCreationSettings, type EventDescriptionReference, type PublicRegistrationEvent, type ServicePosition, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
+import { applyServiceRoleSlotCounts, eventDescriptionPlainText, type CalendarTemplateCreationSettings, type EventDescriptionReference, type PublicRegistrationEvent, type ServiceEvent, type ServicePosition, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
 import { restrictedStaffingRoleIds, useStaffingRoleCandidates } from "../../staffing-role-candidates";
 import { translate, translateFor } from "../../i18n";
+import { scheduledRoleCues } from "../../RunSheetStaffing";
 import { eventSearchTerms, matchesTeamStaffing, staffingLabel } from "../../staffing-directory";
 import { staffingPlaceholder } from "../../StaffingPerson";
 import { canClaimServiceDuty, claimServiceDuty } from "../../service-duty-claim";
@@ -227,7 +228,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   }
   const [open, setOpen] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [positions, setPositions] = useState<(ServicePosition & { slot: number })[] | null>();
+  const [positions, setPositions] = useState<(ServicePosition & { slot: number; cues: string[] })[] | null>();
   useEffect(() => {
     if (!open) return;
     let timer: number | undefined;
@@ -252,12 +253,14 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
-    api<Array<{ id: string; positions?: ServicePosition[]; importedFrom?: string; cancelledAt?: string }>>("/api/events?eventId=" + encodeURIComponent(eventId), {
+    api<ServiceEvent[]>("/api/events?eventId=" + encodeURIComponent(eventId), {
       headers, signal: controller.signal
     }).then(events => {
       if (controller.signal.aborted) return;
       const event = events.find(row => row.id === eventId);
+      const cues = event && !event.cancelledAt && event.timePlan?.length ? scheduledRoleCues(event) : undefined;
       setPositions(event ? (event.positions ?? []).map((position,slot) => ({
+        cues: cues?.(position.name).map(cue => cue.label) ?? [],
         ...position, slot, canClaim: canClaimServiceDuty(event,position), canRespond: !!position.canRespond && !event.importedFrom && !event.cancelledAt,
       })).filter(position => position.name.trim()) : null);
     }).catch(() => { if (!controller.signal.aborted) setPositions(null); });
@@ -269,10 +272,10 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
     if (!terms.length) return true;
     const label = staffingLabel(row);
     const response = row.responseStatus ?? row.sourceResponseStatus;
-    const text = eventSearchTerms([row.category, row.name, "#" + (row.slot + 1),
+    const text = eventSearchTerms([row.category, row.name, ...row.cues, "#" + (row.slot + 1),
       staffingPlaceholder(label) || label || (row.contactId ? labels.assigned : labels.unassigned),
       response && labels.status[response]].filter(Boolean).join(" ")).join(" ");
-    return terms.every(term => text.includes(term));
+    return terms.every(term => /^#\d+$/.test(term) ? term === "#" + (row.slot + 1) : text.includes(term));
   });
   const attention = matching.filter(row => matchesTeamStaffing(row, "cover") || matchesTeamStaffing(row, "awaiting"));
   const shown = needsAttention ? attention : matching;
@@ -321,6 +324,10 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
             ? <button className="staffing-person-link" type="button" data-no-translate onClick={() => onNavigateEntity("person", profileId)}>{name}</button>
             : name ? <bdi data-no-translate>{name}</bdi> : position.contactId ? labels.assigned : labels.unassigned}
             {response && " · " + labels.status[response]}</div>
+          {position.cues.length > 0 && <details className="calendar-role-cues">
+            <summary>{labels.roleCues} ({position.cues.length})</summary>
+            <ul>{position.cues.map(cue => <li key={cue} data-no-translate>{cue}</li>)}</ul>
+          </details>}
           {position.canClaim && csrfToken && <button type="button" className="button button-secondary"
             disabled={claiming !== undefined} onClick={() => void claim(position)}
             aria-label={translate("events.selfClaimRole").replace("{position}", () => position.name)}>

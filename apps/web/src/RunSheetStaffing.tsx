@@ -1,5 +1,5 @@
 import { Fragment, useLayoutEffect, useState } from "react";
-import type { ServiceEvent, ServicePlanItem } from "@smart-church/contracts";
+import { scheduleServicePlan, type ServiceEvent, type ServicePlanItem } from "@smart-church/contracts";
 import { runSheetSections } from "./live-run-sheet-schedule";
 import { effectiveServicePlanRoles, roleKey } from "./service-plan-responsibility-ui";
 import { matchesTeamStaffing } from "./staffing-directory";
@@ -31,6 +31,17 @@ export function runSheetRoleCues(plan: ServicePlanItem[], timeAt: (item: Service
     const item = plan[index];
     const label = ["#" + (index + 1), timeAt(item, index), sections.get(item), item.title].filter(Boolean).join(" · ");
     return { index, label };
+  });
+}
+
+export function scheduledRoleCues(event: Pick<ServiceEvent, "timePlan" | "isAllDay" | "startTime">) {
+  const plan = event.timePlan ?? [];
+  const schedule = event.isAllDay ? null : scheduleServicePlan(plan, event.startTime);
+  return runSheetRoleCues(plan, (item, index) => {
+    const timing = schedule?.[index];
+    if (!timing) return item.startTime ?? "";
+    const day = timing.dayOffset;
+    return (day ? (day > 0 ? "+" : "") + day + "d " : "") + timing.startTime;
   });
 }
 

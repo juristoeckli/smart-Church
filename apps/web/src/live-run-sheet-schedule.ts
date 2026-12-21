@@ -35,7 +35,7 @@ export function runSheetSections(plan: readonly ServicePlanItem[]) {
   for (const [index, item] of plan.entries()) {
     if (item.timing !== plan[index - 1]?.timing) heading = undefined;
     if (item.isSectionHeading) {
-      heading = item.title.trim();
+      heading = item.songRestricted ? undefined : item.title.trim();
       continue;
     }
     const section = item.section?.trim() || heading;
