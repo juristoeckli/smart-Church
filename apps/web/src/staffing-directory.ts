@@ -300,6 +300,25 @@ export function matchesRosterReadiness(positions: readonly ServicePosition[], fi
   });
 }
 
+export function rotationSelection(items: readonly { event: ServiceEvent; declined: boolean }[], chosen?: ReadonlySet<string>) {
+  const windows = items.map(({ event, declined }) => {
+    const [start, end] = eventWindow(event);
+    return { id: event.id, start, end, declined };
+  }).sort((a, b) => a.end - b.end || Number(a.declined) - Number(b.declined) || a.start - b.start);
+  // Earliest finish leaves the most room for subsequent services.
+  const selected = new Set<string>();
+  let until = -Infinity;
+  for (const item of windows) {
+    if ((chosen && !chosen.has(item.id)) || item.start < until || !(item.end > item.start)) continue;
+    selected.add(item.id);
+    until = item.end;
+  }
+  const active = windows.filter(item => selected.has(item.id));
+  const blocked = new Set(windows.filter(item => !selected.has(item.id) &&
+    (!(item.end > item.start) || active.some(other => item.start < other.end && other.start < item.end))).map(item => item.id));
+  return { selected, blocked };
+}
+
 export function rotationWorkloads(schedule: readonly ServiceEvent[], targets: readonly ServiceEvent[]) {
   const months = new Set(targets.map(item => item.eventDate.slice(0, 7)));
   const windows = targets.filter(item => !item.cancelledAt).map(item => {

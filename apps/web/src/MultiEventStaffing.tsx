@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Contact, ServiceEvent } from "@smart-church/contracts";
 import { rotationAbsences } from "./rotation-availability";
-import { rotationWorkloads, conflictingVolunteerSlots, reviewedStaffingSlot, staffingAssignment, staffingDirectory } from "./staffing-directory";
+import { rotationSelection, rotationWorkloads, conflictingVolunteerSlots, reviewedStaffingSlot, staffingAssignment, staffingDirectory } from "./staffing-directory";
 import { hasQualifications, type VolunteerQualification } from "./VolunteerQualificationReview";
 import { editableRole } from "./StaffingCoverage";
 import { printAgendaView } from "./print-agenda-view";
@@ -97,6 +97,44 @@ function rotationMatches(events: ServiceEvent[], roleId: string, personId: strin
     const match = matches.find(slot => !slot.declined) ?? matches[0];
     return match ? [match] : [];
   });
+}
+
+function RotationPicker({ matches, verified, matching, selectLabel, checkFirst, select }: {
+  matches: ReturnType<typeof rotationMatches>;
+  verified: boolean;
+  matching: string;
+  selectLabel: string;
+  checkFirst: string;
+  select: (items: ReturnType<typeof rotationMatches>) => void;
+}) {
+  const [manual, setManual] = useState<Set<string>>();
+  const { selected, blocked } = rotationSelection(matches, manual);
+  const [overlap, reset] = {
+    en: ["Overlaps a checked service. Uncheck it first.", "Restore suggested dates"],
+    de: ["Überschneidung mit einem ausgewählten Termin. Zuerst abwählen.", "Vorschlag wiederherstellen"],
+    fr: ["Chevauche un service coché. Décochez-le d’abord.", "Rétablir les dates proposées"],
+    it: ["Si sovrappone a un servizio selezionato. Deselezionalo prima.", "Ripristina le date suggerite"],
+  }[getActiveLanguage()];
+  return <details className="rotation-matches">
+    <summary>{matching} ({selected.size === matches.length ? matches.length : selected.size + "/" + matches.length})</summary>
+    {matches.map(({ event, name, declined, index }) => <label key={event.id}>
+      <input type="checkbox" checked={selected.has(event.id)} disabled={blocked.has(event.id)}
+        onChange={change => {
+          const next = new Set(selected);
+          if (change.currentTarget.checked) next.add(event.id);
+          else next.delete(event.id);
+          setManual(next);
+        }} />
+      <bdi data-no-translate>{eventDetails({ ...event, allDay: event.isAllDay })} · {event.title} · {name} #{index + 1}</bdi>
+      {declined && " · " + translate("events.declined")}
+      {blocked.has(event.id) && <small>{overlap}</small>}
+    </label>)}
+    {manual && <button className="button button-quiet" type="button" onClick={() => setManual(undefined)}>{reset}</button>}
+    {matches.length > 0 && (verified
+      ? <button className="button button-secondary" type="button" disabled={!selected.size || selected.size > maxEvents}
+          onClick={() => select(matches.filter(item => selected.has(item.event.id)))}>{selectLabel} ({selected.size})</button>
+      : <small>{checkFirst}</small>)}
+  </details>;
 }
 
 function RotationComparison({ people, targets, schedule, selected, choose, onOpenSlot, exclude, departmentId, csrfToken,
@@ -204,16 +242,10 @@ function RotationComparison({ people, targets, schedule, selected, choose, onOpe
                 fr: "Exclure les dates en conflit", it: "Escludi date con sovrapposizioni" })[getActiveLanguage()]} ({workload.conflicts.size})
             </button>}
         </details>}
-        <details className="rotation-matches">
-          <summary>{matching} ({matches.length})</summary>
-          {matches.map(({ event, name, declined, index }) => <div key={event.id}>
-            <bdi data-no-translate>{eventDetails({ ...event, allDay: event.isAllDay })} · {event.title} · {name} #{index + 1}</bdi>
-            {declined && " · " + translate("events.declined")}
-          </div>)}
-          {matches.length > 0 && (verified
-            ? <button className="button button-secondary" type="button" onClick={() => selectMatches(person.id, matches)}>{selectLabel}</button>
-            : <small>{checkFirst}</small>)}
-        </details>
+        <RotationPicker key={JSON.stringify([roleId, ...matches.map(({ event, index }) =>
+          [event.id, index, event.eventDate, event.startTime, event.endTime, event.isAllDay])])}
+          matches={matches} verified={verified} matching={matching} checkFirst={checkFirst} selectLabel={selectLabel}
+          select={items => selectMatches(person.id, items)} />
       </li>; })}</ul>
       {limit < rows.length && <button type="button" className="button button-quiet" onClick={() => setLimit(limit + 10)}>{more}</button>}
     </>}

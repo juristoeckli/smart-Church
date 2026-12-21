@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { isPastorServiceRole } from "../../../packages/contracts/src/pastor-service-role.ts";
-import { rotationWorkloads, matchesRosterReadiness, serviceRoleFamilies, reviewedStaffingSlot, nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, archivedRemovalScope, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+import { rotationSelection, rotationWorkloads, matchesRosterReadiness, serviceRoleFamilies, reviewedStaffingSlot, nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, archivedRemovalScope, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
 
 const midnightTarget = { id: "target", eventDate: "2027-01-01", startTime: "00:00", endTime: "01:00",
   positions: [{ name: "Band", contactId: "lee", sourceResponseStatus: "accepted" }] };
@@ -14,6 +14,20 @@ assert.deepEqual(totals, { confirmed: 1, requested: 1, assigned: new Set(["targe
 assert.deepEqual([...rotationConflicts.keys()], ["target"]);
 assert.deepEqual(rotationConflicts.get("target").map(({ event, slot }) => [event.id, slot.roleNumber, slot.role]),
   [["eve", 1, "Band"], ["extra", 1, "Video"]]);
+
+const rotationChoices = [
+  { event: { ...late, id: "long", endTime: "02:00" }, declined: false },
+  { event: { ...late, endTime: "00:00" }, declined: false },
+  { event: { ...midnightTarget, id: "declined" }, declined: true },
+  { event: midnightTarget, declined: false },
+];
+assert.deepEqual(rotationSelection(rotationChoices), {
+  selected: new Set(["eve", "target"]), blocked: new Set(["long", "declined"]),
+});
+assert.deepEqual(rotationSelection(rotationChoices, new Set(["long"])), {
+  selected: new Set(["long"]), blocked: new Set(["eve", "declined", "target"]),
+});
+assert.equal(rotationSelection(rotationChoices, new Set()).blocked.size, 0);
 
 const acceptedSlot = { name: "Ton", sourceResponseStatus: "accepted", sourceAssigneeName: "Test" };
 const pendingSlot = { name: "Bild", contactId: "pending", responseStatus: "pending" };

@@ -334,9 +334,10 @@ async function check() {
   const resetPicker = await until(() => bulk.querySelector(".event-staffing-dates select"));
   if (resetPicker.value !== "" || volunteer.value !== "" || bulk.querySelector("tbody")) throw Error("Role change retained a stale choice");
   const expiryDates = dates.slice(0, 2).map(event => ({ ...event, positions: [audio, declined] }));
-  root.render(<MultiEventStaffing key="expiry" coverageRoleId="audio" fixedSlots={{ 0: 1, 1: 1 }}
+  expiryDates.push({ ...expiryDates[0], id: "long", title: "Long service", endTime: "11:00" });
+  root.render(<MultiEventStaffing key="expiry" coverageRoleId="audio" fixedSlots={{ 0: 1, 1: 1, long: 1 }}
     qualifications={[{ id: "dated", active: true, name: "Sound", contactIds: ["lee"], expirations: { lee: dates[0].eventDate } }]}
-    schedule={expiryDates} markedEvents={expiryDates} eventIds={["0", "1"]} roles={[{ id: "audio", name: "Audio" }]}
+    schedule={expiryDates} markedEvents={expiryDates} eventIds={["0", "1", "long"]} roles={[{ id: "audio", name: "Audio" }]}
     groups={[]} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example" }]} departmentId="site" csrfToken="test" t={key => key} />);
   const expiry = await until(() => !bulk.isConnected && document.querySelector(".event-multi-staffing"));
   expiry.querySelector("summary").click();
@@ -345,6 +346,16 @@ async function check() {
   if (!fixed.textContent.includes("Service 0") || fixed.textContent.includes("Service 1") ||
       !fixed.textContent.includes("Audio #2") || fixed.textContent.includes("Audio #1"))
     throw Error("Did not enforce fixed slot and qualification expiration " + fixed.textContent);
+  fixed.querySelector("summary").click();
+  const option = title => [...fixed.querySelectorAll("label")].find(label => label.textContent.includes(title)).querySelector("input");
+  const short = option("Service 0"), long = option("Long service");
+  if (!short.checked || !long.disabled || !fixed.textContent.includes("(1/2)")) throw Error("Suggested overlapping services");
+  short.click();
+  await until(() => !long.disabled);
+  long.click();
+  await until(() => short.disabled && long.checked);
+  fixed.querySelector(".button-quiet").click();
+  await until(() => short.checked && long.disabled);
   document.body.textContent = "PASS marked availability";
 }
 check().catch(error => { document.body.textContent = String(error); });
