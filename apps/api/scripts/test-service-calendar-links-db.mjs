@@ -477,6 +477,9 @@ try {
     const align = extra=>calendarApp.inject({method:"PUT",url:base+"appointments/"+meeting+"/occurrences/"+day+"T11:00:00/resource-bookings/"+reservation+"/time",payload:{...timing,...extra}});
     assert.equal((await align()).statusCode,403);
     manageResources=true;
+    const staleCancellation=await calendarApp.inject({method:"PUT",url:base+"appointments/"+meeting+"/occurrences/"+day+
+      "T11:00:00/resource-bookings/"+reservation+"/status",payload:{expectedStatus:"approved",status:"cancelled"}});
+    assert.equal(staleCancellation.statusCode,409,staleCancellation.body);
     for (const change of [{startsAt:timing.previousStart},{previousEnd:timing.endsAt},{cleanupMinutes:10},{expectedStatus:"approved"}]) {
       const response=await align(change);
       assert.equal(response.statusCode,409,response.body);
@@ -509,6 +512,39 @@ try {
       [Date.parse(timing.startsAt),Date.parse(timing.endsAt),30,15,"requested"]);
     assert.equal((await db.query("SELECT * FROM resource_scheduler_audit WHERE booking_id=$1 AND action='booking_rescheduled'",[reservation])).rowCount,1);
     console.log("PASS calendar booking time alignment, permissions, stale dates and buffers, capacity, renewed approval, series, audit and replay");
+    // Use PostgreSQL as an independent reference for Zurich's next short or long day.
+    const transitions = (await db.query(`WITH days AS (
+      SELECT current_date+n AS d FROM generate_series(10,364) n
+    ), windows AS (
+      SELECT d, d::timestamp AT TIME ZONE 'Europe/Zurich' AS start,
+        (d+1)::timestamp AT TIME ZONE 'Europe/Zurich' AS finish FROM days
+    ) SELECT d::text AS local_day,(d+1)::text AS next_day,start,finish FROM windows
+      WHERE finish-start<>interval '24 hours' ORDER BY d`)).rows;
+    assert.ok(transitions.length);
+    let previousStart=timing.startsAt, previousEnd=timing.endsAt;
+    for (const {local_day,next_day,start,finish} of transitions) {
+      const originalStart=local_day+"T00:00:00";
+      await db.query("UPDATE church_calendar_appointments SET all_day=true,time_zone='Europe/Zurich',starts_at=$2,ends_at=$3 WHERE id=$1",
+        [meeting,originalStart,next_day+"T00:00:00"]);
+      await db.query("UPDATE church_calendar_resource_links SET occurrence_start=$2 WHERE resource_booking_id=$1",[reservation,originalStart]);
+      await db.query("UPDATE resource_booking_series SET time_zone='Europe/Zurich',all_day_date=(starts_at AT TIME ZONE 'Europe/Zurich')::date WHERE id=$1",[bookingSeries]);
+      const submitDay = endsAt=>calendarApp.inject({method:"PUT",url:base+"appointments/"+meeting+"/occurrences/"+originalStart+
+        "/resource-bookings/"+reservation+"/time",payload:{...timing,previousStart,previousEnd,startsAt:start.toISOString(),endsAt}});
+      await db.query("UPDATE resource_booking_series SET time_zone='Invalid/Zone' WHERE id=$1",[bookingSeries]);
+      const invalidZone=await submitDay(finish.toISOString());
+      assert.equal(invalidZone.statusCode,409,invalidZone.body);
+      assert.match(invalidZone.json().error,/time zone/);
+      await db.query("UPDATE resource_booking_series SET time_zone='Europe/Zurich' WHERE id=$1",[bookingSeries]);
+      const wrongDay=await submitDay(new Date(+start+86400000).toISOString());
+      assert.equal(wrongDay.statusCode,409,wrongDay.body);
+      const dayResult=await submitDay(finish.toISOString());
+      assert.equal(dayResult.statusCode,200,dayResult.body);
+      const savedDay=(await db.query("SELECT starts_at,ends_at,all_day_date::text AS local_day FROM resource_booking_series WHERE id=$1",[bookingSeries])).rows[0];
+      assert.deepEqual([+savedDay.starts_at,+savedDay.ends_at,savedDay.local_day],[+start,+finish,local_day]);
+      previousStart=start.toISOString();
+      previousEnd=finish.toISOString();
+    }
+    console.log("PASS Zurich all-day rescheduling across daylight saving",transitions.map(row=>(row.finish-row.start)/3600000));
   } finally { await calendarApp.close(); }
 } finally {
   await db.query("ROLLBACK");

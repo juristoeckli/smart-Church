@@ -492,6 +492,7 @@ async function test() {
   window.fetch = async (url, options) => {
     if (url.endsWith("/resource-bookings/f/time")) {
       timeChanges.push({ url:decodeURIComponent(url), ...JSON.parse(options.body) });
+      if (timeChanges.length===1) return Response.json({error:"Booking changed elsewhere"},{status:409});
       return Response.json({status:"approved"});
     }
     if (url.endsWith("/resource-bookings/e/status")) {
@@ -505,8 +506,8 @@ async function test() {
       { ...saved, linkedEventId:"new-service", signupGroupId:"draft-group", signupGroupName:"Saved group", resourceWindow:{startsAt:future+"T11:00:00Z",endsAt:future+"T12:00:00Z"},
         resourceBookings:[{ id:"a", name:"Main hall", scope:"series", status:"approved", coverage:"full",timeMismatch:true },
           { id:"b", name:"Stage", scope:"occurrence", status:"declined" },
-          { id:"f", name:"Piano", scope:"occurrence",status:"approved",canManageStatus:true,coverage:"full",timeMismatch:!timeChanges.length,
-            startsAt:future+(timeChanges.length ? "T11:00:00Z" : "T10:00:00Z"), endsAt:future+(timeChanges.length ? "T12:00:00Z" : "T13:00:00Z"),locationZone:"UTC",leadInMinutes:30,cleanupMinutes:15 }] },
+          { id:"f", name:"Piano", scope:"occurrence",status:"approved",canManageStatus:true,coverage:"full",timeMismatch:timeChanges.length<2,
+            startsAt:future+["T10:00:00Z","T09:30:00Z","T11:00:00Z"][timeChanges.length], endsAt:future+(timeChanges.length>=2 ? "T12:00:00Z" : "T13:00:00Z"),locationZone:"UTC",leadInMinutes:30,cleanupMinutes:15 }] },
       { ...saved, originalOccurrenceStartAt:day+"T15:00:00", occurrenceStartAt:day+"T15:00:00",
         title:"Later service", resourceBookings:[
           {id:"c", name:"Mixer", scope:"occurrence",status:"requested",coverage:"partial"},
@@ -575,8 +576,17 @@ async function test() {
   await waitFor(()=>findButton("Confirm time change"));
   if (timeChanges.length || !document.body.innerText.includes("return to pending review")) throw Error("Missing approval warning or premature move");
   findButton("Confirm time change").click();
-  await waitFor(()=>timeChanges.length===1 && !findButton("Match appointment time"));
-  const change = timeChanges[0];
+  await waitFor(()=>findButton("Refresh booking details"));
+  if (findButton("Confirm time change") || !document.body.innerText.includes("Booking changed elsewhere")) throw Error("Stale confirmation still active");
+  findButton("Refresh booking details").click();
+  await waitFor(()=>findButton("Match appointment time"));
+  if (timeChanges.length!==1) throw Error("Refresh retried the move");
+  findButton("Match appointment time").click();
+  await waitFor(()=>findButton("Confirm time change"));
+  findButton("Confirm time change").click();
+  await waitFor(()=>timeChanges.length===2 && !findButton("Match appointment time"));
+  const change = timeChanges[1];
+  if (change.previousStart!==future+"T09:30:00Z") throw Error("Used stale booking time");
   if (!change.url.endsWith("/series/occurrences/"+original+"/resource-bookings/f/time") ||
       change.startsAt!==future+"T11:00:00Z" || change.previousEnd!==future+"T13:00:00Z" ||
       change.expectedStatus!=="approved" || change.leadInMinutes!==30 || change.cleanupMinutes!==15)

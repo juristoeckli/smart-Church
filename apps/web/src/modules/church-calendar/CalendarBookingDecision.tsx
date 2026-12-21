@@ -4,12 +4,14 @@ type OpenStatus = "requested" | "approved";
 type Decision = "approved" | "declined" | "cancelled";
 type Alignment = { previousStart: string; previousEnd: string; startsAt: string; endsAt: string; leadInMinutes: number; cleanupMinutes: number };
 
-export function CalendarBookingDecision({ appointmentId, originalStart, bookingId, departmentId, csrfToken, status, timeMismatch, alignment, onAligned, onChanged }: {
+export function CalendarBookingDecision({ appointmentId, originalStart, bookingId, departmentId, csrfToken, status, timeMismatch, alignment, onRefresh, onAligned, onChanged }: {
+  onRefresh: () => Promise<boolean | undefined>;
   alignment?: Alignment; onAligned?: (reopened: boolean) => void;
   appointmentId: string; originalStart: string; bookingId: string; departmentId: string; csrfToken: string;
   status: OpenStatus; timeMismatch?: boolean; onChanged: (status: Decision) => void;
 }) {
   const [selection, setSelection] = useState<{ status: Decision | "align"; expectedStatus: OpenStatus }>();
+  const [conflict, setConflict] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
@@ -34,8 +36,14 @@ export function CalendarBookingDecision({ appointmentId, originalStart, bookingI
         body: JSON.stringify(selection.status === "align" ? { ...alignment, expectedStatus: selection.expectedStatus } : selection),
       });
       const body = await response.json().catch(() => ({})) as { error?: string; status?: OpenStatus };
-      if (!response.ok) throw new Error(body.error ?? "The reservation status could not be changed.");
       if (controller.signal.aborted) return;
+      if (response.status === 409 || response.status === 404) {
+        setSelection(undefined);
+        setConflict(true);
+        setError(body.error ?? "Review the latest reservation before continuing.");
+        return;
+      }
+      if (!response.ok) throw new Error(body.error ?? "The reservation status could not be changed.");
       setSelection(undefined);
       if (selection.status === "align") onAligned?.(status === "approved" && body.status === "requested");
       else onChanged(selection.status);
@@ -47,7 +55,14 @@ export function CalendarBookingDecision({ appointmentId, originalStart, bookingI
   }
 
   return <div className="church-calendar-booking-description">
-    {selection ? <>
+    {conflict ? <button type="button" className="button button-secondary" disabled={saving} onClick={async () => {
+      setSaving(true);
+      if (await onRefresh()) {
+        setConflict(false);
+        setError("");
+      }
+      setSaving(false);
+    }}>{saving ? "Refreshing…" : "Refresh booking details"}</button> : selection ? <>
       <p>{selection.status === "align" ? "Move the booking to the appointment time shown above? Setup and cleanup stay unchanged. Resources requiring approval will return to pending review." : selection.status === "cancelled" ? "Release this resource reservation?" : selection.status === "approved"
         ? "Approve this resource reservation?" : "Decline this resource request?"}</p>
       <div className="form-actions">

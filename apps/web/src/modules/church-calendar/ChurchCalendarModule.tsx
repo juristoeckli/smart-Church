@@ -838,6 +838,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         ? { ...item, openRoles: roles.get(item.linkedEventId) } : item) : eventRows);
       setLoadedPrintScope(printScope);
       setChoices(choiceRows);
+      return true;
     } catch (reason) {
       if (version === loadVersion.current) setError(reason instanceof Error ? reason.message : "Could not load the calendar.");
     } finally {
@@ -1732,7 +1733,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       {canManageCalendarResources && item.canManage && item.calendarScope !== "personal" && booking.scope === "occurrence"
         && booking.canManageStatus && (booking.status === "requested" || booking.status === "approved") &&
         <CalendarBookingDecision key={JSON.stringify([departmentId, accountId, item.appointmentId, original, booking.id, booking.status, booking.timeMismatch, alignment])}
-          alignment={alignment} onAligned={reopened => {
+          alignment={alignment} onRefresh={load} onAligned={reopened => {
             setNotice(reopened ? "Resource booking moved and submitted for approval again." : "Resource booking moved to the appointment time.");
             void load();
           }}

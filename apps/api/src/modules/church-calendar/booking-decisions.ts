@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import { appointmentWallTime } from "../../calendar-time.js";
+import { appointmentWallTime, canonicalTimeZone } from "../../calendar-time.js";
 import { calendarBookingWindow, cleanLocalDateTime } from "../../calendar-occurrences.js";
 import { recordResourceBookingDecision, recordResourceBookingReopened } from "../../resource-booking-notices.js";
 import { isResourceBookingManager, lockResourceBookingKey } from "../../resource-booking-policy.js";
@@ -78,7 +78,14 @@ export function registerCalendarBookingDecisions(app: FastifyInstance, context: 
             await client.query("ROLLBACK");
             return reply.code(409).send({ error: "A shared series must be reviewed in Resources." });
           }
-          if (series.rows[0].full_day) seriesZone = series.rows[0].time_zone || "UTC";
+          if (series.rows[0].full_day) {
+            const zone = canonicalTimeZone(series.rows[0].time_zone);
+            if (!zone) {
+              await client.query("ROLLBACK");
+              return reply.code(409).send({ error: "Review the full-day booking time zone in Resources before rescheduling." });
+            }
+            seriesZone = zone;
+          }
         }
       }
       // Serialize decisions and other edits before checking exact linkage.
