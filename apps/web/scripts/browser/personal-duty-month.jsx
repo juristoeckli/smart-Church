@@ -16,6 +16,8 @@ window.fetch = async (url, options) => {
     linked: true, rows: [{ startsOn: today, endsOn: today }], conflicts: ["current"],
   });
   if (url === "/api/events") return Response.json([event,
+    { ...event, id: "parallel", title: "Rehearsal", startTime: "10:30", endTime: "11:30",
+      positions: [{ ...audio, name: "Lighting", responseStatus: "accepted" }] },
     { ...event, id: "other", title: "Next gathering", eventDate: next.toISOString().slice(0, 10), positions: [{ ...audio, responseStatus: "accepted" }, audio] }]);
   if (url.includes("agenda-group-notes")) return Response.json({ ownerId: event.id, columns: [], columnOptions: [], notes: [], importedNotes: [] });
   return Response.json([]);
@@ -44,7 +46,7 @@ async function test() {
     throw Error("Missing personal conflict");
   const filters = document.querySelectorAll(".event-toolbar-main .event-duty-quick-filters button");
   filters[1].click();
-  await waitFor(() => calendar().textContent.includes("My duties (2)"));
+  await waitFor(() => calendar().textContent.includes("My duties (3)"));
   const badge = selector => calendar().querySelector(".schedule-calendar-event .schedule-calendar-own-duty " + selector)?.textContent;
   if (!badge(".is-requested")?.includes("Audio") || !badge(".is-confirmed")?.includes("Band") ||
       badge(".is-requested").includes("Band")) throw Error("Roles did not match their replies");
@@ -57,6 +59,10 @@ async function test() {
   filters[2].click();
   await waitFor(() => calendar().textContent.includes("My duties (1)"));
   exportButton().click();
+  const pair = calendar().querySelector(".personal-duty-overlaps");
+  if (!pair?.textContent.includes("Overlaps my other duties (1)") || !pair.textContent.includes("Lighting #1") ||
+      pair.textContent.includes("Private") || !calendar().querySelector(".schedule-calendar-event").textContent.includes("Overlaps my other duties"))
+    throw Error("Missing overlap with filtered assignment");
   if ((await blob.text()).includes("Band") || calendar().querySelector(".is-confirmed")) throw Error("Accepted duty leaked");
   const move = index => calendar().querySelectorAll(".schedule-calendar-toolbar button")[index].click();
   move(2);
@@ -76,6 +82,17 @@ async function test() {
   await waitFor(() => document.querySelector(".event-my-duty-requests")?.textContent.includes("Audio"));
   if (!document.querySelector(".event-my-duty-requests").textContent.includes("Overlaps my absence"))
     throw Error("Missing absence warning at response time");
+  const closeDetails = () => document.querySelector(".event-my-duty-requests").closest(".modal-backdrop")
+    .dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  closeDetails();
+  await waitFor(() => !document.querySelector(".event-my-duty-requests"));
+  document.querySelector(".schedule-view-toggle button").click();
+  for (const selector of [".event-name-trigger", ".event-details-button", ".event-time-cell"]) {
+    (await waitFor(() => document.querySelector(".event-clickable-row " + selector))).click();
+    await waitFor(() => document.querySelector(".event-my-duty-requests")?.textContent.includes("Audio"));
+    closeDetails();
+    await waitFor(() => !document.querySelector(".event-my-duty-requests"));
+  }
   root.unmount();
   document.body.textContent = "PASS personal duty month";
 }

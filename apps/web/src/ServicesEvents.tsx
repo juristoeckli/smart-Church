@@ -2,7 +2,7 @@ import { ServiceRecurrence, type RepeatInterval } from "./ServiceRecurrence";
 import { useTeamPreference } from "./AgendaTeamPreference";
 import { VolunteerWorkload } from "./VolunteerWorkload";
 import { StaffingFilterPresets, type StaffingPreset } from "./StaffingFilterPresets";
-import { conflictingVolunteerSlots, matchesRosterReadiness, type RosterReadiness, serviceRoleFamilies, isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, isChurchToolsRosterFilter, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, buildDutyCandidateContext, serviceEditTargets, archivedRemovalScope, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
+import { overlappingDuties, visibleDutySlots, conflictingVolunteerSlots, matchesRosterReadiness, type RosterReadiness, serviceRoleFamilies, isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, isChurchToolsRosterFilter, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, buildDutyCandidateContext, serviceEditTargets, archivedRemovalScope, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 import { ResponsiblePeople, StaffingPerson, staffingPlaceholder } from "./StaffingPerson";
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
@@ -1520,6 +1520,35 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     && event.positions?.some(position => position.canRespond && (position.responseStatus ?? position.sourceResponseStatus) !== "declined"
       && (!showMyDuties || dutyPositionMatches(position)));
   const conflictingDuties = calendarEvents.filter(hasPersonalConflict);
+  const overlapLabel = ({ en: "Overlaps my other duties", de: "Überschneidung mit meinen anderen Diensten",
+    fr: "Chevauchement avec mes autres services", it: "Sovrapposizione con altri miei servizi" })[getActiveLanguage()];
+  const personalPairs = useMemo(() => {
+    if (scheduleView !== "month" || eventsDepartmentId !== departmentId) return [];
+    const selected = new Map<string, Set<string>>();
+    const ownEvents = events.filter(event => {
+      const slots = visibleDutySlots(event).filter(slot => slot.role && event.positions?.[slot.roleNumber - 1]?.canRespond);
+      if (event.eventDate.startsWith(calendarMonth)) for (const slot of slots) {
+        const ids = selected.get(slot.contactId) ?? new Set<string>();
+        ids.add(event.id);
+        selected.set(slot.contactId, ids);
+      }
+      return slots.length > 0;
+    });
+    return overlappingDuties(ownEvents, selected);
+  }, [events, calendarMonth, scheduleView, eventsDepartmentId, departmentId]);
+  const shownIds = new Set(calendarEvents.map(event => event.id));
+  const overlapIds = new Set<string>();
+  const monthPairs = personalPairs.filter(({ first, second, contactId }) => {
+    const matches = [first, second].map(event => visibleDutySlots(event).filter(slot =>
+      slot.contactId === contactId && slot.role && event.positions?.[slot.roleNumber - 1]?.canRespond));
+    if (!matches[0].length || !matches[1].length) return false;
+    return [first, second].some((event, i) => shownIds.has(event.id) && (!showMyDuties ||
+      matches[i].some(slot => dutyPositionMatches(event.positions![slot.roleNumber - 1]))));
+  });
+  for (const pair of monthPairs) {
+    overlapIds.add(pair.first.id);
+    overlapIds.add(pair.second.id);
+  }
   const dutyEvent = detailsEvent && dutyLink?.id === detailsEvent.id && eventsDepartmentId === departmentId ? detailsEvent : null;
   const dutyMonth = dutyEvent?.eventDate.slice(0, 7);
   const useCalendarAvailability = scheduleView === "month" && dutyMonth === calendarMonth;
@@ -1541,8 +1570,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       </div>)}
     </div>}
   </>;
-  function openCalendarDuty(event: ServiceEvent) {
-    const pending = (showMyDuties || hasPersonalConflict(event)) && !event.cancelledAt && !event.importedFrom && event.positions?.some(position =>
+  function openScheduleEvent(event: ServiceEvent) {
+    const pending = (showMyDuties || hasPersonalConflict(event) || overlapIds.has(event.id)) && !event.cancelledAt && !event.importedFrom && event.positions?.some(position =>
       position.canRespond && (!showMyDuties || dutyPositionMatches(position)) && !position.churchToolsManaged && position.responseStatus === "pending");
     setDutyLink(pending ? { id: event.id } : null);
     setDetailsEvent(event);
@@ -2631,10 +2660,22 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           {showMyDuties && <div className="event-duty-quick-filters">
             <OwnDutyExports rows={ownDutyRows} month={calendarMonth} departmentLocation={departmentLocation} pendingOnly={showMyRequests} onNotice={onNotice} />
           </div>}
+          {monthPairs.length > 0 && <details className="event-schedule-disclosure personal-duty-overlaps">
+            <summary>{overlapLabel} ({monthPairs.length})</summary>
+            {monthPairs.map(({ first, second, contactId }) =>
+              <div className="event-duty-quick-filters" key={JSON.stringify([first.id, second.id, contactId])}>
+                {[first, second].map(event => <button type="button" className="button button-secondary" key={event.id}
+                  onClick={() => openScheduleEvent(event)}>
+                  {formatEventDate(event.eventDate)} · {eventTimeLabel(event)} · <bdi data-no-translate>{event.title} · {visibleDutySlots(event)
+                    .filter(slot => slot.contactId === contactId && slot.role && event.positions?.[slot.roleNumber - 1]?.canRespond)
+                    .map(slot => slot.role + " #" + slot.roleNumber).join(", ")}</bdi>
+                </button>)}
+              </div>)}
+          </details>}
           {conflictingDuties.length > 0 && <details className="event-schedule-disclosure personal-duty-conflicts">
             <summary>{absenceConflictLabel} ({conflictingDuties.length})</summary>
             <div className="event-duty-quick-filters">{conflictingDuties.map(event =>
-              <button type="button" className="button button-secondary" key={event.id} onClick={() => openCalendarDuty(event)}>
+              <button type="button" className="button button-secondary" key={event.id} onClick={() => openScheduleEvent(event)}>
                 {formatEventDate(event.eventDate)} · {eventTimeLabel(event)} · <bdi data-no-translate>{event.title}</bdi>
               </button>)}</div>
           </details>}
@@ -2643,8 +2684,9 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             const absence = ownCalendarAbsenceForDate(monthAbsences.rows, day.date);
             return <article className={`schedule-calendar-day${day.inMonth ? "" : " is-outside"}${day.date === today ? " is-today" : ""}`} role="gridcell" key={day.date}><time dateTime={day.date}>{Number(day.date.slice(-2))}</time>
               {absence && <span className="schedule-calendar-absence">{translate(absence === "timed" ? "events.ownTimedAbsence" : "events.ownAllDayAbsence")}</span>}
-              {dayEvents.map((event) => <button className={`schedule-calendar-event event-kind-${event.kind}`} type="button" key={event.id} onClick={() => openCalendarDuty(event)} title={`${eventTimeLabel(event)} · ${event.title}`}>{eventTimeLabel(event)} {event.title}
+              {dayEvents.map((event) => <button className={`schedule-calendar-event event-kind-${event.kind}`} type="button" key={event.id} onClick={() => openScheduleEvent(event)} title={`${eventTimeLabel(event)} · ${event.title}`}>{eventTimeLabel(event)} {event.title}
               {eventsDepartmentId === departmentId && <>{gatheringLeaders(event)}<OwnCalendarDuty event={event} matches={showMyDuties ? dutyPositionMatches : undefined} />
+                {overlapIds.has(event.id) && <span className="calendar-staffing is-open">{overlapLabel}</span>}
                 {hasPersonalConflict(event) && <span className="calendar-staffing is-open">{absenceConflictLabel}</span>}
                 <CalendarStaffing event={event} matches={canManage ? dutyPositionMatches : undefined} /></>}
             </button>)}</article>;
@@ -2659,13 +2701,13 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             const visiblePositions = orderStaffingPositions(event.positions ?? []).filter(({ position }) => dutyPositionMatches(position));
             const assignedPositions = visiblePositions.filter(({ position }) => position.contactId || staffingLabel(position)).length;
             const expandStaffing = showMyDuties || Boolean(activeRole || roleCategoryFilter || teamFilter) || visiblePositions.some(({ position }) => position.canRespond);
-            return <tr key={event.id} className="event-clickable-row" onClick={(clickEvent) => { if (clickEvent.target instanceof Element && clickEvent.target.closest("button, a, input, select, textarea, label, details")) return; setDetailsEvent(event); }}><td><div className="event-date-badge"><strong>{date.day}</strong><span>{date.month}</span></div></td><td><div className="event-name-cell"><div className="event-row-title"><button className="event-name-trigger" type="button" onClick={() => setDetailsEvent(event)}>{event.title}</button><CompareStaffingEvent event={event} checked={staffingComparison.marked.has(event.id)} onToggle={toggleStaffingEvent} /></div>{responsible.length > 0 && <small className="event-responsible-people">{translateEventText("Responsible")} · <ServicePlanPeople people={responsible} openPerson={onOpenStaffProfile} /></small>}{event.cancelledAt && <small className="event-cancelled-badge">Cancelled · {event.cancellationReason}</small>}{event.seriesId && <small className="event-series-badge"><Repeat2 size={11} />{translate("events.recurring")}</small>}{event.importedFrom && <small>{translate("events.importedReadOnly")}</small>}{Boolean(event.pastorNames?.length) && <small>Pastor · <span data-no-translate>{event.pastorNames?.join(", ")}</span></small>}{preachingNames(event) && <small>{preachingLabel} · <span data-no-translate>{preachingNames(event)}</span></small>}{event.description && <small>{event.description}</small>}<small className="event-attendance-summary">{event.attendanceRecordedAt ? translate("events.attendance").replace("{adults}", String(event.attendanceAdults ?? 0)).replace("{children}", String(event.attendanceChildren ?? 0)) : translate("events.attendanceNotRecorded")}</small>{(event.registrationEnabled || (canManage && (event.registrationCount ?? 0) > 0)) && <small className="event-registration-summary">{translate("events.registration").replace("{count}", String(event.registrationCount ?? 0))}{event.registrationCapacity ? ` / ${event.registrationCapacity}` : ` ${translate("events.registered")}`}{eventRegistrationCapacityLabel(event)}</small>}{visiblePositions.length > 0 && <details className="event-row-disclosure" open={expandStaffing || undefined}><summary>{scheduleUi.staffing}<small>{assignedPositions}/{visiblePositions.length} {scheduleUi.assigned}</small><ChevronDown size={14} /></summary><div className="event-position-list">{visiblePositions.map(({ position, index }) => { const person = contacts.find((contact) => contact.id === position.contactId); const responseLabel = position.responseStatus === "accepted" ? translate("events.accepted") : position.responseStatus === "declined" ? translate("events.declined") : position.contactId || position.responseStatus === "pending" ? translate("events.awaitingResponse") : translate("events.unassigned"); return <div className="event-position-row" key={index} title={position.staffingRoleDescription}><small><button type="button" className="staffing-person-link" data-no-translate
+            return <tr key={event.id} className="event-clickable-row" onClick={(clickEvent) => { if (clickEvent.target instanceof Element && clickEvent.target.closest("button, a, input, select, textarea, label, details")) return; openScheduleEvent(event); }}><td><div className="event-date-badge"><strong>{date.day}</strong><span>{date.month}</span></div></td><td><div className="event-name-cell"><div className="event-row-title"><button className="event-name-trigger" type="button" onClick={() => openScheduleEvent(event)}>{event.title}</button><CompareStaffingEvent event={event} checked={staffingComparison.marked.has(event.id)} onToggle={toggleStaffingEvent} /></div>{responsible.length > 0 && <small className="event-responsible-people">{translateEventText("Responsible")} · <ServicePlanPeople people={responsible} openPerson={onOpenStaffProfile} /></small>}{event.cancelledAt && <small className="event-cancelled-badge">Cancelled · {event.cancellationReason}</small>}{event.seriesId && <small className="event-series-badge"><Repeat2 size={11} />{translate("events.recurring")}</small>}{event.importedFrom && <small>{translate("events.importedReadOnly")}</small>}{Boolean(event.pastorNames?.length) && <small>Pastor · <span data-no-translate>{event.pastorNames?.join(", ")}</span></small>}{preachingNames(event) && <small>{preachingLabel} · <span data-no-translate>{preachingNames(event)}</span></small>}{event.description && <small>{event.description}</small>}<small className="event-attendance-summary">{event.attendanceRecordedAt ? translate("events.attendance").replace("{adults}", String(event.attendanceAdults ?? 0)).replace("{children}", String(event.attendanceChildren ?? 0)) : translate("events.attendanceNotRecorded")}</small>{(event.registrationEnabled || (canManage && (event.registrationCount ?? 0) > 0)) && <small className="event-registration-summary">{translate("events.registration").replace("{count}", String(event.registrationCount ?? 0))}{event.registrationCapacity ? ` / ${event.registrationCapacity}` : ` ${translate("events.registered")}`}{eventRegistrationCapacityLabel(event)}</small>}{visiblePositions.length > 0 && <details className="event-row-disclosure" open={expandStaffing || undefined}><summary>{scheduleUi.staffing}<small>{assignedPositions}/{visiblePositions.length} {scheduleUi.assigned}</small><ChevronDown size={14} /></summary><div className="event-position-list">{visiblePositions.map(({ position, index }) => { const person = contacts.find((contact) => contact.id === position.contactId); const responseLabel = position.responseStatus === "accepted" ? translate("events.accepted") : position.responseStatus === "declined" ? translate("events.declined") : position.contactId || position.responseStatus === "pending" ? translate("events.awaitingResponse") : translate("events.unassigned"); return <div className="event-position-row" key={index} title={position.staffingRoleDescription}><small><button type="button" className="staffing-person-link" data-no-translate
                   aria-label={[event.title, position.category, position.name, "#" + (index + 1)].filter(Boolean).join(" · ")}
                   onClick={() => openRosterSlot(event, index)}>{position.name}</button>: <StaffingPerson person={person} position={position} openPerson={onOpenStaffProfile} /> {(position.responseStatus || position.contactId) && <> · {responseLabel}</>}</small>{canManage && <DutyReminderTime confirmedAt={position.lastConfirmedReminderEmailSentAt}
                 unansweredAt={position.lastUnansweredReminderEmailSentAt} />}{claimButton(event, position, index)}{responseUndoButton(event, position, index)}{position.canRespond && !event.cancelledAt && !event.importedFrom && !position.churchToolsManaged && <ServicePositionResponse
                 key={position.name + ":" + position.contactId} position={position}
                 onChange={(status, reason) => respondToPosition(event, index, status, position.name, reason)} />}</div>; })}</div>{!teamFilter && <EventPositionSwapControls today={today} matchesDuty={dutyPositionMatches} event={event} rosterEvents={events} contacts={contacts} swaps={positionSwaps} onRequest={(positionIndex, targets) => requestPositionSwap(event, positionIndex, targets)} onRespond={(swap, decision) => void respondToPositionSwap(swap, decision)} categoryFilter={roleCategoryFilter} />}{(!teamFilter || teamFilter === "cover" || showUnfilledRoles) && !showMyDuties && <EventBulkRoleAssignment key={JSON.stringify([activeRole, roleCategoryFilter, teamFilter])} matchesDuty={dutyPositionMatches} event={event} rosterEvents={events} contacts={contacts} qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} categoryFilter={roleCategoryFilter} onAssigned={() => void loadEvents()} />}</details>}{Boolean(event.timePlan?.length || event.assetIds?.length) && <details className="event-row-disclosure"><summary>{scheduleUi.agenda}<ChevronDown size={14} /></summary><div className="event-row-agenda">{Boolean(event.timePlan?.length) && <small>{translate("events.timePlan")}: {event.timePlan!.map((item) => (item.startTime ? item.startTime + " " : "") + item.title + (item.position ? ` · ${translate("events.responsiblePosition")}: ${item.position}` : "") + (item.durationMinutes !== undefined ? ` (${item.durationMinutes} ${translate("events.minuteSuffix")})` : "")).join(" → ")}</small>}{event.timePlan?.map((item, index) => { if (item.songRestricted || worshipSongsDepartment !== departmentId || eventsDepartmentId !== departmentId) return null; const song = worshipSongs.find((candidate) => candidate.id === item.songId); if (!song) return null; const arrangement = planArrangement(song, item.arrangementUnavailable ? null : item.arrangementId); const { chart, audio } = rehearsalLinks(song, arrangement); return <small className="event-song-links" key={`${event.id}-${item.songId}-${index}`}>{servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage())}{chart && <> · <a href={chart} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}{audio && <> · <a href={audio} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}</small>; })}{Boolean(event.assetIds?.length) && <small>{translate("events.assets").replace("{assets}", resources.filter((resource) => event.assetIds!.includes(resource.id)).map((resource) => resource.name).join(", "))}</small>}</div></details>}</div></td><td className="event-time-cell">{eventTimeLabel(event)}</td><td><span className="event-location-cell"><MapPin size={13} />{event.location}{event.room ? " · " + event.room : ""}</span></td><td><span className={`event-kind event-kind-${event.kind}`}>{eventKindLabel(event.kind)}</span></td><td><div className="event-actions">
-              <button className="event-details-button" type="button" aria-label={scheduleUi.details + " · " + event.title} onClick={() => setDetailsEvent(event)}>{scheduleUi.details}<ArrowRight size={14} /></button>
+              <button className="event-details-button" type="button" aria-label={scheduleUi.details + " · " + event.title} onClick={() => openScheduleEvent(event)}>{scheduleUi.details}<ArrowRight size={14} /></button>
               {eventsDepartmentId === departmentId && <LiveRunSheetShortcut event={event} today={today} onOpen={openLiveRunSheet} />}
               {canManage && !event.importedFrom && <details className="event-row-actions-menu">
                 <summary>{translate("events.actions")}<ChevronDown size={14} /></summary>
