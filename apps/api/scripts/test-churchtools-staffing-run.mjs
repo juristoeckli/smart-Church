@@ -415,6 +415,22 @@ try {
   assert.deepEqual(await personal(viewer),[{name:"Pastor",status:"accepted"}]);
   assert.deepEqual(await personal(randomUUID()),[]);
   console.log("PASS recovered pastor appears on the linked volunteer's personal calendar only");
+  for (const [isAccepted, expected, previous] of [[false,"pending","accepted"],[true,"accepted","pending"]]) {
+    events[0].eventServices[0].isAccepted = isAccepted;
+    const preview = await compare({admin:"yes"});
+    assert.equal(preview.json().responsesUpdated,1,preview.body);
+    assert.doesNotMatch(preview.body,/Recovered|92401|contactId|staffingRef|sourceAssigneeName/i);
+    assert.deepEqual(await personal(viewer),[{name:"Pastor",status:previous}]);
+    const applied = await refreshEvent();
+    assert.equal(applied.json().responsesUpdated,1,applied.body);
+    const currentSlot = (await roster(event))[pastorIndex];
+    assert.equal(currentSlot.contactId,recoveredContact);
+    assert.equal(currentSlot.sourceResponseStatus,expected);
+    assert.deepEqual(await personal(viewer),[{name:"Pastor",status:expected}]);
+    assert.deepEqual(await personal(randomUUID()),[]);
+    assert.equal((await refreshEvent()).json().status,"current");
+  }
+  console.log("PASS linked pastor confirmation changes reach personal duties only after refresh");
   console.log("PASS late contact linking, ambiguous records, changed names, archived contacts and repeat");
   unresolvedRoster[pastorIndex].sourceResponseStatus = "accepted";
   await query("UPDATE service_events SET positions=$2 WHERE id=$1",[event,JSON.stringify(unresolvedRoster)]);
