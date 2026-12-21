@@ -128,10 +128,15 @@ async function checkSchedule() {
   const start = form.querySelector(".service-timeplan-row input[type=time]");
   fill(start, "");
   const preview = form.querySelector(".run-sheet-fill-times");
-  if (!preview?.textContent.includes("10:00 · Welcome") || preview.textContent.includes("Message") || start.value) throw Error("Incorrect draft preview");
+  const changes = preview?.querySelector(":scope > ul");
+  if (!changes?.textContent.includes("10:00 · Welcome") || changes.textContent.includes("Message") || start.value)
+    throw Error("Incorrect draft preview");
+  const warning = preview.querySelector(".draft-timing-impact");
+  if (!warning?.textContent.includes("Overlap · 3 min") || !warning.textContent.includes("#2 Message"))
+    throw Error("Missing preview of fixed start conflict");
   preview.open = true;
   flushSync(() => preview.querySelector("button").click());
-  if (start.value !== "10:00" || submitted || form.querySelector(".run-sheet-fill-times")) throw Error("Failed draft fill");
+  if (start.value !== "10:00" || form.querySelectorAll(".service-timeplan-row input[type=time]")[1].value !== "10:07" || submitted || form.querySelector(".run-sheet-fill-times")) throw Error("Failed draft fill");
   const timing = form.querySelector(".run-sheet-timing");
   if (!timing?.textContent.includes("Overlap · 3 min")) throw Error("Missing draft overlap");
   timing.open = true;

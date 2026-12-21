@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { DraftTimingImpact } from "./RunSheetTimingReview";
 import { liveSegments, type ServicePlanItem, type WorshipSong } from "@smart-church/contracts";
 import { getActiveLanguage, translate } from "./i18n";
 import { songTimingWarnings } from "./live-run-sheet-schedule";
@@ -106,7 +107,8 @@ export function SongTimingReview({ plan, songs, disabled, onExtend }: {
     </li>)}</ul>;
 }
 
-export function FillSongDurations({ plan, songs, onFill }: {
+export function FillSongDurations({ plan, songs, clock, onFill }: {
+  clock?: { startTime: string; endTime?: string; isAllDay?: boolean };
   plan: ServicePlanItem[];
   songs: readonly WorshipSong[];
   onFill: (updated: ServicePlanItem[]) => void;
@@ -124,9 +126,11 @@ export function FillSongDurations({ plan, songs, onFill }: {
     en: ["Select all", "Clear selection"], de: ["Alle auswählen", "Auswahl löschen"],
     fr: ["Tout sélectionner", "Effacer la sélection"], it: ["Seleziona tutto", "Annulla selezione"],
   }[getActiveLanguage()];
+  const proposed = plan.map((original, index) => chosen.has(index) ? next[index] : original);
   return changes.length ? <div className="song-duration-fill">
+    {clock && chosen.size > 0 && <DraftTimingImpact event={{ ...clock, timePlan: plan }} proposed={proposed} />}
     <button type="button" className="button button-secondary" disabled={!chosen.size}
-      onClick={() => onFill(plan.map((original, index) => chosen.has(index) ? next[index] : original))}>
+      onClick={() => onFill(proposed)}>
       {fillLabels[getActiveLanguage()]} ({chosen.size})
     </button>
     <details>

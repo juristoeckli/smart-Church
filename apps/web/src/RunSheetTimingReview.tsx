@@ -55,6 +55,8 @@ export function FillCueTimes({ event, apply }: { event: Schedule; apply: (times:
   return <details className="run-sheet-fill-times">
     <summary>{title} ({times.size})</summary>
     <p>{hint}</p>
+    <DraftTimingImpact event={event} proposed={(event.timePlan ?? []).map((item, index) =>
+      times.has(index) ? { ...item, startTime: times.get(index) } : item)} />
     <ul>{[...times].map(([index, time]) => <li key={index} data-no-translate>
       #{index + 1} · {time} · {event.timePlan?.[index].title}
     </li>)}</ul>
@@ -97,6 +99,31 @@ export function timingWarnings(event: Schedule) {
     if (until > row.start && (!previous || until > previous.end)) previous = { index, end: until };
   }
   return result;
+}
+
+export function DraftTimingImpact({ event, proposed }: {
+  event: Schedule;
+  proposed: NonNullable<Schedule["timePlan"]>;
+}) {
+  // A gap belongs to the following cue even if a different item now ends last.
+  const key = (warning: Warning) => warning.kind === 2 ? "gap:" + warning.indices[1]
+    : [warning.kind, ...warning.indices].join(":");
+  const current = new Map(timingWarnings(event).map(warning => [key(warning), warning.minutes]));
+  const increased = timingWarnings({ ...event, timePlan: proposed }).filter(warning =>
+    warning.minutes > (current.get(key(warning)) ?? 0));
+  if (!increased.length) return null;
+  const text = labels[getActiveLanguage()];
+  return <div className="draft-timing-impact" role="status">
+    <strong>{({
+      en: "New or longer timing issues if applied", de: "Neue oder längere Zeitkonflikte bei Übernahme",
+      fr: "Nouveaux écarts ou écarts accrus après application", it: "Nuovi problemi di orario o conflitti più lunghi se applicati",
+    })[getActiveLanguage()]}</strong>
+    <ul>{increased.map(warning => <li key={key(warning)}>
+      {text[warning.kind]} · {warning.minutes} min · <bdi data-no-translate>
+        {warning.indices.map(index => "#" + (index + 1) + " " + proposed[index].title).join(" / ")}
+      </bdi>
+    </li>)}</ul>
+  </div>;
 }
 
 export function RunSheetTimingReview({ event, show, onFit }: {

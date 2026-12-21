@@ -3500,11 +3500,11 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             <SongTimingReview plan={timePlan} songs={worshipSongs}
               onExtend={(index, durationMinutes) => setTimePlan(current => current.map((item, i) =>
                 i === index ? { ...item, durationMinutes } : item))} />
-            <FillSongDurations plan={timePlan} songs={worshipSongs}
+            <FillSongDurations clock={{ ...draftClock, isAllDay }} plan={timePlan} songs={worshipSongs}
               onFill={updated => setTimePlan(current => current === timePlan ? updated : current)} /></>}
           {!editingEvent?.importedFrom && !editingEvent?.cancelledAt && !editingEvent?.agendaStatus?.locked && timePlan.length > 0 &&
             <FillCueTimes event={{ ...draftClock, isAllDay, timePlan }} apply={times =>
-              setTimePlan(current => current.map((item, index) => !item.startTime && times.has(index)
+              setTimePlan(current => current !== timePlan ? current : current.map((item, index) => !item.startTime && times.has(index)
                 ? { ...item, startTime: times.get(index) } : item))} />}
           {timePlan.length > 0 && <RunSheetTimingReview event={{ ...draftClock, isAllDay, timePlan }}
             show={(index, trigger) => {

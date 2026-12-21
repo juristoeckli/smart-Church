@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { MissingRunSheetRoles } from "../../src/MissingRunSheetRoles";
 import { buildOwnDutyRows, ownDutyCsv, ownDutyPrintHtml } from "../../src/OwnDutyExports";
 import { EventAgendaGroupNotes } from "../../src/EventAgendaGroupNotes";
+import { FillCueTimes } from "../../src/RunSheetTimingReview";
 import { FillSongDurations, fillMissingSongDurations, SongTimingReview, servicePlanArrangementPatch, servicePlanSongPatch } from "../../src/WorshipArrangementDuration";
 import { PersonalRunSheets, LiveRunSheet } from "../../src/LiveRunSheet";
 import { returningSongIndex } from "../../src/service-plan-song-details";
@@ -361,6 +362,39 @@ async function check() {
   root.render(<FillSongDurations plan={revised} songs={[changedSong]} onFill={updated => { proposed = updated; }} />);
   await waitFor(() => button("Fill missing song durations (0)")?.disabled);
   if (fillBox().querySelector("input:checked")) throw Error("New durations silently accepted");
+  const overnight = [
+    { ...missing, title: "Opening", startTime: "23:58" },
+    { title: "Reading", startTime: "00:00", durationMinutes: 1 },
+    { ...missing, title: "Closing", startTime: "00:03" },
+  ];
+  let applied;
+  root.render(<FillSongDurations key="overnight" clock={{ startTime: "23:58", endTime: "00:04" }}
+    plan={overnight} songs={[shortSong]} onFill={updated => { applied = updated; }} />);
+  const impact = () => document.querySelector(".draft-timing-impact")?.textContent || "";
+  await waitFor(() => impact().includes("Past event end · 2 min"));
+  if (!impact().includes("Overlap · 1 min") || !impact().includes("#2 Reading") || impact().includes("Gap") || applied)
+    throw Error("Incorrect timing impact " + impact());
+  fillBox().querySelectorAll("input")[0].click();
+  await waitFor(() => !impact().includes("Overlap"));
+  if (!impact().includes("#3 Closing")) throw Error("Lost closing overrun");
+  fillBox().querySelectorAll("input")[1].click();
+  await waitFor(() => !impact());
+  fillBox().querySelectorAll("input")[0].click();
+  await waitFor(() => impact().includes("Overlap"));
+  button("Fill missing song durations").click();
+  if (applied[0].durationMinutes !== 3 || applied[1] !== overnight[1] || applied[2] !== overnight[2])
+    throw Error("Applied draft did not match selected timing preview");
+  let starts;
+  root.render(<FillCueTimes event={{ startTime: "23:58", endTime: "00:04",
+    timePlan: [{ title: "Opening", durationMinutes: 3 }, overnight[1], { title: "Closing", durationMinutes: 4 }] }}
+    apply={times => { starts = times; }} />);
+  await waitFor(() => document.querySelector(".run-sheet-fill-times summary"));
+  document.querySelector(".run-sheet-fill-times summary").click();
+  if (starts || !impact().includes("Overlap · 1 min") || !impact().includes("Past event end · 1 min"))
+    throw Error("Wrong start time warning " + impact());
+  button("Apply to draft").click();
+  if (starts.get(0) !== "23:58" || starts.has(1) || starts.get(2) !== "00:01")
+    throw Error("Start preview moved fixed time");
   for (const extra of [{songRestricted:true}, {arrangementUnavailable:true}, {songId:"unknown"}, {arrangementId:"deleted"}]) {
     if (fillMissingSongDurations([missing, {...cue,...extra}], [shortSong])[0] !== missing)
       throw Error("Incomplete medley received a partial duration");
