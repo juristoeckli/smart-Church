@@ -32,7 +32,7 @@ const render = id => root.render(
   <EventStaffingRefresh eventId={id} positions={[{ name: "Audio", category: "Band" }, { name: "Audio", category: "Tech" }]}
     onPosition={(index, trigger) => singleJumps.push([index, trigger.textContent.includes("#2")])} departmentId="site" csrfToken="demo" t={s => s} />
 );
-const tick = () => new Promise(resolve => setTimeout(resolve, 200));
+const tick = () => new Promise(resolve => setTimeout(resolve, 100));
 function exportRows(label) {
   let csv;
   const create = URL.createObjectURL;
@@ -179,6 +179,38 @@ async function check() {
   await tick();
   if (calls.length !== 9 || !calls[8][0].endsWith("/a/staffing/reviewed") || !button("Apply compared rosters (1)"))
     throw Error("Filtered apply must preserve the unchanged event preview");
+  const requests = [];
+  window.fetch = async (url, options) => {
+    const method = options?.method ?? "GET";
+    requests.push(method);
+    const empty = url.includes("/a/staffing");
+    return Response.json(method === "POST" ? {
+      sourcePositions: empty ? 0 : 1, savedPositions: 1, status: empty ? "no_visible_staffing" : "current"
+    } : { revision: "e".repeat(64), roles: [], sourcePositions: 0, savedPositions: 0, proposedPositions: 0, reviewRequired: 0 });
+  };
+  root.render(<MarkedStaffingRefresh key="empty" events={events.slice(0,2)} departmentId="site" csrfToken="demo" t={s => s} />);
+  await tick();
+  document.querySelector("summary").click();
+  const requireButton = label => {
+    const found = button(label);
+    if (!found) throw Error(label + " absent " + document.body.innerText.slice(-300));
+    found.click();
+  };
+  requireButton("Refresh staffing");
+  await tick();
+  requireButton("Recheck events needing review (1)");
+  await tick();
+  const status = document.querySelector("select");
+  if (requests.join() !== "POST,POST,GET" || !status.textContent.includes("Needs review (1)") ||
+      !status.textContent.includes("Checked (1)") || !document.body.innerText.includes("integration account"))
+    throw Error("Empty roster must stay in review after read-only recheck " + requests);
+  status.value = "empty";
+  status.dispatchEvent(new Event("change", { bubbles: true }));
+  await tick();
+  if (document.querySelectorAll("ol > li").length !== 1) throw Error("Empty filter included a populated service");
+  requireButton("Compare ChurchTools staffing (1)");
+  await tick();
+  if (requests.join() !== "POST,POST,GET,GET") throw Error("Empty roster comparison wrote changes");
   document.body.textContent = "PASS staffing comparison";
 }
 check().catch(error => { document.body.textContent = String(error); });

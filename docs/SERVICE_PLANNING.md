@@ -8,6 +8,8 @@ Imported ChurchTools and Elvanto event assignments remain read-only, so staff no
 
 In an imported event, compare ChurchTools staffing to the saved roster. **Fewer saved positions** finds roles with more slots in ChurchTools. **Fewer saved assignments** compares occupied slots, including roles where both systems have the same number of positions. You can also isolate roles that would remain vacant or unverified after refresh. Filter counts refer to roles. Combine a filter with **Only roles needing review** to see the overlap. These filters affect the preview only. Refresh still applies to the whole event.
 
+When ChurchTools returns zero positions, the event appears under **Needs review** and **No visible ChurchTools positions**. Check the source roster and the integration account’s access. Rechecking events needing review compares them without saving changes, even after a direct refresh.
+
 Choose **Different assignees** to find a role where the person differs even if the staffing counts match. The same filter menu includes other reported reasons such as conflicting IDs, missing role details and changed categories. Selecting a reason narrows the comparison. It does not resolve the conflict or authorize replacing a saved assignment.
 
 For marked events, use **Staffing gaps** to find services with the same shortage by category and role. The number beside each option counts positions or assignments across the compared events. The apply button counts events and updates the full roster of each matching event. Comparisons that failed are excluded from the filtered update.

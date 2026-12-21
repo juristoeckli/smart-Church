@@ -38,6 +38,7 @@ export async function refreshEventStaffing(eventId: string, departmentId: string
       : result?.error ?? t("Could not refresh ChurchTools staffing."));
   }
 
+  const noVisibleStaffing = result.status === "no_visible_staffing" || result.sourcePositions === 0;
   const added = result.imported ?? 0;
   const filled = result.filled ?? 0;
   const redacted = result.redacted ?? 0;
@@ -54,17 +55,17 @@ export async function refreshEventStaffing(eventId: string, departmentId: string
   if (result.catalog === "limited") {
     updates.push(t("ChurchTools returned an incomplete role catalog. Some positions may be missing details."));
   }
-  if (result.status === "current" && !updates.length) updates.push(t("All visible ChurchTools staffing positions are already represented."));
-  if (result.status === "no_visible_staffing" || !result.status && !added && !filled && !result.contactsLinked && !result.reopened && !result.responsesUpdated) {
+  if (!noVisibleStaffing && result.status === "current" && !updates.length) updates.push(t("All visible ChurchTools staffing positions are already represented."));
+  if (noVisibleStaffing || !result.status && result.sourcePositions == null && !added && !filled && !result.contactsLinked && !result.reopened && !result.responsesUpdated) {
     updates.push(t("ChurchTools returned no visible staffing positions for this event."));
   }
   if (typeof result.sourcePositions === "number" && typeof result.savedPositions === "number") {
     updates.push(staffingPositionCounts(result.sourcePositions, result.savedPositions));
   }
   return {
-    messages: updates,
+    messages: updates, noVisibleStaffing,
     needsReview: review > 0 || result.catalog === "limited" || result.status === "review_required"
-      || result.status === "no_visible_staffing" || result.sourcePositions === 0,
+      || noVisibleStaffing,
   };
 }
 
@@ -250,6 +251,12 @@ export function StaffingComparison({ comparison, t, eventLabel, positions, onPos
   const visible = (selected?.rows ?? comparison.roles).filter(row => !review || staffingReviewReasons(row.reviewReasons).length);
   return <section>
     <p role="status">{t("Staffing preview. No changes saved.")}</p>
+    {comparison.sourcePositions === 0 && <p role="alert">{t("ChurchTools returned no visible staffing positions for this event.")} {({
+      en: "Check the event’s duty roster and the integration account’s access in ChurchTools.",
+      de: "Prüfe den Dienstplan des Anlasses und die Zugriffsrechte des Integrationskontos in ChurchTools.",
+      fr: "Vérifiez le planning de l’événement et les droits du compte d’intégration dans ChurchTools.",
+      it: "Verifica i turni dell’evento e i permessi dell’account di integrazione in ChurchTools."
+    })[getActiveLanguage()]}</p>}
     {comparison.catalog === "limited" && <p>{t("Some ChurchTools role definitions are unavailable.")}</p>}
     {filters.length > 0 && <select className="staffing-role-gap" aria-label={all} value={selected?.id ?? ""} onChange={e => setGap(e.currentTarget.value)}>
       <option value="">{all} ({comparison.roles.length})</option>

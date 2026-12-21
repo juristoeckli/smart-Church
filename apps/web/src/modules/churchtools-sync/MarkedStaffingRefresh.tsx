@@ -31,8 +31,8 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   const [gap, setGap] = useState("");
   const [reviewed, setReviewed] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number }>();
-  const [filter, setFilter] = useState<"all" | "review" | "failed" | "pending" | "checked" | "changed" | "unchanged">("all");
-  const [reports, setReports] = useState<Record<string, { comparison?: Comparison; messages: string[]; failed: boolean; needsReview: boolean }>>({});
+  const [filter, setFilter] = useState<"all" | "review" | "failed" | "pending" | "checked" | "empty" | "changed" | "unchanged">("all");
+  const [reports, setReports] = useState<Record<string, { comparison?: Comparison; noVisibleStaffing?: boolean; messages: string[]; failed: boolean; needsReview: boolean }>>({});
   const running = useRef<AbortController | null>(null);
   const stop = useRef(false);
   useEffect(() => () => running.current?.abort(), []);
@@ -56,6 +56,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   const [results, all, review, pending, checked, recheck] = resultLabels[getActiveLanguage()];
   const groups = {
     all: targets,
+    empty: targets.filter(event => reports[event.id]?.noVisibleStaffing),
     changed: targets.filter(event => reports[event.id]?.comparison?.positionsChanged === true),
     unchanged: targets.filter(event => reports[event.id]?.comparison?.positionsChanged === false),
     review: targets.filter(event => reports[event.id]?.needsReview),
@@ -73,7 +74,9 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     fr: ["Postes modifiés", "Postes inchangés"],
     it: ["Turni modificati", "Turni invariati"],
   }[getActiveLanguage()];
-  const names = { all, review, failed: failedLabel, pending, checked, changed, unchanged };
+  const empty = { en: "No visible ChurchTools positions", de: "Keine sichtbaren ChurchTools-Dienste",
+    fr: "Aucun poste ChurchTools visible", it: "Nessun ruolo ChurchTools visibile" }[getActiveLanguage()];
+  const names = { all, empty, review, failed: failedLabel, pending, checked, changed, unchanged };
   const active = groups[filter].length ? filter : "all";
   const [coverageLabel, positions, assignments, vacant, unverified, wholeEvent] = {
     en: ["Staffing gaps", "Fewer saved positions", "Fewer saved assignments", "Vacant after refresh", "Unverified after refresh", "Applying updates the entire event roster."],
@@ -123,6 +126,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
         setProgress({ current: index + 1, total: batch.length });
         let failed = false;
         let needsReview = false;
+        let noVisibleStaffing = false;
         let comparison: Comparison | undefined;
         let messages: string[] = [];
         try {
@@ -130,11 +134,12 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
             const result = await compareStaffing(event.id, departmentId, controller.signal);
             if (!result.revision) throw new Error();
             comparison = result;
-            needsReview = result.reviewRequired > 0 || result.catalog === "limited";
+            noVisibleStaffing = result.sourcePositions === 0;
+            needsReview = noVisibleStaffing || result.reviewRequired > 0 || result.catalog === "limited";
           } else {
             const revision = reports[event.id]?.comparison?.revision;
             if (reviewed && !revision) continue;
-            ({ messages, needsReview } = await refreshEventStaffing(event.id, departmentId, csrfToken, t, revision));
+            ({ messages, needsReview, noVisibleStaffing } = await refreshEventStaffing(event.id, departmentId, csrfToken, t, revision));
           }
         } catch (error) {
           failed = true;
@@ -142,7 +147,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
         }
         if (controller.signal.aborted) return;
         if (selected.current.has(event.id)) {
-          setReports(previous => ({ ...previous, [event.id]: { messages, failed, needsReview, comparison } }));
+          setReports(previous => ({ ...previous, [event.id]: { messages, failed, needsReview, noVisibleStaffing, comparison } }));
         }
       }
       if (!compare && !controller.signal.aborted) await onRefreshed?.(controller.signal);
@@ -163,10 +168,12 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     {!progress && remaining.length < targets.length && <label>{results}
       <select value={active} onChange={e => { setGap(""); setFilter(e.currentTarget.value as keyof typeof groups); }}>
         {(Object.keys(groups) as Array<keyof typeof groups>).filter(key =>
-          (key !== "changed" && key !== "unchanged") || groups[key].length > 0).map(key =>
+          (key !== "empty" && key !== "changed" && key !== "unchanged") || groups[key].length > 0).map(key =>
           <option key={key} value={key} disabled={!groups[key].length}>{names[key]} ({groups[key].length})</option>)}
       </select>
     </label>}
+    {!progress && active === "empty" && <button type="button" className="button button-secondary"
+      disabled={disabled} onClick={() => void run(groups.empty, false, true)}>{t("Compare ChurchTools staffing")} ({groups.empty.length})</button>}
     {!progress && (gaps.size > 0 || gap) && <label>{coverageLabel}
       <select value={gap} onChange={e => setGap(e.currentTarget.value)}>
         <option value="">{all} ({groups[active].length})</option>
@@ -195,7 +202,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
       {halt} ({progress.current}/{progress.total})
     </button> : <>
       {!gap && (active === "all" || active === "review") && reviewEvents.length > 0 && <button type="button" className="button button-secondary"
-        disabled={disabled} onClick={() => void run(reviewEvents)}>{recheck} ({reviewEvents.length})</button>}
+        disabled={disabled} onClick={() => void run(reviewEvents, false, true)}>{recheck} ({reviewEvents.length})</button>}
       {!gap && active === "all" && <button type="button" className="button button-secondary" disabled={disabled}
         onClick={() => void run(targets, true, true)}>{t("Compare ChurchTools staffing")} ({targets.length})</button>}
       {reviewed && ready.length > 0 && <button type="button" className="button button-secondary" disabled={disabled}
