@@ -404,16 +404,54 @@ function BookingWindow({ booking }: { booking: LinkedResourceBooking }) {
   </div>;
 }
 
+function SeriesBookingReview({ dates, language, timeLabel }: {
+  dates: Appointment[]; language: keyof typeof dutyLabels; timeLabel: (item: Appointment) => string;
+}) {
+  const [filter, setFilter] = useState("all");
+  const [heading, all, pending, incomplete, mismatch, inactive] = {
+    en: ["Resource bookings in the loaded calendar range", "All booked dates", "Pending approval", "Incomplete or unverified coverage", "Different booking times", "Declined or cancelled"],
+    de: ["Buchungen im geladenen Kalenderzeitraum", "Alle gebuchten Termine", "Genehmigung ausstehend", "Abdeckung unvollständig oder ungeprüft", "Abweichende Buchungszeiten", "Abgelehnt oder storniert"],
+    fr: ["Réservations sur la période chargée", "Toutes les dates réservées", "En attente", "Couverture partielle ou non vérifiée", "Horaires différents", "Refusées ou annulées"],
+    it: ["Prenotazioni nel periodo caricato", "Tutte le date prenotate", "In attesa", "Copertura parziale o non verificata", "Orari diversi", "Rifiutate o annullate"],
+  }[language];
+  const options = { all, pending, incomplete, mismatch, inactive };
+  const rows = dates.map(item => {
+    const states = new Set(["all"]);
+    for (const booking of item.resourceBookings ?? []) {
+      if (booking.status === "requested") states.add("pending");
+      if (booking.status === "requested" || booking.status === "approved") {
+        if (booking.coverage !== "full") states.add("incomplete");
+        if (booking.timeMismatch) states.add("mismatch");
+      } else if (booking.status === "declined" || booking.status === "cancelled") states.add("inactive");
+    }
+    return { item, states };
+  });
+  const visible = rows.filter(row => row.states.has(filter));
+  return <details className="wide calendar-series-bookings">
+    <summary>{heading} ({visible.length}/{rows.length})</summary>
+    <select aria-label={heading} value={filter} onChange={e => setFilter(e.target.value)}>
+      {Object.entries(options).map(([key, label]) => <option key={key} value={key}>{label} ({rows.filter(row => row.states.has(key)).length})</option>)}
+    </select>
+    <ul style={{ maxHeight: 320, overflowY: "auto" }}>{visible.map(({ item }) =>
+      <li key={item.originalOccurrenceStartAt ?? item.occurrenceStartAt}>
+        <span data-no-translate>{displayStart(item).slice(0,10)} · {timeLabel(item)} · {item.title}</span>
+        {item.linkedEventCancelled && <strong> · {dutyLabels[language].cancelled}</strong>}
+        <BookingSummary bookings={item.resourceBookings ?? []} />
+      </li>)}</ul>
+  </details>;
+}
+
 function BookingSummary({ bookings }: { bookings: LinkedResourceBooking[] }) {
   const [open, setOpen] = useState(false);
   const active = bookings.filter(row => row.status === "approved" || row.status === "requested");
   const covered = active.filter(row => row.coverage === "full");
-  const approved = covered.filter(row => row.status === "approved").length;
-  const pending = covered.length - approved;
+  const approved = active.filter(row => row.status === "approved").length;
+  const pending = active.length - approved;
+  const inactive = bookings.length - active.length;
   const gaps = active.length - covered.length;
   return <details onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="church-calendar-signup-link">{active.length
-      ? `${approved} confirmed · ${pending} pending resource bookings${gaps ? ` · ${gaps} with incomplete or unverified coverage` : ""}`
+      ? `${approved} approved · ${pending} pending resource bookings${inactive ? ` · ${inactive} declined or cancelled` : ""}${gaps ? ` · ${gaps} with incomplete or unverified coverage` : ""}`
       : "Resource bookings declined or cancelled"}</summary>
     {open && bookings.map(row => <div key={row.scope + row.id}>
       <strong>{row.name}</strong> · {row.status === "requested" ? "Pending approval" : row.status} · {row.scope === "series" ? "Series link" : "This occurrence"}
@@ -1669,9 +1707,12 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     && department.enabledModules?.includes("resource-scheduler")
     && calendars.some(calendar => calendar.id === editing.calendarId && calendar.isOwner === true && calendar.canManage === true));
   const linkedResourceBookings = editedOccurrence?.resourceBookings ?? editing?.resourceBookings ?? [];
+  const seriesBookings = editing?.recurrence ? appointments.filter(item =>
+    item.appointmentId === editing.appointmentId && item.calendarId === editing.calendarId && item.resourceBookings?.length)
+    .sort((a, b) => displayStart(a).localeCompare(displayStart(b))) : [];
   const sections: AppointmentSection[] = ["All", "Calendar"];
   if (!contributorDraft) sections.push("Registration", "Events");
-  if (linkedResourceBookings.length || canBookWithDraft || (!contributorDraft && (!editing?.recurrence || scope !== "occurrence"))
+  if (seriesBookings.length || linkedResourceBookings.length || canBookWithDraft || (!contributorDraft && (!editing?.recurrence || scope !== "occurrence"))
     || ((canManageCalendarResources || canBookSavedPersonalOccurrence) && editing?.resourceWindow && editing.resourceWindow.endsAt > editing.resourceWindow.startsAt)) {
     sections.push("Resources");
   }
@@ -2013,7 +2054,9 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       <div data-appointment-section="Events" style={sectionStyle("Events")}>
         {editorLinks && (editorLinks.linkedEventId || editorLinks.linkedEventCancelled) &&
           <div className="church-calendar-list-links wide">{appointmentLinks(editorLinks, false)}</div>}
-      </div><div data-appointment-section="Resources" style={sectionStyle("Resources")}>{linkedResourceBookings.length > 0 && <div className="church-calendar-extra-date wide">
+      </div><div data-appointment-section="Resources" style={sectionStyle("Resources")}>
+      {seriesBookings.length > 0 && <SeriesBookingReview key={editing?.appointmentId} dates={seriesBookings} language={language} timeLabel={timeLabel} />}
+      {linkedResourceBookings.length > 0 && <div className="church-calendar-extra-date wide">
         <strong>Resource bookings</strong>
         <ul className="church-calendar-extra-date-list">{linkedResourceBookings.map((booking) => <li key={booking.id}>
           <div><strong>{booking.name}</strong><br /><small>{booking.scope === "occurrence" ? "This occurrence" : "Series link"} · {booking.status === "approved" ? "Confirmed" : booking.status === "requested" ? "Pending approval" : booking.status} · Setup {booking.leadInMinutes} min · Cleanup {booking.cleanupMinutes} min</small>

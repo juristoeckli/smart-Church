@@ -492,9 +492,13 @@ async function test() {
     if (!String(url).includes("/appointments?")) return response;
     const [saved] = await response.json();
     return Response.json([
-      { ...saved, linkedEventId:"new-service", signupGroupId:"draft-group", signupGroupName:"Saved group" },
+      { ...saved, linkedEventId:"new-service", signupGroupId:"draft-group", signupGroupName:"Saved group",
+        resourceBookings:[{ id:"a", name:"Main hall", scope:"series", status:"approved", coverage:"full",timeMismatch:true },
+          { id:"b", name:"Stage", scope:"occurrence", status:"declined" }] },
       { ...saved, originalOccurrenceStartAt:day+"T15:00:00", occurrenceStartAt:day+"T15:00:00",
-        title:"Later service", linkedEventId:"later", linkedEventCancelled:true, canManage:false,
+        title:"Later service", resourceBookings:[
+          {id:"c", name:"Mixer", scope:"occurrence",status:"requested",coverage:"partial"},
+          {id:"d", name:"Projector", scope:"occurrence",status:"requested",coverage:"full"}], linkedEventId:"later", linkedEventCancelled:true, canManage:false,
         signupGroupId:"private", signupGroupName:"Private group" },
       { ...saved, appointmentId:"unrelated", title:"Unrelated service", linkedEventId:"other" },
     ]);
@@ -514,6 +518,23 @@ async function test() {
     persistedLinks[i].click();
     if (navigation.join() !== expected) throw Error("Wrong persisted link " + navigation);
   }
+  await switchTo("Resources");
+  const bookings = document.querySelector(".calendar-series-bookings");
+  bookings.querySelector("summary").click();
+  const filterBookings = bookings.querySelector("select");
+  if (!filterBookings.textContent.includes("Pending approval (1)") || bookings.querySelectorAll("li").length!==2)
+    throw Error("Count booking dates once");
+  for (const [value, expected] of [["inactive","Moved worship"],["mismatch","Moved worship"],["incomplete","Later service"],["pending","Later service"]]) {
+    filterBookings.value=value;
+    filterBookings.dispatchEvent(new Event("change",{bubbles:true}));
+    await waitFor(()=>bookings.querySelectorAll("li").length===1 && bookings.querySelector("li").textContent.includes(expected));
+  }
+  const resourceSummary = bookings.querySelector("li summary");
+  if (!resourceSummary.textContent.includes("2 pending resource bookings") || !resourceSummary.textContent.includes("1 with incomplete"))
+    throw Error("Booking approval and time coverage must be counted separately");
+  resourceSummary.click();
+  await waitFor(()=>bookings.textContent.includes("Mixer") && bookings.textContent.includes("Projector"));
+  if (bookings.textContent.includes("Stage")) throw Error("Wrong resource shown");
   root.unmount();
   document.body.textContent = "PASS calendar service team";
 }
