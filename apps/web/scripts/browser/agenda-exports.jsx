@@ -654,7 +654,13 @@ async function check() {
     button("Export my view").click();
     const report = await blob.text();
     if (!report.includes("Solo") || !report.includes("Finale") || report.includes("Intro")) throw Error("Partial note scope");
-    button("Add first missing local note").click();
+    const coverage = document.querySelector(".agenda-team-gaps");
+    coverage.open = true;
+    const teamsWithGaps = coverage.querySelectorAll("li");
+    if (teamsWithGaps.length !== 2 || !teamsWithGaps[0].textContent.includes("Audio · 1/2") ||
+        !teamsWithGaps[1].textContent.includes("ChurchTools · 1/2") || teamsWithGaps[1].querySelector("button"))
+      throw Error("Incorrect filtered team coverage " + coverage.textContent);
+    teamsWithGaps[0].querySelector("button").click();
     const editor = await waitFor(()=>document.querySelector(".event-agenda-cell-editor textarea"));
     if (!editor.getAttribute("aria-label").includes("Finale") || editor.value || document.activeElement !== editor)
       throw Error("Incorrect local gap target");
@@ -739,7 +745,7 @@ async function check() {
   const without = [...document.querySelectorAll("label")].find(el => el.textContent.includes("Only items without visible team notes")).querySelector("input");
   without.click();
   await waitFor(()=>document.querySelectorAll("tr[data-cue-index]").length === 2 && button("Add first missing local note"));
-  button("Add first missing local note").click();
+  document.querySelector(".agenda-team-gaps button").click();
   const first = await waitFor(()=>document.querySelector(".event-agenda-cell-editor textarea"));
   if (!first.getAttribute("aria-label").includes("Intro")) throw Error("Wrong first missing note");
   const writes = [];

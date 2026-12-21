@@ -16,7 +16,7 @@ type AgendaRow = {
   searchDetails?: string; restricted?: boolean;
   staffingIssues?: CueStaffingIssue[]; people?: { id: string; name: string }[]; mine?: boolean; roles?: string[]; itemId?: string; section?: string; isHeading?: boolean; time: string; duration: string;
   title: string; item: ReactNode; responsibility: ReactNode };
-type Edit = { itemId: string; key: string; baseNote: string | null; value: string; review?: boolean };
+type Edit = { sameTeam?: boolean; itemId: string; key: string; baseNote: string | null; value: string; review?: boolean };
 
 const downloadLabels = {
   en: "Export my view (CSV)", de: "Meine Ansicht exportieren (CSV)",
@@ -235,7 +235,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
   }[getActiveLanguage()];
   const teamCount = local.length + imported.length;
   const gapsToFill: { itemId: string; key: string }[] = [];
-  const [advance, setAdvance] = useState<{owner: string; path: string; department: string}>();
+  const [advance, setAdvance] = useState<{owner: string; path: string; department: string; team?: string}>();
   const filterNotes = Boolean(notesOnly) && choicesForView.length > 0;
   const filtered = filterNotes || Boolean(assignment) || terms.length > 0;
   const scope = [selection.label || all, assignments.get(assignment) ?? personOptions.get(assignment) ?? issueOptions.get(assignment), filterNotes && (notesOnly === "partial" ? partialLabel : notesOnly === "with" ? withNotes : withoutNotes), terms.length > 0 && filteredLabel].filter(Boolean).join(" · ");
@@ -274,9 +274,6 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
       const gaps = emptyLocal.length + imported.filter(label =>
         !importedCells.get(noteKey(id, label))?.some(value => value.trim())).length;
       if (notesOnly === "partial" ? gaps === 0 || gaps === teamCount : (gaps < teamCount) !== (notesOnly === "with")) continue;
-      for (const {key} of emptyLocal) {
-        if (!notes.has(noteKey(id, key))) gapsToFill.push({itemId: id, key});
-      }
     }
     if (heading !== undefined) visible.add(heading);
     if (section) sectionTitles.set(index, section);
@@ -301,14 +298,28 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     }
   }
 
-  const firstGap = gapsToFill[0];
-  const anotherGap = edit && gapsToFill.some(gap => gap.itemId !== edit.itemId || gap.key !== edit.key);
+  const importedGaps = new Map<string, number>();
+  let eligibleRows = 0;
+  for (const [index, row] of rows.entries()) {
+    const id = row.itemId;
+    if (!id || row.restricted || row.isHeading || (filtered && !visible.has(index))) continue;
+    eligibleRows++;
+    for (const {key} of local) {
+      if (!notes.has(noteKey(id, key))) gapsToFill.push({itemId: id, key});
+    }
+    for (const label of imported) {
+      if (!importedCells.get(noteKey(id, label))?.some(value => value.trim()))
+        importedGaps.set(label, (importedGaps.get(label) ?? 0) + 1);
+    }
+  }
+  const firstGap = advance?.team ? gapsToFill.find(gap => gap.key === advance.team) : gapsToFill[0];
+  const anotherGap = edit && gapsToFill.some(gap => (!edit.sameTeam || edit.key === gap.key) && (gap.itemId !== edit.itemId || gap.key !== edit.key));
   useEffect(() => {
     if (!advance || working) return;
     setAdvance(undefined);
     if (firstGap && !edit && !missing && !error && !draftChanged && canManage &&
         advance.owner === payload?.ownerId && advance.path === path && advance.department === departmentId) {
-      setEdit({ ...firstGap, baseNote: null, value: "" });
+      setEdit({ ...firstGap, sameTeam: Boolean(advance.team), baseNote: null, value: "" });
     }
   }, [advance, working, firstGap, edit, missing, error, draftChanged, canManage, payload, path, departmentId]);
 
@@ -330,7 +341,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
       }
       setEdit(undefined);
       await load();
-      if (nextGap && payload) setAdvance({owner: payload.ownerId, path, department: departmentId});
+      if (nextGap && payload) setAdvance({owner: payload.ownerId, path, department: departmentId, team: edit?.sameTeam ? edit.key : undefined});
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save the run sheet.");
     } finally {
@@ -465,6 +476,22 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
       {(teamCount > 1 || notesOnly === "partial") && <label><input type="checkbox" checked={notesOnly === "partial"}
         disabled={managingColumns || (teamCount < 2 && notesOnly !== "partial")}
         onChange={event => { setJump(undefined); setNotesOnly(event.target.checked ? "partial" : ""); }} />{partialLabel}</label>}
+      {eligibleRows > 0 && !missing && !error && !loading && <details className="agenda-team-gaps">
+        <summary>{{ en: "Missing notes by team", de: "Fehlende Notizen nach Team",
+          fr: "Notes manquantes par équipe", it: "Note mancanti per squadra" }[getActiveLanguage()]}</summary>
+        <ul>{local.map(({key, label}) => {
+          const gaps = gapsToFill.filter(gap => gap.key === key);
+          return <li key={key}>
+            <bdi data-no-translate>{label}</bdi> · {gaps.length}/{eligibleRows}
+            {canManage && gaps.length > 0 && <button type="button" className="button button-quiet"
+              disabled={managingColumns || draftChanged} aria-label={fillLabel + " · " + label}
+              onClick={() => setEdit({...gaps[0], sameTeam:true, baseNote:null, value:""})}>{t("Add category note")}</button>}
+          </li>;
+        })}
+        {imported.map(label => <li key={"import:" + label}>
+          <bdi data-no-translate>{label}</bdi> · ChurchTools · {importedGaps.get(label) ?? 0}/{eligibleRows}
+        </li>)}</ul>
+      </details>}
       {canManage && firstGap && <button type="button" className="button button-secondary"
         disabled={managingColumns || draftChanged || loading || missing || Boolean(error)}
         onClick={() => { if (firstGap) setEdit({ ...firstGap, baseNote: null, value: "" }); }}>{fillLabel}</button>}
