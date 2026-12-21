@@ -100,7 +100,7 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
   const [keepSelection, setKeepSelection] = useState(true);
   const [manualSlots, setSlots] = useState<Record<string, number>>({});
   const slots = fixedSlots ?? manualSlots;
-  const [issuesOnly, setIssuesOnly] = useState(false);
+  const [issueFilter, setIssueFilter] = useState("");
   const [review, setReview] = useState<{ key: string; result: Preview; changed?: Set<string> }>();
   const [busy, setBusy] = useState<"preview" | "apply">();
   const [error, setError] = useState("");
@@ -184,12 +184,16 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
   function excludeReviewed(rows: PreviewRow[]) {
     if (busy || review?.key !== key || rows.length >= included.length) return;
     setExcluded(current => [...current, ...rows]);
-    setIssuesOnly(false);
+    setIssueFilter("");
     setReview(undefined);
     setError("");
   }
-  const filteredReview = issuesOnly && needsReview.length > 0;
-  const displayedRows = filteredReview ? needsReview : previewRows;
+  const reasons = (Object.keys(reasonKey) as Array<keyof typeof reasonKey>).map(reason => ({
+    reason, rows: needsReview.filter(row => row.reasons?.includes(reason)),
+  })).filter(group => group.rows.length);
+  const selectedReason = reasons.find(group => group.reason === issueFilter);
+  const filteredReview = Boolean(issueFilter && needsReview.length);
+  const displayedRows = selectedReason?.rows ?? (filteredReview ? needsReview : previewRows);
   const [exportLabel, detailsLabel, reasonsLabel] = {
     en: ["Export visible preview", "Date, time and place", "Reasons"],
     de: ["Sichtbare Vorschau exportieren", "Datum, Zeit und Ort", "Gründe"],
@@ -276,7 +280,7 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
           if (latest && Array.isArray(latest.rows) && review) {
             const previous = new Map(review.result.rows.map(row => [row.eventId, JSON.stringify(row)]));
             const changed = new Set(latest.rows.filter(row => previous.get(row.eventId) !== JSON.stringify(row)).map(row => row.eventId));
-            setIssuesOnly(false);
+            setIssueFilter("");
             setReview({ key: "", result: latest, changed });
             setError({
               en: "Nothing was applied. Check the updated results and preview again before applying.",
@@ -290,7 +294,7 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
         }
         throw new Error(result.error ?? translate("events.multiStaffFailed"));
       }
-      if (kind === "preview" && "revision" in result) { setIssuesOnly(false); setReview({ key, result }); }
+      if (kind === "preview" && "revision" in result) { setIssueFilter(""); setReview({ key, result }); }
       else if (kind === "apply" && "applied" in result) {
         setReview(undefined);
         setSlots({});
@@ -385,12 +389,12 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
         </li>)}</ul>
       </section>}
       {review && <>
-        {review.key === key && needsReview.length > 0 && <div className="actions">
+        {review.key === key && !selectedReason && needsReview.length > 0 && <div className="actions">
           {firstVacancies.length > 0 && <button className="button button-secondary" type="button"
             disabled={Boolean(busy)} onClick={() => {
               setSlots(current => ({ ...Object.fromEntries(firstVacancies), ...current }));
               setReview(current => current && { ...current, key: "" });
-              setIssuesOnly(false);
+              setIssueFilter("");
               setError("");
             }}>{vacancyLabel} ({firstVacancies.length})</button>}
           {needsReview.length < included.length && <button className="button button-secondary" type="button"
@@ -402,10 +406,21 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
             {skipSwaps} ({swapDates.length})
           </button>}
         </div>}
-        {needsReview.length > 0 && <label><input type="checkbox" disabled={Boolean(busy)} checked={issuesOnly}
-          onChange={e => setIssuesOnly(e.target.checked)} />
+        {needsReview.length > 0 && <label><input type="checkbox" disabled={Boolean(busy)} checked={filteredReview}
+          onChange={e => setIssueFilter(e.target.checked ? "all" : "")} />
           {({ en: "Show only exceptions and pending swaps", de: "Nur Ausnahmen und offene Tauschanfragen", fr: "Exceptions et échanges en attente uniquement", it: "Solo eccezioni e scambi in sospeso" })[getActiveLanguage()]} ({needsReview.length}/{previewRows.length})
         </label>}
+        {filteredReview && reasons.length > 0 && <label>
+          {({ en: "Exception reason", de: "Ausnahmegrund", fr: "Motif de l’exception", it: "Motivo dell’eccezione" })[getActiveLanguage()]}
+          <select disabled={Boolean(busy)} value={selectedReason?.reason ?? "all"} onChange={e => setIssueFilter(e.target.value)}>
+            <option value="all">{({ en: "All exceptions", de: "Alle Ausnahmen", fr: "Toutes les exceptions", it: "Tutte le eccezioni" })[getActiveLanguage()]} ({needsReview.length})</option>
+            {reasons.map(({ reason, rows }) => <option key={reason} value={reason}>{translate(reasonKey[reason])} ({rows.length})</option>)}
+          </select>
+        </label>}
+        {review.key === key && selectedReason && displayedRows.length < included.length &&
+          <button className="button button-secondary" type="button" disabled={Boolean(busy)} onClick={() => excludeReviewed(displayedRows)}>
+            {({ en: "Exclude shown dates", de: "Angezeigte Termine ausschliessen", fr: "Exclure les dates affichées", it: "Escludi le date visualizzate" })[getActiveLanguage()]} ({displayedRows.length})
+          </button>}
         {review.key === key && displayedRows.length > 0 && <button className="button button-secondary" type="button"
           disabled={Boolean(busy) || !canReview} onClick={() => exportPreview()}>{exportLabel} · CSV ({displayedRows.length})</button>}
         {review.key === key && displayedRows.length > 0 && <button className="button button-secondary" type="button"

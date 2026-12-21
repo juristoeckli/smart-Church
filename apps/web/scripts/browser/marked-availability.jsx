@@ -1,3 +1,4 @@
+import { MultiEventStaffing } from "../../src/MultiEventStaffing";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { MarkedAvailabilityReview } from "../../src/VolunteerAvailability";
@@ -31,7 +32,8 @@ window.fetch = async (path, { signal }) => {
   return Response.json({ incomplete: false, unverified: !recovered && id === "4", rosterRevision: !recovered && id === "3" ? "2" : "1",
     conflicts: id === "6" ? [item, item, { positionIndex: 1, contactId: "second", name: "Video", overlap: true, duties }] : [] });
 };
-createRoot(document.getElementById("root")).render(<MarkedAvailabilityReview marked={marked}
+const root = createRoot(document.getElementById("root"));
+root.render(<MarkedAvailabilityReview marked={marked}
   schedule={schedule} departmentId="d" onOpenSlot={(event, index) => { opened = [event.id, index]; }} onReload={async () => {}} t={text => text} />);
 async function check() {
   await delay(80);
@@ -92,6 +94,46 @@ async function check() {
   await delay(150);
   if (calls.slice(beforeResume).join() !== "3,4,5,6" || !panel.textContent.includes("7 / 7") ||
       panel.querySelectorAll("li").length !== 1) throw Error("Resume lost progress");
+  const dates = schedule.slice(0, 3).map(item => ({ ...item, positions: [{ name: "Audio", staffingRoleId: "audio" }] }));
+  const previews = [];
+  window.fetch = async (url, options) => {
+    if (!url.endsWith("/staffing-bulk/preview")) throw Error("Unexpected request " + url);
+    const ids = JSON.parse(options.body).eventIds;
+    previews.push(ids.join());
+    return Response.json({ revision: "1", readyCount: 1, rows: ids.map(eventId => ({
+      ...dates[Number(eventId)], eventId, status: eventId === "2" ? "ready" : "ineligible",
+      reasons: [["absence", "qualification"], ["qualification"], []][Number(eventId)],
+    })) });
+  };
+  root.render(<MultiEventStaffing schedule={dates} markedEvents={dates} eventIds={dates.map(e => e.id)}
+    roles={[{ id: "audio", name: "Audio" }]} groups={[]} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example" }]}
+    departmentId="site" csrfToken="test" t={key => key} />);
+  async function until(find) {
+    for (let i = 0; i < 100; i++) { const result = find(); if (result) return result; await delay(10); }
+    throw Error("Missing " + find + " " + document.body.textContent);
+  }
+  const bulk = await until(() => !panel.isConnected && document.querySelector(".event-multi-staffing"));
+  bulk.querySelector("summary").click();
+  for (const value of ["audio", "lee"]) {
+    const select = await until(() => bulk.querySelector('option[value="' + value + '"]')?.parentElement.closest("select"));
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await delay(10);
+  }
+  bulk.querySelector("form").requestSubmit();
+  (await until(() => [...bulk.querySelectorAll("label")].find(l => l.textContent.includes("Show only exceptions")))).querySelector("input").click();
+  const reason = await until(() => bulk.querySelector('option[value="absence"]')?.parentElement);
+  if (!reason.querySelector('[value="qualification"]').textContent.includes("(2)")) throw Error("Lost multi-cause dates");
+  reason.value = "absence";
+  reason.dispatchEvent(new Event("change", { bubbles: true }));
+  const skip = await until(() => [...bulk.querySelectorAll("button")].find(b => b.textContent.includes("Exclude shown dates (1)")));
+  if (bulk.querySelectorAll("tbody tr").length !== 1 || !bulk.querySelector("tbody").textContent.includes("Service 0") ||
+    !bulk.textContent.includes("CSV (1)") || !bulk.querySelector("button.button-primary")?.disabled || !bulk.textContent.includes("Show all dates to apply")) throw Error("Incorrect filtered review");
+  skip.click();
+  await until(() => !bulk.querySelector("tbody"));
+  bulk.querySelector("form").requestSubmit();
+  await until(() => bulk.querySelectorAll("tbody tr").length === 2);
+  if (previews.join("|") !== "0,1,2|1,2") throw Error("Excluded unrelated dates");
   document.body.textContent = "PASS marked availability";
 }
 check().catch(error => { document.body.textContent = String(error); });
