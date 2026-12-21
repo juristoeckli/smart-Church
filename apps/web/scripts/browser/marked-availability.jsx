@@ -385,16 +385,19 @@ async function check() {
   await until(() => short.checked && long.disabled);
   const series = Array.from({ length: 42 }, (_, i) => ({ ...dates[0], id: "series-" + i,
     eventDate: new Date(Date.UTC(2028, 0, i + 1)).toISOString().slice(0, 10) })).reverse();
-  root.render(<MultiEventStaffing key="batches" qualifications={[]} schedule={series} markedEvents={series}
+  const renderSeries = items => root.render(<MultiEventStaffing key="batches" qualifications={[]} schedule={items} markedEvents={items}
     eventIds={series.map(item => item.id)} roles={[{ id: "audio", name: "Audio" }]}
     groups={[]} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example" }]} departmentId="site" csrfToken="test" t={key => key} />);
+  renderSeries(series);
   const planner = await until(() => !expiry.isConnected && document.querySelector(".event-multi-staffing"));
   planner.querySelector("summary").click();
   (await until(() => planner.querySelector(".event-staffing-dates summary"))).click();
   const batchRequests = [];
+  let releasePreview;
   window.fetch = async (url, options) => {
     const input = JSON.parse(options.body);
     batchRequests.push({ url, ...input });
+    if (batchRequests.length === 4) await new Promise(resolve => { releasePreview = resolve; });
     return Response.json({ revision: "batch", readyCount: input.eventIds.length, rows: input.eventIds.map(eventId => ({
       ...series.find(item => item.id === eventId), eventId, positionIndex: 2, status: "ready",
       positions: [{ positionIndex: 2, name: "Audio", occupied: false }],
@@ -432,9 +435,25 @@ async function check() {
   omitted.querySelector("summary").click();
   if (omitted.querySelectorAll("li button").length !== 41) throw Error("Missing individual restore controls");
   await previewBatch(["series-41"]);
+  renderSeries(series.map(item => item.id === "series-1" ? { ...item, rosterRevision: "excluded" } : item));
+  await delay(30);
+  if (!planner.querySelector("tbody")) throw Error("Excluded date invalidated preview");
+  renderSeries(series.map(item => item.id === "series-41" ? { ...item, rosterRevision: "changed" } : item));
+  await until(() => planner.querySelector(".staffing-roster-changed"));
+  if (planner.querySelector("tbody") || planner.querySelector("button.button-primary")) throw Error("Stale assignment still actionable");
+  await previewBatch(["series-41"]);
+  if (planner.querySelector(".staffing-roster-changed")) throw Error("New preview still stale");
+  planner.querySelector("form").requestSubmit();
+  await until(() => releasePreview);
+  renderSeries(series.map(item => item.id === "series-41" ? { ...item, rosterRevision: "changed", startTime: "23:59" } : item));
+  await until(() => planner.querySelector(".staffing-roster-changed"));
+  releasePreview();
+  await until(() => !planner.querySelector('button[type="submit"]').disabled);
+  if (planner.querySelector("tbody") || !planner.querySelector(".staffing-roster-changed"))
+    throw Error("Late response revived outdated preview");
   parts()[2].click();
   await until(() => boxes().filter(item => item.checked).length === 41);
-  if (boxes()[1].checked || planner.querySelector("tbody") || batchRequests.length !== 2 ||
+  if (boxes()[1].checked || planner.querySelector("tbody") || batchRequests.length !== 4 ||
       !planner.querySelector('button[type="submit"]').disabled) throw Error("Invalid restored batch selection");
   document.body.textContent = "PASS marked availability";
 }

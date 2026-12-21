@@ -356,7 +356,7 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
   const [manualSlots, setSlots] = useState<Record<string, number>>({});
   const slots = fixedSlots ?? manualSlots;
   const [issueFilter, setIssueFilter] = useState("");
-  const [review, setReview] = useState<{ key: string; result: Preview; changed?: Set<string> }>();
+  const [savedReview, setReview] = useState<{ key: string; roster: Map<string, string>; result: Preview; changed?: Set<string> }>();
   const [busy, setBusy] = useState<"preview" | "apply">();
   const [error, setError] = useState("");
   const pending = useRef<AbortController | null>(null);
@@ -437,6 +437,17 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
   const key = JSON.stringify(input);
   const canReview = included.length > 0 && eventIds.length >= 2 && included.length <= maxEvents && roleOptions.some(role => role.id === staffingRoleId)
     && availablePeople.some(contact => contact.id === contactId) && groupCandidates.allowed(contactId);
+  // Scope the preview to the reviewed events, even if a refresh arrives during the request.
+  const rosterStamp = (event: ServiceEvent) => JSON.stringify([
+    departmentId, event.rosterRevision, event.eventDate, event.startTime, event.endTime,
+    event.isAllDay, event.title, event.location, event.cancelledAt, event.importedFrom, event.positions,
+  ]);
+  const currentEvents = new Map(dates.map(event => [event.id, event]));
+  const rosterChanged = savedReview && [...savedReview.roster].some(([id, stamp]) => {
+    const event = currentEvents.get(id);
+    return !event || rosterStamp(event) !== stamp;
+  });
+  const review = rosterChanged ? undefined : savedReview;
   const previewRows = review?.result.rows.filter(row => included.includes(row.eventId)) ?? [];
   const conflicts = new Map<string, ReturnType<typeof conflictingVolunteerSlots>>();
   if (review?.key === key) for (const row of previewRows) {
@@ -612,6 +623,7 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
 
   async function request(kind: "preview" | "apply") {
     if (pending.current || !canReview || (kind === "apply" && !canApply)) return;
+    const roster = new Map(dates.filter(event => included.includes(event.id)).map(event => [event.id, rosterStamp(event)]));
     const controller = new AbortController();
     pending.current = controller;
     setError("");
@@ -631,7 +643,7 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
             const previous = new Map(review.result.rows.map(row => [row.eventId, JSON.stringify(row)]));
             const changed = new Set(latest.rows.filter(row => previous.get(row.eventId) !== JSON.stringify(row)).map(row => row.eventId));
             setIssueFilter("");
-            setReview({ key: "", result: latest, changed });
+            setReview({ key: "", roster, result: latest, changed });
             setError({
               en: "Nothing was applied. Check the updated results and preview again before applying.",
               de: "Nichts übernommen. Aktualisierte Ergebnisse prüfen und die Vorschau erneut öffnen.",
@@ -644,7 +656,7 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
         }
         throw new Error(result.error ?? translate("events.multiStaffFailed"));
       }
-      if (kind === "preview" && "revision" in result) { setIssueFilter(""); setReview({ key, result }); }
+      if (kind === "preview" && "revision" in result) { setIssueFilter(""); setReview({ key, roster, result }); }
       else if (kind === "apply" && "applied" in result) {
         setReview(undefined);
         setSlots({});
@@ -799,6 +811,12 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
             }}>{restore}</button>
         </li>)}</ul>
       </details>}
+      {rosterChanged && <p role="status" className="staffing-roster-changed">{({
+        en: "The roster changed. Preview the assignments again.",
+        de: "Der Dienstplan hat sich geändert. Bitte die Vorschau erneut öffnen.",
+        fr: "Le planning a changé. Relancez l’aperçu des affectations.",
+        it: "Il piano è cambiato. Verifica di nuovo l’anteprima delle assegnazioni.",
+      })[getActiveLanguage()]}</p>}
       {review && <>
         {review.key === key && !filteredReview && <ProjectedWorkload schedule={schedule} rows={previewRows} contactId={contactId} />}
         {review.key === key && canReview && !filteredReview && replacements.length > 0 &&
