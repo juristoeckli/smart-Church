@@ -1340,7 +1340,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       return contactId ? [{ positionIndex: index, positionName: position.name, contactId,
         expectedStaffingRoleId: position.staffingRoleId ?? null }] : [];
     });
-    if (!selectedSchedules) setServiceDates([]);
+    const refreshSelection = !single && !selectedSchedules && serviceDates.length > 0 ? new Set(chosenSchedules) : undefined;
+    if (!selectedSchedules && !refreshSelection) setServiceDates([]);
     // Check assignments and public signup against the dates actually being reviewed.
     const choosingDates = !single && !selectedSchedules;
     const body = { ...(selectedSchedules ? { selectedSchedules } : {}), throughDate: originalStartAt?.slice(0,10) ?? eventGenerationThrough, ...(originalStartAt ? { originalStartAt } : {}), templateId: eventTemplateId, kind: eventKind,
@@ -1355,6 +1356,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         throw new Error("Could not verify the selected occurrence. No events were created.");
       }
       if (preview.planned === 0) {
+        setServiceDates([]);
+        setSelectedDates(new Set());
         setNotice(`Preview: no new events. ${preview.alreadyLinked} occurrences are already linked; ${preview.skippedCancelled} are cancelled.`);
         return;
       }
@@ -1366,7 +1369,17 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         }
         if (!selectedSchedules) {
           setServiceDates(dates);
-          setSelectedDates(new Set(dates.map(date => date.schedule)));
+          const kept = dates.filter(date => !refreshSelection || (refreshSelection.has(date.schedule) && canSelectServiceDate(date)));
+          setSelectedDates(new Set(kept.map(date => date.schedule)));
+          if (refreshSelection) {
+            const removed = refreshSelection.size - kept.length;
+            setNotice({
+              en: `Dates refreshed. Still selected: ${kept.length}. Removed from selection: ${removed}. Review new or changed dates before selecting them.`,
+              de: `Termine aktualisiert. Weiterhin ausgewählt: ${kept.length}. Aus der Auswahl entfernt: ${removed}. Neue oder geänderte Termine vor der Auswahl prüfen.`,
+              fr: `Dates actualisées. Conservées : ${kept.length}. Retirées : ${removed}. Vérifiez les dates nouvelles ou modifiées avant de les sélectionner.`,
+              it: `Date aggiornate. Ancora selezionate: ${kept.length}. Rimosse: ${removed}. Controlla le date nuove o modificate prima di selezionarle.`,
+            }[language]);
+          }
           return;
         }
       }
@@ -2165,7 +2178,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
             && (person.id === selectedId || (position.qualificationIds ?? []).every(id => person.qualificationIds?.includes(id.toLowerCase()))));
           return <label className="church-calendar-staff-role" key={seriesKeys[index]}><span>{position.name}{position.category ? ` · ${position.category}` : ""}{position.qualificationIds?.length ? " · Qualified volunteers only" : ""}</span><select value={eventStaffAssignments[seriesKeys[index]] ?? ""} onChange={(event) => assignEventStaff(index, event.target.value)}><option value="">Unassigned</option>{eligible.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
           {selectedId && !eligible.some(person => person.id === selectedId) && <option value={selectedId} disabled>{eventStaffLabels[selectedId]} · {translateFor(language, "events.strictGroupsExisting")}</option>}</select></label>;
-        })}</div><small className="wide">Selected volunteers are assigned to the matching template role in every generated event. Leave a role unassigned to keep it open.</small></div>}<label>Event kind<select value={eventKind} onChange={(event) => setEventKind(event.target.value as typeof eventKind)}><option value="service">Service</option><option value="meeting">Meeting</option><option value="community">Community</option><option value="other">Other</option></select></label><label className="church-calendar-check"><input type="checkbox" checked={eventRegistrationEnabled} onChange={(event) => setEventRegistrationEnabled(event.target.checked)} /> Enable public event registration</label>{eventRegistrationEnabled && <label>Capacity per event<input type="number" min={1} max={100000} step={1} value={eventRegistrationCapacity} onChange={(event) => setEventRegistrationCapacity(event.target.value)} placeholder="Unlimited" /><small>Public registration requires a community appointment. Find each generated registration link in Services &amp; events.</small></label>}<button type="button" className="button button-secondary" onClick={() => void generateServiceEvents(true)} disabled={!seriesPositions || busy}><Plus size={14} /> Preview this occurrence only</button><label>Generate through<input type="date" min={editing.seriesStartsAt.slice(0,10)} max={(() => { const date = new Date(`${editing.seriesStartsAt.slice(0,10)}T00:00:00`); date.setFullYear(date.getFullYear() + 5); return dateInput(date); })()} value={eventGenerationThrough} disabled={busy} onChange={(event) => { setServiceDates([]); setEventGenerationThrough(event.target.value); }} /></label><button type="button" className="button button-secondary" onClick={() => void generateServiceEvents()} disabled={!eventGenerationThrough || !seriesPositions || busy}><Plus size={14} /> Preview service dates</button></div>
+        })}</div><small className="wide">Selected volunteers are assigned to the matching template role in every generated event. Leave a role unassigned to keep it open.</small></div>}<label>Event kind<select value={eventKind} onChange={(event) => setEventKind(event.target.value as typeof eventKind)}><option value="service">Service</option><option value="meeting">Meeting</option><option value="community">Community</option><option value="other">Other</option></select></label><label className="church-calendar-check"><input type="checkbox" checked={eventRegistrationEnabled} onChange={(event) => setEventRegistrationEnabled(event.target.checked)} /> Enable public event registration</label>{eventRegistrationEnabled && <label>Capacity per event<input type="number" min={1} max={100000} step={1} value={eventRegistrationCapacity} onChange={(event) => setEventRegistrationCapacity(event.target.value)} placeholder="Unlimited" /><small>Public registration requires a community appointment. Find each generated registration link in Services &amp; events.</small></label>}<button type="button" className="button button-secondary" onClick={() => void generateServiceEvents(true)} disabled={!seriesPositions || busy}><Plus size={14} /> Preview this occurrence only</button><label>Generate through<input type="date" min={editing.seriesStartsAt.slice(0,10)} max={(() => { const date = new Date(`${editing.seriesStartsAt.slice(0,10)}T00:00:00`); date.setFullYear(date.getFullYear() + 5); return dateInput(date); })()} value={eventGenerationThrough} disabled={busy} onChange={(event) => { setServiceDates([]); setEventGenerationThrough(event.target.value); }} /></label><button type="button" className="button button-secondary" onClick={() => void generateServiceEvents()} disabled={!eventGenerationThrough || !seriesPositions || busy}><Plus size={14} /> {serviceDates.length ? ({ en: "Refresh service dates", de: "Termine aktualisieren", fr: "Actualiser les dates", it: "Aggiorna date" })[language] : "Preview service dates"}</button></div>
       {serviceDates.length > 0 && <div className="wide">
         {generatedServices.length > 0 && <p role="status">{{
           en: "Select remaining dates and review the template, staffing and registration before creating more services.",
