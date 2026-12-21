@@ -336,12 +336,16 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
   }
   const selected = details.filter(item => (item.roleId || item.mailable) && choices.get(selectionKey(item)) === item.token);
   const selectedKeys = new Set(selected.map(selectionKey));
-  function selectVacancies(items: typeof details) {
+  function selectCoverage(items: typeof details) {
     const next = new Map(choices);
     for (const item of items) next.set(selectionKey(item), item.token);
     setChoices(next);
   }
-  const vacancyGroups = [...roleChoices.values()].map(group =>
+  const coverGroups = [...roleChoices.values()].filter(group => group.size >= 2);
+  const coverCandidates = coverGroups.length > 1 ? coverGroups.flatMap(group => [...group.values()]) : [];
+  const missingCover = coverCandidates.filter(row => !selectedKeys.has(selectionKey(row)));
+  const declinesToAdd = missingCover.filter(row => row.status === "Declined").length;
+  const vacancyGroups = coverGroups.map(group =>
     [...group.values()].filter(row => row.status === "Unfilled")
   ).filter(group => group.length >= 2);
   const missingVacancies = vacancyGroups.flat().filter(row => !selectedKeys.has(selectionKey(row)));
@@ -518,14 +522,14 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
           <summary>{{ en: "Review available alternatives", de: "Freie Alternativen prüfen",
             fr: "Voir les places disponibles", it: "Verifica le alternative disponibili" }[getActiveLanguage()]} ({alternatives.length})</summary>
           <ul>{alternatives.map(({ from, to }) => <li key={selectionKey(from)}>
-            <button type="button" className="button button-secondary" onClick={() => selectVacancies([to])}>
+            <button type="button" className="button button-secondary" onClick={() => selectCoverage([to])}>
               {choose} · <bdi data-no-translate>{from.cells.slice(0, 6).filter(Boolean).join(" · ")}</bdi>
               {" · "}{slot} #{from.index + 1} → #{to.index + 1}
             </button>
           </li>)}</ul>
         </details>
         <button type="button" className="button button-secondary coverage-switch-vacancies"
-          onClick={() => selectVacancies(alternatives.map(item => item.to))}>
+          onClick={() => selectCoverage(alternatives.map(item => item.to))}>
         {{ en: "Switch selected declines to vacancies for the same role and event",
           de: "Absagen durch freie Plätze im gleichen Dienst und Termin ersetzen",
           fr: "Remplacer les refus sélectionnés par des places libres pour le même rôle et événement",
@@ -533,7 +537,7 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
         </button>
       </div>}
       {vacancyGroups.length > 1 && <button type="button" className="button button-secondary coverage-add-vacancies"
-        disabled={!missingVacancies.length} onClick={() => selectVacancies(missingVacancies)}>
+        disabled={!missingVacancies.length} onClick={() => selectCoverage(missingVacancies)}>
         {({
           en: "Add one vacancy per role and event for roles open at two or more events",
           de: "Pro Dienst und Anlass einen freien Platz hinzufügen, wenn der Dienst an mindestens zwei Anlässen offen ist",
@@ -541,16 +545,22 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
           it: "Aggiungi un posto libero per ruolo ed evento per i ruoli disponibili in almeno due eventi",
         })[getActiveLanguage()]} ({missingVacancies.length})
       </button>}
+      {coverCandidates.some(row => row.status === "Declined") && <button type="button"
+        className="button button-secondary coverage-add-cover" disabled={!missingCover.length}
+        onClick={() => selectCoverage(missingCover)}>
+        {({
+          en: "Select one gap per role and event for roles needing cover at two or more events",
+          de: "Pro Dienst und Anlass eine Lücke auswählen, wenn an mindestens zwei Anlässen Ersatz nötig ist",
+          fr: "Sélectionner un poste par rôle et événement pour les rôles à couvrir lors d’au moins deux événements",
+          it: "Seleziona un posto per ruolo ed evento per i ruoli da coprire in almeno due eventi"
+        })[getActiveLanguage()]} ({missingCover.length} · {columns[4]} {declinesToAdd})
+      </button>}
       <div className="staffing-roster-tools">{[...roleChoices].map(([roleId, group]) => {
         const candidates = [...group.values()];
         const first = candidates[0];
         const missing = candidates.filter(item => !selectedKeys.has(selectionKey(item)));
         return candidates.length < 2 ? null : <button type="button" key={roleId} className="button button-secondary coverage-add-role"
-          disabled={!missing.length} onClick={() => {
-            const next = new Map(choices);
-            for (const item of missing) next.set(selectionKey(item), item.token);
-            setChoices(next);
-          }}>
+          disabled={!missing.length} onClick={() => selectCoverage(missing)}>
           {({ en: "Add one per event", de: "Eine Position pro Termin hinzufügen", fr: "Ajouter un poste par événement", it: "Aggiungi un ruolo per evento" })[getActiveLanguage()]}
           {" · "}<bdi data-no-translate>{first.cells[4]} · {first.cells[5]}</bdi> ({missing.length})
         </button>;

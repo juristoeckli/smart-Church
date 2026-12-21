@@ -104,6 +104,8 @@ In the roster coverage report, expand **Needs cover** for a role that appears at
 
 In the detailed vacancy report, use **Add one vacancy per role and event** to prepare separate previews for multiple roles. This keeps manual choices and adds a maximum of one open slot per event for each active catalog role with vacancies at two or more editable events. Review the volunteer and dates separately for each role. Selecting vacancies does not send requests.
 
+When several roles need cover at two or more events, **Select one gap per role and event** also includes declined slots. The button shows the number of additional slots and how many are declines. It preserves manual selections and prefers a vacancy when both are available. Review each role separately before applying changes.
+
 If an included event changes after preview, check the affected events and follow the role links to inspect the current positions. Preview again before applying. A change to an excluded event leaves the preview in place.
 
 ## Open a specific position from the run sheet

@@ -549,6 +549,25 @@ async function check() {
   if (!addRoles.disabled || plans.size !== 2 || plans.get("video")?.a !== 3 || plans.get("video")?.b !== 1 ||
       plans.get("sound")?.a !== 1 || plans.get("sound")?.b !== 0 ||
       coveragePanel.querySelectorAll("tbody input:checked").length !== 4) throw Error("Incorrect bulk vacancy previews");
+  bulkButton("Clear selection").click();
+  await pause();
+  plans.clear();
+  const mixedCover = [multiple[0], {...multiple[1], positions:[declinedSlot, video, archived]}, multiple[2]];
+  render(buildStaffingMatrix(mixedCover, [], () => true, d => d, event => event.startTime), mixedCover, undefined,
+    (role, events, slots) => { plans.set(role, slots); return null; }, new Set(["sound", "video", "solo"]));
+  await pause();
+  const addCover = coveragePanel.querySelector(".coverage-add-cover");
+  if (!addCover?.textContent.includes("(4 · Declined 1)")) throw Error("Wrong mixed cover count " + addCover?.textContent);
+  coveragePanel.querySelector('input[aria-label*="Video"][aria-label*="#4"]').click();
+  await pause();
+  if (!addCover.textContent.includes("(3 · Declined 1)")) throw Error("Count included existing selection");
+  addCover.click();
+  await pause();
+  if (!addCover.disabled || plans.size !== 2 || plans.get("sound")?.a !== 1 || plans.get("sound")?.b !== 0 ||
+      plans.get("video")?.a !== 3 || plans.get("video")?.b !== 1 ||
+      coveragePanel.querySelectorAll("tbody input:checked").length !== 4) throw Error("Wrong mixed cover selection");
+  bulkButton("Clear selection").click();
+  await pause();
   const scoped = [{ ...early, positions: [{ ...opening, category: "Other" }, declinedSlot, opening] },
     { ...both[1], positions: [{ ...opening, category: "Other" }, opening] }];
   let summarySlots;
