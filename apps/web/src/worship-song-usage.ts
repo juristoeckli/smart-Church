@@ -1,6 +1,6 @@
 import type { ServiceEvent, ServicePlanTemplate, WorshipSong } from "@smart-church/contracts";
 
-type SongUsageEvent = Pick<ServiceEvent, "id" | "title" | "eventDate" | "startTime"> & { arrangements: (string | undefined)[]; cues: { index: number; title: string; arrangementId?: string }[] };
+type SongUsageEvent = Pick<ServiceEvent, "id" | "title" | "eventDate" | "startTime"> & { arrangements: (string | undefined)[]; cues: { index: number; title: string; arrangementId?: string; date: string; time: string; minutes?: number }[] };
 
 export function songTemplateIndex(plans: readonly ServicePlanTemplate[]) {
   const index = new Map<string, { plan: ServicePlanTemplate; indices: number[] }[]>();
@@ -39,7 +39,8 @@ export type SongUsageRange = { from?: string; to?: string; includeUpcoming?: boo
 
 export function buildWorshipSongUsage(events: readonly ServiceEvent[], today: string, period: number | SongUsageRange | null,
   upcoming = false, activeDefaults?: ReadonlyMap<string, string | undefined>,
-  selection: "all" | "default" | "unavailable" = "all") {
+  selection: "all" | "default" | "unavailable" = "all",
+  schedule?: typeof import("@smart-church/contracts").scheduleServicePlan) {
   let range: SongUsageRange = {};
   if (typeof period === "number") {
     const start = new Date(today + "T00:00:00Z");
@@ -54,6 +55,8 @@ export function buildWorshipSongUsage(events: readonly ServiceEvent[], today: st
     if (event.cancelledAt || (upcoming ? event.eventDate < today : !range.includeUpcoming && event.eventDate >= today) || seen.has(event.id)) continue;
     if ((from && event.eventDate < from) || (to && event.eventDate > to)) continue;
     seen.add(event.id);
+    const times = !event.isAllDay && event.timePlan?.some(item => item.songId && !item.songRestricted)
+      ? schedule?.(event.timePlan, event.startTime) : null;
     const bySong = new Map<string, SongUsageEvent["cues"]>();
     for (const [index, item] of (event.timePlan ?? []).entries()) {
       if (!item.songId || item.songRestricted || item.isSectionHeading) continue;
@@ -62,7 +65,12 @@ export function buildWorshipSongUsage(events: readonly ServiceEvent[], today: st
       const plannedDefault = event.eventDate >= today ? activeDefaults?.get(item.songId) : undefined;
       if (selection === "default" && (item.arrangementUnavailable || item.arrangementId != null || !plannedDefault)) continue;
       if (selection === "unavailable" && !item.arrangementUnavailable) continue;
-      cues.push({ index, title: item.title, arrangementId: item.arrangementUnavailable ? undefined : item.arrangementId ?? plannedDefault });
+      const timing = times?.[index];
+      const date = timing?.dayOffset
+        ? new Date(Date.parse(event.eventDate + "T00:00:00Z") + timing.dayOffset * 86400000).toISOString().slice(0, 10)
+        : event.eventDate;
+      cues.push({ index, title: item.title, date, time: event.isAllDay ? "" : timing?.startTime ?? item.startTime ?? "",
+        minutes: item.durationMinutes, arrangementId: item.arrangementUnavailable ? undefined : item.arrangementId ?? plannedDefault });
       bySong.set(item.songId, cues);
     }
     for (const [id, cues] of bySong) {
@@ -96,6 +104,17 @@ export function usageArrangementNames(song: WorshipSong, event: SongUsageEvent) 
   return event.arrangements.flatMap(id => {
     const arrangement = id && song.arrangements.find(item => item.id === id);
     return arrangement ? [arrangement.name] : [];
+  });
+}
+
+export function songOccurrenceRows(songs: readonly WorshipSong[], usage: ReadonlyMap<string, SongUsageEvent[]>) {
+  return songs.flatMap(song => {
+    const history = usage.get(song.id) ?? [];
+    return history.flatMap(event => event.cues.map(cue => {
+      const arrangement = cue.arrangementId && song.arrangements.find(option => option.id === cue.arrangementId);
+      return [song.title, song.authors ?? "", song.ccliNumber ?? "", history.length, event.eventDate, event.startTime,
+        event.title, arrangement ? arrangement.name : "", cue.index + 1, cue.title, cue.date, cue.time, cue.minutes ?? ""];
+    }));
   });
 }
 

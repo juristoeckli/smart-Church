@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowDown, ArrowUp, Bookmark, Music2, Plus, Search, Trash2, X } from "lucide-react";
-import { type Contact, type ServiceEvent, type ServicePlanItem, type ServicePlanTemplate, type WorshipSong, type WorshipSongArrangement } from "@smart-church/contracts";
+import { scheduleServicePlan, type Contact, type ServiceEvent, type ServicePlanItem, type ServicePlanTemplate, type WorshipSong, type WorshipSongArrangement } from "@smart-church/contracts";
 import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEditor";
 import { WorshipProjectionFiles } from "./WorshipProjectionFiles";
 import { defaultArrangementLabels, planArrangement, rehearsalLinks, unavailableArrangementLabels } from "./service-plan-song-details";
@@ -21,7 +21,7 @@ import { StaffingRoleSlotCounts, updateServicePlanRoleReference, updateStaffingS
 import { getActiveLanguage, translate } from "./i18n";
 import { formatUserDate } from "./date-format";
 import { csvCell } from "./service-exports";
-import { songTemplateIndex, affectedSongTemplates, buildWorshipSongUsage, matchingArrangementUsage, songUsageRows, usageArrangementNames } from "./worship-song-usage";
+import { songTemplateIndex, affectedSongTemplates, buildWorshipSongUsage, matchingArrangementUsage, songOccurrenceRows, songUsageRows, usageArrangementNames } from "./worship-song-usage";
 import { activeDefaultArrangementId, availableSongArrangements, collectAgendaSongs, requiresPlannedArrangement, songFilterKey, songMatchesArrangementFilters, worshipArrangementSourceName } from "./worship-song-filters";
 import { openServicePlanPrint } from "./service-plan-print";
 import { useAgendaTemplateCalendars } from "./service-plan-template-metadata";
@@ -417,7 +417,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
       eventMatchesCalendar(calendarIndex, usageCalendar, event.id)
       && eventMatchesAppointmentTags(calendarIndex, usageCalendar, usageAppointmentTags, event.id)) : usageEvents;
     const defaults = new Map(songs.map(song => [song.id, activeDefaultArrangementId(song)] as const));
-    return buildWorshipSongUsage(events, today, period, upcoming, defaults, selection);
+    return buildWorshipSongUsage(events, today, period, upcoming, defaults, selection, scheduleServicePlan);
   }, [usageEvents, songs, today, selection, periodValue, upcoming, combined, customUsage, usageFrom, usageTo, usageRangeInvalid, calendarIndex, usageCalendar, usageAppointmentTags]);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -625,9 +625,17 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
 
   const selectionLabel = archivedUsage ? archivedUsageLabels[getActiveLanguage()] : selection === "all" ? "" : selectionLabels[getActiveLanguage()][selection === "default" ? 0 : 1];
   const [usageExportLabel, ...usageHeaders] = usageExport[getActiveLanguage()];
-  function downloadSongUsage() {
+  const [occurrenceLabel, ...occurrenceHeaders] = ({
+    en: ["Export song occurrences", "Item number", "Run-sheet item", "Item date", "Item time", "Minutes"],
+    de: ["Liedeinsätze exportieren", "Nummer", "Ablaufpunkt", "Datum des Einsatzes", "Uhrzeit", "Minuten"],
+    fr: ["Exporter les occurrences des chants", "Numéro", "Élément du déroulé", "Date de passage", "Heure de passage", "Minutes"],
+    it: ["Esporta le occorrenze dei brani", "Numero", "Voce della scaletta", "Data di esecuzione", "Ora di esecuzione", "Minuti"],
+  })[getActiveLanguage()];
+  function downloadSongUsage(occurrences = false) {
     if (!canManage || !usage || !filteredSongs.length) return;
-    const rows = [usageHeaders, ...songUsageRows(filteredSongs, usage)];
+    const rows = occurrences
+      ? [[...usageHeaders, ...occurrenceHeaders], ...songOccurrenceRows(filteredSongs, usage)]
+      : [usageHeaders, ...songUsageRows(filteredSongs, usage)];
     if (selectionLabel) {
       for (const row of rows.slice(1)) row[7] = [row[7], selectionLabel].filter(Boolean).join(" · ");
     }
@@ -635,7 +643,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
     const link = document.createElement("a");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     link.href = url;
-    link.download = upcoming ? "song-schedule.csv" : "song-usage.csv";
+    link.download = occurrences ? "song-occurrences.csv" : upcoming ? "song-schedule.csv" : "song-usage.csv";
     document.body.append(link);
     link.click();
     link.remove();
@@ -956,7 +964,10 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
             <option value="recent">{(combined ? rangeLabels[2] : upcoming ? future[6] : translate("events.songUsageRecent"))}</option>
           </select></label>}
           {canManage && <button type="button" className="button button-secondary" disabled={!usage || !filteredSongs.length}
-            onClick={downloadSongUsage}>{upcoming ? future[8] : usageExportLabel}</button>}
+            onClick={() => downloadSongUsage()}>{upcoming ? future[8] : usageExportLabel}</button>}
+          {canManage && <button type="button" className="button button-secondary song-occurrence-export"
+            disabled={!usage || !filteredSongs.some(song => usage.has(song.id))}
+            onClick={() => downloadSongUsage(true)}>{occurrenceLabel}</button>}
         </div>}
         {!songDraft && usageEvents && customUsage && <>
           <div className="form-row">
@@ -1101,7 +1112,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
                 const version = cue.arrangementId && song.arrangements.find(option => option.id === cue.arrangementId)?.name;
                 return <button type="button" className="button button-secondary song-usage-cue" key={cue.index}
                   onClick={() => onOpenUsageEvent(event.id, { index: cue.index, songId: song.id })}>
-                  {translate("events.timePlan")} <bdi data-no-translate>#{cue.index + 1} · {cue.title}{version && " · " + version}</bdi>
+                  {translate("events.timePlan")} <bdi data-no-translate>#{cue.index + 1} · {cue.time && (cue.date === event.eventDate ? "" : formatUserDate(cue.date) + " ") + cue.time + " · "}{cue.title}{version && " · " + version}</bdi>
                 </button>;
               })}</div></li>)}</ul>}
           </details> : <small>{(combined || upcoming ? future[5] : translate("events.songUsageUnused"))}</small>)}

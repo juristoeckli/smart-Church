@@ -1,6 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { ownDutyCalendar, buildOwnDutyRows } from "../../src/OwnDutyExports";
+import { WorshipPlanning } from "../../src/WorshipPlanning";
 import { ServicesEvents } from "../../src/ServicesEvents";
 
 const today = new Date().toISOString().slice(0, 10);
@@ -18,7 +19,7 @@ window.fetch = async (url, options) => {
   if (url.startsWith("/api/events/volunteer-absences?month=")) return Response.json({
     linked: true, rows: [{ startsOn: today, endsOn: today }], conflicts: ["current"],
   });
-  if (url === "/api/worship/songs") return Response.json([{ id: "hymn", title: "Hymn", active: true,
+  if (url.startsWith("/api/worship/songs")) return Response.json([{ id: "hymn", title: "Hymn", active: true,
     arrangements: [{ id: "live", name: "Acoustic", key: "D", bpm: 90, timeSignature: "6/8", active: true }] }]);
   if (url === "/api/events") return Response.json([event,
     { ...event, id: "parallel", title: "Rehearsal", startTime: "10:30", endTime: "11:30",
@@ -27,6 +28,14 @@ window.fetch = async (url, options) => {
   if (url.includes("agenda-group-notes")) return Response.json({ ownerId: event.id, columns: [], columnOptions: [], notes: [], importedNotes: [] });
   return Response.json([]);
 };
+// Chrome's virtual clock can finish before a native Blob.text() read resolves.
+class TextDownload extends Blob {
+  constructor(parts, options) {
+    super(parts, options);
+    if (parts.every(part => typeof part === "string")) this.content = parts.join("");
+  }
+}
+window.Blob = TextDownload;
 let blob, filename;
 URL.createObjectURL = value => { blob = value; return "blob:test"; };
 HTMLAnchorElement.prototype.click = function () { filename = this.download; };
@@ -67,13 +76,13 @@ async function test() {
   calendar().querySelector('input[type="checkbox"]').click();
   await waitFor(() => calendar().querySelector('input[type="checkbox"]:checked'));
   exportButton().click();
-  const csv = await blob.text();
+  const csv = blob.content;
   if (!csv.includes("Line check") || !csv.includes("Band") || /Private|Next gathering/.test(csv) ||
       !filename.includes(today.slice(0, 7))) throw Error("Wrong month " + csv);
   const downloadCalendar = async () => {
     [...calendar().querySelectorAll("button")].find(button => button.textContent.includes("(.ics)")).click();
     if (!filename.endsWith(".ics") || !blob.type.startsWith("text/calendar")) throw Error("Missing calendar download");
-    return (await blob.text()).replaceAll("\r\n ", "");
+    return (blob.content).replaceAll("\r\n ", "");
   };
   const full = await downloadCalendar();
   if (full.split("BEGIN:VEVENT").length !== 3 || !full.includes("Audio · Requested") || !full.includes("Band · Confirmed")
@@ -85,7 +94,7 @@ async function test() {
   if (!pair?.textContent.includes("Overlaps my other duties (1)") || !pair.textContent.includes("Lighting #1") ||
       pair.textContent.includes("Private") || !calendar().querySelector(".schedule-calendar-event").textContent.includes("Overlaps my other duties"))
     throw Error("Missing overlap with filtered assignment");
-  if ((await blob.text()).includes("Band") || calendar().querySelector(".is-confirmed")) throw Error("Accepted duty leaked");
+  if ((blob.content).includes("Band") || calendar().querySelector(".is-confirmed")) throw Error("Accepted duty leaked");
   const pending = await downloadCalendar();
   if (pending.split("BEGIN:VEVENT").length !== 2 || /Lighting|Band|Rehearsal/.test(pending)) throw Error("Wrong pending calendar");
   const move = index => calendar().querySelectorAll(".schedule-calendar-toolbar button")[index].click();
@@ -96,7 +105,7 @@ async function test() {
   if (!calendar().querySelector(".schedule-calendar-day:not(.is-outside) .is-requested")?.textContent.includes("Audio #2"))
     throw Error("Duplicate duty lost original roster number");
   exportButton().click();
-  const nextCsv = await blob.text();
+  const nextCsv = blob.content;
   if (!nextCsv.includes("Audio #2") || nextCsv.includes("Audio #1") || !nextCsv.includes("Next gathering") || nextCsv.includes('"Gathering"') || !filename.includes(nextMonth))
     throw Error("Month navigation did not refresh export");
   move(0);
@@ -132,10 +141,20 @@ async function test() {
   const history = await waitFor(() => [...document.querySelectorAll("#worship-song-hymn details")].find(el => el.querySelector("summary")?.textContent.includes("(3)")));
   history.open = true;
   const current = await waitFor(() => [...history.querySelectorAll("li")].find(el => el.querySelector("button")?.textContent.includes("· Gathering")));
+  if (document.querySelector(".song-occurrence-export")) throw Error("Manager report exposed");
   const links = current.querySelectorAll(".song-usage-cue");
   if (links.length !== 2 || !links[1].textContent.includes("#3 · Reprise · Acoustic")) throw Error("Incorrect reprise links");
   links[1].click();
   await waitFor(() => document.activeElement?.dataset.cueIndex === "2");
+  const evening = { ...event, eventDate: "2025-12-31", startTime: "23:55",
+    timePlan: event.timePlan.map(item => ({ ...item, timing: "service" })) };
+  root.render(<WorshipPlanning departmentId="site" canManage today="2026-01-02" contacts={[]}
+    staffingRoleCatalog={{ roles: [] }} csrfToken="" onOpenUsageEvent={() => {}} onChanged={() => {}} usageEvents={[evening]} onClose={() => {}} onNotice={() => {}} />);
+  (await waitFor(() => document.querySelector(".song-occurrence-export:enabled"))).click();
+  const report = blob.content;
+  if (filename !== "song-occurrences.csv" || report.trim().split("\r\n").length !== 3 ||
+      !report.includes("23:55") || !report.includes("00:05") || !report.includes("2026-01-01") ||
+      !report.includes("Reprise") || report.includes("Hidden")) throw Error("Incorrect occurrence report " + report);
   root.unmount();
   document.body.textContent = "PASS personal duty month";
 }

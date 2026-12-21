@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { songTemplateIndex, affectedSongTemplates, buildWorshipSongUsage, matchingArrangementUsage, songUsageRows } from "../src/worship-song-usage.ts";
+import { songTemplateIndex, affectedSongTemplates, buildWorshipSongUsage, matchingArrangementUsage, songOccurrenceRows, songUsageRows } from "../src/worship-song-usage.ts";
 import { csvCell } from "../src/service-exports.ts";
 
 const song = { id: "a", title: "Song", authors: "Writer", ccliNumber: "123", arrangements: [
@@ -17,6 +17,8 @@ assert.deepEqual([...history.keys()], ["a"]);
 assert.deepEqual(history.get("a")[0].cues.map(cue => cue.index), [0, 1, 2, 3]);
 const bandOnly = matchingArrangementUsage(history, new Map([["a", new Set(["1"])]]));
 assert.deepEqual(bandOnly.get("a").map(event => event.cues.map(cue => cue.index)), [[0, 1], [0, 1]]);
+assert.deepEqual(songOccurrenceRows([song], bandOnly).map(row => [row[3], row[7], row[8]]),
+  [[2, "Band", 1], [2, "Band", 2], [2, "Band", 1], [2, "Band", 2]]);
 const rows = songUsageRows([song, { id: "b", title: "Unused" }], history);
 assert.deepEqual(rows, [
   ["Song", "Writer", "123", 2, "2026-03-02", "", "=Fixture", "Band · Acoustic"],
