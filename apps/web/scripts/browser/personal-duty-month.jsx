@@ -491,8 +491,13 @@ async function test() {
   await waitFor(() => versions.querySelectorAll(".staffing-person-link").length === 1);
   if (!versions.querySelector(".staffing-person-link").textContent.includes("unavailable") ||
       versions.querySelector(".churchtools-arrangement-files")) throw Error("Wrong unavailable arrangement");
+  const exportSongs = versions.querySelector(".rehearsal-export");
+  exportSongs.click();
+  if (filename !== "rehearsal-list.csv" || !blob.content.includes("Unavailable arrangement") ||
+      blob.content.includes("Acoustic") || blob.content.includes("Cancelled report")) throw Error("Unfiltered rehearsal export");
   changeMusic("key");
   await waitFor(() => !versions.querySelector(".song-service-cues"));
+  if (!exportSongs.disabled) throw Error("Empty rehearsal export enabled");
   changeMusic("");
   await waitFor(() => versions.querySelectorAll(".staffing-person-link").length === 3);
   const gaps = versions.querySelector(".song-staffing-filter");
@@ -535,6 +540,10 @@ async function test() {
   draftMusic.value = "meter";
   draftMusic.dispatchEvent(new Event("change", { bubbles: true }));
   await waitFor(() => draftButtons().length === 2);
+  document.querySelector(".marked-service-songs .rehearsal-export").click();
+  const rehearsalRows = blob.content.split("\r\n");
+  if (rehearsalRows.length !== 23 || !rehearsalRows[1].includes("#1") || !rehearsalRows[2].includes("#2") ||
+      !rehearsalRows[1].includes("Missing time signature")) throw Error("Missing rehearsal reprise or fields");
   draftButtons().forEach(button => button.click());
   if (batches[0].join(",") !== "0,1,2,3,4,5,6,7,8,9" || batches[1].join(",") !== "10") throw Error("Incorrect draft grouping");
   const person = document.querySelector(".marked-service-songs select");

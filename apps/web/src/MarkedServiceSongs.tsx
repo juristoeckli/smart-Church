@@ -1,5 +1,6 @@
 import { pendingStaffIndexes } from "./ServiceStaffEmail";
 import { useState } from "react";
+import { csvCell } from "./service-exports";
 import { ServicePlanPeople } from "./ServicePlanPeople";
 import { effectiveServicePlanRoles, personalPlanMatcher, roleKey, servicePlanPeople } from "./service-plan-responsibility-ui";
 import { RehearsalMaterials } from "./EventSongSequence";
@@ -54,7 +55,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
   const counts = new Map<keyof typeof labels, number>();
   const people = new Map<string, string>();
   const groups = new Map<string, {
-    gaps: string[]; label: string; song: WorshipSong; arrangement?: WorshipSong["arrangements"][number]; unavailable: boolean;
+    fields: ReturnType<typeof planSongFields>; gaps: string[]; label: string; song: WorshipSong; arrangement?: WorshipSong["arrangements"][number]; unavailable: boolean;
     services: Map<ServiceEvent, { index: number; label: string; roles: string; issues: ReturnType<typeof songStaffing>; assigned: ReturnType<typeof servicePlanPeople> }[]>;
   }>();
   for (const event of events) {
@@ -75,7 +76,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
         const gaps = selected === null || (selected && !arrangement) ? ["unavailable"]
           : [!fields.key?.trim() && "key", !fields.bpm && "tempo", !fields.meter?.trim() && "meter"].filter((value): value is string => !!value);
         group = {
-          gaps,
+          fields, gaps,
           label: servicePlanSongDetails(song, arrangement, selected, language),
           song, arrangement,
           unavailable: selected === null || (!!selected && !arrangement), services: new Map(),
@@ -114,6 +115,29 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
   const musicOptions = Object.entries({ incomplete, key: missingKey, tempo: missingTempo, meter: missingMeter, unavailable: unavailableVersion });
   const matchesMusic = (gaps: string[], filter: string) => filter === "incomplete" ? gaps.length > 0 : gaps.includes(filter);
   const visible = musicFilter ? matching.filter(({ group }) => matchesMusic(group.gaps, musicFilter)) : matching;
+  const [exportLabel, ...headings] = {
+    en: ["Export rehearsal list (CSV)", "Event", "Cue", "Song", "Arrangement", "Key", "BPM", "Time signature", "Roles", "Missing details"],
+    de: ["Probenliste exportieren (CSV)", "Anlass", "Ablaufpunkt", "Lied", "Arrangement", "Tonart", "BPM", "Taktart", "Dienste", "Fehlende Angaben"],
+    fr: ["Exporter la liste de répétition (CSV)", "Événement", "Élément", "Chant", "Arrangement", "Tonalité", "BPM", "Mesure", "Rôles", "Détails manquants"],
+    it: ["Esporta elenco prove (CSV)", "Evento", "Voce", "Canto", "Arrangiamento", "Tonalità", "BPM", "Metro", "Ruoli", "Dati mancanti"],
+  }[language];
+  function exportRehearsal() {
+    const occurrences = visible.flatMap(({ group, services }) => services.flatMap(([event, cues]) =>
+      cues.map(cue => ({ event, cue, group }))));
+    occurrences.sort((a, b) => a.event.eventDate.localeCompare(b.event.eventDate)
+      || a.event.startTime.localeCompare(b.event.startTime) || a.event.id.localeCompare(b.event.id) || a.cue.index - b.cue.index);
+    const rows = occurrences.map(({ event, cue, group }) => [
+      eventLabel(event), cue.label, group.song.title, group.fields.name ?? "", group.fields.key ?? "",
+      group.fields.bpm ?? "", group.fields.meter ?? "", cue.roles,
+      musicOptions.filter(([id]) => group.gaps.includes(id)).map(([, label]) => label).join(", "),
+    ]);
+    const csv = "\uFEFF" + [headings, ...rows].map(row => row.map(csvCell).join(",")).join("\r\n");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    link.download = "rehearsal-list.csv";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
   const pending = new Map<ServiceEvent, Set<number>>();
   if (onPendingDraft && (!activeIssue || activeIssue === "awaiting")) {
     for (const { services } of visible) for (const [event, cues] of services) {
@@ -167,6 +191,8 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
         </option>)}
       </select>
     </label>
+    <button type="button" className="button button-secondary rehearsal-export" disabled={!visible.length}
+      onClick={exportRehearsal}>{exportLabel}</button>
     {onPendingDraft && drafts.map((draft, index) => <button key={draft[0].event.id} type="button" className="button button-secondary song-reminder-draft"
       onClick={() => onPendingDraft(draft)}>
       {({ en: "Prepare song duty reminders", de: "Erinnerungen für Lieddienste vorbereiten",
