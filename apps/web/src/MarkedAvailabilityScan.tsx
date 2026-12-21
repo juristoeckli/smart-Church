@@ -109,7 +109,10 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
   }
 
   const rows = Array.from(results.values());
-  const allRoles = { en: "All conflict roles", de: "Alle Dienste mit Konflikten",
+  const unlinkedOnly = filter === "unlinked";
+  const allRoles = unlinkedOnly ? {
+    en: "All unlinked roles", de: "Alle Dienste ohne Kontakt", fr: "Tous les rôles sans contact", it: "Tutti i ruoli senza contatto",
+  }[getActiveLanguage()] : { en: "All conflict roles", de: "Alle Dienste mit Konflikten",
     fr: "Tous les rôles en conflit", it: "Tutti i ruoli in conflitto" }[getActiveLanguage()];
   const roleParts = (event: ServiceEvent, index: number) => {
     const position = event.positions?.[index];
@@ -117,12 +120,16 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
   };
   const roleKey = (parts: string[]) => JSON.stringify(parts.map(part => part.normalize("NFC").toLowerCase()));
   const roles = new Map<string, { label: string; count: number }>();
-  for (const event of selected) for (const item of results.get(event.id)?.conflicts ?? []) {
-    const parts = roleParts(event, item.index);
-    const key = roleKey(parts);
-    const entry = roles.get(key) ?? { label: parts.filter(Boolean).join(" · "), count: 0 };
-    entry.count++;
-    roles.set(key, entry);
+  for (const event of selected) {
+    const result = results.get(event.id);
+    const indexes = unlinkedOnly ? result?.unverifiedSlots : result?.conflicts.map(item => item.index);
+    for (const index of indexes ?? []) {
+      const parts = roleParts(event, index);
+      const key = roleKey(parts);
+      const entry = roles.get(key) ?? { label: parts.filter(Boolean).join(" · "), count: 0 };
+      entry.count++;
+      roles.set(key, entry);
+    }
   }
   const [notChecked, clear, checkStatus] = {
     en: ["Not checked", "No conflicts reported", "Check status"],
@@ -130,15 +137,16 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
     fr: ["Non vérifié", "Aucun conflit signalé", "État de la vérification"],
     it: ["Non verificato", "Nessun conflitto segnalato", "Stato della verifica"],
   }[getActiveLanguage()];
-  const eventOnly = (value: string) => ["incomplete", "unchecked", "clear", "unlinked"].includes(value);
+  const eventOnly = (value: string) => ["incomplete", "unchecked", "clear"].includes(value);
   const isClear = (row: Result) => !row.issue && !row.conflicts.length;
   const visible = selected.flatMap((event, index) => {
     const row = results.get(event.id);
     if (filter === "unchecked") return row ? [] : [{event, index, status: notChecked, unlinked: [] as number[], matches: [] as Conflict[]}];
     if (filter === "clear") return row && isClear(row) ? [{event, index, status: clear, unlinked: [] as number[], matches: [] as Conflict[]}] : [];
     if (!row || (filter === "incomplete" && !row.issue)) return [];
-    const unlinked = !role && ["all", "incomplete", "unlinked"].includes(filter) ? row.unverifiedSlots ?? [] : [];
-    if (filter === "unlinked") return row.unverified
+    const unlinked = unlinkedOnly || (!role && ["all", "incomplete"].includes(filter))
+      ? (row.unverifiedSlots ?? []).filter(position => !role || roleKey(roleParts(event, position)) === role) : [];
+    if (unlinkedOnly) return row.unverified && (!role || unlinked.length > 0)
       ? [{event, index, status: text.unlinked, unlinked, matches: [] as Conflict[]}] : [];
     const matches = row.conflicts.filter(item => (!role || roleKey(roleParts(event, item.index)) === role)
       && (filter === "absent" ? item.absent : filter === "overlap" ? item.overlap : true));
@@ -176,7 +184,11 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
       {" · "}{conflicts} · {rows.filter(row => row.conflicts.length).length}
       {" · "}{incomplete} · {unfinished.length}</p>}
     {started && <label>{last}
-      <select value={filter} onChange={event => { setFilter(event.currentTarget.value); if (eventOnly(event.currentTarget.value)) setRole(""); }}>
+      <select value={filter} onChange={event => {
+        const next = event.currentTarget.value;
+        if (eventOnly(next) || unlinkedOnly !== (next === "unlinked")) setRole("");
+        setFilter(next);
+      }}>
         <option value="all">{all}</option>
         <option value="absent">{absent} ({rows.filter(row => row.conflicts.some(item => item.absent)).length})</option>
         <option value="overlap">{overlap} ({rows.filter(row => row.conflicts.some(item => item.overlap)).length})</option>
@@ -190,6 +202,10 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
       <option value="">{allRoles}</option>
       {[...roles].map(([key, entry]) => <option key={key} value={key} data-no-translate>{entry.label} ({entry.count})</option>)}
     </select>}
+    {unlinkedOnly && !running && visible.length > 0 &&
+      <button type="button" className="button button-quiet retry-unlinked" onClick={() => void scan(visible.map(item => item.event))}>
+        {{ en: "Recheck matching events", de: "Passende Anlässe erneut prüfen", fr: "Revérifier les événements affichés", it: "Ricontrolla eventi visualizzati" }[getActiveLanguage()]} ({visible.length})
+      </button>}
     {started && <button type="button" className="button button-secondary availability-csv"
       disabled={running || !visible.length} onClick={exportResults}>{exportLabel} CSV ({visible.length})</button>}
     <ul>{visible.map(({event, index, status, matches, unlinked}) => {

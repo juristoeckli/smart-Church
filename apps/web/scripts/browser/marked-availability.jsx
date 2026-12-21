@@ -161,7 +161,7 @@ async function check() {
   }
   await scanShort(await shortReview("d", schedule));
   await scanShort(await shortReview("other", schedule));
-  const lastPanel = await shortReview("other", schedule.map(event => event.id === "6" ? {...event, rosterRevision:"2"} : event));
+  await shortReview("other", schedule.map(event => event.id === "6" ? {...event, rosterRevision:"2"} : event));
   const article = () => document.querySelector(".event-multi-staffing article:last-child");
   if (!article().textContent.includes("Reload roster")) throw Error("Stale revision accepted");
   window.fetch = async () => Response.json({ conflicts: [], incomplete: false });
@@ -173,15 +173,33 @@ async function check() {
   await shortReview("changed-assignee", schedule);
   if (!article().textContent.includes("Check availability again") || article().textContent.includes("Outdated position") ||
       article().querySelectorAll("li").length !== 1) throw Error("Invalid or duplicate conflict displayed");
-  window.fetch = async () => Response.json({ rosterRevision:"1", incomplete:false, unverified:true,
-    unverifiedSlots:[1,1,-1,99,"0"], conflicts:[] });
-  await shortReview("unverified", schedule);
+  window.fetch = async url => Response.json({ rosterRevision:"1", incomplete:false, unverified:true,
+    unverifiedSlots:url.includes("/6/") ? [1,1,-1,99,"0"] : [0], conflicts:[] });
+  const lastPanel = await shortReview("unverified", schedule);
   const unknown = article().querySelectorAll(".unverified-slots button");
   if (unknown.length !== 1 || !unknown[0].textContent.includes("Tech · Video · slot 2"))
     throw Error("Wrong unverified position");
   opened = null;
   unknown[0].click();
   if (opened?.join() !== "6,1") throw Error("Wrong unverified position link");
+  await scanShort(lastPanel);
+  const mode = lastPanel.querySelector("select");
+  mode.value = "unlinked";
+  mode.dispatchEvent(new Event("change", {bubbles:true}));
+  await delay(30);
+  const unlinkedRoles = lastPanel.querySelector('select[aria-label="All unlinked roles"]');
+  unlinkedRoles.value = [...unlinkedRoles.options].find(option => option.textContent === "Tech · Video (1)").value;
+  unlinkedRoles.dispatchEvent(new Event("change", {bubbles:true}));
+  await delay(30);
+  const retryUrls = [];
+  window.fetch = async url => {
+    retryUrls.push(url);
+    return Response.json({rosterRevision:"1", incomplete:false, unverified:false, conflicts:[]});
+  };
+  lastPanel.querySelector(".retry-unlinked").click();
+  await delay(100);
+  if (retryUrls.join() !== "/api/events/6/volunteer-conflicts" || lastPanel.querySelectorAll("li").length !== 1 ||
+      !lastPanel.querySelector("li").textContent.includes("Service 5")) throw Error("Wrong scoped availability retry");
   const audio = { name: "Audio", staffingRoleId: "audio", canEditAssignment: true };
   const filled = { ...audio, contactId: "other", responseStatus: "accepted" };
   const declined = { ...filled, responseStatus: "declined", qualificationIds: ["dated"] };
