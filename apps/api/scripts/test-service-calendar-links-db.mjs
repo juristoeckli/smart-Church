@@ -356,8 +356,8 @@ try {
     await db.query(`INSERT INTO church_calendar_appointment_exceptions(appointment_id,original_start,cancelled,overrides) VALUES
       ($1,'2026-12-02 10:00',true,'{}'),($1,'2026-12-03 10:00',false,'{"title":"Advent","place":"Chapel","startsAt":"2026-12-04T12:00","endsAt":"2026-12-04T13:00"}')`,[seriesId]);
     await db.query("INSERT INTO church_calendar_extra_dates VALUES($1,'2026-12-03 15:00','2026-12-03 16:00')",[seriesId]);
-    const generate = (originalStartAt,preview=true,expectedSchedule,selectedSchedules,registrationEnabled) => calendarApp.inject({method:"POST",url:base+"appointments/"+seriesId+"/service-events",
-      payload:{originalStartAt,expectedSchedule,selectedSchedules,registrationEnabled,throughDate:originalStartAt?.slice(0,10) ?? "2026-12-03",templateId,kind:"service",preview}});
+    const generate = (originalStartAt,preview=true,expectedSchedule,selectedSchedules,registrationEnabled,plan=templateId) => calendarApp.inject({method:"POST",url:base+"appointments/"+seriesId+"/service-events",
+      payload:{originalStartAt,expectedSchedule,selectedSchedules,registrationEnabled,throughDate:originalStartAt?.slice(0,10) ?? "2026-12-03",templateId:plan,kind:"service",preview}});
     const selected="2026-12-03T10:00:00";
     const one=await generate(selected);
     assert.equal(one.statusCode,200,one.body);
@@ -439,7 +439,21 @@ try {
     assert.equal(extraCreated.generated[0].original,extraPreview.dates[0].original);
     assert.equal((await generate(undefined,false,undefined,[extraSchedule])).statusCode,409);
     assert.equal((await generate()).json().dates[0].original,"2026-12-01T10:00:00");
-    console.log("PASS selected service dates, stale times, extra date and repeat rejection");
+    const secondTemplate = randomUUID();
+    await db.query(`INSERT INTO service_plan_templates VALUES($1,$2,'[{"name":"Music"}]','[]',null,true,null)`,[secondTemplate,dept]);
+    const remainingSchedules = [serviceChoices[0].schedule];
+    const nextPreview = await generate(undefined,true,undefined,remainingSchedules,false,secondTemplate);
+    assert.equal(nextPreview.statusCode,200,nextPreview.body);
+    assert.equal(nextPreview.json().planned,1);
+    const nextCreated = await generate(undefined,false,undefined,remainingSchedules,false,secondTemplate);
+    assert.equal(nextCreated.statusCode,200,nextCreated.body);
+    const roles = await db.query("SELECT id,positions->0->>'name' AS role FROM service_events WHERE id=ANY($1::uuid[])",
+      [[extraCreated.generated[0].eventId,nextCreated.json().generated[0].eventId]]);
+    const roleByEvent = new Map(roles.rows.map(row=>[row.id,row.role]));
+    assert.equal(roleByEvent.get(extraCreated.generated[0].eventId),"Audio");
+    assert.equal(roleByEvent.get(nextCreated.json().generated[0].eventId),"Music");
+    assert.equal((await generate()).json().planned,0);
+    console.log("PASS selected service dates, distinct templates, stale times, extra date and repeat rejection");
   } finally { await calendarApp.close(); }
 } finally {
   await db.query("ROLLBACK");

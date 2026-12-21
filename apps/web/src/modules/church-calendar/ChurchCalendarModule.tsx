@@ -1380,9 +1380,14 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       const result = await api<{ generated?: GeneratedService[]; created: number; alreadyLinked: number; skippedCancelled: number }>(`/api/modules/church-calendar/appointments/${editing.appointmentId}/service-events`, { method: "POST", headers: mutationHeaders, body: JSON.stringify(single ? { ...body, expectedSchedule: preview.schedule } : body) });
       if (access !== groupAccessVersion.current) return;
       if (session !== generationSession.current) { await load(); return; }
-      setServiceDates([]);
+      const completed = new Set(selectedSchedules);
+      const remaining = selectedSchedules && result.created === completed.size
+        ? serviceDates.filter(date => !completed.has(date.schedule)) : [];
+      setServiceDates(remaining);
+      setSelectedDates(new Set());
       if (result.generated?.length) {
-        setGeneratedServices(result.generated);
+        const generated = result.generated;
+        setGeneratedServices(previous => [...new Map([...previous, ...generated].map(item => [item.eventId, item])).values()]);
         const linked = result.generated.find(item => item.original === (selectedStart.length === 16 ? selectedStart + ":00" : selectedStart));
         if (linked) {
           setEditing(current => current && ({ ...current, linkedEventId: linked.eventId }));
@@ -2162,6 +2167,12 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
           {selectedId && !eligible.some(person => person.id === selectedId) && <option value={selectedId} disabled>{eventStaffLabels[selectedId]} · {translateFor(language, "events.strictGroupsExisting")}</option>}</select></label>;
         })}</div><small className="wide">Selected volunteers are assigned to the matching template role in every generated event. Leave a role unassigned to keep it open.</small></div>}<label>Event kind<select value={eventKind} onChange={(event) => setEventKind(event.target.value as typeof eventKind)}><option value="service">Service</option><option value="meeting">Meeting</option><option value="community">Community</option><option value="other">Other</option></select></label><label className="church-calendar-check"><input type="checkbox" checked={eventRegistrationEnabled} onChange={(event) => setEventRegistrationEnabled(event.target.checked)} /> Enable public event registration</label>{eventRegistrationEnabled && <label>Capacity per event<input type="number" min={1} max={100000} step={1} value={eventRegistrationCapacity} onChange={(event) => setEventRegistrationCapacity(event.target.value)} placeholder="Unlimited" /><small>Public registration requires a community appointment. Find each generated registration link in Services &amp; events.</small></label>}<button type="button" className="button button-secondary" onClick={() => void generateServiceEvents(true)} disabled={!seriesPositions || busy}><Plus size={14} /> Preview this occurrence only</button><label>Generate through<input type="date" min={editing.seriesStartsAt.slice(0,10)} max={(() => { const date = new Date(`${editing.seriesStartsAt.slice(0,10)}T00:00:00`); date.setFullYear(date.getFullYear() + 5); return dateInput(date); })()} value={eventGenerationThrough} disabled={busy} onChange={(event) => { setServiceDates([]); setEventGenerationThrough(event.target.value); }} /></label><button type="button" className="button button-secondary" onClick={() => void generateServiceEvents()} disabled={!eventGenerationThrough || !seriesPositions || busy}><Plus size={14} /> Preview service dates</button></div>
       {serviceDates.length > 0 && <div className="wide">
+        {generatedServices.length > 0 && <p role="status">{{
+          en: "Select remaining dates and review the template, staffing and registration before creating more services.",
+          de: "Weitere Termine auswählen und Vorlage, Besetzung und Anmeldung vor dem Erstellen prüfen.",
+          fr: "Sélectionnez les dates restantes et vérifiez le modèle, les affectations et les inscriptions avant de continuer.",
+          it: "Seleziona le date rimanenti e verifica il modello, i turni e le iscrizioni prima di continuare.",
+        }[language]} ({serviceDates.length})</p>}
         <button type="button" disabled={busy} className="button button-secondary"
           onClick={() => setSelectedDates(new Set(serviceDates.map(date => date.schedule)))}>Select all services</button>
         <button type="button" disabled={busy} className="button button-secondary" onClick={() => setSelectedDates(new Set())}>Clear services</button>

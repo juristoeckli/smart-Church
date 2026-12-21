@@ -272,7 +272,7 @@ async function test() {
     }]);
     if (url.endsWith("/calendars")) return Response.json([{id:"public",name:"Community",scope:"community",color:"#112233",canManage:true,defaultServicePlanTemplateId:"plan"}]);
     if (url.endsWith("/choices")) return Response.json({groups:[],signupGroupsAvailable:true,signupGroups:[],events:[],resourceBookings:[],canSelectPeople:false,
-      servicePlanTemplates:[{id:"plan",name:"Sunday",positions:[{name:"Audio"}]}]});
+      servicePlanTemplates:[{id:"plan",name:"Sunday",positions:[{name:"Audio"}]},{id:"evening",name:"Evening",positions:[{name:"Music"}]}]});
     if (url.includes("/appointments?")) return Response.json([{appointmentId:"series",calendarId:"public",calendarScope:"community",
       signupToken:"registration-example",signupGroupName:"Sunday signup",calendarName:"Community",calendarColor:"#112233",title:"Moved worship",originalOccurrenceStartAt:original,occurrenceStartAt:moved,
       occurrenceEndAt:end,seriesStartsAt:original,seriesEndsAt:end,startsAt:moved,endsAt:end,displayStartsAt:moved,displayEndsAt:end,
@@ -290,7 +290,7 @@ async function test() {
       generation.push(body);
       if (!body.originalStartAt) {
         const dates=["08","15","17"].map(hour=>({original:day+"T"+hour+":00:00", date:hour==="15" ? new Date(Date.parse(day+"T00:00:00Z")+86400000).toISOString().slice(0,10) : day, startTime:hour==="15" ? "08:00" : hour+":00",endTime:hour==="15" ? "08:30" : hour+":30",schedule:hour,allowsPublicSignup:hour!=="15"})).filter(row=>!body.selectedSchedules || body.selectedSchedules.includes(row.schedule));
-        return Response.json({planned:dates.length,dates,created:body.preview ? 0 : dates.length,alreadyLinked:0,skippedCancelled:0});
+        return Response.json({planned:dates.length,dates,generated:body.preview ? undefined : dates.map(row=>({...row,eventId:"service-"+row.schedule,title:"Generated "+row.schedule})),created:body.preview ? 0 : dates.length,alreadyLinked:0,skippedCancelled:0});
       }
       return Response.json({generated:body.preview ? undefined : [{original,date:day,startTime:"11:00",eventId:"new-service"}],planned:1,originalStartAt:original,schedule:"confirmed-time",occurrence:{title:"Advent",location:"Chapel",date:day,startTime:"11:00",endTime:"12:00"},alreadyLinked:0,skippedCancelled:0,created:1});
     }
@@ -413,9 +413,22 @@ async function test() {
   document.querySelectorAll('[aria-label="Planned service dates"] input')[1].click();
   await waitFor(()=>reviewDates().textContent.includes("(2)"));
   reviewDates().click();
-  await waitFor(()=>generation.length===6 && !reviewDates());
+  await waitFor(()=>generation.length===6 && checkedServices()==="0" && reviewDates()?.disabled);
   if (generation[5].preview || !generation[4].preview || generation.slice(-2).some(body=>body.selectedSchedules.join()!=="08,17"))
     throw Error("Wrong service date selection");
+  const templateSelect = [...document.querySelectorAll("select")].find(el => el.value==="plan" && el.querySelector('option[value="evening"]'));
+  templateSelect.value = "evening";
+  templateSelect.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>templateSelect.value==="evening");
+  findButton("Select all services").click();
+  await waitFor(()=>reviewDates().textContent.includes("(1)") && !reviewDates().disabled);
+  reviewDates().click();
+  await waitFor(()=>generation.length===8 && !reviewDates());
+  if (generation.slice(-2).some(body=>body.templateId!=="evening" || body.selectedSchedules.join()!=="15" || body.staffAssignments?.length))
+    throw Error("Previous template or dates carried over");
+  const history = [...document.querySelectorAll("details")].find(item => item.querySelector(":scope > summary")?.textContent.includes("Created services"));
+  if (!history || !["08","15","17"].every(hour => history.textContent.includes("Generated " + hour)))
+    throw Error("Lost links to earlier generated services");
   root.unmount();
   document.body.textContent = "PASS calendar service team";
 }
