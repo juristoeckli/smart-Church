@@ -15,11 +15,13 @@ type Visit = {
   current: number;
 };
 
-export function runSheetRoleCues(plan: ServicePlanItem[], timeAt: (item: ServicePlanItem, index: number) => string) {
+export function runSheetRoleCues(plan: ServicePlanItem[], timeAt: (item: ServicePlanItem, index: number) => string, viewerContactId?: string) {
+  const direct: number[] = [];
   const sections = runSheetSections(plan);
   const cues = new Map<string, number[]>();
   plan.forEach((item, index) => {
     if (item.isSectionHeading || item.songRestricted) return;
+    if (viewerContactId && item.responsibleContactIds?.includes(viewerContactId)) direct.push(index);
     for (const key of new Set(effectiveServicePlanRoles(item).map(roleKey))) {
       if (!key) continue;
       const indices = cues.get(key) ?? [];
@@ -27,14 +29,14 @@ export function runSheetRoleCues(plan: ServicePlanItem[], timeAt: (item: Service
       cues.set(key, indices);
     }
   });
-  return (name: string) => (cues.get(roleKey(name)) ?? []).map(index => {
+  return (name?: string) => (name === undefined ? direct : cues.get(roleKey(name)) ?? []).map(index => {
     const item = plan[index];
     const label = ["#" + (index + 1), timeAt(item, index), sections.get(item), item.title].filter(Boolean).join(" · ");
     return { index, label, agendaItemId: item.agendaItemId };
   });
 }
 
-export function scheduledRoleCues(event: Pick<ServiceEvent, "timePlan" | "isAllDay" | "startTime">) {
+export function scheduledRoleCues(event: Pick<ServiceEvent, "timePlan" | "isAllDay" | "startTime" | "viewerAgendaContactId">) {
   const plan = event.timePlan ?? [];
   const schedule = event.isAllDay ? null : scheduleServicePlan(plan, event.startTime);
   return runSheetRoleCues(plan, (item, index) => {
@@ -42,7 +44,7 @@ export function scheduledRoleCues(event: Pick<ServiceEvent, "timePlan" | "isAllD
     if (!timing) return item.startTime ?? "";
     const day = timing.dayOffset;
     return (day ? (day > 0 ? "+" : "") + day + "d " : "") + timing.startTime;
-  });
+  }, event.viewerAgendaContactId);
 }
 
 export function useRunSheetStaffing(event: ServiceEvent | null, timeAt: (item: ServicePlanItem, index: number) => string,

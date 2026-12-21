@@ -14,11 +14,19 @@ async function waitFor(check) {
 async function test() {
   let navigation, profile, cueNavigation;
   const calls = [];
+  let directOnly = false, reassigned = false;
   window.fetch = async (url, options) => {
     if (url !== "/api/events?eventId=linked" && url !== "/api/events") return Response.json([]);
     calls.push(url);
     if (options.headers["x-department-id"] !== "site")
       return Response.json({}, { status: 404 });
+    if (directOnly) return Response.json([{ id: "linked", title: "Service", kind: "service", eventDate: "2027-01-01",
+      startTime: "10:00", endTime: "11:00", location: "Hall", assetIds: [], positions: [], viewerAgendaContactId: "me",
+      timePlan: [
+        { title: "Private song", songRestricted: true, responsibleContactIds: ["me"] },
+        { title: "Other person", responsibleContactIds: ["other"] },
+        { title: "Reading", agendaItemId: "reading", startTime: "10:35", responsibleContactIds: [reassigned ? "other" : "me"] },
+      ] }]);
     return Response.json([{ id: "linked", title: "Service", kind: "service", eventDate: "2027-01-01", startTime: "10:00", endTime: "11:00", location: "Hall", assetIds: [], importedFrom: "churchtools", timePlan: [
       ...(url === "/api/events" ? [{ title: "New first cue" }] : []),
       { title: "Welcome", startTime: "09:55", position: "Moderation" },
@@ -110,6 +118,21 @@ async function test() {
   document.querySelector("summary.church-calendar-signup-link").click();
   await waitFor(() => team().includes("Alex Example · accepted"));
   if (document.querySelector(".church-calendar-event-link, .staffing-person-link") || team().includes("Private person")) throw Error("Unexpected planner link or hidden name");
+  directOnly = true;
+  root.render(<CalendarStaffing key="direct" eventId="linked" headers={{ "x-department-id": "site" }} csrfToken=""
+    onOpenEventCue={(id, cueTarget) => { cueNavigation = { id, cueTarget }; }} onSaved={() => {}} />);
+  await waitFor(() => !document.querySelector("details[open]"));
+  document.querySelector("summary").click();
+  await waitFor(() => document.querySelector(".calendar-direct-cues summary"));
+  if (!team().includes("#3 · 10:35 · Reading") || team().includes("Private song") || team().includes("Other person"))
+    throw Error("Wrong direct cue scope");
+  document.querySelector(".calendar-direct-cues summary").click();
+  document.querySelector(".calendar-direct-cues button").click();
+  jump(6, cueNavigation.cueTarget);
+  await waitFor(() => document.activeElement.dataset.cueIndex === "2");
+  reassigned = true;
+  jump(7, cueNavigation.cueTarget);
+  await waitFor(() => document.activeElement.id === "event-detail-agenda");
   root.unmount();
   document.body.textContent = "PASS calendar service team";
 }

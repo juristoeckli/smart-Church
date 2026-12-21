@@ -229,6 +229,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   }
   const [open, setOpen] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [directCues, setDirectCues] = useState<{ label: string; agendaItemId?: string }[]>([]);
   const [positions, setPositions] = useState<(ServicePosition & { slot: number; cues: { label: string; agendaItemId?: string }[] })[] | null>();
   useEffect(() => {
     if (!open) return;
@@ -260,6 +261,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
       if (controller.signal.aborted) return;
       const event = events.find(row => row.id === eventId);
       const cues = event && !event.cancelledAt && event.timePlan?.length ? scheduledRoleCues(event) : undefined;
+      setDirectCues(cues?.() ?? []);
       setPositions(event ? (event.positions ?? []).map((position,slot) => ({
         cues: cues?.(position.name) ?? [],
         ...position, slot, canClaim: canClaimServiceDuty(event,position), canRespond: !!position.canRespond && !event.importedFrom && !event.cancelledAt,
@@ -285,6 +287,13 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
     if (!event.currentTarget.open) setPositions(undefined);
   }}>
     <summary className="church-calendar-signup-link">{labels.team}</summary>
+    {open && positions && directCues.length > 0 && <details className="calendar-direct-cues">
+      <summary>{labels.directCues} ({directCues.length})</summary>
+      <ul>{directCues.map(({ label, agendaItemId }) => <li key={label} data-no-translate>
+        {onOpenEventCue ? <button type="button" className="calendar-open-cue staffing-person-link"
+          onClick={() => onOpenEventCue(eventId, { label, agendaItemId })}>{label}</button> : label}
+      </li>)}</ul>
+    </details>}
     {open && claimNotice && <div role="status">{claimNotice}</div>}
     {open && (positions === null ? <div role="status">{labels.unavailable} <button type="button" onClick={() => setRetry(retry+1)}>{labels.retry}</button></div>
       : !positions ? <div role="status">{labels.loading}</div>
