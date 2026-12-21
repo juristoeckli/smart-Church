@@ -7,7 +7,7 @@ import { getActiveLanguage } from "./i18n";
 import { OverlappingDutyLinks, type DutyReference } from "./OverlappingDutyLinks";
 
 type Conflict = { duties: DutyReference[]; index: number; absent: boolean; overlap: boolean };
-type Result = { conflicts: Conflict[]; issue?: "stale" | "unlinked" | "denied" | "failed" | "partial" };
+type Result = { conflicts: Conflict[]; unverified?: boolean; issue?: "stale" | "unlinked" | "denied" | "failed" | "partial" };
 const followUp = {
   en: { resume: "Resume unchecked events", retry: "Retry incomplete checks", stale: "Roster changed. Reload the roster.", unlinked: "Missing linked contact", denied: "Access denied", failed: "Check failed", partial: "Some duties could not be checked" },
   de: { resume: "Ungeprüfte Veranstaltungen prüfen", retry: "Unvollständige Prüfungen wiederholen", stale: "Dienstplan geändert. Bitte neu laden.", unlinked: "Kontaktverknüpfung fehlt", denied: "Zugriff verweigert", failed: "Prüfung fehlgeschlagen", partial: "Einige Dienste konnten nicht geprüft werden" },
@@ -21,7 +21,7 @@ const labels = {
   it: ["Controlla tutti gli eventi selezionati", "Interrompi", "Ultima verifica", "Eventi con conflitti", "Verifiche incomplete", "Verifica pagina"],
 };
 
-async function checkEvent(event: ServiceEvent, departmentId: string, signal: AbortSignal): Promise<Result> {
+export async function checkEventAvailability(event: ServiceEvent, departmentId: string, signal: AbortSignal): Promise<Result> {
   try {
     const response = await fetch("/api/events/" + event.id + "/volunteer-conflicts", {
       headers: { "x-department-id": departmentId }, signal,
@@ -47,7 +47,7 @@ async function checkEvent(event: ServiceEvent, departmentId: string, signal: Abo
       if (item.overlap === true && Array.isArray(item.duties)) for (const duty of item.duties) duties.push(duty);
       affected.set(index, { index, duties, absent: prior?.absent || item.absent === true, overlap: prior?.overlap || item.overlap === true });
     }
-    return { conflicts: [...affected.values()], issue };
+    return { conflicts: [...affected.values()], issue, unverified: data.unverified === true };
   } catch {
     return { conflicts: [], issue: "failed" };
   }
@@ -92,7 +92,7 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
     async function worker() {
       while (!request.signal.aborted && cursor < queue.length) {
         const event = queue[cursor++];
-        const result = await checkEvent(event, departmentId, request.signal);
+        const result = await checkEventAvailability(event, departmentId, request.signal);
         if (!request.signal.aborted) setResults(previous => new Map(previous).set(event.id, result));
       }
     }

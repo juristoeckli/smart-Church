@@ -1,5 +1,5 @@
 import { OverlappingDutyLinks } from "./OverlappingDutyLinks";
-import { MarkedAvailabilityScan } from "./MarkedAvailabilityScan";
+import { checkEventAvailability, MarkedAvailabilityScan } from "./MarkedAvailabilityScan";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage } from "./i18n";
 import type { ServiceEvent } from "@smart-church/contracts";
@@ -245,20 +245,16 @@ export function EventVolunteerAvailabilityWarning({ departmentId, event, schedul
     setConflicts([]);
     setLoading(true);
     setIncomplete(false);
-    void fetch(`/api/events/${eventId}/volunteer-conflicts`, { signal: controller.signal, headers: { "x-department-id": departmentId } })
-      .then(async (response) => {
+    void checkEventAvailability(event, departmentId, controller.signal)
+      .then(({ conflicts, issue, unverified }) => {
         if (controller.signal.aborted) return;
-        if (!response.ok) return setIncomplete(true);
-        const data = await response.json();
-        if (controller.signal.aborted) return;
-        if (event.rosterRevision && data?.rosterRevision && event.rosterRevision !== data.rosterRevision) return setStale(true);
-        if (!Array.isArray(data?.conflicts)) return setIncomplete(true);
-        const valid = data.conflicts.filter((item: { positionIndex?: number; name?: string } | null) =>
-          item && typeof item.name === "string" && typeof item.positionIndex === "number"
-          && Number.isSafeInteger(item.positionIndex) && item.positionIndex >= 0);
-        setUnverified(data.unverified === true);
-        setConflicts(valid);
-        setIncomplete(data.incomplete === true || valid.length !== data.conflicts.length);
+        if (issue === "stale") return setStale(true);
+        setUnverified(!!unverified);
+        setConflicts(conflicts.map(({index, ...details}) => {
+          const slot = event.positions![index];
+          return { ...details, positionIndex: index, name: slot.name, contactId: slot.contactId };
+        }));
+        setIncomplete(!!issue && issue !== "unlinked");
       }).catch(() => { if (!controller.signal.aborted) setIncomplete(true); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();

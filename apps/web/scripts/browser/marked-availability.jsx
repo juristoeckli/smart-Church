@@ -153,6 +153,17 @@ async function check() {
   await scanShort(await shortReview("d", schedule));
   await scanShort(await shortReview("other", schedule));
   const lastPanel = await shortReview("other", schedule.map(event => event.id === "6" ? {...event, rosterRevision:"2"} : event));
+  const article = () => document.querySelector(".event-multi-staffing article:last-child");
+  if (!article().textContent.includes("Reload roster")) throw Error("Stale revision accepted");
+  window.fetch = async () => Response.json({ conflicts: [], incomplete: false });
+  await shortReview("missing-revision", schedule);
+  if (!article().textContent.includes("Reload roster")) throw Error("Missing revision accepted");
+  const conflict = {positionIndex:0, contactId:"person", name:"Audio", absent:true};
+  window.fetch = async () => Response.json({ rosterRevision:"1", incomplete:false,
+    conflicts:[conflict, conflict, {...conflict, name:"Outdated position", contactId:"former"}] });
+  await shortReview("changed-assignee", schedule);
+  if (!article().textContent.includes("Check availability again") || article().textContent.includes("Outdated position") ||
+      article().querySelectorAll("li").length !== 1) throw Error("Invalid or duplicate conflict displayed");
   const audio = { name: "Audio", staffingRoleId: "audio", canEditAssignment: true };
   const filled = { ...audio, contactId: "other", responseStatus: "accepted" };
   const declined = { ...filled, responseStatus: "declined", qualificationIds: ["dated"] };
