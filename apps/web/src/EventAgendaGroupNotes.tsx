@@ -101,12 +101,13 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
   const [addColumn, setAddColumn] = useState("");
   const [edit, setEdit] = useState<Edit>();
   const path = "/api/events/" + encodeURIComponent(eventId) + "/agenda-group-notes";
+  const [reviewColumns, setReviewColumns] = useState(false);
   const [pendingNotes, setPendingNotes] = useState(false);
   const [revision, setRevision] = useState(0);
   useEffect(() => subscribeAgendaNotes(departmentId, [eventId, payload?.ownerId], () => {
     setPendingNotes(true);
   }), [departmentId, eventId, payload?.ownerId]);
-  const load = useCallback(async (signal?: AbortSignal) => {
+  const load = useCallback(async (signal?: AbortSignal, conflict?: { owner: string; draft: string[] }) => {
     setPendingNotes(false);
     setLoading(true);
     setError("");
@@ -114,6 +115,8 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
       const response = await fetch(path, { headers: { "x-department-id": departmentId }, cache: "no-store", signal });
       if (!signal?.aborted && (response.status === 403 || response.status === 401)) {
         setPayload(undefined);
+        setDraftColumns([]);
+        setReviewColumns(false);
         setEdit(undefined);
       }
       const result = await response.json() as NotesPayload;
@@ -128,7 +131,12 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
       const next = Array.isArray(result.columns) ? result : { ...result, columns: legacyColumns(),
         columnOptions: [], canManage: false, columnSelection: null, ownerId: eventId };
       setPayload(next);
-      setDraftColumns((next.columnSelection ?? next.columns.map(column => column.key)).slice(0, maximumColumns));
+      const current = (next.columnSelection ?? next.columns.map(column => column.key)).slice(0, maximumColumns);
+      const keep = conflict && next.canManage && next.ownerId === conflict.owner && next.columnOptions.length > 0
+        && JSON.stringify(current) !== JSON.stringify(conflict.draft);
+      setReviewColumns(Boolean(keep));
+      setDraftColumns(keep ? conflict.draft : current);
+      if (conflict && next.ownerId !== conflict.owner) setError("The run sheet changed. Reload and try again.");
       setAddColumn("");
     } catch (cause) {
       if (!signal?.aborted) setError(cause instanceof Error ? cause.message : "Could not load run-sheet notes.");
@@ -158,6 +166,9 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
   const choices = options.filter(option => !draftColumns.includes(option.key));
   const saved = (payload?.columnSelection ?? columns.map(column => column.key)).slice(0, maximumColumns);
   const draftChanged = saved.length !== draftColumns.length || saved.some((key, index) => draftColumns[index] !== key);
+  useEffect(() => {
+    if (!draftChanged) setReviewColumns(false);
+  }, [draftChanged]);
   const working = busy || loading;
   useEffect(() => {
     if (edit && !rows.some(row => row.itemId === edit.itemId && !row.isHeading && !row.restricted)) {
@@ -363,8 +374,14 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
         const failure = await response.json().catch(() => ({})) as { error?: string; currentNote?: unknown };
         if (response.status === 403 || response.status === 401) {
           setPayload(undefined);
+          setDraftColumns([]);
+          setReviewColumns(false);
           setEdit(undefined);
           setError(failure.error ?? "Run-sheet access changed. Reload the run sheet.");
+          return;
+        }
+        if (response.status === 409 && url === path + "/columns" && payload && draftChanged) {
+          await load(undefined, { owner: payload.ownerId, draft: draftColumns });
           return;
         }
         const latest = failure.currentNote;
@@ -432,6 +449,17 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     {canManage && options.length > 0 && <details className="event-agenda-column-settings">
       <summary>{t("Set run-sheet columns")}</summary>
       {payload.ownerId !== eventId && <p>{t("Column changes apply to every event using this shared run sheet.")}</p>}
+      {reviewColumns && draftChanged && <div role="alert" className="agenda-column-conflict">
+        <p>{{
+          en: "The columns changed. Compare the saved order with your draft below before saving.",
+          de: "Die Spalten wurden geändert. Vergleiche die gespeicherte Reihenfolge mit deinem Entwurf unten.",
+          fr: "Les colonnes ont changé. Comparez l’ordre enregistré avec votre brouillon ci-dessous.",
+          it: "Le colonne sono cambiate. Confronta l’ordine salvato con la bozza qui sotto."
+        }[getActiveLanguage()]}</p>
+        <p>{payload.columnSelection === null && t("Show columns with notes automatically")} {saved.map(key => labels.get(key) ?? key).join(" → ") || "—"}</p>
+        <button type="button" className="button button-secondary" disabled={managingColumns}
+          onClick={() => setReviewColumns(false)}>{t("Continue with my draft")}</button>
+      </div>}
       {draftColumns.length > 0 && <ol className="event-agenda-column-order">{draftColumns.map((key, index) => {
         const label = labels.get(key) ?? key;
         return <li key={key}><span>{label}</span><div>
@@ -452,11 +480,11 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
           onClick={() => { setDraftColumns(current => [...current, addColumn]); setAddColumn(""); }}><Plus size={14} />{t("Add column")}</button>
       </div>}
       <div className="event-agenda-column-actions">
-        <button className="button button-primary" type="button" disabled={managingColumns || !draftChanged}
+        <button className="button button-primary" type="button" disabled={managingColumns || !draftChanged || reviewColumns || draftColumns.some(key => !labels.has(key))}
           onClick={() => saveColumns(draftColumns)}>{t("Save columns")}</button>
         {draftChanged && <button className="button button-secondary" type="button" disabled={managingColumns}
-          onClick={() => { setDraftColumns(saved); setAddColumn(""); }}>{t("Discard column changes")}</button>}
-        {payload.columnSelection !== null && <button className="button button-secondary" type="button" disabled={managingColumns}
+          onClick={() => { setDraftColumns(saved); setReviewColumns(false); setAddColumn(""); }}>{t("Discard column changes")}</button>}
+        {payload.columnSelection !== null && <button className="button button-secondary" type="button" disabled={managingColumns || (reviewColumns && draftChanged)}
           onClick={() => saveColumns(null)}>{t("Show columns with notes automatically")}</button>}
       </div>
     </details>}

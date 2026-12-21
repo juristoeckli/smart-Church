@@ -859,6 +859,33 @@ async function check() {
   onlyCell.click();
   await waitFor(() => document.querySelector(".event-agenda-cell-editor textarea"));
   if (document.querySelector(".agenda-note-source")) throw Error("Restricted source offered for reuse");
+  button("Cancel").click();
+  await waitFor(() => !document.querySelector(".event-agenda-cell-editor"));
+  {
+  const saves = [];
+  window.fetch = async (url, opts) => {
+    if (opts.method === "PUT") {
+      saves.push(JSON.parse(opts.body));
+      return saves.length === 1 ? Response.json({}, {status:409}) : Response.json({});
+    }
+    const video = {key:"video", label:"Video"};
+    return Response.json({ownerId:"service", canManage:true, notes:[], columnOptions:[...columns,video],
+      columnSelection:saves.length === 1 ? ["video"] : [], columns:saves.length === 1 ? [video] : []});
+  };
+  document.querySelector(".event-agenda-column-settings summary").click();
+  document.querySelector('button[aria-label="Remove column · Audio"]').click();
+  await waitFor(() => !button("Save columns").disabled);
+  button("Save columns").click();
+  const review = await waitFor(() => document.querySelector(".agenda-column-conflict"));
+  if (!review.textContent.includes("Video") || !button("Save columns").disabled ||
+      document.querySelector(".event-agenda-column-order") || saves.length !== 1) throw Error("Column conflict lost draft");
+  button("Continue with my draft").click();
+  await waitFor(() => !button("Save columns").disabled);
+  button("Save columns").click();
+  await waitFor(() => saves.length === 2 && !button("Discard column changes"));
+  if (saves[0].expectedColumns !== null || JSON.stringify(saves[1].expectedColumns) !== '["video"]' ||
+      saves[1].columns.length || saves[1].expectedOwnerId !== "service") throw Error("Wrong reviewed column revision");
+  }
 }
 check().then(() => { document.body.textContent = "PASS agenda exports"; })
   .catch(error => { document.body.textContent = "FAIL " + error; });
