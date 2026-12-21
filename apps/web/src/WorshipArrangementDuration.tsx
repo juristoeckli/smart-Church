@@ -1,4 +1,4 @@
-import type { ServicePlanItem, WorshipSong } from "@smart-church/contracts";
+import { liveSegments, type ServicePlanItem, type WorshipSong } from "@smart-church/contracts";
 import { getActiveLanguage, translate } from "./i18n";
 import { songTimingWarnings } from "./live-run-sheet-schedule";
 import { activeDefaultArrangementId } from "./worship-song-filters";
@@ -19,7 +19,7 @@ export function parseArrangementDuration(value: string) {
 function arrangementDuration(song: WorshipSong | undefined, arrangementId: string | undefined) {
   if (!song?.active || !arrangementId) return undefined;
   const seconds = song.arrangements.find(candidate => candidate.id === arrangementId && candidate.active)?.durationSeconds;
-  if (seconds == null || !Number.isInteger(seconds) || seconds < 0 || seconds > 86_400) return undefined;
+  if (seconds == null || !Number.isInteger(seconds) || seconds <= 0 || seconds > 86_400) return undefined;
   return { seconds, minutes: Math.ceil(seconds / 60) };
 }
 
@@ -52,12 +52,27 @@ const fillLabels = {
 
 export function fillMissingSongDurations(plan: ServicePlanItem[], songs: readonly WorshipSong[]) {
   const catalog = new Map(songs.map(song => [song.id, song]));
-  return plan.map(item => {
-    if (item.isSectionHeading || item.songRestricted || !item.songId || item.durationMinutes != null) return item;
-    const song = catalog.get(item.songId);
-    const duration = item.arrangementUnavailable ? undefined : arrangementDuration(song, item.arrangementId ?? activeDefaultArrangementId(song));
-    return duration?.minutes ? { ...item, durationMinutes: duration.minutes } : item;
-  });
+  const next = plan.slice();
+  for (const { start, anchor, end } of liveSegments(plan)) {
+    const slot = plan[anchor];
+    if (!slot.songId || slot.durationMinutes != null) continue;
+    // A shared slot is only safe to fill when every song has a usable length.
+    let seconds = 0;
+    for (let i = start; i < end; i++) {
+      const item = plan[i];
+      if (item.isSectionHeading) continue;
+      const song = item.songId ? catalog.get(item.songId) : undefined;
+      const duration = item.songRestricted || item.arrangementUnavailable ? undefined
+        : arrangementDuration(song, item.arrangementId ?? activeDefaultArrangementId(song));
+      if (!duration) {
+        seconds = 0;
+        break;
+      }
+      seconds += duration.seconds;
+    }
+    if (seconds > 0 && seconds <= 86_400) next[anchor] = { ...slot, durationMinutes: Math.ceil(seconds / 60) };
+  }
+  return next;
 }
 
 export function SongTimingReview({ plan, songs, disabled, onExtend }: {
@@ -96,10 +111,19 @@ export function FillSongDurations({ plan, songs, onFill }: {
   onFill: () => void;
 }) {
   const next = fillMissingSongDurations(plan, songs);
-  const count = next.filter((item, index) => item !== plan[index]).length;
-  return count ? <button type="button" className="button button-secondary" onClick={onFill}>
-    {fillLabels[getActiveLanguage()]} ({count})
-  </button> : null;
+  const changes = next.flatMap((item, index) => item !== plan[index] ? [{ item, index }] : []);
+  return changes.length ? <div className="song-duration-fill">
+    <button type="button" className="button button-secondary" onClick={onFill}>
+      {fillLabels[getActiveLanguage()]} ({changes.length})
+    </button>
+    <details>
+      <summary>{({ en: "Review proposed durations", de: "Vorgeschlagene Dauern prüfen",
+        fr: "Vérifier les durées proposées", it: "Verifica le durate proposte" })[getActiveLanguage()]}</summary>
+      <ul>{changes.map(({ item, index }) => <li key={index}>
+        <bdi data-no-translate>#{index + 1} · {item.title}</bdi> · {item.durationMinutes} min
+      </li>)}</ul>
+    </details>
+  </div> : null;
 }
 
 export function UseArrangementDuration({ item, songs, onUse }: {

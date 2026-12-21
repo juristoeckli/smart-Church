@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { MissingRunSheetRoles } from "../../src/MissingRunSheetRoles";
 import { buildOwnDutyRows, ownDutyCsv, ownDutyPrintHtml } from "../../src/OwnDutyExports";
 import { EventAgendaGroupNotes } from "../../src/EventAgendaGroupNotes";
-import { SongTimingReview, servicePlanArrangementPatch, servicePlanSongPatch } from "../../src/WorshipArrangementDuration";
+import { FillSongDurations, fillMissingSongDurations, SongTimingReview, servicePlanArrangementPatch, servicePlanSongPatch } from "../../src/WorshipArrangementDuration";
 import { PersonalRunSheets, LiveRunSheet } from "../../src/LiveRunSheet";
 import { returningSongIndex } from "../../src/service-plan-song-details";
 import { SongArrangementDetails } from "../../src/WorshipPlanning";
@@ -329,6 +329,29 @@ async function check() {
   await waitFor(() => blob?.type === "application/pdf");
   groups[1].querySelector("button").click();
   if (selected !== assignment) throw Error("Wrong event opened");
+  const shortSong = { ...timedSong, arrangements: [{ ...timedSong.arrangements[0], durationSeconds: 121 }] };
+  const missing = { ...cue, title: "Medley", durationMinutes: undefined };
+  const shared = [cue, { title: "Part", isSectionHeading: true }, missing, cue,
+    { ...missing, title: "Next", timing: "after-service" }];
+  let proposed;
+  root.render(<FillSongDurations plan={shared} songs={[shortSong]}
+    onFill={() => { proposed = fillMissingSongDurations(shared, [shortSong]); }} />);
+  await waitFor(() => button("Fill missing song durations (2)"));
+  document.querySelector(".song-duration-fill summary").click();
+  const previewText = document.querySelector(".song-duration-fill ul").textContent;
+  if (proposed || !previewText.includes("#3 · Medley · 7 min") || !previewText.includes("#5 · Next · 3 min"))
+    throw Error("Wrong shared slot preview " + previewText);
+  button("Fill missing song durations").click();
+  if (proposed.map(item => item.durationMinutes).join() !== "0,,7,0,3" || shared[2].durationMinutes !== undefined ||
+      proposed[0] !== cue || proposed[3] !== cue) throw Error("Shared slot fill changed the wrong entries");
+  for (const extra of [{songRestricted:true}, {arrangementUnavailable:true}, {songId:"unknown"}, {arrangementId:"deleted"}]) {
+    if (fillMissingSongDurations([missing, {...cue,...extra}], [shortSong])[0] !== missing)
+      throw Error("Incomplete medley received a partial duration");
+  }
+  for (const seconds of [0, 86400]) {
+    const version = { ...shortSong, arrangements: [{ ...shortSong.arrangements[0], durationSeconds: seconds }] };
+    if (fillMissingSongDurations([missing, cue], [version])[0] !== missing) throw Error("Invalid medley length");
+  }
   let change;
   const review = (minutes, disabled = false) => <SongTimingReview
     plan={[{ ...cue, title: "Opening", durationMinutes: minutes }, cue, { ...cue, songRestricted: true }]}
