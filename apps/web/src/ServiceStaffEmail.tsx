@@ -82,6 +82,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   const [selected, setSelected] = useState<string[]>([]);
   const labels = filterLabels[getActiveLanguage()];
   const [recipientQuery, setRecipientQuery] = useState("");
+  const [coverageFilter, setCoverageFilter] = useState("");
   const [responseFilter, setResponseFilter] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
   const [roleCategory, setRoleCategory] = useState("");
@@ -275,8 +276,24 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     const matched = [...shownIds].filter(id => matchingDates.get(id)?.has(item.id));
     const additions = matched.filter(id => !ids.includes(id));
     const removals = matched.filter(id => ids.includes(id));
-    return { item, ids, eligible, additions, removals };
+    const state = !ids.length ? "empty" : !eligible ? "unchecked" : !eligible.length ? "none"
+      : eligible.length < ids.length ? "partial" : "all";
+    return { item, ids, eligible, additions, removals, state };
   });
+  const [allDates, unchecked, partial, complete, filterHelp] = {
+    en: ["All dates", "Eligibility unchecked", "Some recipients eligible", "All selected recipients eligible", "Filtering dates here only changes the review. It does not change who receives email."],
+    de: ["Alle Termine", "Erreichbarkeit ungeprüft", "Einige Empfänger erreichbar", "Alle ausgewählten Empfänger erreichbar", "Der Datumsfilter ändert nur die Ansicht. Die Empfängerliste bleibt gleich."],
+    fr: ["Toutes les dates", "Envoi non vérifié", "Certains destinataires joignables", "Tous les destinataires sélectionnés joignables", "Le filtre de dates modifie uniquement l’affichage. Les destinataires restent les mêmes."],
+    it: ["Tutte le date", "Invio non verificato", "Alcuni destinatari raggiungibili", "Tutti i destinatari selezionati raggiungibili", "Il filtro delle date modifica solo la vista. I destinatari rimangono gli stessi."],
+  }[getActiveLanguage()];
+  const coverageOptions = Object.entries({empty: noSelection, unchecked, none: noDelivery, partial, all: complete})
+    .map(([value, label]) => ({ value, label, count: coverage.filter(row => row.state === value).length }))
+    .filter(option => option.count);
+  const currentCoverage = coverageOptions.find(option => option.value === coverageFilter);
+  const hasCoverage = Boolean(currentCoverage);
+  useEffect(() => {
+    if (coverageFilter && !hasCoverage) setCoverageFilter("");
+  }, [coverageFilter, hasCoverage]);
   const [notSelected, addOne, removeOne] = {
     en: ["Matching staff not selected", "Add for this event", "Remove for this event"],
     de: ["Passende, nicht ausgewählte Mitarbeitende", "Für diesen Anlass hinzufügen", "Für diesen Anlass entfernen"],
@@ -618,9 +635,16 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
             onChange={change => changeRecipients([person.id], change.currentTarget.checked)} /><span data-no-translate>{person.firstName} {person.lastName} · {[...matches.get(person.id)!].join(", ")}</span>
         </label>)}{recipients.length > 0 && !shown.length && <p role="status">{labels[5]}</p>}{!recipients.length && <p>No eligible staff are assigned to the selected events.</p>}</div>
         {recipients.length > 0 && coverage.length > 1 && <details className="event-staff-email-coverage">
-          <summary>{byEvent} ({coverage.length})</summary>
+          <summary>{byEvent} ({currentCoverage ? currentCoverage.count + " / " : ""}{coverage.length})</summary>
+          <label>{byEvent}
+            <select value={currentCoverage?.value ?? ""} onChange={event => setCoverageFilter(event.currentTarget.value)}>
+              <option value="">{allDates} ({coverage.length})</option>
+              {coverageOptions.map(option => <option key={option.value} value={option.value}>{option.label} ({option.count})</option>)}
+            </select>
+          </label>
+          {currentCoverage && <p role="status">{filterHelp}</p>}
           <small>{dateHelp}</small>
-          <ul>{coverage.map(({ item, ids, eligible, additions, removals }) => <li key={item.id}>
+          <ul>{coverage.map(({ item, ids, eligible, additions, removals, state }) => <li key={item.id} hidden={!!currentCoverage && currentCoverage.value !== state}>
             <strong data-no-translate>{eventLabel(item)}</strong>
             <div className="event-staff-email-selection">
               <button type="button" className="button button-secondary"

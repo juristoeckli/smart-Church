@@ -62,9 +62,24 @@ async function check() {
     throw Error("Event coverage must count recipients once across roles and distinguish undeliverable contacts");
   if (!rows[1].innerText.includes("Response link included · Run sheet included · No attachment link · Songs (3)") ||
       rows[0].innerText.includes("Run sheet included")) throw Error("Incorrect link preview for selected date");
+  const coverageFilter = coverage.querySelector("select");
+  const showCoverage = async value => {
+    coverageFilter.value = value;
+    coverageFilter.dispatchEvent(new Event("change",{bubbles:true}));
+    await tick();
+  };
+  if (!coverageFilter.textContent.includes("Some recipients eligible (1)") || !coverageFilter.textContent.includes("No recipients selected (1)"))
+    throw Error("Wrong event coverage filter counts");
+  await showCoverage("empty");
+  if (rows[0].hidden || !rows[1].hidden) throw Error("Empty event filter");
+  await showCoverage("partial");
+  if (!rows[0].hidden || rows[1].hidden || !button("Queue email") || requests.length !== 1)
+    throw Error("Review filters must not alter the mail preview");
   button("All dates for selected people shown").click();
   await tick();
   if (button("Queue email") || requests.length !== 1) throw Error("Date changes must discard the old preview");
+  if (coverageFilter.value || !coverageFilter.textContent.includes("Eligibility unchecked (2)") || [...rows].some(row=>row.hidden))
+    throw Error("Invalidated preview still filtered by eligibility");
   if (coverage.innerText.includes("Songs (3)") || coverage.innerText.includes("Run sheet included") || coverage.innerText.includes("Cannot receive this email") || coverage.innerText.includes("No recipients selected") ||
       !coverage.innerText.includes("Preview to check eligibility")) throw Error("Stale event eligibility");
   const dates = [...document.querySelectorAll(".event-staff-email-review input")];
@@ -86,6 +101,7 @@ async function check() {
   await tick();
   document.querySelector('button[type="submit"]').click();
   await tick();
+  if (coverageFilter.value) throw Error("Stale partial filter reapplied to new preview");
   const final = requests[1]?.eventStaff.recipientEvents;
   if (final?.length !== 2 || final.some(row => row.eventIds.join() !== "Second")) throw Error("Unexpected recipients after date edits");
   actions()[1][1].click();
@@ -107,6 +123,18 @@ async function check() {
   await tick();
   if (!pickOne(0,removeLee) || pickOne(1,removeLee) || !pickOne(1,"Remove for this event · Pat") || requests.length!==2)
     throw Error("Individual removal changed a different date or recipient");
+  pickOne(1,addLee).click();
+  await tick();
+  pickOne(1,"Remove for this event · Pat").click();
+  await tick();
+  document.querySelector('button[type="submit"]').click();
+  await tick();
+  if (coverageFilter.value || !coverageFilter.textContent.includes("All selected recipients eligible (1)") ||
+      !coverageFilter.querySelector('option[value="none"]')) throw Error("Missing full and zero eligibility counts");
+  await showCoverage("none");
+  if (rows[0].hidden || !rows[1].hidden) throw Error("Wrong undeliverable date");
+  await showCoverage("all");
+  if (!rows[0].hidden || rows[1].hidden) throw Error("Wrong deliverable date");
   const team = Array.from({ length: 101 }, (_, i) => ({ id: String(i), firstName: "Person" + i, lastName: "Example" }));
   const series = [[0, 40], [40, 80], [80, 100], [100, 101], [0, 1]].map(([from, to], index) => ({
     ...events[0], id: "event" + index, eventDate: "2027-02-0" + (index + 1),
