@@ -138,7 +138,7 @@ async function check() {
       panel.querySelectorAll("li").length !== 1) throw Error("Resume lost progress");
   async function shortReview(departmentId, events) {
     flushSync(() => root.render(<MarkedAvailabilityReview marked={new Set(["5", "6"])} schedule={events}
-      departmentId={departmentId} onOpenSlot={() => {}} onReload={async () => {}} t={s => s} />));
+      departmentId={departmentId} onOpenSlot={(event,index) => {opened = [event.id,index];}} onReload={async () => {}} t={s => s} />));
     await delay(100);
     const scanPanel = document.querySelector(".marked-availability-scan");
     if (!scanPanel || scanPanel.querySelector(".availability-csv")) throw Error("Missing short scan or retained results");
@@ -164,6 +164,15 @@ async function check() {
   await shortReview("changed-assignee", schedule);
   if (!article().textContent.includes("Check availability again") || article().textContent.includes("Outdated position") ||
       article().querySelectorAll("li").length !== 1) throw Error("Invalid or duplicate conflict displayed");
+  window.fetch = async () => Response.json({ rosterRevision:"1", incomplete:false, unverified:true,
+    unverifiedSlots:[1,1,-1,99,"0"], conflicts:[] });
+  await shortReview("unverified", schedule);
+  const unknown = article().querySelectorAll(".unverified-slots button");
+  if (unknown.length !== 1 || !unknown[0].textContent.includes("Tech · Video · slot 2"))
+    throw Error("Wrong unverified position");
+  opened = null;
+  unknown[0].click();
+  if (opened?.join() !== "6,1") throw Error("Wrong unverified position link");
   const audio = { name: "Audio", staffingRoleId: "audio", canEditAssignment: true };
   const filled = { ...audio, contactId: "other", responseStatus: "accepted" };
   const declined = { ...filled, responseStatus: "declined", qualificationIds: ["dated"] };

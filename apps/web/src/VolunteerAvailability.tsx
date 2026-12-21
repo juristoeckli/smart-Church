@@ -230,6 +230,7 @@ export function EventVolunteerAvailabilityWarning({ departmentId, event, schedul
   event: ServiceEvent; review?: boolean;
 }) {
   const [unverified, setUnverified] = useState(false);
+  const [unverifiedSlots, setUnverifiedSlots] = useState<number[]>([]);
   const [stale, setStale] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -242,14 +243,16 @@ export function EventVolunteerAvailabilityWarning({ departmentId, event, schedul
     const controller = new AbortController();
     setStale(false);
     setUnverified(false);
+    setUnverifiedSlots([]);
     setConflicts([]);
     setLoading(true);
     setIncomplete(false);
     void checkEventAvailability(event, departmentId, controller.signal)
-      .then(({ conflicts, issue, unverified }) => {
+      .then(({ conflicts, issue, unverified, unverifiedSlots }) => {
         if (controller.signal.aborted) return;
         if (issue === "stale") return setStale(true);
         setUnverified(!!unverified);
+        setUnverifiedSlots(unverifiedSlots ?? []);
         setConflicts(conflicts.map(({index, ...details}) => {
           const slot = event.positions![index];
           return { ...details, positionIndex: index, name: slot.name, contactId: slot.contactId };
@@ -305,6 +308,14 @@ export function EventVolunteerAvailabilityWarning({ departmentId, event, schedul
   return incomplete || unverified || conflicts.length ? <section className="event-details-section">
     <h3>{t("Volunteer availability conflicts")}</h3>
     {unverified && <p role="status">{limited}</p>}
+    {unverifiedSlots.length > 0 && <ul className="unverified-slots">{unverifiedSlots.map(index => {
+      const slot = event.positions?.[index];
+      return slot && <li key={index}>
+        <button type="button" className="button button-quiet" onClick={() => onOpenSlot(event, index)}>
+          <span data-no-translate>{[slot.category, slot.name].filter(Boolean).join(" · ")}</span> · {t("slot")} {index + 1}
+        </button>
+      </li>;
+    })}</ul>}
     {incomplete && <p role="status">{warning} <button type="button" className="button button-quiet"
       onClick={() => { setIncomplete(false); setRetry(value => value + 1); }}>{tryAgain}</button></p>}
     <ul>{conflicts.map(({ positionIndex, name, contactId, absent: isAway, overlap: doubleBooked, duties }) => {

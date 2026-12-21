@@ -232,9 +232,18 @@ try {
       await db.query("UPDATE service_events SET positions=$1 WHERE id=$2",[JSON.stringify([item]),service]);
       const checked = (await warning({manager:"yes"})).json();
       assert.equal(checked.unverified,unverified,item.name);
+      assert.deepEqual(checked.unverifiedSlots,unverified ? [0] : []);
       assert.deepEqual(checked.conflicts,[]);
       assert.doesNotMatch(JSON.stringify(checked),/Private|Hidden|Unresolved/);
     }
+    await db.query("UPDATE service_events SET positions=$1 WHERE id=$2",[JSON.stringify([
+      {name:"Vacant"}, {name:"Guest",guestAssigneeName:"Private Guest"},
+      {name:"Declined",sourceResponseStatus:"declined",sourcePastorName:"Private Pastor"},
+      {name:"Unknown",churchToolsUnresolvedAssignee:true}
+    ]),service]);
+    const unresolved = await warning({manager:"yes"});
+    assert.deepEqual(unresolved.json().unverifiedSlots,[1,3]);
+    assert.doesNotMatch(unresolved.body,/Private|Guest|Unknown/);
     const enabled = isServerModuleEnabled("event-absences");
     try {
       slots.push({name:"Pastor",contactId:people[2]}, {name:"Band",contactId:people[27]},

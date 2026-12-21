@@ -282,11 +282,11 @@ export function registerEventVolunteerAbsenceRoutes(app: FastifyInstance, deps: 
   app.get<{ Params: { id: string } }>("/api/events/:id/volunteer-conflicts", { schema: { params } }, async (request, reply) => {
     const departmentId = await scope(request, reply, true);
     if (!departmentId) return reply;
-    const { rows: [event] } = await pool!.query<{ date: string; allDay: boolean; from: string | null; to: string | null; zone: string; revision: string; unverified: boolean; teamEnabled: boolean }>(`
+    const { rows: [event] } = await pool!.query<{ date: string; allDay: boolean; from: string | null; to: string | null; zone: string; revision: string; unverifiedSlots: number[]; teamEnabled: boolean }>(`
       SELECT e.event_date::text AS date,e.is_all_day AS "allDay",to_char(e.start_time,'HH24:MI:SS') AS "from",
         to_char(e.end_time,'HH24:MI:SS') AS "to",d.time_zone AS zone,extract(epoch FROM e.updated_at)::text AS revision,
-        EXISTS (
-          SELECT 1 FROM jsonb_array_elements(e.positions) WITH ORDINALITY slot(item, ordinal)
+        ARRAY(
+          SELECT (slot.ordinal - 1)::int FROM jsonb_array_elements(e.positions) WITH ORDINALITY slot(item, ordinal)
           LEFT JOIN contacts person ON person.department_id=e.department_id AND person.archived_at IS NULL
             AND person.id::text=slot.item->>'contactId'
           LEFT JOIN event_position_responses response ON response.event_id=e.id
@@ -295,7 +295,8 @@ export function registerEventVolunteerAbsenceRoutes(app: FastifyInstance, deps: 
             AND (NOT (${identifiableAssignmentSql("slot.item", "$3", "$4")})
               OR (person.id IS NULL AND trim(concat_ws(' ',slot.item->>'contactId',slot.item->>'guestAssigneeName',
                 slot.item->>'sourceAssigneeName',slot.item->>'sourcePastorName',slot.item->>'assigneeName')) <> ''))
-        ) AS unverified,
+          ORDER BY slot.ordinal
+        ) AS "unverifiedSlots",
         'event-absences'=ANY(d.enabled_modules) AND to_regclass('event_person_absences') IS NOT NULL AS "teamEnabled"
       FROM service_events e JOIN departments d ON d.id=e.department_id
       WHERE e.department_id=$1 AND e.id=$2 AND e.cancelled_at IS NULL`, [departmentId, request.params.id, ...staffingPrivacyLabels]);
@@ -325,7 +326,8 @@ export function registerEventVolunteerAbsenceRoutes(app: FastifyInstance, deps: 
         AND COALESCE(response.status,position.item->>'sourceResponseStatus','pending') <> 'declined'
     ) SELECT * FROM conflicts WHERE absent OR duties IS NOT NULL
       ORDER BY "positionIndex"`, [departmentId, request.params.id, ...staffingPrivacyLabels, window?.startsAtUtc ?? null, window?.endsAtUtc ?? null]);
-    return reply.header("Cache-Control", "private, no-store").send({ rosterRevision: event?.revision, unverified: event?.unverified, incomplete: !window?.startsAtUtc, conflicts: result.rows.map(({ duties, ...conflict }) =>
+    return reply.header("Cache-Control", "private, no-store").send({ rosterRevision: event?.revision, unverified: event && event.unverifiedSlots.length > 0,
+      unverifiedSlots: event?.unverifiedSlots, incomplete: !window?.startsAtUtc, conflicts: result.rows.map(({ duties, ...conflict }) =>
       duties ? { ...conflict, overlap: true, duties } : { ...conflict, overlap: false }) });
   });
 }
