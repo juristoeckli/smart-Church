@@ -149,13 +149,23 @@ try {
   app.addHook("onRequest",async request=>{request.authenticatedUser={id:viewer}});
   const context={pool:db,available:()=>true,resolveScope:async()=>dept};
   registerUpcomingDuties(app,context);
-  registerPersonalDutyCalendar(app,context);
+  const feedContext = { ...context, webOrigin: "https://church.example/" };
+  registerPersonalDutyCalendar(app,feedContext);
   try {
     const home=await app.inject({url:"/api/events/my-upcoming-duties"});
     assert.equal(home.statusCode,200,home.body);
     assert.deepEqual(home.json().events[0].positions,[{name:"Video",responseStatus:"pending"},{name:"Band",responseStatus:"accepted"}]);
     const feed=await app.inject({url:personalDutyFeedPath+"?key="+key});
     assert.equal(feed.statusCode,200,feed.body);
+    const readFeed = async () => (await app.inject({url:personalDutyFeedPath+"?key="+key})).body.replace(/\r\n /g,"");
+    const target = "URL:https://church.example/#services-events/" + dept + "/" + event;
+    assert.ok(feed.body.replace(/\r\n /g,"").includes(target + "/duties\r\n"));
+    assert.ok(!feed.body.includes(key));
+    await db.query("UPDATE service_events SET source_system='churchtools' WHERE id=$1",[event]);
+    assert.ok((await readFeed()).includes(target + "\r\n"));
+    await db.query("UPDATE service_events SET source_system=null WHERE id=$1",[event]);
+    feedContext.webOrigin = "https://church.example/?secret=not-allowed";
+    assert.doesNotMatch(await readFeed(), /URL:|not-allowed/);
     assert.match(feed.body,/Video/);
     assert.match(feed.body,/Band/);
     assert.doesNotMatch(feed.body,/Secret|Hidden|Unknown|Audio|Pastor/);

@@ -1,4 +1,5 @@
 import { identifiableAssignmentSql, staffingPrivacyLabels } from "./modules/churchtools-sync/visible-staffing.js";
+import { eventStaffMailOrigin } from "./modules/notifications/event-staff-mail.js";
 import { randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
@@ -7,6 +8,7 @@ import { foldIcsLine, hashFeedToken, icsEscape } from "./calendar-feed-format.js
 export const personalDutyFeedPath = "/api/public/events/my-duty-calendar.ics";
 const subscriptionPath = "/api/events/my-duty-calendar/subscription";
 type Context = {
+  webOrigin?: string;
   pool: Pool | null;
   available: () => boolean;
   resolveScope: (request: FastifyRequest, reply: FastifyReply) => Promise<string | null>;
@@ -28,13 +30,14 @@ export const activeDutyCalendarSubscriptionsSnapshotQuery = `
 
 type DutyEvent = {
   id: string | null;
+  department_id: string;
   title: string;
   location: string;
   room: string | null;
   all_day: boolean;
   starts: string;
   ends: string | null;
-  roles: { name: string; status: string }[];
+  roles: { name: string; status: string; local: boolean }[];
 };
 
 export function registerPersonalDutyCalendar(app: FastifyInstance, context: Context) {
@@ -108,7 +111,7 @@ export function registerPersonalDutyCalendar(app: FastifyInstance, context: Cont
     if (!context.pool || !context.available()) return reply.code(503).send({ error: "Duty calendar subscriptions are unavailable." });
     const { rows } = await context.pool.query<DutyEvent>(
       `WITH eligible AS (${activeContact})
-       SELECT duty.* FROM personal_duty_calendar_subscriptions subscription
+       SELECT subscription.department_id,duty.* FROM personal_duty_calendar_subscriptions subscription
        JOIN eligible USING (department_id,user_id,contact_id)
        JOIN departments department ON department.id=subscription.department_id
        LEFT JOIN pg_timezone_names zone ON zone.name=department.time_zone
@@ -121,9 +124,10 @@ export function registerPersonalDutyCalendar(app: FastifyInstance, context: Cont
              ELSE to_char((event.event_date+event.end_time) AT TIME ZONE tz.name AT TIME ZONE 'UTC','YYYYMMDD"T"HH24MISS"Z"') END AS ends
          FROM service_events event
          JOIN LATERAL (
-           SELECT jsonb_agg(jsonb_build_object('name',assignment.name,'status',assignment.status) ORDER BY assignment.ordinal) AS entries
+           SELECT jsonb_agg(jsonb_build_object('name',assignment.name,'status',assignment.status,'local',assignment.local_duty) ORDER BY assignment.ordinal) AS entries
            FROM (
              SELECT position.item->>'name' AS name, position.ordinal,
+               event.source_system IS NULL AND COALESCE(position.item->>'churchToolsManaged','false')='false' AS local_duty,
                COALESCE(response.status,NULLIF(position.item->>'sourceResponseStatus',''),'pending') AS status
              FROM jsonb_array_elements(CASE WHEN jsonb_typeof(event.positions)='array' THEN event.positions ELSE '[]'::jsonb END)
                WITH ORDINALITY position(item,ordinal)
@@ -145,6 +149,7 @@ export function registerPersonalDutyCalendar(app: FastifyInstance, context: Cont
     );
     if (!rows.length) return reply.code(404).send({ error: "Duty calendar feed not found." });
 
+    const origin = eventStaffMailOrigin(context.webOrigin ?? process.env.SMART_CHURCH_WEB_ORIGIN);
     const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Smart-Church//My Duties//EN", "CALSCALE:GREGORIAN", "X-WR-CALNAME:My volunteer duties"];
     const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, "") + "Z";
     for (const event of rows) {
@@ -155,6 +160,10 @@ export function registerPersonalDutyCalendar(app: FastifyInstance, context: Cont
       lines.push("BEGIN:VEVENT", `UID:duty-${event.id}@smart-church`, `DTSTAMP:${stamp}`,
         `DTSTART${dateType}:${event.starts}`);
       if (event.ends) lines.push(`DTEND${dateType}:${event.ends}`);
+      if (origin) {
+        const pending = event.roles.some(role => role.local && role.status === "pending");
+        lines.push("URL:" + origin + "/#services-events/" + event.department_id + "/" + event.id + (pending ? "/duties" : ""));
+      }
       lines.push(`SUMMARY:${icsEscape(event.title)}`, `LOCATION:${icsEscape(place)}`,
         `DESCRIPTION:${icsEscape(roleDetails)}`, `STATUS:${event.roles.some(({ status }) => status === "accepted") ? "CONFIRMED" : "TENTATIVE"}`, "END:VEVENT");
     }
