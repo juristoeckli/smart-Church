@@ -44,6 +44,7 @@ import { ServicePlanPeople } from "./ServicePlanPeople";
 import { effectiveServicePlanRoles, personalPlanMatcher, servicePlanContactNames, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { planArrangement, rehearsalLinks, returningSongIndex } from "./service-plan-song-details";
 import { EventSongSequence } from "./EventSongSequence";
+import { RunSheetTimingReview } from "./RunSheetTimingReview";
 import { EventAgendaGroupNotes, type AgendaNavigator } from "./EventAgendaGroupNotes";
 import { EventCalendarCreate } from "./EventCalendarCreate";
 import { ScheduleIssueReport } from "./ScheduleIssueReport";
@@ -3177,6 +3178,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           songs={worshipSongsDepartment === departmentId ? worshipSongs : []} useChurchToolsFiles={canViewChurchToolsArrangementFiles} />}
       {!detailsEvent.cancelledAt && <LiveRunSheet noteView={noteView(detailsEvent)} openSong={(id, arrangementId, cue) => openServiceSong(detailsEvent.id, id, arrangementId, false, undefined, cue)} songs={worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : []} openPerson={onOpenStaffProfile} key={departmentId + ":" + detailsEvent.id} event={detailsEvent} contacts={contacts} timeZone={departmentTimeZone}
         departmentId={departmentId} csrfToken={csrfToken} canManage={canManage} />}
+      {Boolean(detailsEvent.timePlan?.length) && <RunSheetTimingReview event={detailsEvent}
+        show={(index, trigger) => agendaNavigator.current?.show(index, trigger, "timing")} />}
       {Boolean(detailsEvent.timePlan?.length) && <EventAgendaGroupNotes
         reminders={canManage && canEmailStaff && !rosterMail && !detailsEvent.cancelledAt && eventsDepartmentId === departmentId
           ? { positions: detailsEvent.positions ?? [], eligible: pendingStaffIndexes(detailsEvent, contacts), prepare: slots => reminderComposer.current?.(slots) } : undefined}

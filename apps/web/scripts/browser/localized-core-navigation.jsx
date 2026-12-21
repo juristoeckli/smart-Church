@@ -1,6 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { servicePlanLinkFromHash } from "../../src/service-plan-link";
+import { timingWarnings } from "../../src/RunSheetTimingReview";
 import { App } from "../../src/App";
 import { translateFor } from "../../src/i18n";
 
@@ -33,8 +34,8 @@ window.fetch = async (input, options) => {
   if (path === "/api/events" && location.hash.includes("/" + eventId)) return Response.json([{
     id: eventId, rosterRevision: allowFiles ? "1234567.123456" : undefined, canViewAttachments: allowFiles, title: "Linked service", eventDate: "2027-01-03", startTime: "10:00", endTime: "11:00",
     kind: "service", location: "Hall", assetIds: [], timePlan: location.hash.includes("/cue/") ? [
-      { title: "Welcome", agendaItemId: audioId, durationMinutes: 1 },
-      { title: "Welcome", agendaItemId: cueId, durationMinutes: 2 },
+      { title: "Welcome", agendaItemId: audioId, startTime: "10:00", durationMinutes: 10 },
+      { title: "Welcome", agendaItemId: cueId, startTime: "10:05", durationMinutes: 60 },
       { title: "Restricted", agendaItemId: privateId, songRestricted: true },
     ] : [],
     positions: [hiddenRole ? { name: "" } : { name: "Audio", staffingRoleId: audioId, contactId: "me", canRespond: true, responseStatus: "pending" }],
@@ -121,6 +122,24 @@ try {
   const memberLink = position.replace("1234567.123456", "role-" + audioId);
   const changedRole = memberLink.replace(audioId, eventId);
   const stale = position.replace("1234567.", "1234566.");
+  const overnight = { startTime: "23:30", endTime: "00:30", timePlan: [
+    { startTime: "23:45", durationMinutes: 15 },
+    { startTime: "00:10", durationMinutes: 30 },
+  ] };
+  const imported = timingWarnings({ startTime: "10:00", endTime: "11:00", timePlan: [
+    { timing: "before-service", durationMinutes: 15 },
+    { timing: "service", durationMinutes: 15 },
+    { timing: "service", durationMinutes: 0, songId: audioId, sourceOffsetMinutes: 2 },
+    { timing: "service", durationMinutes: 2, sourceOffsetMinutes: 5 },
+    { timing: "service", durationMinutes: 10, sourceOffsetMinutes: 15 },
+  ] });
+  if (imported.length !== 1 || imported[0].kind !== 1 || imported[0].minutes !== 2 ||
+      imported[0].indices.join() !== "1,3") throw Error("Imported nested cue timing");
+  const issues = timingWarnings(overnight);
+  if (issues.length !== 2 || issues[0].kind !== 2 || issues[1].kind !== 3 || issues.some(row => row.minutes !== 10)) throw Error("Overnight timing");
+  if (timingWarnings({ ...overnight, isAllDay: true }).length ||
+      timingWarnings({ ...overnight, timePlan: [overnight.timePlan[0], { ...overnight.timePlan[1], songRestricted: true }] }).length)
+    throw Error("Restricted or all-day timing");
   const cue = duty.replace("/duties/1", "/cue/" + cueId);
   const restricted = cue.replace(cueId, privateId);
   const attachments = duty.replace("/duties/1", "/attachments");
@@ -187,6 +206,14 @@ try {
       document.activeElement.querySelector('button[aria-label^="Copy cue link"]').click();
       await waitFor(() => copied !== original);
       if (new URL(copied).hash !== cue || new URL(copied).search) throw Error("Incorrect cue URL");
+      const review = document.querySelector(".run-sheet-timing");
+      if (!review?.textContent.includes("Overlap · 5 min") || !review.textContent.includes("Past event end · 5 min")) throw Error("Missing timing review");
+      review.open = true;
+      const first = review.querySelector("button");
+      first.click();
+      await waitFor(() => document.activeElement?.getAttribute("data-cue-index") === "0");
+      [...document.querySelectorAll("button")].find(el => el.textContent === "Back to timing review").click();
+      await waitFor(() => document.activeElement === first);
       location.hash = cue.replace(cueId, audioId);
       await waitFor(() => document.activeElement?.getAttribute("data-cue-index") === "0");
       location.hash = cue;

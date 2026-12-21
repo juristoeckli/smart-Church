@@ -33,7 +33,7 @@ const printLabels = {
 const maximumColumns = 20;
 const noteKey = (id: string, key: string) => id + ":" + key;
 
-export type AgendaNavigator = { show: (index: number, trigger: HTMLButtonElement | undefined, origin?: "staffing" | "song" | "link") => void };
+export type AgendaNavigator = { show: (index: number, trigger: HTMLButtonElement | undefined, origin?: "staffing" | "song" | "link" | "timing") => void };
 
 export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, departmentId, csrfToken, rows, t, title, context, noteView }: {
   reminders?: { positions: readonly { name: string; contactId?: string }[]; eligible: Set<number>; prepare: (slots: Set<number>) => void };
@@ -68,7 +68,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     it: ["Cerca nella scaletta e nelle note visibili", "Risultati della ricerca"],
   }[getActiveLanguage()];
   const [assignment, setAssignment] = useState("");
-  const [jump, setJump] = useState<{ index: number; trigger: HTMLButtonElement | undefined; origin: "staffing" | "song" | "link"; restore?: { query: string; notesOnly: typeof notesOnly; assignment: string } }>();
+  const [jump, setJump] = useState<{ index: number; trigger: HTMLButtonElement | undefined; origin: "staffing" | "song" | "link" | "timing"; restore?: { query: string; notesOnly: typeof notesOnly; assignment: string } }>();
   useLayoutEffect(() => {
     if (!jump) return;
     const row = table.current?.querySelector<HTMLTableRowElement>(`tr[data-cue-index="${jump.index}"]`);
@@ -434,7 +434,9 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     </div>
     {filtered && !visible.size && <p role="status">{assignment || terms.length ? none : empty}</p>}
     {jump && <button type="button" className="button button-secondary" onClick={returnToSource}>
-      {jump.origin === "link"
+      {jump.origin === "timing"
+        ? ({ en: "Back to timing review", de: "Zurück zur Zeitprüfung", fr: "Retour aux horaires", it: "Torna agli orari" })[getActiveLanguage()]
+        : jump.origin === "link"
         ? ({ en: "Back to run sheet", de: "Zurück zum Ablauf", fr: "Retour au déroulé", it: "Torna alla scaletta" })[getActiveLanguage()]
         : jump.origin === "staffing"
         ? ({ en: "Back to staffing", de: "Zurück zur Besetzung", fr: "Retour aux affectations", it: "Torna agli incarichi" })[getActiveLanguage()]
