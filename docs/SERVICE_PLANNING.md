@@ -128,7 +128,7 @@ In the run-sheet editor, expand **Review proposed durations** and uncheck any sl
 
 Use **Run-sheet role** to find the cues for one role. A shared cue stays in the list, but names, staffing warnings, role columns and reminder drafts cover only the selected role. Choose **All roles** to see people assigned directly to the cue as well.
 
-For a single service, open **Song team notes** and choose a team to read notes on visible song cues. ChurchTools and local columns are separate. Select a cue to open its run-sheet entry. Team notes stay out of rehearsal CSV and printouts.
+For a single service, open **Song team notes** and choose a team to read notes on visible song cues. ChurchTools and local columns are separate. Switch between **With team notes** and **Without team notes** to review coverage for the selected team. Only visible song cues with a stable run-sheet item ID count. Select a cue to open its run-sheet entry. Team notes stay out of rehearsal CSV and printouts.
 
 Use **All services** to narrow the rehearsal list, timing, exports and reminder drafts to a single service. **Open cue in run-sheet order** lists the visible songs chronologically and opens the selected occurrence, including reprises.
 

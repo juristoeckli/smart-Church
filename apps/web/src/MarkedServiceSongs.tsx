@@ -26,10 +26,19 @@ function RehearsalTeamNotes({ event, departmentId, cues, openCue }: {
     fr: ["Notes d’équipe des chants", "Choisir une équipe", "Aucune note correspondante.", "Recharger les notes"],
     it: ["Note della squadra per i canti", "Scegli una squadra", "Nessuna nota corrispondente.", "Ricarica le note"],
   }[getActiveLanguage()];
-  const annotated = focus && !notes.missing ? cues.flatMap(cue => {
-    const entries = notes.forItem(event.timePlan?.[cue.index]?.agendaItemId);
-    return entries.length ? [{ cue, entries }] : [];
+  const [missingOnly, setMissingOnly] = useState(false);
+  const [withNotes, withoutNotes] = {
+    en: ["With team notes", "Without team notes"],
+    de: ["Mit Teamnotizen", "Ohne Teamnotizen"],
+    fr: ["Avec notes d’équipe", "Sans notes d’équipe"],
+    it: ["Con note della squadra", "Senza note della squadra"],
+  }[getActiveLanguage()];
+  const checked = notes.loaded && focus && !notes.missing ? cues.flatMap(cue => {
+    const id = event.timePlan?.[cue.index]?.agendaItemId;
+    return id ? [{ cue, entries: notes.forItem(id) }] : [];
   }) : [];
+  const written = checked.filter(item => item.entries.length > 0);
+  const annotated = missingOnly ? checked.filter(item => !item.entries.length) : written;
   return <details className="rehearsal-team-notes" onToggle={e => setExpanded(e.currentTarget.open)}>
     <summary>{heading}</summary>
     {notes.unavailable && <button type="button" disabled={notes.refreshing} onClick={notes.refresh}>{retry}</button>}
@@ -38,8 +47,14 @@ function RehearsalTeamNotes({ event, departmentId, cues, openCue }: {
       <option value="">{choose}</option>
       {notes.choices.map(team => <option key={team.id} value={team.id} data-no-translate>{team.label}</option>)}
     </select>}
+    {checked.length > 0 && <div className="form-actions">
+      <button type="button" className="button button-secondary" aria-pressed={!missingOnly}
+        onClick={() => setMissingOnly(false)}>{withNotes} ({written.length})</button>
+      <button type="button" className="button button-secondary" aria-pressed={missingOnly}
+        onClick={() => setMissingOnly(true)}>{withoutNotes} ({checked.length - written.length})</button>
+    </div>}
     {notes.loaded && (!notes.choices.length || (focus && !annotated.length)) && <p role="status">{empty}</p>}
-    {annotated.map(({cue, entries}) => <div key={cue.index}>
+    {annotated.map(({cue, entries}) => <div className="rehearsal-note-cue" key={cue.index}>
       <button type="button" className="button button-quiet" data-no-translate
         onClick={() => openCue(event, cue.index, cue.songId)}>{cue.label}</button>
       {entries.map((entry, i) => <p key={i} data-no-translate style={{whiteSpace:"pre-wrap", overflowWrap:"anywhere"}}>{entry.note}</p>)}

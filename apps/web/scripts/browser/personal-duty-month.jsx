@@ -788,7 +788,8 @@ async function test() {
       importedNotes:[{itemId:"lead",category:"Audio",note:"Imported mix"},{itemId:"secret",category:"Audio",note:"Hidden mix"}]});
   };
   root.render(<MarkedServiceSongs key="notes" departmentId="site" contacts={[]}
-    events={[{...event,timePlan:[{...event.timePlan[0],agendaItemId:"lead"},{...event.timePlan[1],agendaItemId:"secret"}]}]}
+    events={[{...event,timePlan:[{...event.timePlan[0],agendaItemId:"lead"},{...event.timePlan[1],agendaItemId:"secret"},
+      {...event.timePlan[2],agendaItemId:"repeat"}, {...event.timePlan[2],title:"No stable ID"}]}]}
     catalog={new Map([["hymn",{id:"hymn",title:"Song",arrangements:[{id:"live",active:true,name:"Live"}]}]])}
     eventLabel={item=>item.title} openCue={(item,index)=>{target=[item,index];}} />);
   await waitFor(()=>!roleFilter.isConnected);
@@ -804,10 +805,16 @@ async function test() {
     await waitFor(()=>notePanel.querySelector("p")?.textContent === expected);
     if (notePanel.querySelectorAll("p").length !== 1) throw Error("Wrong team notes");
   }
-  notePanel.querySelector("button").click();
+  notePanel.querySelector(".rehearsal-note-cue button").click();
   if (target[1] !== 0) throw Error("Incorrect note target");
   document.querySelector(".rehearsal-export").click();
   if (blob.content.includes("mix")) throw Error("Team notes leaked into CSV");
+  const missingNotes = [...notePanel.querySelectorAll("button")].find(b => b.textContent === "Without team notes (1)");
+  missingNotes.click();
+  await waitFor(() => notePanel.querySelector(".rehearsal-note-cue")?.textContent.includes("Reprise"));
+  if (/mix|Hidden|No stable ID/.test(notePanel.textContent)) throw Error("Wrong team note gaps");
+  notePanel.querySelector(".rehearsal-note-cue button").click();
+  if (target[1] !== 2) throw Error("Incorrect missing note target");
   root.unmount();
   document.body.textContent = "PASS personal duty month";
 }
