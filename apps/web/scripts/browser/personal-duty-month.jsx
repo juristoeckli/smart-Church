@@ -480,6 +480,21 @@ async function test() {
       !versions.textContent.includes("Key: G") || !versions.textContent.includes("Key: D") ||
       versions.textContent.includes("Cancelled report")) throw Error("Wrong arrangements " + versions.textContent);
   if (versions.querySelector(".song-reminder-draft")) throw Error("Unexpected reminder permission");
+  const music = versions.querySelector(".song-details-filter");
+  const changeMusic = value => {
+    music.value = value;
+    music.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  if (!music.textContent.includes("Missing key (0)") || !music.textContent.includes("Unavailable arrangement (1)"))
+    throw Error("Unavailable arrangement inherited song details " + music.textContent);
+  changeMusic("unavailable");
+  await waitFor(() => versions.querySelectorAll(".staffing-person-link").length === 1);
+  if (!versions.querySelector(".staffing-person-link").textContent.includes("unavailable") ||
+      versions.querySelector(".churchtools-arrangement-files")) throw Error("Wrong unavailable arrangement");
+  changeMusic("key");
+  await waitFor(() => !versions.querySelector(".song-service-cues"));
+  changeMusic("");
+  await waitFor(() => versions.querySelectorAll(".staffing-person-link").length === 3);
   const gaps = versions.querySelector(".song-staffing-filter");
   for (const kind of ["missing", "unfilled", "declined", "awaiting"]) {
     if (!gaps.querySelector('option[value="' + kind + '"]')) throw Error("Missing issue " + kind);
@@ -501,7 +516,7 @@ async function test() {
   const batches = [];
   const renderDrafts = person => root.render(<MarkedServiceSongs departmentId="site"
     contacts={[{ id: person, firstName: "Example", lastName: person }]}
-    catalog={new Map([["hymn", { id: "hymn", title: "Song", arrangements: [] }]])}
+    catalog={new Map([["hymn", { id: "hymn", title: "Song", arrangements: [{ id: "live", active: true, name: "Live" }] }]])}
     openSlot={() => {}} openPerson={() => {}} eventLabel={item => item.title}
     onPendingDraft={slots => batches.push(slots.map(slot => slot.event.id))}
     events={Array.from({ length: 11 }, (_, i) => ({
@@ -510,6 +525,15 @@ async function test() {
     }))} />);
   renderDrafts("first");
   const draftButtons = () => [...document.querySelectorAll(".song-reminder-draft")];
+  await waitFor(() => draftButtons().length === 2);
+  const draftMusic = document.querySelector(".marked-service-songs .song-details-filter");
+  for (const label of ["Missing key (1)", "Missing tempo (1)", "Missing time signature (1)", "Incomplete details (1)"])
+    if (!draftMusic.textContent.includes(label)) throw Error("Count each arrangement once " + draftMusic.textContent);
+  draftMusic.value = "unavailable";
+  draftMusic.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => !draftButtons().length);
+  draftMusic.value = "meter";
+  draftMusic.dispatchEvent(new Event("change", { bubbles: true }));
   await waitFor(() => draftButtons().length === 2);
   draftButtons().forEach(button => button.click());
   if (batches[0].join(",") !== "0,1,2,3,4,5,6,7,8,9" || batches[1].join(",") !== "10") throw Error("Incorrect draft grouping");

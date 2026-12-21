@@ -6,7 +6,7 @@ import { RehearsalMaterials } from "./EventSongSequence";
 import { scheduleServicePlan, type Contact, type ServiceEvent, type WorshipSong } from "@smart-church/contracts";
 import { matchesTeamStaffing } from "./staffing-directory";
 import { getActiveLanguage, translate } from "./i18n";
-import { planArrangement, servicePlanSongDetails } from "./service-plan-song-details";
+import { planArrangement, planSongFields, servicePlanSongDetails } from "./service-plan-song-details";
 
 function songStaffing(event: ServiceEvent, roles: string[]) {
   const issues: { kind: "missing" | "unfilled" | "declined" | "awaiting"; role: string; index?: number }[] = [];
@@ -39,6 +39,13 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
 }) {
   const language = getActiveLanguage();
   const [personId, setPersonId] = useState("");
+  const [musicFilter, setMusicFilter] = useState("");
+  const [musicLabel, allMusic, incomplete, missingKey, missingTempo, missingMeter, unavailableVersion] = {
+    en: ["Song details", "All arrangements", "Incomplete details", "Missing key", "Missing tempo", "Missing time signature", "Unavailable arrangement"],
+    de: ["Lieddetails", "Alle Arrangements", "Unvollständige Angaben", "Tonart fehlt", "Tempo fehlt", "Taktart fehlt", "Arrangement nicht verfügbar"],
+    fr: ["Détails du chant", "Tous les arrangements", "Détails incomplets", "Tonalité manquante", "Tempo manquant", "Mesure manquante", "Arrangement indisponible"],
+    it: ["Dettagli del canto", "Tutti gli arrangiamenti", "Dati incompleti", "Tonalità mancante", "Tempo mancante", "Metro mancante", "Arrangiamento non disponibile"],
+  }[language];
   const [issue, setIssue] = useState("");
   const labels = {
     missing: ({ en: "No matching position", de: "Keine passende Position", fr: "Aucun poste correspondant", it: "Nessuna posizione corrispondente" })[language],
@@ -47,7 +54,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
   const counts = new Map<keyof typeof labels, number>();
   const people = new Map<string, string>();
   const groups = new Map<string, {
-    label: string; song: WorshipSong; arrangement?: WorshipSong["arrangements"][number]; unavailable: boolean;
+    gaps: string[]; label: string; song: WorshipSong; arrangement?: WorshipSong["arrangements"][number]; unavailable: boolean;
     services: Map<ServiceEvent, { index: number; label: string; roles: string; issues: ReturnType<typeof songStaffing>; assigned: ReturnType<typeof servicePlanPeople> }[]>;
   }>();
   for (const event of events) {
@@ -64,7 +71,11 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
       const key = JSON.stringify([song.id, arrangement?.id ?? selected, selected === null]);
       let group = groups.get(key);
       if (!group) {
+        const fields = planSongFields(song, arrangement, selected, language);
+        const gaps = selected === null || (selected && !arrangement) ? ["unavailable"]
+          : [!fields.key?.trim() && "key", !fields.bpm && "tempo", !fields.meter?.trim() && "meter"].filter((value): value is string => !!value);
         group = {
+          gaps,
           label: servicePlanSongDetails(song, arrangement, selected, language),
           song, arrangement,
           unavailable: selected === null || (!!selected && !arrangement), services: new Map(),
@@ -93,13 +104,16 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
   }[language];
   const selected = personId;
   const activeIssue = issue;
-  const visible = [...groups].flatMap(([key, group]) => {
+  const matching = [...groups].flatMap(([key, group]) => {
     const services = [...group.services].map(([event, cues]) => [event,
       cues.filter(cue => (!selected || cue.assigned.some(person => person.id === selected))
         && (!activeIssue || cue.issues.some(i => i.kind === activeIssue)))] as const)
       .filter(([, cues]) => cues.length);
     return services.length ? [{ key, group, services }] : [];
   });
+  const musicOptions = Object.entries({ incomplete, key: missingKey, tempo: missingTempo, meter: missingMeter, unavailable: unavailableVersion });
+  const matchesMusic = (gaps: string[], filter: string) => filter === "incomplete" ? gaps.length > 0 : gaps.includes(filter);
+  const visible = musicFilter ? matching.filter(({ group }) => matchesMusic(group.gaps, musicFilter)) : matching;
   const pending = new Map<ServiceEvent, Set<number>>();
   if (onPendingDraft && (!activeIssue || activeIssue === "awaiting")) {
     for (const { services } of visible) for (const [event, cues] of services) {
@@ -123,7 +137,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
     drafts[drafts.length - 1].push(...indexes.map(index => ({ event, index })));
   }
   return <details className={personal ? "personal-service-songs" : "marked-service-songs"}>
-    <summary>{title} ({visible.length}{(selected || activeIssue) && " / " + groups.size})</summary>
+    <summary>{title} ({visible.length}{(selected || activeIssue || musicFilter) && " / " + groups.size})</summary>
     {(people.size > 0 || selected) && <label>
       {({ en: "Responsible person", de: "Verantwortliche Person", fr: "Responsable", it: "Responsabile" })[language]}
       <select value={selected} onChange={e => setPersonId(e.target.value)}>
@@ -145,6 +159,14 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
         {[...counts].map(([kind, count]) => <option key={kind} value={kind}>{labels[kind]} ({count})</option>)}
       </select>
     </label>}
+    <label>{musicLabel}
+      <select className="song-details-filter" value={musicFilter} onChange={e => setMusicFilter(e.target.value)}>
+        <option value="">{allMusic} ({matching.length})</option>
+        {musicOptions.map(([value, label]) => <option key={value} value={value}>
+          {label} ({matching.filter(({ group }) => matchesMusic(group.gaps, value)).length})
+        </option>)}
+      </select>
+    </label>
     {onPendingDraft && drafts.map((draft, index) => <button key={draft[0].event.id} type="button" className="button button-secondary song-reminder-draft"
       onClick={() => onPendingDraft(draft)}>
       {({ en: "Prepare song duty reminders", de: "Erinnerungen für Lieddienste vorbereiten",
