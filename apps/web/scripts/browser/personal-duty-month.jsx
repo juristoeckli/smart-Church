@@ -10,7 +10,9 @@ const audio = { name: "Audio", contactId: "me", canRespond: true, responseStatus
 const event = { id: "current", title: "Gathering", eventDate: today, kind: "service", startTime: "10:00",
   endTime: "11:00", assetIds: [], location: "Hall", positions: [audio,
     { ...audio, name: "Band", responseStatus: "accepted" }, { name: "Private", contactId: "other" }],
-  timePlan: [{ title: "Line check", songId: "hymn", arrangementId: "live", startTime: "09:45", position: "Audio", durationMinutes: 10 }] };
+  timePlan: [{ title: "Line check", songId: "hymn", arrangementId: "live", startTime: "09:45", position: "Audio", durationMinutes: 10 },
+    { title: "Hidden", songId: "hymn", songRestricted: true },
+    { title: "Reprise", songId: "hymn", arrangementId: "live" }] };
 window.fetch = async (url, options) => {
   if (options?.method && options.method !== "GET") throw Error("Unexpected write");
   if (url.startsWith("/api/events/volunteer-absences?month=")) return Response.json({
@@ -123,6 +125,17 @@ async function test() {
   document.querySelector(".worship-footer button").click();
   await waitFor(() => document.activeElement === song);
   if (document.querySelector(".event-my-duty-requests") || !song.closest("details").open) throw Error("Lost list context");
+  song.click();
+  const period = (await waitFor(() => document.querySelector('.worship-modal option[value="next-all"]'))).closest("select");
+  period.value = "next-all";
+  period.dispatchEvent(new Event("change", { bubbles: true }));
+  const history = await waitFor(() => [...document.querySelectorAll("#worship-song-hymn details")].find(el => el.querySelector("summary")?.textContent.includes("(3)")));
+  history.open = true;
+  const current = await waitFor(() => [...history.querySelectorAll("li")].find(el => el.querySelector("button")?.textContent.includes("· Gathering")));
+  const links = current.querySelectorAll(".song-usage-cue");
+  if (links.length !== 2 || !links[1].textContent.includes("#3 · Reprise · Acoustic")) throw Error("Incorrect reprise links");
+  links[1].click();
+  await waitFor(() => document.activeElement?.dataset.cueIndex === "2");
   root.unmount();
   document.body.textContent = "PASS personal duty month";
 }

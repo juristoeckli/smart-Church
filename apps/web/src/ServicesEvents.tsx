@@ -1014,6 +1014,15 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     destination?.scrollIntoView({ block: "center" });
   }, [roleJump, detailsEvent]);
   const agendaNavigator = useRef<AgendaNavigator>(null);
+  const usageCue = useRef<{ eventId: string; index: number; songId: string } | null>(null);
+  useEffect(() => {
+    const target = usageCue.current;
+    if (!target || !detailsEvent) return;
+    usageCue.current = null;
+    const item = detailsEvent.timePlan?.[target.index];
+    if (detailsEvent.id === target.eventId && item?.songId === target.songId && !item.songRestricted && !item.isSectionHeading)
+      agendaNavigator.current?.show(target.index, undefined);
+  }, [detailsEvent]);
   const reminderComposer = useRef<(slots: Set<number>) => void>(null);
   const cueStaffing = useRunSheetStaffing(detailsEvent, detailsItemTime, (index, trigger) => agendaNavigator.current?.show(index, trigger, "staffing"));
   function openRosterSlot(event: ServiceEvent, index: number) {
@@ -2738,7 +2747,9 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         close={() => setDutyPreferencesOpen(false)} t={translateEventText} />}
       {qualificationManagerOpen && canManage && <VolunteerQualificationSettings initialTarget={typeof qualificationManagerOpen === "object" ? qualificationManagerOpen : undefined} key={JSON.stringify([departmentId, accountId])} alert={qualificationAlert} departmentId={departmentId} csrfToken={csrfToken} today={today} contacts={contacts} qualifications={volunteerQualifications} onChanged={() => loadVolunteerQualifications()} onClose={() => setQualificationManagerOpen(false)} />}{isWorshipLibraryOpen && <WorshipPlanning key={departmentId} csrfToken={csrfToken} today={today} agenda={worshipAgenda} initialAgendaSong={worshipAgenda ? agendaSong : undefined} worshipFileAccess={worshipFileAccess} canLookupSongSelect={canLookupSongSelect} onOpenCcliReport={onOpenCcliReport} canViewChurchToolsArrangementFiles={canViewChurchToolsArrangementFiles}
         calendarIndex={calendarIndex} usageEvents={eventsDepartmentId === departmentId && !loadError ? events : undefined}
-        onOpenUsageEvent={(id) => { const match = events.find((event) => event.id === id); if (match) { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setAgendaSong(undefined); setWorshipAgendaEventId(undefined); setAttachmentNavigation(null); setDetailsEvent(match); } }} staffingRoleCatalog={staffingRoleCatalog} departmentId={departmentId} canManage={canManage} contacts={contacts} initialTemplate={newWorshipTemplate} onClose={() => { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setAgendaSong(undefined); setWorshipAgendaEventId(undefined); if (agendaSong?.listTrigger) {
+        onOpenUsageEvent={(id, cue) => { const match = events.find((event) => event.id === id); if (match) {
+          usageCue.current = cue ? { eventId: id, ...cue } : null;
+          setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setAgendaSong(undefined); setWorshipAgendaEventId(undefined); setAttachmentNavigation(null); setDetailsEvent(match); } }} staffingRoleCatalog={staffingRoleCatalog} departmentId={departmentId} canManage={canManage} contacts={contacts} initialTemplate={newWorshipTemplate} onClose={() => { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setAgendaSong(undefined); setWorshipAgendaEventId(undefined); if (agendaSong?.listTrigger) {
           const trigger = agendaSong.listTrigger;
           if (trigger.isConnected) trigger.focus();
         } else if (worshipAgenda && agendaSong?.returnToLive && !worshipAgenda.cancelledAt && hasLiveRunSheet(worshipAgenda)) setLiveRunSheet({ departmentId, eventId: worshipAgenda.id }); else if (worshipAgenda) setDetailsEvent(worshipAgenda); }} onChanged={() => void refreshWorshipLibrary()} onNotice={onNotice} selectedSongId={linkedSongNavigation?.id} directorySearch={songSearchNavigation} selectedSongRequestId={linkedSongNavigation?.requestId} onSelectedSongHandled={(requestId) => onLinkedSongHandled?.(requestId)} />}

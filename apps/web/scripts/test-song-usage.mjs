@@ -14,6 +14,9 @@ const events = [event, event, { ...event, id: "later", eventDate: "2026-03-02", 
   { ...event, id: "cancelled", cancelledAt: today }, { ...event, id: "today", eventDate: today }];
 const history = buildWorshipSongUsage(events, today, 2);
 assert.deepEqual([...history.keys()], ["a"]);
+assert.deepEqual(history.get("a")[0].cues.map(cue => cue.index), [0, 1, 2, 3]);
+const bandOnly = matchingArrangementUsage(history, new Map([["a", new Set(["1"])]]));
+assert.deepEqual(bandOnly.get("a").map(event => event.cues.map(cue => cue.index)), [[0, 1], [0, 1]]);
 const rows = songUsageRows([song, { id: "b", title: "Unused" }], history);
 assert.deepEqual(rows, [
   ["Song", "Writer", "123", 2, "2026-03-02", "", "=Fixture", "Band · Acoustic"],

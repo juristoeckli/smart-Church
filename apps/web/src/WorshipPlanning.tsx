@@ -334,7 +334,7 @@ function SongArrangementDetails({ song, initialArrangementId, planned, arrangeme
 const emptyPlan = (): PlanDraft => ({ name: "", description: "", positions: [], items: [], active: true });
 const localizedError = (message: string) => translateModuleMessage("core-events", getActiveLanguage(), message);
 
-export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcliReport, canLookupSongSelect, canViewChurchToolsArrangementFiles, onClose, onChanged, onNotice, selectedSongId, directorySearch, selectedSongRequestId, onSelectedSongHandled, initialTemplate, contacts, staffingRoleCatalog, usageEvents, calendarIndex, today, onOpenUsageEvent, agenda, initialAgendaSong, worshipFileAccess }: { departmentId: string; csrfToken: string; canManage: boolean; onOpenCcliReport?: () => void; canLookupSongSelect?: boolean; canViewChurchToolsArrangementFiles?: boolean; contacts: Contact[]; staffingRoleCatalog: Parameters<typeof MissingRunSheetRoles>[0]["catalog"]; usageEvents?: readonly ServiceEvent[]; calendarIndex?: EventCalendarIndex; today: string; worshipFileAccess?: { canUpload: boolean }; agenda?: Pick<ServiceEvent, "title" | "timePlan">; initialAgendaSong?: { id: string; arrangementId?: string }; onOpenUsageEvent: (eventId: string) => void; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void; selectedSongId?: string; directorySearch?: DirectorySearchNavigation; selectedSongRequestId?: number; onSelectedSongHandled?: (requestId: number) => void; initialTemplate?: Omit<ServicePlanTemplate, "id"> }) {
+export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcliReport, canLookupSongSelect, canViewChurchToolsArrangementFiles, onClose, onChanged, onNotice, selectedSongId, directorySearch, selectedSongRequestId, onSelectedSongHandled, initialTemplate, contacts, staffingRoleCatalog, usageEvents, calendarIndex, today, onOpenUsageEvent, agenda, initialAgendaSong, worshipFileAccess }: { departmentId: string; csrfToken: string; canManage: boolean; onOpenCcliReport?: () => void; canLookupSongSelect?: boolean; canViewChurchToolsArrangementFiles?: boolean; contacts: Contact[]; staffingRoleCatalog: Parameters<typeof MissingRunSheetRoles>[0]["catalog"]; usageEvents?: readonly ServiceEvent[]; calendarIndex?: EventCalendarIndex; today: string; worshipFileAccess?: { canUpload: boolean }; agenda?: Pick<ServiceEvent, "title" | "timePlan">; initialAgendaSong?: { id: string; arrangementId?: string }; onOpenUsageEvent: (eventId: string, cue?: { index: number; songId: string }) => void; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void; selectedSongId?: string; directorySearch?: DirectorySearchNavigation; selectedSongRequestId?: number; onSelectedSongHandled?: (requestId: number) => void; initialTemplate?: Omit<ServicePlanTemplate, "id"> }) {
   const staffingRoles = staffingRoleCatalog.roles;
   const filePermissions = worshipFileAccess ? {
     departmentId, csrfToken, canManage, canUpload: canManage && worshipFileAccess.canUpload,
@@ -1096,7 +1096,14 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
             <summary>{(combined ? rangeLabels[1] : upcoming ? future[7] : translate("events.songUsageCount")).replace("{count}", String(history.length))} · {formatUserDate(history[0].eventDate)}</summary>
             {expandedUsage === song.id && <ul>{history.map(event => <li key={event.id}><button className="button button-quiet" type="button"
               onClick={() => onOpenUsageEvent(event.id)}>{formatUserDate(event.eventDate)} {event.startTime} · {event.title}</button>
-              <small data-no-translate>{[...usageArrangementNames(song, event), selectionLabel].filter(Boolean).join(" · ")}</small></li>)}</ul>}
+              <small data-no-translate>{[...usageArrangementNames(song, event), selectionLabel].filter(Boolean).join(" · ")}</small>
+              <div className="event-duty-quick-filters">{event.cues.map(cue => {
+                const version = cue.arrangementId && song.arrangements.find(option => option.id === cue.arrangementId)?.name;
+                return <button type="button" className="button button-secondary song-usage-cue" key={cue.index}
+                  onClick={() => onOpenUsageEvent(event.id, { index: cue.index, songId: song.id })}>
+                  {translate("events.timePlan")} <bdi data-no-translate>#{cue.index + 1} · {cue.title}{version && " · " + version}</bdi>
+                </button>;
+              })}</div></li>)}</ul>}
           </details> : <small>{(combined || upcoming ? future[5] : translate("events.songUsageUnused"))}</small>)}
           {!!song.categories?.length && <small>{translate("events.songCategories")} · {song.categories.join(", ")}</small>}
           {accessCategories.length > 0 && <small>{translate("events.songAccessCategories")} · {accessCategories.join(", ")}</small>}

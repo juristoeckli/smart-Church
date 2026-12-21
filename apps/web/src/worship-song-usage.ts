@@ -1,6 +1,6 @@
 import type { ServiceEvent, ServicePlanTemplate, WorshipSong } from "@smart-church/contracts";
 
-type SongUsageEvent = Pick<ServiceEvent, "id" | "title" | "eventDate" | "startTime"> & { arrangements: (string | undefined)[] };
+type SongUsageEvent = Pick<ServiceEvent, "id" | "title" | "eventDate" | "startTime"> & { arrangements: (string | undefined)[]; cues: { index: number; title: string; arrangementId?: string }[] };
 
 export function songTemplateIndex(plans: readonly ServicePlanTemplate[]) {
   const index = new Map<string, { plan: ServicePlanTemplate; indices: number[] }[]>();
@@ -54,20 +54,20 @@ export function buildWorshipSongUsage(events: readonly ServiceEvent[], today: st
     if (event.cancelledAt || (upcoming ? event.eventDate < today : !range.includeUpcoming && event.eventDate >= today) || seen.has(event.id)) continue;
     if ((from && event.eventDate < from) || (to && event.eventDate > to)) continue;
     seen.add(event.id);
-    const bySong = new Map<string, Set<string | undefined>>();
-    for (const item of event.timePlan ?? []) {
+    const bySong = new Map<string, SongUsageEvent["cues"]>();
+    for (const [index, item] of (event.timePlan ?? []).entries()) {
       if (!item.songId || item.songRestricted || item.isSectionHeading) continue;
-      const versions = bySong.get(item.songId) ?? new Set<string | undefined>();
+      const cues = bySong.get(item.songId) ?? [];
       // A current default can resolve a planned service, but cannot establish what was played in the past.
       const plannedDefault = event.eventDate >= today ? activeDefaults?.get(item.songId) : undefined;
       if (selection === "default" && (item.arrangementUnavailable || item.arrangementId != null || !plannedDefault)) continue;
       if (selection === "unavailable" && !item.arrangementUnavailable) continue;
-      versions.add(item.arrangementUnavailable ? undefined : item.arrangementId ?? plannedDefault);
-      bySong.set(item.songId, versions);
+      cues.push({ index, title: item.title, arrangementId: item.arrangementUnavailable ? undefined : item.arrangementId ?? plannedDefault });
+      bySong.set(item.songId, cues);
     }
-    for (const [id, versions] of bySong) {
+    for (const [id, cues] of bySong) {
       const history = usage.get(id) ?? [];
-      history.push({ id: event.id, title: event.title, eventDate: event.eventDate, startTime: event.isAllDay ? "" : event.startTime ?? "", arrangements: [...versions] });
+      history.push({ id: event.id, title: event.title, eventDate: event.eventDate, startTime: event.isAllDay ? "" : event.startTime ?? "", cues, arrangements: [...new Set(cues.map(cue => cue.arrangementId))] });
       usage.set(id, history);
     }
   }
@@ -85,7 +85,7 @@ export function matchingArrangementUsage(usage: ReadonlyMap<string, SongUsageEve
     if (!history || !versions.size) continue;
     const matches = history.flatMap(event => {
       const arrangements = event.arrangements.filter(id => id !== undefined && versions.has(id));
-      return arrangements.length ? [{ ...event, arrangements }] : [];
+      return arrangements.length ? [{ ...event, arrangements, cues: event.cues.filter(cue => cue.arrangementId !== undefined && versions.has(cue.arrangementId)) }] : [];
     });
     if (matches.length) result.set(songId, matches);
   }

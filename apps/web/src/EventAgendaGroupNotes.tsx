@@ -31,7 +31,7 @@ const printLabels = {
 const maximumColumns = 20;
 const noteKey = (id: string, key: string) => id + ":" + key;
 
-export type AgendaNavigator = { show: (index: number, trigger: HTMLButtonElement, origin?: "staffing" | "song") => void };
+export type AgendaNavigator = { show: (index: number, trigger: HTMLButtonElement | undefined, origin?: "staffing" | "song") => void };
 
 export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, departmentId, csrfToken, rows, t, title, context, noteView }: {
   reminders?: { eligible: Set<number>; prepare: (slots: Set<number>) => void };
@@ -54,7 +54,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
   const { focus, setFocus } = noteView;
   const [notesOnly, setNotesOnly] = useState(false);
   const [assignment, setAssignment] = useState("");
-  const [jump, setJump] = useState<{ index: number; trigger: HTMLButtonElement; origin: "staffing" | "song"; restore?: { notesOnly: boolean; assignment: string } }>();
+  const [jump, setJump] = useState<{ index: number; trigger: HTMLButtonElement | undefined; origin: "staffing" | "song"; restore?: { notesOnly: boolean; assignment: string } }>();
   useLayoutEffect(() => {
     if (!jump) return;
     const row = table.current?.querySelector<HTMLTableRowElement>(`tr[data-cue-index="${jump.index}"]`);
