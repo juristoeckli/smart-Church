@@ -925,7 +925,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const [isLoading, setIsLoading] = useState(true);
   const [eventsDepartmentId, setEventsDepartmentId] = useState("");
   const [loadError, setLoadError] = useState("");
-  const [filter, setFilter] = useState<EventFilter>("upcoming");
+  const [listDateFilter, setListDateFilter] = useState<EventFilter>("upcoming");
+  const [monthDateFilter, setMonthDateFilter] = useState<EventFilter>("all");
   const [customRange, setCustomRange] = useState<EventDateRange>();
   useEffect(() => setCustomRange(undefined), [departmentId]);
   const [attendanceFilters, setAttendanceFilters] = useState(emptyAttendanceFilters);
@@ -945,6 +946,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const [staffingFilter, setStaffingFilter] = useState<"all" | "mine" | "requested" | "emptyChurchTools" | "missingPreaching" | TeamStaffingFilter | RosterReadiness>("all");
   const [chosenView, setChosenView] = useState<ScheduleView>(() => readScheduleView(accountId, departmentId, canManage));
   const scheduleView = allowedScheduleView(chosenView, canManage);
+  const filter = scheduleView === "month" ? monthDateFilter : listDateFilter;
+  const setFilter = scheduleView === "month" ? setMonthDateFilter : setListDateFilter;
   function setScheduleView(view: ScheduleView) {
     const allowed = allowedScheduleView(view, canManage);
     setChosenView(allowed);

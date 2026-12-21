@@ -67,6 +67,13 @@ if (process.env.SC_BOOKING_TEST_PGLITE) {
     assert.equal((await db.query("SELECT status FROM resource_bookings WHERE id=$1", [local])).rows[0].status, "approved");
     await db.query(`INSERT INTO resource_bookings(id,department_id,resource_id,requested_by,purpose,starts_at,ends_at,status)
       VALUES (gen_random_uuid(),$1,$2,$3,'Available again','2099-10-11T16:30:00Z','2099-10-11T17:30:00Z','requested')`, [department, resource, local]);
+    const newDepartment = "00000000-0000-4000-8000-000000000004";
+    const pausedDepartment = "00000000-0000-4000-8000-000000000005";
+    await db.exec("CREATE TABLE churchtools_sync_settings(department_id uuid PRIMARY KEY, enabled boolean, last_sync_attempt_at timestamptz)");
+    await db.query("INSERT INTO churchtools_sync_settings VALUES ($1,true,now()),($2,true,now()),($3,false,now())", [department, newDepartment, pausedDepartment]);
+    await db.exec(readFileSync(new URL("../migrations/231_schedule_initial_churchtools_booking_sync.sql", import.meta.url), "utf8"));
+    const scheduled = await db.query("SELECT department_id FROM churchtools_sync_settings WHERE last_sync_attempt_at IS NULL");
+    assert.deepEqual(scheduled.rows, [{ department_id: newDepartment }], "Only enabled locations that have yet to import bookings are scheduled immediately");
     console.log("ChurchTools booking SQL synchronization and capacity checks passed.");
   } finally { await db.close(); }
 }
