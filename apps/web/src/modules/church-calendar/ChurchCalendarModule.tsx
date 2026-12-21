@@ -404,7 +404,10 @@ function BookingWindow({ booking }: { booking: LinkedResourceBooking }) {
   </div>;
 }
 
-function SeriesBookingReview({ dates, language, timeLabel }: {
+type BookingActions = (item: Appointment, booking: LinkedResourceBooking) => import("react").ReactNode;
+
+function SeriesBookingReview({ dates, language, timeLabel, actions }: {
+  actions: BookingActions;
   dates: Appointment[]; language: keyof typeof dutyLabels; timeLabel: (item: Appointment) => string;
 }) {
   const [filter, setFilter] = useState("all");
@@ -436,12 +439,12 @@ function SeriesBookingReview({ dates, language, timeLabel }: {
       <li key={item.originalOccurrenceStartAt ?? item.occurrenceStartAt}>
         <span data-no-translate>{displayStart(item).slice(0,10)} · {timeLabel(item)} · {item.title}</span>
         {item.linkedEventCancelled && <strong> · {dutyLabels[language].cancelled}</strong>}
-        <BookingSummary bookings={item.resourceBookings ?? []} />
+        <BookingSummary bookings={item.resourceBookings ?? []} actions={booking => actions(item, booking)} />
       </li>)}</ul>
   </details>;
 }
 
-function BookingSummary({ bookings }: { bookings: LinkedResourceBooking[] }) {
+function BookingSummary({ bookings, actions }: { bookings: LinkedResourceBooking[]; actions?: (booking: LinkedResourceBooking) => import("react").ReactNode }) {
   const [open, setOpen] = useState(false);
   const active = bookings.filter(row => row.status === "approved" || row.status === "requested");
   const covered = active.filter(row => row.coverage === "full");
@@ -457,6 +460,7 @@ function BookingSummary({ bookings }: { bookings: LinkedResourceBooking[] }) {
       <strong>{row.name}</strong> · {row.status === "requested" ? "Pending approval" : row.status} · {row.scope === "series" ? "Series link" : "This occurrence"}
       <BookingWindow booking={row} />
       {row.timeMismatch && <small>Booking time differs from appointment</small>}
+      {actions?.(row)}
     </div>)}
   </details>;
 }
@@ -1703,6 +1707,26 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const reminderZones = [...new Set([reminderClockZone, viewerZone, ...viewerTimeZones])];
   const canManageCalendarResources = Boolean(editing?.canManage && editing.calendarScope !== "personal" && department.enabledModules?.includes("resource-scheduler")
     && (department.role === "site_admin" || (department.permissions ?? []).includes("resources_manage") || (department.modulePermissions?.["resource-scheduler"] ?? []).includes("manage")));
+  const bookingActions: BookingActions = (item, booking) => {
+    const original = item.originalOccurrenceStartAt ?? item.occurrenceStartAt;
+    return <>
+      {canManageCalendarResources && item.canManage && item.calendarScope !== "personal" && booking.scope === "occurrence"
+        && booking.canManageStatus && (booking.status === "requested" || booking.status === "approved") &&
+        <CalendarBookingDecision key={JSON.stringify([departmentId, accountId, item.appointmentId, original, booking.id, booking.status, booking.timeMismatch])}
+          appointmentId={item.appointmentId} originalStart={original} bookingId={booking.id} departmentId={departmentId}
+          csrfToken={csrfToken} status={booking.status} timeMismatch={booking.timeMismatch} onChanged={status => {
+            const update = (row: Appointment) => row.appointmentId === item.appointmentId &&
+              (row.originalOccurrenceStartAt ?? row.occurrenceStartAt) === original
+              ? { ...row, resourceBookings: row.resourceBookings?.map(entry => entry.id === booking.id ? { ...entry, status } : entry) }
+              : row;
+            setEditing(current => current && update(current));
+            setAppointments(current => current.map(update));
+            setNotice("Resource reservation " + status + ".");
+            void load();
+          }} />}
+      {onNavigateEntity && <button className="button button-secondary" type="button" onClick={() => onNavigateEntity("booking", booking.id)}>Open booking</button>}
+    </>;
+  };
   const canBookSavedPersonalOccurrence = Boolean(editing?.canManage && editing.calendarScope === "personal"
     && department.enabledModules?.includes("resource-scheduler")
     && calendars.some(calendar => calendar.id === editing.calendarId && calendar.isOwner === true && calendar.canManage === true));
@@ -2055,7 +2079,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         {editorLinks && (editorLinks.linkedEventId || editorLinks.linkedEventCancelled) &&
           <div className="church-calendar-list-links wide">{appointmentLinks(editorLinks, false)}</div>}
       </div><div data-appointment-section="Resources" style={sectionStyle("Resources")}>
-      {seriesBookings.length > 0 && <SeriesBookingReview key={editing?.appointmentId} dates={seriesBookings} language={language} timeLabel={timeLabel} />}
+      {seriesBookings.length > 0 && <SeriesBookingReview key={editing?.appointmentId} dates={seriesBookings} language={language} timeLabel={timeLabel} actions={bookingActions} />}
       {linkedResourceBookings.length > 0 && <div className="church-calendar-extra-date wide">
         <strong>Resource bookings</strong>
         <ul className="church-calendar-extra-date-list">{linkedResourceBookings.map((booking) => <li key={booking.id}>
@@ -2068,20 +2092,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
               appointmentId={editing.appointmentId} originalStart={editing.originalOccurrenceStartAt ?? editing.occurrenceStartAt}
               bookingId={booking.id} departmentId={departmentId} csrfToken={csrfToken}
             />}
-          {canManageCalendarResources && editing && booking.scope === "occurrence" && booking.canManageStatus
-            && (booking.status === "requested" || booking.status === "approved") && <CalendarBookingDecision
-            key={JSON.stringify([departmentId, accountId, editing.appointmentId, editing.originalOccurrenceStartAt ?? editing.occurrenceStartAt, booking.id])}
-            appointmentId={editing.appointmentId} originalStart={editing.originalOccurrenceStartAt ?? editing.occurrenceStartAt}
-            bookingId={booking.id} departmentId={departmentId} csrfToken={csrfToken} status={booking.status}
-            timeMismatch={booking.timeMismatch} onChanged={(status) => {
-              setEditing((current) => current?.appointmentId === editing.appointmentId
-                ? { ...current, resourceBookings: current.resourceBookings?.map((item) => item.id === booking.id ? { ...item, status } : item) }
-                : current);
-              setNotice("Resource reservation " + status + ".");
-              void load();
-            }}
-          />}
-          {onNavigateEntity && <button className="button button-secondary" type="button" onClick={() => onNavigateEntity("booking", booking.id)}>Open booking</button>}
+          {editing && bookingActions(editing, booking)}
         </li>)}</ul>
       </div>}
       {canBookWithDraft && <CalendarDraftResources key={JSON.stringify([departmentId, accountId, draft.calendarId])}

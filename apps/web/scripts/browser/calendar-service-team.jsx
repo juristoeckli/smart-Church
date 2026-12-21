@@ -487,7 +487,12 @@ async function test() {
   pairedGroups[0].click();
   if (navigation.join() !== "group,draft-group") throw Error("Wrong registration from service");
   const beforeReopen = window.fetch;
+  const bookingDecisions = [];
   window.fetch = async (url, options) => {
+    if (url.endsWith("/resource-bookings/e/status")) {
+      bookingDecisions.push({ url:decodeURIComponent(url), ...JSON.parse(options.body) });
+      return Response.json({});
+    }
     const response = await beforeReopen(url, options);
     if (!String(url).includes("/appointments?")) return response;
     const [saved] = await response.json();
@@ -498,12 +503,14 @@ async function test() {
       { ...saved, originalOccurrenceStartAt:day+"T15:00:00", occurrenceStartAt:day+"T15:00:00",
         title:"Later service", resourceBookings:[
           {id:"c", name:"Mixer", scope:"occurrence",status:"requested",coverage:"partial"},
-          {id:"d", name:"Projector", scope:"occurrence",status:"requested",coverage:"full"}], linkedEventId:"later", linkedEventCancelled:true, canManage:false,
+          {id:"d", canManageStatus:true, name:"Projector", scope:"occurrence",status:"requested",coverage:"full"}], linkedEventId:"later", linkedEventCancelled:true, canManage:false,
         signupGroupId:"private", signupGroupName:"Private group" },
+      { ...saved, title:"Evening", originalOccurrenceStartAt:day+"T17:00:00", occurrenceStartAt:day+"T18:00:00",
+        resourceBookings:[{id:"e", name:"Chairs", scope:"occurrence",canManageStatus:true,status:bookingDecisions.length ? "approved" : "requested",coverage:"full"}]},
       { ...saved, appointmentId:"unrelated", title:"Unrelated service", linkedEventId:"other" },
     ]);
   };
-  root.render(<ChurchCalendarModule key="reopened" departmentId="dept" accountId="me" csrfToken="test" department={{timeZone:"UTC"}}
+  root.render(<ChurchCalendarModule key="reopened" departmentId="dept" accountId="me" csrfToken="test" department={{timeZone:"UTC",role:"site_admin",enabledModules:["resource-scheduler"]}}
     language="en" onNavigateEntity={(kind,id)=>{ navigation=[kind,id]; }} canManageSite state="" onStateChange={()=>{}} />);
   await waitFor(()=>!history.isConnected && findButton("Moved worship"));
   findButton("Moved worship").click();
@@ -522,9 +529,9 @@ async function test() {
   const bookings = document.querySelector(".calendar-series-bookings");
   bookings.querySelector("summary").click();
   const filterBookings = bookings.querySelector("select");
-  if (!filterBookings.textContent.includes("Pending approval (1)") || bookings.querySelectorAll("li").length!==2)
+  if (!filterBookings.textContent.includes("Pending approval (2)") || bookings.querySelectorAll("li").length!==3)
     throw Error("Count booking dates once");
-  for (const [value, expected] of [["inactive","Moved worship"],["mismatch","Moved worship"],["incomplete","Later service"],["pending","Later service"]]) {
+  for (const [value, expected] of [["inactive","Moved worship"],["mismatch","Moved worship"],["incomplete","Later service"]]) {
     filterBookings.value=value;
     filterBookings.dispatchEvent(new Event("change",{bubbles:true}));
     await waitFor(()=>bookings.querySelectorAll("li").length===1 && bookings.querySelector("li").textContent.includes(expected));
@@ -534,7 +541,24 @@ async function test() {
     throw Error("Booking approval and time coverage must be counted separately");
   resourceSummary.click();
   await waitFor(()=>bookings.textContent.includes("Mixer") && bookings.textContent.includes("Projector"));
-  if (bookings.textContent.includes("Stage")) throw Error("Wrong resource shown");
+  if (bookings.textContent.includes("Stage") || bookings.textContent.includes("Approve reservation")) throw Error("Wrong resource or permission");
+  const action = (row, text) => [...row.querySelectorAll("button")].find(button=>button.textContent===text);
+  action(bookings,"Open booking").click();
+  if (navigation.join()!=="booking,c") throw Error("Wrong booking link");
+  filterBookings.value="pending";
+  filterBookings.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>bookings.querySelectorAll("li").length===2);
+  const evening = bookings.querySelectorAll("li")[1];
+  evening.querySelector("summary").click();
+  await waitFor(()=>action(evening,"Approve reservation"));
+  action(evening,"Approve reservation").click();
+  await waitFor(()=>action(evening,"Confirm approval"));
+  if (bookingDecisions.length) throw Error("Approval before confirmation");
+  action(evening,"Confirm approval").click();
+  await waitFor(()=>bookingDecisions.length===1 && filterBookings.textContent.includes("Pending approval (1)"));
+  if (!bookingDecisions[0].url.endsWith("/series/occurrences/"+day+"T17:00:00/resource-bookings/e/status") ||
+      bookingDecisions[0].expectedStatus!=="requested" || bookingDecisions[0].status!=="approved" || bookings.textContent.includes("Evening"))
+    throw Error("Wrong series booking approval");
   root.unmount();
   document.body.textContent = "PASS calendar service team";
 }
