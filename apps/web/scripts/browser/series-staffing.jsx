@@ -1,6 +1,14 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { ServicesEvents } from "../../src/ServicesEvents";
+import baseStyles from "../../src/styles.css?inline";
+import eventStyles from "../../src/events.css?inline";
+import darkStyles from "../../src/dark-mode.css?inline";
+
+const styles = document.createElement("style");
+styles.textContent = baseStyles + eventStyles + darkStyles;
+document.head.append(styles);
+document.documentElement.dataset.theme = "dark";
 
 const event = { id: "anchor", rosterRevision: "123.000001", seriesId: "series", title: "Sunday", eventDate: "2099-03-09", kind: "service",
   startTime: "10:00", endTime: "11:15", location: "Hall", isAllDay: false, assetIds: [], timePlan: [], positions: [] };
@@ -39,7 +47,39 @@ async function waitFor(find) {
   }
   throw Error("Control missing " + find + " " + document.body.innerText.slice(-200));
 }
-const roleSelect = await waitFor(() => document.querySelector('option[value="Audio"]')?.parentElement);
+let roleSelect = await waitFor(() => document.querySelector('option[value="Audio"]')?.parentElement);
+const toolbar = document.querySelector('.event-toolbar');
+const filters = roleSelect.closest('details');
+const personal = document.querySelector('.event-workspace-tools .event-tool-panel');
+const management = document.querySelectorAll('.event-workspace-tools .event-tool-panel')[1];
+if (filters.open || personal.open || management.open) throw Error("Advanced controls must start collapsed");
+if (!document.querySelector('.event-heading-actions .button-primary') || !document.querySelector('.event-duty-quick-filters button')) throw Error("Primary schedule actions are missing");
+const quickFilters = [...document.querySelectorAll('.event-duty-quick-filters button')];
+quickFilters[1].click();
+await waitFor(() => quickFilters[1].getAttribute('aria-pressed') === 'true' && !document.querySelector('.event-clickable-row'));
+quickFilters[0].click();
+await waitFor(() => quickFilters[0].getAttribute('aria-pressed') === 'true' && document.querySelector('.event-clickable-row'));
+roleSelect = await waitFor(() => document.querySelector('option[value="Audio"]')?.parentElement);
+const row = await waitFor(() => document.querySelector('.event-clickable-row'));
+const staffing = row.querySelector('.event-row-disclosure');
+if (staffing.open || !staffing.querySelector('summary').textContent.includes('1/1 assigned')) throw Error("Staffing summary must recognize imported assignments");
+const rowActions = row.querySelector('.event-row-actions-menu');
+if (rowActions.open) throw Error("Secondary event actions must start collapsed");
+rowActions.querySelector('summary').click();
+await waitFor(() => rowActions.open);
+if (!rowActions.querySelector('button[aria-label="Edit Sunday"]') || document.querySelector('.event-details-modal')) throw Error("The actions menu did not expose event management");
+rowActions.querySelector('summary').click();
+staffing.querySelector('summary').click();
+await waitFor(() => staffing.open);
+if (document.querySelector('.event-details-modal')) throw Error("Expanding staffing unexpectedly opened the event");
+staffing.querySelector('summary').click();
+row.querySelector('.event-details-button').click();
+await waitFor(() => document.querySelector('.event-details-modal'));
+document.querySelector('.event-details-modal .modal-heading .icon-button').click();
+await waitFor(() => !document.querySelector('.event-details-modal'));
+filters.querySelector('summary').click();
+await waitFor(() => filters.open);
+if (toolbar.scrollWidth > toolbar.clientWidth + 1) throw Error("Schedule toolbar overflows the viewport");
 for (const [filter, count] of [["Audio", 2], ["Video", 1], ["Music", 1], ["Moderation", 1], ["sound", 1], ["", 3]]) {
   roleSelect.value = filter;
   roleSelect.dispatchEvent(new Event("change", { bubbles: true }));
