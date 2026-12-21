@@ -785,7 +785,7 @@ async function test() {
     if (url !== "/api/events/current/agenda-group-notes" || opts.headers["x-department-id"] !== "site")
       throw Error("Unexpected team note scope");
     reads++;
-    return Response.json({notes:[{itemId:"lead",category:"Audio",note:"Local mix"}],
+    return Response.json({columns:[{key:"audio",label:"Audio"},{key:"video",label:"Video"}],notes:[{itemId:"lead",category:"Audio",note:"Local mix"}],
       importedNotes:[{itemId:"lead",category:"Audio",note:"Imported mix"},{itemId:"secret",category:"Audio",note:"Hidden mix"}]});
   };
   function NoteRehearsal({account}) {
@@ -823,6 +823,12 @@ async function test() {
   if (blob.content.includes("mix")) throw Error("Team notes leaked into CSV");
   [...notePanel.querySelectorAll("button")].find(b => b.textContent.includes("Use this team")).click();
   await waitFor(()=>notePanel.textContent.includes("Clear default team"));
+  notePanel.querySelector('input[type="checkbox"]:not(:checked)').click();
+  const partialNotes = await waitFor(()=>[...notePanel.querySelectorAll("button")].find(b => b.textContent === "Some teams missing notes (1)"));
+  partialNotes.click();
+  await waitFor(()=>partialNotes.getAttribute("aria-pressed") === "true");
+  if (notePanel.querySelector(".rehearsal-note-cue small bdi")?.textContent.trim() !== "Video" ||
+      notePanel.querySelectorAll(".rehearsal-note-cue").length !== 1) throw Error("Wrong missing team for shared song");
   const missingNotes = [...notePanel.querySelectorAll("button")].find(b => b.textContent === "Without team notes (1)");
   missingNotes.click();
   await waitFor(() => notePanel.querySelector(".rehearsal-note-cue")?.textContent.includes("Reprise"));

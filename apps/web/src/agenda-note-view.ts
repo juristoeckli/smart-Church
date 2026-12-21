@@ -56,11 +56,11 @@ export function indexTeamCues(choices: { id: string; label: string }[], focus: s
   for (const cue of local) add("local:" + (cue.categoryKey ?? cue.category.toLowerCase()), cue);
   for (const cue of imported) add("import:" + cue.category, cue);
 
-  const items = new Map<string, Cue[]>();
+  const items = new Map<string, (Cue & { teamId: string })[]>();
   for (const choice of choices) {
     for (const cue of groups.get(choice.id) ?? []) {
       const notes = items.get(cue.itemId) ?? [];
-      notes.push({ ...cue, category: choice.label });
+      notes.push({ ...cue, teamId: choice.id, category: choice.label });
       items.set(cue.itemId, notes);
     }
   }

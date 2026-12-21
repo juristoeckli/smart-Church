@@ -32,7 +32,11 @@ function RehearsalTeamNotes({ event, departmentId, cues, openCue, noteView }: {
     fr: ["Notes d’équipe des chants", "Choisir une équipe", "Aucune note correspondante.", "Recharger les notes"],
     it: ["Note della squadra per i canti", "Scegli una squadra", "Nessuna nota corrispondente.", "Ricarica le note"],
   }[getActiveLanguage()];
-  const [missingOnly, setMissingOnly] = useState(false);
+  const [mode, setMode] = useState<"written" | "missing" | "partial">("written");
+  const current = !multiple && mode === "partial" ? "written" : mode;
+  const partialLabel = { en: "Some teams missing notes", de: "Notizen einzelner Teams fehlen",
+    fr: "Notes manquantes pour certaines équipes", it: "Note mancanti per alcune squadre" }[getActiveLanguage()];
+  const selectedTeams = new Set(teamIds(focus));
   const [withNotes, withoutNotes] = {
     en: ["With team notes", "Without team notes"],
     de: ["Mit Teamnotizen", "Ohne Teamnotizen"],
@@ -41,10 +45,16 @@ function RehearsalTeamNotes({ event, departmentId, cues, openCue, noteView }: {
   }[getActiveLanguage()];
   const checked = notes.loaded && focus && !notes.missing ? cues.flatMap(cue => {
     const id = event.timePlan?.[cue.index]?.agendaItemId;
-    return id ? [{ cue, entries: notes.forItem(id) }] : [];
+    if (!id) return [];
+    const entries = notes.forItem(id);
+    const covered = new Set(entries.map(entry => entry.teamId));
+    const missing = notes.choices.filter(team => selectedTeams.has(team.id) && !covered.has(team.id));
+    return [{ cue, entries, missing }];
   }) : [];
   const written = checked.filter(item => item.entries.length > 0);
-  const annotated = missingOnly ? checked.filter(item => !item.entries.length) : written;
+  const partial = written.filter(item => item.missing.length > 0);
+  const annotated = current === "missing" ? checked.filter(item => !item.entries.length)
+    : current === "partial" ? partial : written;
   return <details className="rehearsal-team-notes" onToggle={e => setExpanded(e.currentTarget.open)}>
     <summary>{heading}</summary>
     {notes.unavailable && <button type="button" disabled={notes.refreshing} onClick={notes.refresh}>{retry}</button>}
@@ -60,15 +70,19 @@ function RehearsalTeamNotes({ event, departmentId, cues, openCue, noteView }: {
       <AgendaTeamPreference view={view} missing={notes.missing} />
     </>}
     {checked.length > 0 && <div className="form-actions">
-      <button type="button" className="button button-secondary" aria-pressed={!missingOnly}
-        onClick={() => setMissingOnly(false)}>{withNotes} ({written.length})</button>
-      <button type="button" className="button button-secondary" aria-pressed={missingOnly}
-        onClick={() => setMissingOnly(true)}>{withoutNotes} ({checked.length - written.length})</button>
+      <button type="button" className="button button-secondary" aria-pressed={current === "written"}
+        onClick={() => setMode("written")}>{withNotes} ({written.length})</button>
+      <button type="button" className="button button-secondary" aria-pressed={current === "missing"}
+        onClick={() => setMode("missing")}>{withoutNotes} ({checked.length - written.length})</button>
+      {multiple && <button type="button" className="button button-secondary" aria-pressed={current === "partial"}
+        onClick={() => setMode("partial")}>{partialLabel} ({partial.length})</button>}
     </div>}
     {notes.loaded && !notes.missing && (!notes.choices.length || (focus && !annotated.length)) && <p role="status">{empty}</p>}
-    {annotated.map(({cue, entries}) => <div className="rehearsal-note-cue" key={cue.index}>
+    {annotated.map(({cue, entries, missing}) => <div className="rehearsal-note-cue" key={cue.index}>
       <button type="button" className="button button-quiet" data-no-translate
         onClick={() => openCue(event, cue.index, cue.songId)}>{cue.label}</button>
+      {multiple && entries.length > 0 && missing.length > 0 && <small>{withoutNotes} · <bdi data-no-translate>
+        {missing.map(team => team.label).join(", ")}</bdi></small>}
       {entries.map((entry, i) => <p key={i} data-no-translate style={{whiteSpace:"pre-wrap", overflowWrap:"anywhere"}}>{multiple && <strong>{entry.category} · </strong>}{entry.note}</p>)}
     </div>)}
   </details>;
