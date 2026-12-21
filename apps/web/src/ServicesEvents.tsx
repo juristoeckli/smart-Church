@@ -1255,18 +1255,48 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const range = useMemo(() => customRange ?? schedulePeriod(today, "month"), [customRange, today]);
   const { ids: reviewIds, control: reviewControl, refresh: refreshReviews, active: reviewActive, clear: clearReview } = useSongReviewFilter(
     canManage && scheduleView === "list" && eventsDepartmentId === departmentId ? departmentId : "", events, () => setFilter("all"));
+  const linkedCalendarLabels = useMemo(() => {
+    const labels = new Map<string, string[]>();
+    if (!calendarIndex || eventsDepartmentId !== departmentId) return labels;
+    const scoped = calendarIndex.eventsByCalendar.has(calendarFilter);
+    function add(calendarId: string, ids: ReadonlySet<string> | undefined, label: string) {
+      if (!ids || (scoped && calendarId !== calendarFilter)) return;
+      for (const id of ids) {
+        const values = labels.get(id) ?? [];
+        values.push(label);
+        labels.set(id, values);
+      }
+    }
+    for (const calendar of calendarIndex.calendars)
+      add(calendar.id, calendarIndex.eventsByCalendar.get(calendar.id), calendar.name);
+    for (const tag of calendarIndex.tags.values())
+      for (const [id, events] of tag.calendarEvents) add(id, events, tag.label);
+    return labels;
+  }, [calendarIndex, calendarFilter, eventsDepartmentId, departmentId]);
+  const searchSongs = useMemo(() => new Map(
+    (worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : []).map(song => [song.id, song])),
+    [worshipSongsDepartment, departmentId, eventsDepartmentId, worshipSongs]);
   const filteredEvents = useMemo(() => {
     const terms = eventSearchTerms(query);
     const filtered = events.filter((event) => {
       if (activeStatus && Boolean(event.cancelledAt) !== (activeStatus === "cancelled")) return false;
       if (reviewIds && !reviewIds.has(event.id)) return false;
       const matchesFilter = scheduleView === "attendance" || filter === "all" || (filter === "range" ? withinScheduleRange(event.eventDate, range) : filter === "upcoming" ? event.eventDate >= today : event.eventDate < today);
-      const matchesQuery = !terms.length || matchesEventSearch(event, staffNames, terms, eventKindLabel(event.kind), formatEventDate(event.eventDate));
+      const matchesQuery = !terms.length || matchesEventSearch(event, staffNames, terms, eventKindLabel(event.kind), formatEventDate(event.eventDate), [
+        ...(linkedCalendarLabels.get(event.id) ?? []),
+        ...(event.timePlan ?? []).flatMap(item => {
+          if (item.songRestricted) return [];
+          const song = item.songId && searchSongs.get(item.songId);
+          if (!song || item.isSectionHeading) return [item.title];
+          const version = item.arrangementUnavailable ? null : item.arrangementId;
+          return [item.title, servicePlanSongDetails(song, planArrangement(song, version), version, getActiveLanguage())];
+        }),
+      ]);
       return matchesFilter && matchesQuery && eventMatchesCalendar(calendarIndex, calendarFilter, event.id)
         && eventMatchesAppointmentTags(calendarIndex, calendarFilter, appointmentTags, event.id);
     });
     return scheduleView !== "attendance" && filter === "past" ? filtered.reverse() : filtered;
-  }, [activeStatus, reviewIds, events, staffNames, filter, range, query, scheduleView, today, calendarIndex, calendarFilter, appointmentTags]);
+  }, [activeStatus, reviewIds, events, staffNames, filter, range, query, scheduleView, today, calendarIndex, calendarFilter, appointmentTags, linkedCalendarLabels, searchSongs]);
   const staffingCategories = new Map(staffingCategoryDirectory.categories.map(category => [category.key, category]));
   const assignedCategoryNames = useMemo(() => {
     const names = new Map<string, string>();

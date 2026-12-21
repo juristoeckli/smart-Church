@@ -20,7 +20,7 @@ window.fetch = async (url, options) => {
   if (options?.method && options.method !== "GET") throw Error("Unexpected write");
   if (url.endsWith("/service-events/calendar-index")) return Response.json({
     calendars: [{ id: "church", name: "Community" }, { id: "other", name: "Not linked" }],
-    links: [{ eventId: "current", calendarId: "church" }],
+    links: [{ eventId: "current", calendarId: "church", tags: ["Célébration"] }],
   });
   if (url.endsWith("/service-events/current/calendar-links")) {
     calendarReads++;
@@ -76,6 +76,18 @@ async function test() {
   const exportButton = () => [...calendar().querySelectorAll("button")].find(b => b.textContent.includes("Export my duties"));
   await waitFor(() => document.querySelector(".schedule-calendar-event"));
   if (exportButton()) throw Error("Unexpected personal export");
+  const search = document.querySelector('input[aria-label="Search services and events"]');
+  function findServices(query) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(search, query);
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  findServices("community celebration acoustic audio");
+  await waitFor(() => document.querySelectorAll(".schedule-calendar-event").length === 1 &&
+    document.querySelector(".schedule-calendar-event").textContent.includes("Gathering"));
+  findServices("Hidden");
+  await waitFor(() => !document.querySelector(".schedule-calendar-event"));
+  findServices("");
+  await waitFor(() => document.querySelectorAll(".schedule-calendar-event").length >= 2);
   await waitFor(() => calendar().querySelector(".personal-duty-conflicts summary")?.textContent.includes("Overlaps my absence (1)"));
   if (!calendar().querySelector(".schedule-calendar-event").textContent.includes("Overlaps my absence"))
     throw Error("Missing personal conflict");

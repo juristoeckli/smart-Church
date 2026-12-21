@@ -116,9 +116,9 @@ export function eventSearchTerms(query: string) {
 }
 
 export function matchesEventSearch(event: ServiceEvent, directory: ReadonlyMap<string, string>,
-  terms: readonly string[], kind: string, displayDate: string) {
+  terms: readonly string[], kind: string, displayDate: string, linkedLabels: readonly string[] = []) {
   if (!terms.length) return true;
-  const fields = [event.title, event.description, event.cancelledAt ? event.cancellationReason : undefined, kind, event.location, event.room, event.eventDate, displayDate,
+  const fields = [...linkedLabels, event.title, event.description, event.cancelledAt ? event.cancellationReason : undefined, kind, event.location, event.room, event.eventDate, displayDate,
     ...(event.pastorNames ?? []).filter(name => !isStaffingPlaceholder(name.trim())), ...responsiblePeople(event, directory).map(person => person.name)];
   for (const position of event.positions ?? []) {
     fields.push(position.name, position.category);
