@@ -57,12 +57,12 @@ async function test() {
         { title: "Song", songId: "music", position: "Audio", responsiblePositions: ["Stage", "Band", "Video", "Guest"], responsibleContactIds: ["lee"], durationMinutes: 3 },
         { title: "Song", songId: "music", notes: "Quiet reprise", durationMinutes: 4, startTime: "10:03", responsiblePositions: ["AUDIO", "Audio"] },
         { title: "Private song", songRestricted: true, position: "Audio" }], positions: [{ name: "Band", contactId: "pat", responseStatus: "declined" }, { ...service.positions[1], category: "Stream" }, { name: "audio", category: "Hall", staffingRoleSortOrder: 1 },
-          { name: "Video", category: "Stream", contactId: "jo", responseStatus: "pending" }, { name: "Guest", sourceAssigneeName: "Name hidden in ChurchTools" }, { name: "Lighting", category: "Stream", staffingRoleSortOrder: 1 }] }]);
+          { name: "Video", category: "Stream", contactId: "jo", responseStatus: "pending" }, { name: "Guest", sourceAssigneeName: "Name hidden in ChurchTools" }, { name: "Lighting", category: "Stream", staffingRoleSortOrder: 1 }, { name: "Video", category: "Hall", contactId: "sam", responseStatus: "pending" }] }]);
     if (url === "/api/events/volunteer-qualifications") { checks++; return Response.json(qualifications); }
     return Response.json([]);
   };
   const page = canManage => root.render(<ServicesEvents departmentId="site" departmentLocation="Hall" departmentTimeZone="Europe/Zurich"
-    canManage={canManage} canEmailStaff={canManage} onOpenStaffProfile={() => {}} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example", status: "member" }, { id: "jo", firstName: "Jo", lastName: "Example" }]}
+    canManage={canManage} canEmailStaff={canManage} onOpenStaffProfile={() => {}} contacts={[{ id: "sam", firstName: "Sam", lastName: "Example" }, { id: "lee", firstName: "Lee", lastName: "Example", status: "member" }, { id: "jo", firstName: "Jo", lastName: "Example" }]}
     accountId="planner" csrfToken="token" onNotice={() => {}} />);
   const roster = () => [...document.querySelectorAll("button")].find(el => el.textContent === "Roster matrix");
   page(true);
@@ -85,7 +85,7 @@ async function test() {
   await tick();
   if (document.activeElement.id !== "event-role-row-1") throw Error("Incorrect role focus " + document.activeElement.id);
   const personal = document.querySelector('#event-detail-agenda option[value="mine"]').closest("select");
-  if (personal.querySelectorAll('option[value^="person:"]').length !== 2 || !personal.querySelector('[value="person:lee"]'))
+  if (personal.querySelectorAll('option[value^="person:"]').length !== 3 || !personal.querySelector('[value="person:lee"]'))
     throw Error("Direct and role assignments should share one person");
   const cueSearch = document.querySelector('#event-detail-agenda input[type="search"]');
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(cueSearch, "Private song");
@@ -95,7 +95,7 @@ async function test() {
   cueSearch.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   await tick();
   const reminderButton = () => [...document.querySelectorAll("#event-detail-agenda button")]
-    .find(el => el.textContent.includes("Prepare reminders for visible duties (1)"));
+    .find(el => el.textContent.includes("Prepare reminders for visible duties (" + (personal.value.startsWith("person:") ? 1 : 2) + ")"));
   if (!reminderButton()) throw Error("Missing whole-plan reminder");
   for (const [value, expected] of [["person:lee", false], ["person:jo", true], ["role:audio", false], ["role:video", true]]) {
     personal.value = value;
@@ -124,7 +124,7 @@ async function test() {
   cueSearch.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   await tick();
   const followUp = [...document.querySelectorAll("#event-detail-agenda button")].find(el =>
-    el.textContent.includes("Prepare reminders for visible duties (1)"));
+    el.textContent.includes("Prepare reminders for visible duties (2)"));
   if (!followUp || followUp.disabled) throw Error("Missing run sheet reminder");
   followUp.click();
   await tick();
@@ -146,17 +146,26 @@ async function test() {
   [...document.querySelectorAll("#event-detail-agenda button")].find(b => b.textContent.includes("Export my view")).click();
   const reviewCsv = await exported.text();
   const chooseIssueTeam = async team => {
-    const option = [...personal.options].find(option => option.value.startsWith("issue:team:") && option.textContent === team);
+    const option = [...personal.options].find(option => option.value.startsWith("issue:") && option.textContent === team);
     if (!option) throw Error("Team option missing " + team);
     personal.value = option.value;
     personal.dispatchEvent(new Event("change", { bubbles: true }));
     await tick();
   };
   await chooseIssueTeam("Hall (2)");
+  if (!document.body.textContent.includes("Prepare reminders for visible duties (1)")) throw Error("Wrong Hall count");
+  await chooseIssueTeam("Hall · Unassigned (2)");
   if (document.querySelectorAll("tr[data-cue-index]").length !== 2 ||
       document.body.textContent.includes("Prepare reminders for visible duties") ||
       document.querySelector('tr[data-cue-index="1"]').textContent.includes("Awaiting response · Video"))
     throw Error("Other team duties leaked into Hall review");
+  await chooseIssueTeam("Hall · Awaiting response (1)");
+  const hallRow = document.querySelector('tr[data-cue-index="1"]');
+  if (!hallRow?.textContent.includes("Awaiting response · Video · #7 · Hall") || hallRow.textContent.includes("Awaiting response · Video · #4")) throw Error("Wrong video duty");
+  [...document.querySelectorAll("#event-detail-agenda button")].find(b => b.textContent.includes("Prepare reminders for visible duties (1)")).click();
+  await tick();
+  if (!mail.open || !mail.innerText.includes("Sam Example · Video") || mail.innerText.includes("Jo Example")) throw Error("Wrong Hall recipients " + mail.innerText);
+  mail.open = false;
   await chooseIssueTeam("Stream (1)");
   if (document.querySelectorAll("tr[data-cue-index]").length !== 1 ||
       !document.body.textContent.includes("Prepare reminders for visible duties (1)"))
@@ -164,7 +173,7 @@ async function test() {
   [...document.querySelectorAll("#event-detail-agenda button")].find(b => b.textContent.includes("Export my view")).click();
   const streamCsv = await exported.text();
   if (/Choose position|#3 · Hall · Unassigned|#2 · Stream · Lee Example/.test(streamCsv)) throw Error("Selector text in CSV " + streamCsv.slice(0, 300));
-  if (!streamCsv.includes("Awaiting response · Video · #4 · Stream") || /Unassigned · Audio|Declined · Band|Quiet reprise/.test(streamCsv))
+  if (!streamCsv.includes("Awaiting response · Video · #4 · Stream") || /Unassigned · Audio|Declined · Band|Quiet reprise|Awaiting response · Video · #7/.test(streamCsv))
     throw Error("Incorrect team CSV " + streamCsv);
   if (!["No matching position · Stage", "Declined · Band · #1", "Awaiting response · Video · #4", "Unassigned · Audio · #3"]
       .every(label => reviewCsv.includes(label)) || /Private song|Unassigned · Guest/.test(reviewCsv))
@@ -203,7 +212,7 @@ async function test() {
   const action = text => [...document.querySelectorAll('[id^="event-role-row-"] button')].find(button => button.textContent === text);
   const chooser = document.querySelector('#event-detail-agenda select[aria-label="Choose position · Audio"]');
   if (!chooser || chooser.options.length !== 3 || !chooser.textContent.includes("#2 · Stream · Lee Example") ||
-      !chooser.textContent.includes("#3 · Hall · Unassigned") || document.querySelector('select[aria-label="Choose position · Video"]'))
+      !chooser.textContent.includes("#3 · Hall · Unassigned") || !document.querySelector('select[aria-label="Choose position · Video"]'))
     throw Error("Wrong run-sheet positions " + chooser?.textContent);
   chooser.value = "1";
   chooser.dispatchEvent(new Event("change", { bubbles: true }));

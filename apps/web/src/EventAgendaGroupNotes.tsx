@@ -180,26 +180,36 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     issueOptions.set("issue:all", label + " (" + affected + ")");
   }
   const teamKey = (team: string) => "issue:team:" + roleKey(team);
-  const teams = new Map<string, { name: string; count: number }>();
+  const teamStatusKey = (team: string, kind: string) => "issue:status:" + kind + ":" + roleKey(team);
+  const teams = new Map<string, { name: string; count: number; statuses: Map<CueStaffingIssue["kind"], number> }>();
   for (const row of rows) {
     const seen = new Set<string>();
     for (const issue of row.staffingIssues ?? []) {
       if (!issue.team) continue;
       const key = teamKey(issue.team);
-      if (seen.has(key)) continue;
+      const team = teams.get(key) ?? { name: issue.team, count: 0, statuses: new Map<CueStaffingIssue["kind"], number>() };
+      if (!seen.has(key)) team.count++;
       seen.add(key);
-      const team = teams.get(key) ?? { name: issue.team, count: 0 };
-      team.count++;
+      const status = teamStatusKey(issue.team, issue.kind);
+      if (!seen.has(status)) team.statuses.set(issue.kind, (team.statuses.get(issue.kind) ?? 0) + 1);
+      seen.add(status);
       teams.set(key, team);
     }
   }
   const matchesIssue = (issue: CueStaffingIssue) => assignment === "issue:all" || assignment === "issue:" + issue.kind
-    || Boolean(issue.team && assignment === teamKey(issue.team));
+    || Boolean(issue.team && (assignment === teamKey(issue.team) || assignment === teamStatusKey(issue.team, issue.kind)));
   for (const [kind, label] of Object.entries(issueLabels)) {
     const count = rows.filter(row => row.staffingIssues?.some(issue => issue.kind === kind)).length;
     if (count) issueOptions.set("issue:" + kind, label + " (" + count + ")");
   }
-  for (const [key, team] of teams) issueOptions.set(key, team.name + " (" + team.count + ")");
+  const teamOptions = new Map<string, string>();
+  for (const [key, team] of teams) {
+    teamOptions.set(key, team.name + " (" + team.count + ")");
+    if (team.statuses.size > 1) for (const [kind, count] of team.statuses) {
+      teamOptions.set(teamStatusKey(team.name, kind), team.name + " · " + issueLabels[kind] + " (" + count + ")");
+    }
+  }
+  for (const [key, label] of teamOptions) issueOptions.set(key, label);
   const people = new Map<string, { name: string; cues: number[] }>();
   rows.forEach((row, index) => {
     for (const person of row.people ?? []) {
@@ -397,13 +407,13 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
           {assignment && !assignments.has(assignment) && !personOptions.has(assignment) && !issueOptions.has(assignment) && <option value={assignment} disabled>{none}</option>}
           {Array.from(assignments, ([key, label]) => <option key={key} value={key} data-no-translate>{label}</option>)}
           {issueOptions.size > 0 && <optgroup label={translate("events.positions")}>
-            {Array.from(issueOptions, ([key, label]) => !teams.has(key) && <option key={key} value={key}>{label}</option>)}
+            {Array.from(issueOptions, ([key, label]) => !teamOptions.has(key) && <option key={key} value={key}>{label}</option>)}
           </optgroup>}
           {teams.size > 0 && <optgroup label={({
             en: "Staffing issues by team", de: "Offene Dienstfragen nach Team",
             fr: "Problèmes d’affectation par équipe", it: "Problemi di assegnazione per squadra",
           })[getActiveLanguage()]}>
-            {Array.from(teams.keys(), key => <option key={key} value={key} data-no-translate>{issueOptions.get(key)}</option>)}
+            {Array.from(teamOptions.keys(), key => <option key={key} value={key} data-no-translate>{issueOptions.get(key)}</option>)}
           </optgroup>}
           {personOptions.size > 0 && <optgroup label={translate("events.responsiblePeople")}>
             {Array.from(personOptions, ([key, label]) => <option key={key} value={key} data-no-translate>{label}</option>)}

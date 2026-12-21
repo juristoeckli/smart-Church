@@ -45,7 +45,7 @@ const hook = registerHooks({
 });
 const { agendaPdfRows } = await import("../src/print-agenda-view.ts");
 hook.deregister();
-const row = (...values) => ({ cells: values.map(innerText => ({innerText, colSpan:1})) });
+const row = (...values) => ({ cells: values.map(innerText => ({ innerText, colSpan: 1, querySelectorAll: () => [] })) });
 const cue = "Check the platform monitor before the reading.";
 const long = Array(58).fill(cue).join(" ");
 const header = row("Time","Duration","Item","Responsible","Audio","Video");
