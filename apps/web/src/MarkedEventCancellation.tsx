@@ -45,20 +45,8 @@ export function MarkedEventCancellation({ events, directory, swaps, visibleIds, 
   const [title, warning, skipped, reasonLabel, confirm, limit, failure] = labels[getActiveLanguage()];
   if (!preview.length && eligible.length < 2) return null;
 
-  const [impact, linked, swapLabel, omit, hint] = {
-    en: ["Visible assignments", "Linked volunteers", "Visible pending swaps", "Uncheck dates with pending swaps", "This is a roster preview. Notice recipients may differ."],
-    de: ["Sichtbare Dienste", "Verknüpfte Mitarbeitende", "Sichtbare offene Tauschanfragen", "Termine mit offenen Tauschanfragen abwählen", "Dienstplanvorschau. Die Empfänger der Nachricht können abweichen."],
-    fr: ["Affectations visibles", "Bénévoles liés", "Échanges en attente visibles", "Décocher les dates avec échanges en attente", "Aperçu du planning. Les destinataires peuvent différer."],
-    it: ["Incarichi visibili", "Volontari collegati", "Scambi in sospeso visibili", "Deseleziona date con scambi in sospeso", "Anteprima dei turni. I destinatari possono essere diversi."],
-  }[getActiveLanguage()];
+  const [, , swapLabel, omit] = cancellationLabels();
   const affected = preview.length ? eligible.filter(event => checked.has(event.id)) : [];
-  const duties = affected.flatMap(event => (event.positions ?? []).flatMap(position => {
-    if (!position.name.trim()) return [];
-    const assignment = staffingAssignment(position, directory);
-    return assignment.assignee && assignment.status !== "Declined"
-      ? [{ event, role: position.name, ...assignment }] : [];
-  }));
-  const volunteers = new Set(duties.flatMap(duty => duty.contactId ? [duty.contactId] : []));
   const pending = preview.length ? swaps.filter(swap => swap.status === "pending" &&
     (checked.has(swap.event_id) || checked.has(swap.target_event_id))) : [];
   const swapDates = new Set(pending.flatMap(swap => [swap.event_id, swap.target_event_id]).filter(id => checked.has(id)));
@@ -110,14 +98,7 @@ export function MarkedEventCancellation({ events, directory, swaps, visibleIds, 
           {!visible.has(item.id) && <strong> · {outside}</strong>}
         </label>
       </li>)}</ol>
-      <details className="cancellation-impact">
-        <summary>{impact} ({duties.length}) · {linked} ({volunteers.size}){pending.length > 0 && <> · {swapLabel} ({new Set(pending.map(swap => swap.id)).size})</>}</summary>
-        <p>{hint}</p>
-        <ul>{duties.map(({ event, role, assignee, status }, index) => <li key={index}>
-          <span data-no-translate>{formatUserDate(event.eventDate)} · {event.title} · {role} · {assignee}</span>
-          {status === "Confirmed" ? " · " + translate("events.accepted") : status === "Requested" ? " · " + translate("events.awaitingResponse") : ""}
-        </li>)}</ul>
-      </details>
+      <CancellationImpact affected={affected} directory={directory} swaps={swaps} />
       {swapDates.size > 0 && <button type="button" className="button button-secondary" disabled={busy}
         onClick={() => { setChecked(new Set([...checked].filter(id => !swapDates.has(id)))); setError(""); }}>
         {omit} ({swapDates.size})
@@ -133,4 +114,37 @@ export function MarkedEventCancellation({ events, directory, swaps, visibleIds, 
       </form>
     </dialog>}
   </>;
+}
+
+function cancellationLabels() {
+  return {
+    en: ["Visible assignments", "Linked volunteers", "Visible pending swaps", "Uncheck dates with pending swaps", "This is a roster preview. Notice recipients may differ."],
+    de: ["Sichtbare Dienste", "Verknüpfte Mitarbeitende", "Sichtbare offene Tauschanfragen", "Termine mit offenen Tauschanfragen abwählen", "Dienstplanvorschau. Die Empfänger der Nachricht können abweichen."],
+    fr: ["Affectations visibles", "Bénévoles liés", "Échanges en attente visibles", "Décocher les dates avec échanges en attente", "Aperçu du planning. Les destinataires peuvent différer."],
+    it: ["Incarichi visibili", "Volontari collegati", "Scambi in sospeso visibili", "Deseleziona date con scambi in sospeso", "Anteprima dei turni. I destinatari possono essere diversi."],
+  }[getActiveLanguage()];
+}
+
+export function CancellationImpact({ affected, directory, swaps }: {
+  affected: ServiceEvent[]; directory: ReadonlyMap<string, string>;
+  swaps: readonly { id: string; event_id: string; target_event_id: string; status: string }[];
+}) {
+  const [impact, linked, swapLabel, , hint] = cancellationLabels();
+  const ids = new Set(affected.map(event => event.id));
+  const pending = swaps.filter(swap => swap.status === "pending" && (ids.has(swap.event_id) || ids.has(swap.target_event_id)));
+  const duties = affected.flatMap(event => (event.positions ?? []).flatMap(position => {
+    if (!position.name.trim()) return [];
+    const assignment = staffingAssignment(position, directory);
+    return assignment.assignee && assignment.status !== "Declined"
+      ? [{ event, role: position.name, ...assignment }] : [];
+  }));
+  const volunteers = new Set(duties.flatMap(duty => duty.contactId ? [duty.contactId] : []));
+  return (<details className="cancellation-impact">
+        <summary>{impact} ({duties.length}) · {linked} ({volunteers.size}){pending.length > 0 && <> · {swapLabel} ({new Set(pending.map(swap => swap.id)).size})</>}</summary>
+        <p>{hint}</p>
+        <ul>{duties.map(({ event, role, assignee, status }, index) => <li key={index}>
+          <span data-no-translate>{formatUserDate(event.eventDate)} · {event.title} · {role} · {assignee}</span>
+          {status === "Confirmed" ? " · " + translate("events.accepted") : status === "Requested" ? " · " + translate("events.awaitingResponse") : ""}
+        </li>)}</ul>
+      </details>);
 }

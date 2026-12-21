@@ -32,14 +32,18 @@ window.fetch = async (input, options) => {
     return Response.json({ attached: [], available: [] });
   }
   if (path === "/api/events" && location.hash.includes("/" + eventId)) return Response.json([{
-    id: eventId, rosterRevision: allowFiles ? "1234567.123456" : undefined, canViewAttachments: allowFiles, title: "Linked service", eventDate: "2027-01-03", startTime: "10:00", endTime: "11:00",
+    id: eventId, seriesId: "series", rosterRevision: allowFiles ? "1234567.123456" : undefined, canViewAttachments: allowFiles, title: "Linked service", eventDate: "2027-01-03", startTime: "10:00", endTime: "11:00",
     kind: "service", location: "Hall", assetIds: [], timePlan: location.hash.includes("/cue/") ? [
       { title: "Welcome", agendaItemId: audioId, startTime: "10:00", durationMinutes: 10 },
       { title: "Welcome", agendaItemId: cueId, startTime: "10:05", durationMinutes: 60 },
       { title: "Restricted", agendaItemId: privateId, songRestricted: true },
     ] : [],
     positions: [hiddenRole ? { name: "" } : { name: "Audio", staffingRoleId: audioId, contactId: "me", canRespond: true, responseStatus: "pending" }],
-  }]);
+  }, ...["02", "04", "05"].map(day => ({
+    id: "date-" + day, seriesId: "series", rosterRevision: "1234567.123456", title: "Service " + day,
+    eventDate: "2027-01-" + day, startTime: "10:00", endTime: "11:00", positions: [],
+    cancelledAt: day === "05" ? "2026-12-01T10:00:00Z" : null,
+  }))]);
   if (path === "/api/departments") return Response.json([department]);
   if (path === "/api/branding") return Response.json({ logoDataUrl: null });
   if (path === "/api/health") return Response.json({ status: "ok", services: { api: "ok", database: "ok" } });
@@ -182,6 +186,16 @@ try {
     if (hash === new URL(copied).hash) {
       await waitFor(() => document.querySelector("#event-details-title")?.textContent === "Linked service");
       if (document.querySelector(".event-my-duty-requests")) throw Error("Personal requests opened from event link");
+      (await waitFor(() => [...document.querySelectorAll(".event-details-modal button")].find(el => el.textContent === "Cancel event"))).click();
+      const review = await waitFor(() => document.querySelector(".cancellation-review"));
+      const scope = review.closest("form").querySelector("select[name=scope]");
+      for (const [value, count] of [["single", 1], ["all", 3], ["following", 2]]) {
+        scope.value = value;
+        scope.dispatchEvent(new Event("change", { bubbles: true }));
+        await waitFor(() => review.querySelectorAll("ol > li").length === count);
+        if (review.textContent.includes("Service 05") || !review.textContent.includes("Linked service") ||
+            review.textContent.includes("Service 02") !== (value === "all")) throw Error("Incorrect cancellation dates");
+      }
     }
     const fileButton = () => [...document.querySelectorAll(".event-details-modal button")].find(el => el.textContent === "Copy attachments link");
     if (hash === duty) {

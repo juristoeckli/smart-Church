@@ -94,7 +94,7 @@ import { buildOwnDutyRows, OwnDutyExports } from "./OwnDutyExports";
 import { DutyCalendarSubscription } from "./DutyCalendarSubscription";
 import { OpenDutyDigestSettings } from "./OpenDutyDigestSettings";
 import { DutyEmailSettings } from "./DutyEmailSettings";
-import { MarkedEventCancellation } from "./MarkedEventCancellation";
+import { CancellationImpact, MarkedEventCancellation } from "./MarkedEventCancellation";
 import { MarkedStaffingRefresh } from "./modules/churchtools-sync/MarkedStaffingRefresh";
 import { EventStaffingRefresh, type StaffingRefreshReport } from "./modules/churchtools-sync/EventStaffingRefresh";
 
@@ -1002,6 +1002,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const projectionEvent = detailsEvent && { ...detailsEvent, title: detailsEvent.agendaTitle ?? detailsEvent.title };
   const canManageAgenda = canManage && !!detailsEvent && !detailsEvent.agendaStatus?.locked && !detailsEvent.sharedAgendaSourceId && !detailsEvent.cancelledAt && !detailsEvent.importedFrom;
   const [cancellationEvent, setCancellationEvent] = useState<ServiceEvent | null>(null);
+  const [cancelScope, setCancelScope] = useState<"single" | "following" | "all">("single");
+  const [cancelSnapshot, setCancelSnapshot] = useState<ServiceEvent[]>([]);
+  const cancellationDates = serviceEditTargets(cancelSnapshot, cancellationEvent, cancelScope).filter(item => !item.cancelledAt);
+  const cancellationReady = cancellationDates.length > 0 && cancellationDates.every(item => !item.importedFrom && item.rosterRevision);
   const [cancellationSaving, setCancellationSaving] = useState(false);
   const [cancellationError, setCancellationError] = useState("");
   const reviewTrigger = useRef<{
@@ -1994,6 +1998,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
 
   function openEventCancellation(event: ServiceEvent) {
     setCancellationError("");
+    setCancelScope("single");
+    setCancelSnapshot(events.filter(item => item.id === event.id || (event.seriesId && item.seriesId === event.seriesId)));
     setCancellationEvent(event);
     setDetailsEvent(null);
     setAttachmentNavigation(null);
@@ -2007,9 +2013,9 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
 
   async function submitEventCancellation(submission: FormEvent<HTMLFormElement>) {
     submission.preventDefault();
-    if (!cancellationEvent || cancellationSaving) return;
+    if (!cancellationEvent || cancellationSaving || !cancellationReady) return;
     const fields = new FormData(submission.currentTarget);
-    const scope = fields.get("scope") ?? "single";
+    const scope = cancelScope;
     const reason = String(fields.get("reason") ?? "").trim();
     setCancellationError("");
     setCancellationSaving(true);
@@ -2017,7 +2023,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       const response = await fetch(`/api/events/${cancellationEvent.id}/cancel`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-department-id": departmentId },
-        body: JSON.stringify({ reason, scope }),
+        body: JSON.stringify({ reason, scope, reviewedEvents: cancellationDates.map(({ id, rosterRevision }) => ({ id, rosterRevision })) }),
       });
       const result = await response.json() as { error?: string; cancelledAt?: string; cancelledEventIds?: string[] };
       if (!response.ok) throw new Error(result.error ?? "Could not cancel the selected gatherings.");
@@ -3232,12 +3238,22 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           </div>
           <form onSubmit={(event) => void submitEventCancellation(event)}>
             {cancellationEvent.seriesId && <label>{translateModuleText("Cancel", eventTranslations, getActiveLanguage())}
-              <select name="scope" defaultValue="single">
+              <select name="scope" value={cancelScope} disabled={cancellationSaving}
+                onChange={change => { setCancelScope(change.currentTarget.value as typeof cancelScope); setCancellationError(""); }}>
                 <option value="single">{translateModuleText("This gathering", eventTranslations, getActiveLanguage())}</option>
                 <option value="following">{translateModuleText("This and following gatherings", eventTranslations, getActiveLanguage())}</option>
                 <option value="all">{translateModuleText("All gatherings in this series", eventTranslations, getActiveLanguage())}</option>
               </select>
             </label>}
+            <section className="cancellation-review">
+              <strong>{{ en: "Dates to cancel", de: "Abzusagende Termine", fr: "Dates à annuler", it: "Date da annullare" }[getActiveLanguage()]} ({cancellationDates.length})</strong>
+              <ol style={{ maxHeight: "24vh", overflowY: "auto" }}>{cancellationDates.map(item => <li key={item.id} data-no-translate>
+                {formatEventDate(item.eventDate)} · {eventTimeLabel(item)} · {item.title}
+              </li>)}</ol>
+              <CancellationImpact affected={cancellationDates} directory={staffNames} swaps={positionSwaps} />
+              {!cancellationReady && <p role="alert">{{ en: "Refresh the schedule to review eligible dates.", de: "Terminplan aktualisieren und Termine prüfen.",
+                fr: "Actualisez le planning pour vérifier les dates.", it: "Aggiorna il calendario per verificare le date." }[getActiveLanguage()]}</p>}
+            </section>
             <label>{translateModuleText("Cancellation reason", eventTranslations, getActiveLanguage())}
               <textarea name="reason" required maxLength={1000} rows={3} aria-describedby="cancel-event-help" />
             </label>
@@ -3245,7 +3261,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             {cancellationError && <p role="alert">{cancellationError}</p>}
             <div className="form-actions">
               <button className="button button-secondary" type="button" onClick={closeEventCancellation} disabled={cancellationSaving}>{translate("events.close")}</button>
-              <button className="button button-primary" type="submit" disabled={cancellationSaving}>{translateModuleText("Confirm cancellation", eventTranslations, getActiveLanguage())}</button>
+              <button className="button button-primary" type="submit" disabled={cancellationSaving || !cancellationReady}>{translateModuleText("Confirm cancellation", eventTranslations, getActiveLanguage())}</button>
             </div>
           </form>
         </section>

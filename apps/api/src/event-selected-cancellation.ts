@@ -2,6 +2,18 @@ import type { PoolClient } from "pg";
 
 export type SelectedCancellationEvent = { id: string; title: string; eventDate: string; startTime: string; rosterRevision?: string };
 
+export type CancellationReview = { id: string; rosterRevision: string };
+
+// Compare only active occurrences. Cancelled dates are not part of the update.
+export function matchesCancellationReview(review: CancellationReview[], locked: {
+  id: string; roster_revision: string; cancelled_at: Date | null;
+}[]) {
+  const current = locked.filter(row => !row.cancelled_at);
+  const expected = new Map(review.map(item => [item.id.toLowerCase(), item.rosterRevision]));
+  return expected.size === review.length && current.length === review.length &&
+    current.every(row => expected.get(row.id) === row.roster_revision);
+}
+
 // Called in the lifecycle transaction. Take all locks in the same order, then compare
 // the locked records with what the planner actually reviewed before writing anything.
 export async function lockSelectedCancellations(client: PoolClient, departmentId: string, anchor: string,

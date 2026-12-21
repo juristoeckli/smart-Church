@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { lockSelectedCancellations } from "../src/event-selected-cancellation.ts";
+import { lockSelectedCancellations, matchesCancellationReview } from "../src/event-selected-cancellation.ts";
 
 export async function checkSelectedCancellation(db) {
   const department = randomUUID();
@@ -19,6 +19,13 @@ export async function checkSelectedCancellation(db) {
     const { rows: reviewed } = await db.query(`SELECT id,title,event_date::text AS "eventDate",
       left(start_time::text,5) AS "startTime", extract(epoch FROM updated_at)::text AS "rosterRevision"
       FROM service_events WHERE id IN ($1,$2)`, [a.id,b.id]);
+    const locked = reviewed.map(row => ({ id: row.id, roster_revision: row.rosterRevision, cancelled_at: null }));
+    assert.ok(matchesCancellationReview(reviewed, [...locked].reverse()));
+    assert.ok(matchesCancellationReview(reviewed, [...locked, { id: c.id, cancelled_at: new Date() }]));
+    assert.ok(!matchesCancellationReview(reviewed, [...locked, { id: c.id, cancelled_at: null }]));
+    assert.ok(!matchesCancellationReview(reviewed, locked.slice(1)));
+    assert.ok(!matchesCancellationReview([reviewed[0], reviewed[0]], locked));
+    assert.ok(!matchesCancellationReview(reviewed, [{ ...locked[0], roster_revision: "changed" }, locked[1]]));
     assert.deepEqual(await lock(reviewed), [a.id,b.id].sort());
     await db.query("UPDATE service_events SET updated_at=updated_at+interval '1 microsecond' WHERE id=$1", [b.id]);
     assert.equal(await lock(reviewed), null);
