@@ -419,6 +419,11 @@ try {
     events[0].eventServices[0].isAccepted = isAccepted;
     const preview = await compare({admin:"yes"});
     assert.equal(preview.json().responsesUpdated,1,preview.body);
+    const counts = preview.json().roles.find(row => row.role === "Pastor").coverage;
+    for (const stage of ["source","saved","proposed"]) {
+      assert.equal(counts[stage][expected],stage === "saved" ? 0 : 1);
+      assert.equal(counts[stage][previous],stage === "saved" ? 1 : 0);
+    }
     assert.doesNotMatch(preview.body,/Recovered|92401|contactId|staffingRef|sourceAssigneeName/i);
     assert.deepEqual(await personal(viewer),[{name:"Pastor",status:previous}]);
     const applied = await refreshEvent();

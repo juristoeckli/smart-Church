@@ -20,7 +20,7 @@ window.fetch = async (url, options = {}) => {
       { role: "Predigt", category: "Programm", source: 2, saved: 1, proposed: 2, reviewReasons: { assigneeChanged: 1 } },
       { role: "Audio", category: url.includes("/c/staffing/") ? "Band" : "Tech", source: 1, saved: 1, proposed: 1,
         reviewReasons: url.includes("/c/staffing/") ? { assigneeChanged: 1 } : undefined,
-        coverage: { source: { assigned: 1 }, saved: url.includes("/c/staffing/") ? { assigned: 1 } : { vacant: 1, assigned: 0 }, proposed: url.includes("/c/staffing/") ? { unverified: 1 } : { vacant: 1 } } },
+        coverage: { source: { assigned: 1, pending: 1, accepted: 0 }, saved: url.includes("/c/staffing/") ? { assigned: 1 } : { vacant: 1, assigned: 0 }, proposed: url.includes("/c/staffing/") ? { unverified: 1 } : { vacant: 1 } } },
     ],
     sourcePositions: 3, savedPositions: 2, proposedPositions: 3,
     imported: 1, filled: 0, contactsLinked: 0, responsesUpdated: 0, redacted: 0, reviewRequired: 1,
@@ -87,6 +87,8 @@ async function check() {
   jumpButtons[0].click();
   if (JSON.stringify(singleJumps) !== "[[1,true]]" || calls.length !== 1) throw Error("Single service linked wrong slot");
   const audioCsv = exportRows("Export visible roles");
+  if (!rows()[0].textContent.includes("1 Pending") || !audioCsv[0].endsWith('"1","0","","","",""'))
+    throw Error("Missing source response totals " + audioCsv);
   if (audioCsv.length !== 1 || !audioCsv[0].includes('"Tech","Audio","1","1","","","1","0","1",""'))
     throw Error("Expected only audio with zero and missing coverage distinguished " + audioCsv);
   const refresh = () => [...document.querySelectorAll("button")].find(b => b.textContent.includes("Refresh ChurchTools"));

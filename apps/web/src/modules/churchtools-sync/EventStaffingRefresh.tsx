@@ -71,7 +71,14 @@ export async function refreshEventStaffing(eventId: string, departmentId: string
 
 export type StaffingRefreshReport = Awaited<ReturnType<typeof refreshEventStaffing>>;
 
-type Coverage = { assigned: number; vacant: number; unverified: number };
+type Coverage = { assigned: number; vacant: number; unverified: number; pending?: number; accepted?: number };
+
+function responseLabels() {
+  return {
+    en: ["Pending", "Accepted"], de: ["Angefragt", "Zugesagt"],
+    fr: ["En attente", "Accepté"], it: ["In attesa", "Accettato"]
+  }[getActiveLanguage()];
+}
 
 function coverageCell(total: number, coverage?: Coverage) {
   const [assigned, vacant, unverified] = {
@@ -80,8 +87,11 @@ function coverageCell(total: number, coverage?: Coverage) {
     fr: ["attribués", "vacants", "non vérifiés"],
     it: ["assegnati", "liberi", "non verificati"],
   }[getActiveLanguage()];
+  const [pending, accepted] = responseLabels();
   const details = coverage && [
     coverage.assigned && coverage.assigned + " " + assigned,
+    coverage.pending && coverage.pending + " " + pending,
+    coverage.accepted && coverage.accepted + " " + accepted,
     coverage.vacant && coverage.vacant + " " + vacant,
     coverage.unverified && coverage.unverified + " " + unverified,
   ].filter(Boolean).join(" · ");
@@ -222,10 +232,12 @@ export function StaffingCsv({ entries, t, batch = false }: {
       entry.event, row.category ?? "", row.role, ...stages.flatMap(stage => {
         const counts = row.coverage?.[stage];
         return [row[stage], counts?.assigned ?? "", counts?.vacant ?? "", counts?.unverified ?? ""];
-      }), staffingReviewReasons(row.reviewReasons).join(" · ")
+      }), staffingReviewReasons(row.reviewReasons).join(" · "),
+      ...stages.flatMap(stage => [row.coverage?.[stage]?.pending ?? "", row.coverage?.[stage]?.accepted ?? ""])
     ]));
     downloadServiceCsv("churchtools-staffing.csv", [
-      [t("Event"), t("Category"), t("Role"), ...columns, t("Needs review")], ...rows
+      [t("Event"), t("Category"), t("Role"), ...columns, t("Needs review"),
+        ...stages.flatMap(stage => responseLabels().map(label => labels[stage] + " · " + label))], ...rows
     ]);
   }
   return <button type="button" className="button button-secondary" onClick={download}>{batch ? multiple : single} (CSV)</button>;

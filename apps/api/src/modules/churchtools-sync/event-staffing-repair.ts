@@ -26,7 +26,7 @@ export type ChurchToolsStaffingCandidate = {
 
 export function compareStaffingRoles(incoming: readonly ChurchToolsStaffingCandidate[],
   saved: readonly StoredChurchToolsStaffingPosition[], proposed: readonly StoredChurchToolsStaffingPosition[], issues: ReadonlyMap<ChurchToolsStaffingCandidate, string>) {
-  const empty = () => ({ assigned: 0, vacant: 0, unverified: 0 });
+  const empty = () => ({ assigned: 0, vacant: 0, unverified: 0, pending: 0, accepted: 0 });
   const create = (role: string, category: string) => ({
     role, category, source: 0, saved: 0, proposed: 0,
     reviewReasons: {} as Record<string, number>,
@@ -42,7 +42,11 @@ export function compareStaffingRoles(incoming: readonly ChurchToolsStaffingCandi
     const coverage = row.coverage[side];
     if (unknown || !identifiableAssignment(slot)) coverage.unverified++;
     else if ([slot.contactId, slot.sourceAssigneeName, slot.sourcePastorName, slot.assigneeName, slot.guestAssigneeName]
-      .some(value => typeof value === "string" && value.trim())) coverage.assigned++;
+      .some(value => typeof value === "string" && value.trim())) {
+      coverage.assigned++;
+      if (slot.sourceResponseStatus === "accepted") coverage.accepted++;
+      if (slot.sourceResponseStatus === "pending") coverage.pending++;
+    }
     else coverage.vacant++;
     rows.set(key, row);
     return row;
