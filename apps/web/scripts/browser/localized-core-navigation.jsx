@@ -8,6 +8,8 @@ let language = "de";
 let dateTimeFormat = "DD.MM.YYYY HH:MM";
 let rejectPreference = false;
 const eventId = "00000000-0000-4000-8000-000000000002";
+const cueId = "00000000-0000-4000-8000-000000000004";
+const privateId = "00000000-0000-4000-8000-000000000005";
 const audioId = "00000000-0000-4000-8000-000000000003";
 let fileRequests = 0;
 let allowFiles = true;
@@ -30,7 +32,11 @@ window.fetch = async (input, options) => {
   }
   if (path === "/api/events" && location.hash.includes("/" + eventId)) return Response.json([{
     id: eventId, rosterRevision: allowFiles ? "1234567.123456" : undefined, canViewAttachments: allowFiles, title: "Linked service", eventDate: "2027-01-03", startTime: "10:00", endTime: "11:00",
-    kind: "service", location: "Hall", assetIds: [], timePlan: [],
+    kind: "service", location: "Hall", assetIds: [], timePlan: location.hash.includes("/cue/") ? [
+      { title: "Welcome", agendaItemId: audioId, durationMinutes: 1 },
+      { title: "Welcome", agendaItemId: cueId, durationMinutes: 2 },
+      { title: "Restricted", agendaItemId: privateId, songRestricted: true },
+    ] : [],
     positions: [hiddenRole ? { name: "" } : { name: "Audio", staffingRoleId: audioId, contactId: "me", canRespond: true, responseStatus: "pending" }],
   }]);
   if (path === "/api/departments") return Response.json([department]);
@@ -115,6 +121,8 @@ try {
   const memberLink = position.replace("1234567.123456", "role-" + audioId);
   const changedRole = memberLink.replace(audioId, eventId);
   const stale = position.replace("1234567.", "1234566.");
+  const cue = duty.replace("/duties/1", "/cue/" + cueId);
+  const restricted = cue.replace(cueId, privateId);
   const attachments = duty.replace("/duties/1", "/attachments");
   for (const [hash, target, key, denied, hidden] of [
     [duty, duty, "nav.events"],
@@ -125,6 +133,8 @@ try {
     [memberLink, memberLink, "nav.events", true],
     [changedRole, changedRole, "nav.events", true],
     [memberLink, memberLink, "nav.events", true, true],
+    [cue, cue, "nav.events"],
+    [restricted, restricted, "nav.events"],
     [attachments, attachments, "nav.events"],
     [attachments, attachments, "nav.events", true],
     ["#services-events", "#services-events", "nav.events"],
@@ -171,6 +181,22 @@ try {
     if (hidden && document.querySelector("#event-role-row-0")) throw Error("Hidden role exposed");
     if (hidden || hash === stale || hash === changedRole || (hash === position && denied)) await waitFor(() => document.activeElement.id === "event-detail-roles" &&
       document.body.textContent.includes("The linked position could not be verified"));
+    if (hash === cue) {
+      await waitFor(() => document.activeElement?.getAttribute("data-cue-index") === "1");
+      const original = copied;
+      document.activeElement.querySelector('button[aria-label^="Copy cue link"]').click();
+      await waitFor(() => copied !== original);
+      if (new URL(copied).hash !== cue || new URL(copied).search) throw Error("Incorrect cue URL");
+      location.hash = cue.replace(cueId, audioId);
+      await waitFor(() => document.activeElement?.getAttribute("data-cue-index") === "0");
+      location.hash = cue;
+      await waitFor(() => document.activeElement?.getAttribute("data-cue-index") === "1");
+      copied = original;
+    }
+    if (hash === restricted) {
+      await waitFor(() => document.body.textContent.includes("linked run-sheet item is unavailable"));
+      if (document.querySelector('tr[data-cue-index="2"] button[aria-label^="Copy cue link"]')) throw Error("Restricted link exposed");
+    }
     if (hash === attachments && !denied) {
       await waitFor(() => fileRequests === 1);
       if (![...document.querySelectorAll('button[aria-expanded=true]')].some(el => el.textContent.includes("Event attachments"))) throw Error("Attachments not open");

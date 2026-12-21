@@ -1,6 +1,6 @@
 const uuid = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
-const roleIdPattern = new RegExp("^" + uuid + "$", "i");
-const planHash = new RegExp("^#services-events/(" + uuid + ")/(" + uuid + ")(/positions(?:/[1-9][0-9]?/(?:[0-9]{1,16}(?:[.][0-9]{1,6})?|role-" + uuid + "))?|/attachments|/duties(?:/[1-9][0-9]?(?:,[1-9][0-9]?){0,39})?)?$", "i");
+const uuidPattern = new RegExp("^" + uuid + "$", "i");
+const planHash = new RegExp("^#services-events/(" + uuid + ")/(" + uuid + ")(/cue/" + uuid + "|/positions(?:/[1-9][0-9]?/(?:[0-9]{1,16}(?:[.][0-9]{1,6})?|role-" + uuid + "))?|/attachments|/duties(?:/[1-9][0-9]?(?:,[1-9][0-9]?){0,39})?)?$", "i");
 
 export function servicePlanLinkFromHash(hash: string) {
   const match = planHash.exec(hash);
@@ -11,6 +11,7 @@ export function servicePlanLinkFromHash(hash: string) {
   const dutyNumbers = destination?.startsWith("/duties/") ? destination.slice(8).split(",").map(Number) : undefined;
   if (dutyNumbers && (dutyNumbers.some(number => number > 40) || new Set(dutyNumbers).size !== dutyNumbers.length)) return null;
   return { departmentId: match[1].toLowerCase(), eventId: match[2].toLowerCase(),
+    ...(destination?.startsWith("/cue/") ? { linkedCueId: destination.slice(5) } : {}),
     ...(destination === "/positions" || position ? { openPositions: true } : {}),
     ...(position ? { positionLink: { number: Number(position[2]), ...(position[3].startsWith("role-") ? { roleId: position[3].slice(5) } : { revision: position[3] }) } } : {}),
     ...(destination === "/attachments" ? { openAttachments: true } : {}),
@@ -19,11 +20,16 @@ export function servicePlanLinkFromHash(hash: string) {
   };
 }
 
-function serviceEventUrl(currentUrl: string, departmentId: string, eventId: string, destination: "" | "/positions" | `/positions/${string}` | "/attachments" | "/duties" | `/duties/${string}`) {
+function serviceEventUrl(currentUrl: string, departmentId: string, eventId: string, destination: "" | `/cue/${string}` | "/positions" | `/positions/${string}` | "/attachments" | "/duties" | `/duties/${string}`) {
   const url = new URL(currentUrl);
   url.search = "";
   url.hash = "#services-events/" + departmentId + "/" + eventId + destination;
   return url.href;
+}
+
+export function serviceCueLinkUrl(currentUrl: string, departmentId: string, eventId: string, itemId: string) {
+  if (!uuidPattern.test(itemId)) return null;
+  return serviceEventUrl(currentUrl, departmentId, eventId, `/cue/${itemId}`);
 }
 
 export function servicePlanLinkUrl(currentUrl: string, departmentId: string, eventId: string, openAttachments = false): string {
@@ -31,12 +37,12 @@ export function servicePlanLinkUrl(currentUrl: string, departmentId: string, eve
 }
 
 export function visiblePositionRoleId(position?: { name: string; staffingRoleId?: string | null }) {
-  return position?.name && position.staffingRoleId && roleIdPattern.test(position.staffingRoleId)
+  return position?.name && position.staffingRoleId && uuidPattern.test(position.staffingRoleId)
     ? position.staffingRoleId.toLowerCase() : undefined;
 }
 
 export function servicePositionLinkUrl(currentUrl: string, departmentId: string, eventId: string, number: number, revision?: string, roleId?: string) {
-  const reference = roleId && roleIdPattern.test(roleId)
+  const reference = roleId && uuidPattern.test(roleId)
     ? "role-" + roleId.toLowerCase()
     : revision && /^[0-9]{1,16}(?:[.][0-9]{1,6})?$/.test(revision) ? revision : undefined;
   const valid = Number.isInteger(number) && number >= 1 && number <= 40 && reference;

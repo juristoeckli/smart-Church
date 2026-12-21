@@ -87,7 +87,7 @@ import { CalendarRosterSlots, CalendarStaffing, OwnCalendarDuty } from "./OwnCal
 import { SongTimingReview, FillSongDurations, fillMissingSongDurations, servicePlanSongPatch, UseArrangementDuration } from "./WorshipArrangementDuration";
 import { ServiceProjectionExports } from "./ServiceProjectionExports";
 import { ownCalendarAbsenceForDate, useOwnCalendarAbsences } from "./own-calendar-absences";
-import { servicePlanLinkUrl, servicePositionLinkUrl, visiblePositionRoleId } from "./service-plan-link";
+import { serviceCueLinkUrl, servicePlanLinkUrl, servicePositionLinkUrl, visiblePositionRoleId } from "./service-plan-link";
 import { subscribeRealtime } from "./realtime";
 import { buildOwnDutyRows, OwnDutyExports } from "./OwnDutyExports";
 import { DutyCalendarSubscription } from "./DutyCalendarSubscription";
@@ -875,7 +875,7 @@ export function ServicesEvents(props: Parameters<typeof LocationServicesEvents>[
   return <LocationServicesEvents {...props} />;
 }
 
-function LocationServicesEvents({ departmentId, accountId, departmentLocation, departmentTimeZone, csrfToken, contacts, canManage, canConfigureDutyReminders = false, worshipFileAccess, canViewChurchToolsAttachments = false, canViewChurchToolsArrangementFiles = false, canLookupSongSelect = false, onOpenCcliReport, canEmailStaff, canInviteEventChat, onOpenStaffProfile, onOpenAbsenceConflicts, onOpenEventChat, onOpenCalendarAppointment, onOpenSignupGroup, onOpenDescriptionReference, onNotice, linkedSongNavigation, songSearchNavigation, onLinkedSongHandled, linkedEventNavigation, onLinkedEventHandled }: { departmentId: string; accountId?: string; departmentLocation: string; departmentTimeZone: string; csrfToken: string; contacts: Contact[]; canManage: boolean; canConfigureDutyReminders?: boolean; worshipFileAccess?: { canUpload: boolean }; canViewChurchToolsAttachments?: boolean; canViewChurchToolsArrangementFiles?: boolean; canLookupSongSelect?: boolean; onOpenCcliReport?: () => void; canEmailStaff?: boolean; canInviteEventChat?: boolean; onOpenStaffProfile?: (id: string) => void; onOpenAbsenceConflicts?: (origin?: { id: string; title: string; eventDate: string }) => void; onOpenEventChat?: (conversationId: string) => void; onOpenCalendarAppointment?: (target: import("./module-registry").CalendarAppointmentTarget) => void; onOpenSignupGroup?: (groupId: string) => void; onOpenDescriptionReference?: (reference: EventDescriptionReference) => void; onNotice: (message: string) => void; linkedSongNavigation?: { id: string; requestId: number } | null; songSearchNavigation?: DirectorySearchNavigation; onLinkedSongHandled?: (requestId: number) => void; linkedEventNavigation?: { id: string; requestId: number; cueTarget?: import("./module-registry").EventCueTarget; roleTarget?: import("./module-registry").EventRoleTarget; openAttachments?: boolean; openDuties?: boolean; dutyNumbers?: number[]; positionLink?: { number: number; revision?: string; roleId?: string }; openPositions?: boolean } | null; onLinkedEventHandled?: (requestId: number) => void }) {
+function LocationServicesEvents({ departmentId, accountId, departmentLocation, departmentTimeZone, csrfToken, contacts, canManage, canConfigureDutyReminders = false, worshipFileAccess, canViewChurchToolsAttachments = false, canViewChurchToolsArrangementFiles = false, canLookupSongSelect = false, onOpenCcliReport, canEmailStaff, canInviteEventChat, onOpenStaffProfile, onOpenAbsenceConflicts, onOpenEventChat, onOpenCalendarAppointment, onOpenSignupGroup, onOpenDescriptionReference, onNotice, linkedSongNavigation, songSearchNavigation, onLinkedSongHandled, linkedEventNavigation, onLinkedEventHandled }: { departmentId: string; accountId?: string; departmentLocation: string; departmentTimeZone: string; csrfToken: string; contacts: Contact[]; canManage: boolean; canConfigureDutyReminders?: boolean; worshipFileAccess?: { canUpload: boolean }; canViewChurchToolsAttachments?: boolean; canViewChurchToolsArrangementFiles?: boolean; canLookupSongSelect?: boolean; onOpenCcliReport?: () => void; canEmailStaff?: boolean; canInviteEventChat?: boolean; onOpenStaffProfile?: (id: string) => void; onOpenAbsenceConflicts?: (origin?: { id: string; title: string; eventDate: string }) => void; onOpenEventChat?: (conversationId: string) => void; onOpenCalendarAppointment?: (target: import("./module-registry").CalendarAppointmentTarget) => void; onOpenSignupGroup?: (groupId: string) => void; onOpenDescriptionReference?: (reference: EventDescriptionReference) => void; onNotice: (message: string) => void; linkedSongNavigation?: { id: string; requestId: number } | null; songSearchNavigation?: DirectorySearchNavigation; onLinkedSongHandled?: (requestId: number) => void; linkedEventNavigation?: { id: string; requestId: number; cueTarget?: import("./module-registry").EventCueTarget; roleTarget?: import("./module-registry").EventRoleTarget; openAttachments?: boolean; openDuties?: boolean; dutyNumbers?: number[]; linkedCueId?: string; positionLink?: { number: number; revision?: string; roleId?: string }; openPositions?: boolean } | null; onLinkedEventHandled?: (requestId: number) => void }) {
   const staffNames = useMemo(() => staffingDirectory(contacts), [contacts]);
   const [eventRecords, setEvents] = useState<ServiceEvent[]>([]);
   const events = useMemo(() => eventRecords.map(event => withVisiblePastors(event, staffNames, isPastorServiceRole)), [eventRecords, staffNames]);
@@ -1032,6 +1032,21 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     destination?.scrollIntoView({ block: "center" });
   }, [roleJump, detailsEvent]);
   const agendaNavigator = useRef<AgendaNavigator>(null);
+  const [sharedCue, setSharedCue] = useState<{ eventId: string; itemId: string } | null>(null);
+  useEffect(() => {
+    const pending = sharedCue;
+    if (!pending || detailsEvent?.id !== pending.eventId) return;
+    setSharedCue(null);
+    const matches = detailsEvent.timePlan?.flatMap((item, index) =>
+      item.agendaItemId?.toLowerCase() === pending.itemId && !item.songRestricted && !item.isSectionHeading ? [index] : []) ?? [];
+    if (!detailsEvent.cancelledAt && matches.length === 1 && agendaNavigator.current) {
+      agendaNavigator.current.show(matches[0], undefined, "link");
+    } else {
+      document.getElementById("event-detail-agenda")?.focus();
+      onNotice({ en: "The linked run-sheet item is unavailable.", de: "Der verlinkte Ablaufpunkt ist nicht verfügbar.",
+        fr: "L’élément du déroulé est indisponible.", it: "La voce della scaletta non è disponibile." }[getActiveLanguage()]);
+    }
+  }, [detailsEvent, sharedCue]);
   const calendarCue = useRef<{ eventId: string; cue: import("./module-registry").EventCueTarget } | null>(null);
   useEffect(() => {
     const pending = calendarCue.current;
@@ -1122,6 +1137,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     if (!linkedEventNavigation || isLoading || loadError || eventsDepartmentId !== departmentId) return;
     const target = events.find((event) => event.id === linkedEventNavigation.id);
     if (target) {
+      setSharedCue(linkedEventNavigation.linkedCueId ? { eventId: target.id, itemId: linkedEventNavigation.linkedCueId } : null);
       calendarCue.current = linkedEventNavigation.cueTarget ? { eventId: target.id, cue: linkedEventNavigation.cueTarget } : null;
       setDetailsEvent(target);
       const link = linkedEventNavigation.positionLink;
@@ -2310,6 +2326,14 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     fr: ["Copier le lien des pièces jointes", "Lien copié. Les destinataires doivent avoir accès.", "Impossible de copier le lien des pièces jointes."],
     it: ["Copia link agli allegati", "Link copiato. I destinatari devono avere accesso.", "Impossibile copiare il link agli allegati."],
   }[getActiveLanguage()];
+  async function copyCueLink(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      onNotice({ en: "Cue link copied.", de: "Link zum Ablaufpunkt kopiert.", fr: "Lien de l’élément copié.", it: "Link alla voce copiato." }[getActiveLanguage()]);
+    } catch {
+      onNotice({ en: "Could not copy cue link.", de: "Kopieren fehlgeschlagen.", fr: "Échec de la copie.", it: "Copia non riuscita." }[getActiveLanguage()]);
+    }
+  }
   async function copyPositionLink(event: ServiceEvent, number: number) {
     try {
       await navigator.clipboard.writeText(servicePositionLinkUrl(window.location.href, departmentId, event.id, number, event.rosterRevision, visiblePositionRoleId(event.positions?.[number - 1])));
@@ -3172,6 +3196,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         const assignees = servicePlanPeople(item, detailsEvent.positions ?? [], contacts);
         const responsibilityText = servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, detailsEvent.positions ?? [], contacts).map(name => staffingPlaceholder(name) ?? name));
         const songDetails = song && servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage());
+        const cueUrl = eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && !item.isSectionHeading && !item.songRestricted && item.agendaItemId
+          ? serviceCueLinkUrl(window.location.href, departmentId, detailsEvent.id, item.agendaItemId) : null;
         return { itemId: item.agendaItemId, title: item.title, section, time, isHeading: item.isSectionHeading,
           restricted: item.songRestricted,
           searchDetails: item.songRestricted ? undefined : [item.notes, songDetails, responsibilityText, ...assignees.map(person => person.name)].filter(Boolean).join(" "),
@@ -3181,7 +3207,9 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           mine: matchesMyCue(item), roles: item.songRestricted || item.isSectionHeading ? [] : roles,
           duration: item.isSectionHeading ? formatHeadingDuration(detailsHeadingDurations.get(index) ?? 0)
             : item.durationMinutes !== undefined ? `${item.durationMinutes} ${translate("events.minuteSuffix")}` : "",
-          item: <><strong>{item.title}</strong>{item.notes && <small>{item.notes}</small>}{song && <small><button type="button" className="staffing-person-link" data-no-translate onClick={() => {
+          item: <><strong>{item.title}</strong>{cueUrl && <button type="button" className="icon-button"
+            aria-label={{ en: "Copy cue link", de: "Link zum Ablaufpunkt kopieren", fr: "Copier le lien de l’élément", it: "Copia link alla voce" }[getActiveLanguage()] + " · " + item.title}
+            onClick={() => void copyCueLink(cueUrl)}><Link2 size={14} /></button>}{item.notes && <small>{item.notes}</small>}{song && <small><button type="button" className="staffing-person-link" data-no-translate onClick={() => {
             openServiceSong(detailsEvent.id, song.id, item.arrangementUnavailable ? null : arrangement?.id ?? item.arrangementId, false, undefined, item);
           }}>{songDetails}</button>
             {chart && <a className="icon-button" href={chart} target="_blank" rel="noreferrer" title={translate("events.chartLink")}

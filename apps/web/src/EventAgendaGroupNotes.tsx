@@ -33,7 +33,7 @@ const printLabels = {
 const maximumColumns = 20;
 const noteKey = (id: string, key: string) => id + ":" + key;
 
-export type AgendaNavigator = { show: (index: number, trigger: HTMLButtonElement | undefined, origin?: "staffing" | "song") => void };
+export type AgendaNavigator = { show: (index: number, trigger: HTMLButtonElement | undefined, origin?: "staffing" | "song" | "link") => void };
 
 export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, departmentId, csrfToken, rows, t, title, context, noteView }: {
   reminders?: { positions: readonly { name: string; contactId?: string }[]; eligible: Set<number>; prepare: (slots: Set<number>) => void };
@@ -68,7 +68,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     it: ["Cerca nella scaletta e nelle note visibili", "Risultati della ricerca"],
   }[getActiveLanguage()];
   const [assignment, setAssignment] = useState("");
-  const [jump, setJump] = useState<{ index: number; trigger: HTMLButtonElement | undefined; origin: "staffing" | "song"; restore?: { query: string; notesOnly: typeof notesOnly; assignment: string } }>();
+  const [jump, setJump] = useState<{ index: number; trigger: HTMLButtonElement | undefined; origin: "staffing" | "song" | "link"; restore?: { query: string; notesOnly: typeof notesOnly; assignment: string } }>();
   useLayoutEffect(() => {
     if (!jump) return;
     const row = table.current?.querySelector<HTMLTableRowElement>(`tr[data-cue-index="${jump.index}"]`);
@@ -87,7 +87,8 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
       const list = target.closest("details");
       if (list) list.open = true;
       target.focus();
-    } else document.querySelector<HTMLElement>(jump?.origin === "staffing" ? "#event-detail-roles" : "#event-detail-songs summary")?.focus();
+    } else if (jump?.origin === "link") document.getElementById("event-detail-agenda")?.focus();
+    else document.querySelector<HTMLElement>(jump?.origin === "staffing" ? "#event-detail-roles" : "#event-detail-songs summary")?.focus();
   }
   const [view, all, withNotes, empty] = viewLabels[getActiveLanguage()];
   const [payload, setPayload] = useState<NotesPayload>();
@@ -433,7 +434,9 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     </div>
     {filtered && !visible.size && <p role="status">{assignment || terms.length ? none : empty}</p>}
     {jump && <button type="button" className="button button-secondary" onClick={returnToSource}>
-      {jump.origin === "staffing"
+      {jump.origin === "link"
+        ? ({ en: "Back to run sheet", de: "Zurück zum Ablauf", fr: "Retour au déroulé", it: "Torna alla scaletta" })[getActiveLanguage()]
+        : jump.origin === "staffing"
         ? ({ en: "Back to staffing", de: "Zurück zur Besetzung", fr: "Retour aux affectations", it: "Torna agli incarichi" })[getActiveLanguage()]
         : ({ en: "Back to song list", de: "Zurück zur Liedliste", fr: "Retour aux chants", it: "Torna ai brani" })[getActiveLanguage()]}
     </button>}
