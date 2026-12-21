@@ -13,7 +13,7 @@ const event = { id: "current", title: "Gathering", eventDate: today, kind: "serv
 window.fetch = async (url, options) => {
   if (options?.method && options.method !== "GET") throw Error("Unexpected write");
   if (url === "/api/events") return Response.json([event,
-    { ...event, id: "other", title: "Next gathering", eventDate: next.toISOString().slice(0, 10), positions: [audio] }]);
+    { ...event, id: "other", title: "Next gathering", eventDate: next.toISOString().slice(0, 10), positions: [{ ...audio, responseStatus: "accepted" }, audio] }]);
   if (url.includes("agenda-group-notes")) return Response.json({ ownerId: event.id, columns: [], columnOptions: [], notes: [], importedNotes: [] });
   return Response.json([]);
 };
@@ -39,6 +39,9 @@ async function test() {
   const filters = document.querySelectorAll(".event-toolbar-main .event-duty-quick-filters button");
   filters[1].click();
   await waitFor(() => calendar().textContent.includes("My duties (2)"));
+  const badge = selector => calendar().querySelector(".schedule-calendar-event .schedule-calendar-own-duty " + selector)?.textContent;
+  if (!badge(".is-requested")?.includes("Audio") || !badge(".is-confirmed")?.includes("Band") ||
+      badge(".is-requested").includes("Band")) throw Error("Roles did not match their replies");
   calendar().querySelector('input[type="checkbox"]').click();
   await new Promise(resolve => setTimeout(resolve, 50));
   exportButton().click();
@@ -53,9 +56,11 @@ async function test() {
   move(2);
   const nextMonth = next.toISOString().slice(0, 7);
   await waitFor(() => calendar().textContent.includes(nextMonth + " · My duties (1)"));
+  if (!calendar().querySelector(".schedule-calendar-day:not(.is-outside) .is-requested")?.textContent.includes("Audio #2"))
+    throw Error("Duplicate duty lost original roster number");
   exportButton().click();
   const nextCsv = await blob.text();
-  if (!nextCsv.includes("Next gathering") || nextCsv.includes('"Gathering"') || !filename.includes(nextMonth))
+  if (!nextCsv.includes("Audio #2") || nextCsv.includes("Audio #1") || !nextCsv.includes("Next gathering") || nextCsv.includes('"Gathering"') || !filename.includes(nextMonth))
     throw Error("Month navigation did not refresh export");
   move(0);
   await waitFor(() => calendar().textContent.includes(today.slice(0, 7) + " · My duties (1)"));

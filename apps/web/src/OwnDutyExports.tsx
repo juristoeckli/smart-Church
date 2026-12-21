@@ -16,12 +16,19 @@ type OwnDuty = {
   cues: string[];
 };
 
+export function personalRoleLabel(event: ServiceEvent, position: ServicePosition, index: number) {
+  const key = position.name.trim().normalize("NFC").toLowerCase();
+  const duplicate = event.positions?.some((other, otherIndex) => otherIndex !== index && other.canRespond
+    && other.name.trim().normalize("NFC").toLowerCase() === key);
+  return duplicate ? position.name + " #" + (index + 1) : position.name;
+}
+
 export function buildOwnDutyRows(events: readonly ServiceEvent[], matchesPosition: (position: ServicePosition) => boolean, pendingOnly: boolean, formatTime: (event: ServiceEvent) => string): OwnDuty[] {
   return events.flatMap((event) => {
     if (pendingOnly && event.cancelledAt) return [];
     const plan = event.timePlan ?? [];
     let roleCues: ReturnType<typeof runSheetRoleCues> | undefined;
-    return (event.positions ?? []).flatMap((position) => {
+    return (event.positions ?? []).flatMap((position, index) => {
       if (!position.canRespond || !position.contactId || !matchesPosition(position)) return [];
       const status = position.responseStatus ?? position.sourceResponseStatus ?? "pending";
       if (pendingOnly && status !== "pending") return [];
@@ -39,7 +46,7 @@ export function buildOwnDutyRows(events: readonly ServiceEvent[], matchesPositio
         event: event.title,
         time: formatTime(event),
         location: [event.location, event.room].filter(Boolean).join(" · "),
-        role: position.name,
+        role: personalRoleLabel(event, position, index),
         cues: status !== "declined" && roleCues ? roleCues(position.name).map(cue => cue.label) : [],
         status: status === "accepted" ? "Confirmed" : status === "declined" ? "Declined" : "Requested",
         cancelled: Boolean(event.cancelledAt),

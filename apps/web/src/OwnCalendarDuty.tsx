@@ -1,6 +1,7 @@
 import type { ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { getActiveLanguage, translate } from "./i18n";
 import { matchesTeamStaffing } from "./staffing-directory";
+import { personalRoleLabel } from "./OwnDutyExports";
 import "./calendar-staffing.css";
 
 const labels = {
@@ -27,12 +28,17 @@ export function CalendarStaffing({ event, matches }: {
 
 export function OwnCalendarDuty({ event, matches }: { event: ServiceEvent; matches?: (position: ServicePosition) => boolean }) {
   if (event.cancelledAt) return null;
-  const own = event.positions?.filter(position => position.canRespond && (!matches || matches(position))) ?? [];
-  const confirmed = own.some((position) => (position.responseStatus ?? position.sourceResponseStatus) === "accepted");
-  const requested = own.some((position) => (position.responseStatus ?? position.sourceResponseStatus ?? "pending") === "pending");
-  if (!confirmed && !requested) return null;
-  return <span className="schedule-calendar-own-duty">
-    {confirmed && <span className="is-confirmed">{translate("events.ownDutyConfirmed")}</span>}
-    {requested && <span className="is-requested">{translate("events.ownDutyRequested")}</span>}
-  </span>;
+  const duties = (event.positions ?? []).flatMap((position, index) =>
+    position.canRespond && (!matches || matches(position)) ? [{ position, index }] : []);
+  const badges = (["accepted", "pending", "declined"] as const).map(status => {
+    if (!matches && status === "declined") return null;
+    const roles = duties.filter(({ position }) => (position.responseStatus ?? position.sourceResponseStatus ?? "pending") === status);
+    if (!roles.length) return null;
+    const names = roles.map(({ position, index }) => personalRoleLabel(event, position, index)).join(", ");
+    const label = status === "accepted" ? translate("events.ownDutyConfirmed")
+      : status === "pending" ? translate("events.ownDutyRequested") : translate("events.declined");
+    return <span key={status} className={status === "accepted" ? "is-confirmed" : status === "pending" ? "is-requested" : "is-declined"}
+      title={label + " · " + names}>{label}{matches && <> · <bdi data-no-translate>{names}</bdi></>}</span>;
+  });
+  return badges.some(Boolean) ? <span className="schedule-calendar-own-duty">{badges}</span> : null;
 }
