@@ -196,11 +196,15 @@ async function test() {
     throw Error("Invalid duty link parsing");
   const link = servicePlanLinkFromHash(baseLink + "/3,2");
   if (!link?.openDuties || link.dutyNumbers.join() !== "3,2") throw Error("Missing reminder slots");
-  const own = { name: "Audio", canRespond: true, responseStatus: "pending" };
+  const own = { name: "Audio", category: "Production", canCommentOnConfirmation: true, canRespond: true, responseStatus: "pending" };
   window.fetch = async (url, options) => {
     if (options?.method && options.method !== "GET") throw Error("Unexpected response");
+    if (url.includes("agenda-group-notes")) return Response.json({ ownerId: id, canManage: false, columns: [], columnOptions: [], notes: [], importedNotes: [] });
     return Response.json(url === "/api/events" ? [{ ...service, id, eventDate: "2099-06-01", kind: "service",
-      assetIds: [], positions: [own, { ...own, canRespond: false, name: "Other" }, own] }] : []);
+      assetIds: [], timePlan: [{ title: "Setup", isSectionHeading: true },
+        { title: "Sound check", startTime: "09:45", durationMinutes: 5, responsiblePositions: ["audio", "Audio"] },
+        { title: "Hidden track", position: "Audio", songRestricted: true },
+        { title: "Piano only", position: "Band" }], positions: [own, { ...own, canRespond: false, name: "Other" }, own] }] : []);
   };
   const member = createRoot(document.getElementById("root"));
   member.render(<ServicesEvents departmentId={id} departmentLocation="Hall" departmentTimeZone="Europe/Zurich"
@@ -212,6 +216,24 @@ async function test() {
   if (items.length !== 2 || !items[0].textContent.includes("Audio · #3") || !items[0].querySelector("mark") ||
       items[1].querySelector("mark") || panel.textContent.includes("Other") || !panel.querySelector('[role="status"]'))
     throw Error("Wrong reminder targets " + panel?.textContent);
+  const request = items[0];
+  const cueLinks = request.querySelectorAll("details button");
+  if (cueLinks.length !== 1 || !cueLinks[0].textContent.includes("Setup · Sound check") ||
+      !request.textContent.includes("Production") || /Hidden track|Piano only/.test(request.textContent))
+    throw Error("Unexpected duty cues " + request.textContent);
+  [...request.querySelectorAll("button")].find(el => el.textContent === "Accept").click();
+  await tick();
+  const comment = request.querySelector("textarea");
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(comment, "I can help");
+  comment.dispatchEvent(new Event("input", { bubbles: true }));
+  request.querySelector("summary").click();
+  cueLinks[0].click();
+  await tick();
+  if (document.activeElement.dataset.cueIndex !== "1") throw Error("Missed requested duty cue");
+  document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await tick();
+  if (document.activeElement !== cueLinks[0] || request.querySelector("textarea")?.value !== "I can help")
+    throw Error("Lost duty request focus or confirmation comment");
   member.unmount();
   document.body.textContent = "PASS roster qualifications";
 }

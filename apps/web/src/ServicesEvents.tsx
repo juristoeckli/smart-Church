@@ -705,7 +705,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
     ? <EventStaffingRefresh eventId={event.id} departmentId={props.departmentId} csrfToken={props.csrfToken}
         onRefreshed={props.onRefreshed} t={translateEventText} />
     : null;
-  if (!positions.some(position => position.name)) return <>{props.openDuties && <MyDutyRequests event={event} dutyNumbers={props.dutyNumbers} onRespond={props.onRespondPosition} />}<section className="event-details-section">
+  if (!positions.some(position => position.name)) return <>{props.openDuties && <MyDutyRequests event={event} roleItems={props.cueStaffing.items} dutyNumbers={props.dutyNumbers} onRespond={props.onRespondPosition} />}<section className="event-details-section">
     <h3 id="event-detail-roles" tabIndex={-1}>{translate("events.positions")}</h3>
     <p>{event.importedFrom === "churchtools" ? "No staffing positions were imported from ChurchTools for this event." : "No staffing positions are recorded for this event."}</p>
     {staffingRefresh}
@@ -741,7 +741,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
     }
     setRoleIndex(index);
   }
-  return <>{props.openDuties && <MyDutyRequests event={event} dutyNumbers={props.dutyNumbers} onRespond={props.onRespondPosition} />}<section className="event-details-section">
+  return <>{props.openDuties && <MyDutyRequests event={event} roleItems={props.cueStaffing.items} dutyNumbers={props.dutyNumbers} onRespond={props.onRespondPosition} />}<section className="event-details-section">
     <h3 id="event-detail-roles" tabIndex={-1}>{translate("events.positions")}</h3>
     <ul>{orderStaffingPositions(positions).map(({ position, index }) => {
       if (!position.name) return null;
@@ -795,7 +795,12 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
   </section></>;
 }
 
-function MyDutyRequests({ event, onRespond, dutyNumbers }: { event: ServiceEvent; onRespond: RespondToDuty; dutyNumbers?: number[] }) {
+function MyDutyRequests({ event, onRespond, dutyNumbers, roleItems }: {
+  event: ServiceEvent;
+  onRespond: RespondToDuty;
+  dutyNumbers?: number[];
+  roleItems: ReturnType<typeof useRunSheetStaffing>["items"];
+}) {
   const sectionRef = useRef<HTMLElement>(null);
   const [busyPosition, setBusyPosition] = useState<number | null>(null);
   const [draft, setDraft] = useState<{ index: number; name: string; contactId?: string; status: "accepted" | "declined" }>();
@@ -828,6 +833,8 @@ function MyDutyRequests({ event, onRespond, dutyNumbers }: { event: ServiceEvent
       return <li key={positionIndex}>
         <strong data-no-translate>{position.name} · #{positionIndex + 1}</strong>
         {linked.has(positionIndex + 1) && <mark>{referenced}</mark>}
+        {position.category && <small data-no-translate>{position.category}</small>}
+        {roleItems(position.name)}
         <div className="form-actions">
           <button className="button button-primary" type="button" disabled={busyPosition !== null || Boolean(commentMode)}
             onClick={() => position.canCommentOnConfirmation
