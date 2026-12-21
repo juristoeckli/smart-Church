@@ -139,8 +139,10 @@ async function test() {
     field.value = target;
     field.dispatchEvent(new Event("change", { bubbles: true }));
   };
-  await chooseLink("Ton", "audio");
-  await chooseLink("Bild", "video");
+  (await waitFor(() => button("Select suggested links (2)"))).click();
+  await waitFor(() => button("Link selected roles (2)"));
+  if (linkedPlan !== originalPlan || document.querySelector('select[aria-label$="· Ton"]').value !== "audio" ||
+      document.querySelector('select[aria-label$="· Bild"]').value !== "video") throw Error("Unreviewed suggestions changed plan");
   (await waitFor(() => button("Link selected roles (2)"))).click();
   const undoLinks = await waitFor(() => button("Undo role link"));
   if (linkedPlan[0].responsiblePositions.join() !== "Audio,Video" || linkedPlan[0].responsibilityText !== "[Audio] [Video]" ||
@@ -153,6 +155,17 @@ async function test() {
   await waitFor(() => button("Undo role link"));
   renderLinks(linkedPlan, [...roster, {name:"Stage"}]);
   await waitFor(() => !button("Undo role link"));
+  root.render(<MissingRunSheetRoles key="aliases" plan={[
+    {title:"Start", responsiblePositions:["Ton", "Bild", "Piano", "Ton 2", "Kamera", "Predigt"]},
+  ]} positions={["Audio","Sound","Video","Drums","Camera","Pastor"].map(name => ({name}))}
+    catalog={catalog} onChange={()=>{}} onRelink={()=>{throw Error("Unexpected automatic link");}} />);
+  await waitFor(() => button("Select suggested links (2)"));
+  await chooseLink("Bild", "sound");
+  (await waitFor(() => button("Select suggested links (1)"))).click();
+  await waitFor(() => button("Link selected roles (2)"));
+  for (const [name, expected] of [["Ton",""], ["Bild","sound"], ["Kamera","camera"], ["Piano",""], ["Ton 2",""], ["Predigt",""]]) {
+    if (document.querySelector('select[aria-label$="· ' + name + '"]').value !== expected) throw Error("Wrong role suggestion " + name);
+  }
   root.unmount();
   document.body.textContent = "PASS agenda role copy";
 }

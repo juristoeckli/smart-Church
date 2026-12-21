@@ -5,6 +5,23 @@ import { effectiveServicePlanRoles, roleKey } from "./service-plan-responsibilit
 import type { ServiceStaffingRole } from "./StaffingRoleCatalog";
 import { getActiveLanguage, translate } from "./i18n";
 
+// Search families also group distinct duties (e.g. camera and projection).
+// Only suggest whole-name equivalents, keeping numbered and combined roles separate.
+const roleAliases = [
+  ["audio", "ton", "tontechnik", "sound", "sonorisation", "tecnico audio"],
+  ["video", "bild", "bildtechnik", "videotechnik", "vidéo"],
+  ["camera", "kamera", "caméra", "telecamera"],
+  ["projection", "projektion", "proiezione"],
+  ["livestream", "live stream", "live-stream", "streaming"],
+  ["moderation", "modération", "moderazione", "moderator", "moderatorin"],
+  ["predigt", "prediger", "predigerin", "preaching", "preacher", "prédication", "predicazione"],
+  ["pastor", "pastorin", "pfarrer", "pfarrerin", "pasteur", "pasteure", "pastore"],
+  ["piano", "klavier", "pianoforte"],
+  ["guitar", "gitarre", "guitare", "chitarra"],
+  ["drums", "schlagzeug", "batterie", "batteria"],
+  ["choir", "chor", "chorale", "coro"],
+];
+
 export function runSheetVacancy(name: string, role?: ServiceStaffingRole, template = false): ServicePosition {
   return role
     ? { name: role.name, category: role.category, staffingRoleId: role.id, ...(template ? {} : { onlyAssignFromGroups: role.onlyAssignFromGroups }) }
@@ -72,6 +89,16 @@ export function MissingRunSheetRoles({ plan, positions, catalog, onChange, onRel
     en: "Link selected roles", de: "Ausgewählte Dienste verknüpfen",
     fr: "Associer les rôles sélectionnés", it: "Collega i ruoli selezionati",
   }[getActiveLanguage()];
+  const suggestLabel = {
+    en: "Select suggested links", de: "Vorgeschlagene Verknüpfungen auswählen",
+    fr: "Sélectionner les associations proposées", it: "Seleziona i collegamenti suggeriti",
+  }[getActiveLanguage()];
+  const suggestions = [...missing].flatMap(([key, { name }]) => {
+    if (existing.has(targets.get(key) ?? "")) return [];
+    const group = roleAliases.find(names => names.includes(key));
+    const matches = group?.filter(alias => existing.has(alias));
+    return matches?.length === 1 ? [{ name, target: existing.get(matches[0])! }] : [];
+  });
   const links = [...missing].flatMap(([key, { name }]) => {
     const target = existing.get(targets.get(key) ?? "");
     return target ? [{ name, target }] : [];
@@ -92,6 +119,14 @@ export function MissingRunSheetRoles({ plan, positions, catalog, onChange, onRel
       setUndo(undefined);
     }}>{restore} · <span data-no-translate>{undo.summary}</span></button>}
     {missing.size > 0 && <strong>{heading} ({missing.size})</strong>}
+    {onRelink && suggestions.length > 0 && <div className="form-actions">
+      <button type="button" className="button button-secondary" onClick={() => {
+        const next = new Map(targets);
+        for (const { name, target } of suggestions) next.set(roleKey(name), roleKey(target));
+        setTargets(next);
+      }}>{suggestLabel} ({suggestions.length})</button>
+      <span data-no-translate>{describe(suggestions)}</span>
+    </div>}
     {onRelink && links.length > 1 && <div className="form-actions">
       <button type="button" className="button button-secondary" onClick={() => relink(links)}>
         {applyLinks} ({links.length})
