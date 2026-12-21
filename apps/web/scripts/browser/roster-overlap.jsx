@@ -1,6 +1,7 @@
 import "./text-download.mjs";
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { RunSheetRoleReview } from "../../src/RunSheetRoleReview";
 import { StaffingRosterMatrix, buildStaffingMatrix } from "../../src/StaffingRosterMatrix";
 
 const role = { contactId: "person", name: "Audio", category: "Tech" };
@@ -482,6 +483,30 @@ async function check() {
     throw Error("Failed to switch to the same role vacancy");
   bulkButton("Export selected positions").click();
   if ((await csv.text()).includes("Declined")) throw Error("Export retained a switched decline");
+  const plan = [
+    { title: "Opening", position: "Audio", durationMinutes: 4 },
+    { title: "Sermon", position: "Pastor", responsiblePositions: ["pastor"], agendaItemId: "sermon", durationMinutes: 15 },
+    { title: "Closing", responsiblePositions: ["PASTOR"], durationMinutes: 2 },
+    { title: "Hidden", position: "Hidden role", songRestricted: true },
+    { title: "Section", position: "Section role", isSectionHeading: true }
+  ];
+  let edited;
+  root.render(<RunSheetRoleReview events={[{ ...early, positions: [{name:" audio "}], timePlan:plan },
+    { ...imported, positions:[], timePlan:plan }, { ...late, cancelledAt:"2026-10-01", timePlan:plan }]}
+    formatDate={date => date} onOpenCue={(event, cue) => { openedCue = [event.id, cue]; }} onEdit={event => { edited = event.id; }} />);
+  await pause();
+  const gaps = document.querySelector(".run-sheet-role-review");
+  gaps.open = true;
+  if (gaps.querySelectorAll("li").length !== 3 || /Hidden|Section|Late/.test(gaps.textContent)) throw Error("Wrong missing positions");
+  const gapRole = gaps.querySelector("select");
+  gapRole.value = [...gapRole.options].find(option => option.textContent === "Pastor").value;
+  gapRole.dispatchEvent(new Event("change", {bubbles:true}));
+  await pause();
+  if (gaps.querySelectorAll("li").length !== 2 || gaps.querySelectorAll(".staffing-person-link").length !== 4 ||
+      gaps.querySelectorAll(".button-secondary").length !== 1) throw Error("Wrong imported or repeated cue handling");
+  gaps.querySelector(".staffing-person-link").click();
+  gaps.querySelector(".button-secondary").click();
+  if (openedCue[0] !== "a" || openedCue[1].agendaItemId !== "sermon" || edited !== "a") throw Error("Wrong review action");
   document.body.textContent = "PASS roster overlaps";
 }
 check().catch(error => { document.body.textContent = String(error); });

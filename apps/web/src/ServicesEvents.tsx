@@ -38,6 +38,7 @@ import { mergeModuleTranslationOverrides } from "./modules/ui-translation-overri
 import { ArrangementRepair } from "./ArrangementRepair";
 import { PlanArrangementPicker, WorshipPlanning } from "./WorshipPlanning";
 import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEditor";
+import { RunSheetRoleReview } from "./RunSheetRoleReview";
 import { MissingRunSheetRoles } from "./MissingRunSheetRoles";
 import { scheduledRoleCues, useRunSheetStaffing } from "./RunSheetStaffing";
 import { ServicePlanPeople } from "./ServicePlanPeople";
@@ -1075,6 +1076,12 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   }, [detailsEvent]);
   const reminderComposer = useRef<(slots: Set<number>) => void>(null);
   const cueStaffing = useRunSheetStaffing(detailsEvent, detailsItemTime, (index, trigger) => agendaNavigator.current?.show(index, trigger, "staffing"));
+  const openRosterCue: import("./StaffingCoverage").OpenRosterCue = (event, cue, teamFocus) => {
+    if (teamFocus) noteView(event).setFocus(teamFocus);
+    calendarCue.current = { eventId: event.id, cue };
+    setDutyLink(null);
+    setDetailsEvent(event);
+  };
   function openRosterSlot(event: ServiceEvent, index: number) {
     const snapshot = event.positions?.[index];
     if (snapshot) setRoleJump({ id: event.id, target: { roleNumber: index + 1, snapshot } });
@@ -2901,12 +2908,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             qualifications={volunteerQualifications} today={today} onOpenSlot={openRosterSlot} onReview={setQualificationManagerOpen} />}
           {!detailsEvent && <EventStaffingSubscriptions positionRoles={dutyRosterEvents.flatMap(event => (event.positions ?? []).filter(dutyPositionMatches))}
             watch={staffingRoleWatches} />}
-          <StaffingRosterMatrix onOpenCue={(event, cue, teamFocus) => {
-            if (teamFocus) noteView(event).setFocus(teamFocus);
-            calendarCue.current = { eventId: event.id, cue };
-            setDutyLink(null);
-            setDetailsEvent(event);
-          }} onPendingDraft={canEmailStaff ? preparePendingDraft : undefined} renderPlanner={(roleId, dates, fixedSlots) => {
+          <RunSheetRoleReview key={departmentId} events={dutyRosterEvents} formatDate={formatEventDate} onOpenCue={openRosterCue} onEdit={openEditModal} />
+          <StaffingRosterMatrix onOpenCue={openRosterCue} onPendingDraft={canEmailStaff ? preparePendingDraft : undefined} renderPlanner={(roleId, dates, fixedSlots) => {
             const role = staffingRoleCatalog.roles.find(item => !item.archivedAt && item.id.toLowerCase() === roleId);
             if (!role) return null;
             const ids = dates.map(item => item.id).sort();

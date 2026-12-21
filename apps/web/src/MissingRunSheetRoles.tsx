@@ -5,6 +5,22 @@ import { effectiveServicePlanRoles, roleKey } from "./service-plan-responsibilit
 import type { ServiceStaffingRole } from "./StaffingRoleCatalog";
 import { getActiveLanguage, translate } from "./i18n";
 
+export function runSheetRoleGaps(plan: ServicePlanItem[], positions: ServicePosition[]) {
+  const existing = new Map(positions.filter(position => position.name.trim()).map(position => [roleKey(position.name), position.name.trim()]));
+  const missing = new Map<string, { name: string; titles: string[] }>();
+  for (const item of plan) {
+    if (item.isSectionHeading || item.songRestricted || !item.title.trim()) continue;
+    for (const name of effectiveServicePlanRoles(item)) {
+      const key = roleKey(name);
+      if (existing.has(key)) continue;
+      const entry = missing.get(key) ?? { name, titles: [] as string[] };
+      entry.titles.push(item.title);
+      missing.set(key, entry);
+    }
+  }
+  return { existing, missing };
+}
+
 export function MissingRunSheetRoles({ plan, positions, catalog, onChange, onRelink, template }: {
   template?: boolean;
   plan: ServicePlanItem[];
@@ -18,18 +34,7 @@ export function MissingRunSheetRoles({ plan, positions, catalog, onChange, onRel
   const undoBatch = batch?.after === positions && batch.plan === plan;
   const [targets, setTargets] = useState(new Map<string, string>());
   const canUndo = onRelink && undo && undo.after === plan && undo.roster === positions;
-  const existing = new Map(positions.filter(position => position.name.trim()).map(position => [roleKey(position.name), position.name.trim()]));
-  const missing = new Map<string, { name: string; titles: string[] }>();
-  for (const item of plan) {
-    if (item.isSectionHeading || item.songRestricted || !item.title.trim()) continue;
-    for (const name of effectiveServicePlanRoles(item)) {
-      const key = roleKey(name);
-      if (existing.has(key)) continue;
-      const entry = missing.get(key) ?? { name, titles: [] as string[] };
-      entry.titles.push(item.title);
-      missing.set(key, entry);
-    }
-  }
+  const { existing, missing } = runSheetRoleGaps(plan, positions);
   if (!missing.size && !canUndo && !undoBatch) return null;
   const [addMany, revert] = {
     en: ["Add vacant positions", "Undo added positions"],
