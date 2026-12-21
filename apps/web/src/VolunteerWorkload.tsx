@@ -78,7 +78,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
   onReviewVacancy?: (event: ServiceEvent, index: number, contactId: string) => void;
   history: ServiceEvent[]; today: string;
   scheduleRange?: boolean; events: ServiceEvent[]; contacts: Contact[]; matchesCategory: (position: ServicePosition) => boolean;
-  onOpenEvent: (event: ServiceEvent, target?: import("./module-registry").EventRoleTarget | { roleNumber: number; role: string; snapshot: ServicePosition }) => void; openPerson?: (id: string) => void; onNotice: (message: string) => void;
+  onOpenEvent: (event: ServiceEvent, target?: import("./module-registry").EventRoleTarget | { roleNumber: number; role: string; snapshot: ServicePosition }, trigger?: HTMLButtonElement) => void; openPerson?: (id: string) => void; onNotice: (message: string) => void;
 }) {
   const [localFilters, setFilters] = useState(emptyFilters);
   const filters = scheduleRange ? { ...localFilters, fromDate: "", toDate: "" } : localFilters;
@@ -246,9 +246,9 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
   function dutyList(person: Person, metric?: Metric, weekEvents?: Set<string>) {
     const rows = metric ? person.rows.filter(row => (!weekEvents || weekEvents.has(row.event.id)) && matchesMetric(person, row, metric)) : person.rows;
     return <ul>{rows.map(({ event, role, category, status, index }) => <li key={event.id + ":" + index}>
-        <button type="button" className="button button-secondary" data-no-translate onClick={() => {
+        <button type="button" className="button button-secondary" data-no-translate onClick={e => {
           const snapshot = event.positions?.[index];
-          onOpenEvent(event, snapshot ? { role, roleNumber: index + 1, snapshot } : undefined);
+          onOpenEvent(event, snapshot ? { role, roleNumber: index + 1, snapshot } : undefined, e.currentTarget);
         }}>{event.title}</button>
         <span>{formatUserDate(event.eventDate)}{metric === "hours" && " · " + event.startTime.slice(0, 5) + "–" + event.endTime?.slice(0, 5)} · <span data-no-translate>{category && category + " · "}{role}</span> · {t[status]}</span>
       </li>)}</ul>;
@@ -359,7 +359,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
       <details className="workload-counted-events">
         <summary>{includedLabel} ({eventCount})</summary>
         <ul>{countedEvents.map(event => <li key={event.id}>
-          <button type="button" className="staffing-person-link" onClick={() => onOpenEvent(event)}>
+          <button type="button" className="staffing-person-link" onClick={e => onOpenEvent(event, undefined, e.currentTarget)}>
             {formatUserDate(event.eventDate)} {event.isAllDay ? "" : event.startTime} · <span data-no-translate>{event.title}</span>
           </button>
         </li>)}</ul>
@@ -399,7 +399,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
           <span data-no-translate>{formatUserDate(item.eventDate)} · {item.isAllDay ? translate("events.allDay") : [item.startTime, item.endTime].filter(Boolean).join("–")} · {item.title}</span>
           {visibleDutySlots(item).filter(slot => slot.contactId === contactId && slot.role).map(slot =>
             <button key={slot.roleNumber} type="button" className="button button-secondary"
-              data-no-translate onClick={() => onOpenEvent(item, slot)}>
+              data-no-translate onClick={e => onOpenEvent(item, slot, e.currentTarget)}>
               {[slot.category, slot.role].filter(Boolean).join(" · ")}
             </button>)}
         </div>)}
@@ -421,7 +421,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
         <span>{daysLabel} · {daysSince}</span>
         <span>{formatUserDate(last.event.eventDate)} {last.event.isAllDay ? "" : last.event.startTime} · <span data-no-translate>{last.role}</span></span>
         {openPerson && <button type="button" className="button button-secondary" onClick={() => openPerson(id)}>{t.profile}</button>}
-        <button type="button" className="button button-secondary" data-no-translate onClick={() => onOpenEvent(last.event, { contactId: id, role: last.role, roleNumber: last.index + 1 })}>{last.event.title}</button>
+        <button type="button" className="button button-secondary" data-no-translate onClick={e => onOpenEvent(last.event, { contactId: id, role: last.role, roleNumber: last.index + 1 }, e.currentTarget)}>{last.event.title}</button>
         {onReviewVacancy && vacancies.length > 0 && <details open={reviewing === id}>
           <summary onClick={event => { event.preventDefault(); setEventLimit(5); setReviewing(current => current === id ? "" : id); }}>{({ en: "Review matching open roles", de: "Passende offene Dienste prüfen", fr: "Examiner les rôles disponibles", it: "Verifica ruoli disponibili" })[getActiveLanguage()]} ({vacancies.length})</summary>
           {reviewing === id && <>
@@ -449,7 +449,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
             {overlaps.length > 0 && <div>
               <strong>{conflictTitle}</strong>
               {overlaps.map(({ event: other, slot }) => <button type="button" className="staffing-person-link" data-no-translate
-                key={other.id + ":" + slot.roleNumber} onClick={() => onOpenEvent(other, slot)}>
+                key={other.id + ":" + slot.roleNumber} onClick={e => onOpenEvent(other, slot, e.currentTarget)}>
                 {formatUserDate(other.eventDate)} {other.isAllDay ? "" : other.startTime} · {other.title} · {slot.role}
               </button>)}
             </div>}

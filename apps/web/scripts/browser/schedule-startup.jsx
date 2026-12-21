@@ -23,6 +23,11 @@ const previousMonth = new Date(`${today.slice(0, 7)}-01T12:00:00Z`);
 previousMonth.setUTCMonth(previousMonth.getUTCMonth() - 1, 15);
 const gathering = (id, title, eventDate) => ({ id, title, eventDate, kind: "service", location: "Hall", startTime: "10:00", endTime: "11:00", isAllDay: false, positions: [], assetIds: [], timePlan: [] });
 const events = [gathering("today", "Today service", today), gathering("past", "Yesterday service", yesterday), gathering("previous", "Previous month service", previousMonth.toISOString().slice(0, 10))];
+events.push({ ...gathering("imported", "Imported service", today), importedFrom: "churchtools", positions: [
+  { name: "Audio", category: "Sound", sourceAssigneeName: "Guest Example", sourceResponseStatus: "accepted" },
+  { name: "Pastor", sourcePastorName: "Pastor Example" },
+  { name: "Audio", category: "Stream", sourceAssigneeName: "Guest Example", sourceResponseStatus: "pending" },
+] });
 window.fetch = async (url, options) => {
   if (url === "/api/events" && options?.method === "POST") {
     submitted = JSON.parse(options.body);
@@ -47,9 +52,23 @@ flushSync(() => root.render(<ServicesEvents {...props} departmentId="site" />));
 if (month()?.getAttribute("aria-pressed") !== "true") throw Error("Month is not the default schedule view");
 if (dateTab("All")?.getAttribute("aria-selected") !== "true") throw Error("Month must include past events by default");
 list().click();
-setTimeout(() => {
+async function checkSchedule() {
   if (list()?.getAttribute("aria-pressed") !== "true") throw Error("Lost early List selection");
   if (dateTab("Upcoming")?.getAttribute("aria-selected") !== "true") throw Error("List must still default to upcoming events");
+  flushSync(() => [...document.querySelectorAll("button")].find(button => button.textContent === "Workload").click());
+  for (const [role, index, name] of [["Stream", 2, "Guest Example"], ["Pastor", 1, "Pastor Example"], ["Sound", 0, "Guest Example"]]) {
+    const duty = [...document.querySelectorAll(".event-workload li")].find(row => row.textContent.includes(role));
+    if (!duty) throw Error("Missing imported workload duty " + role);
+    duty.closest("details").open = true;
+    flushSync(() => duty.querySelector("button").click());
+    await new Promise(resolve => setTimeout(resolve, 80));
+    const row = document.activeElement;
+    if (row.id !== "event-role-row-" + index || !row.textContent.includes(name))
+      throw Error("Imported duty focus " + role + " " + row.outerHTML.slice(0, 240));
+    flushSync(() => [...row.closest(".event-details-modal").querySelectorAll("button")].find(button => button.textContent === "Close").click());
+    if (document.querySelector(".event-details-modal")) throw Error("Event did not close");
+    if (document.activeElement !== duty.querySelector("button")) throw Error("Lost workload focus " + role);
+  }
   flushSync(() => month().click());
   if (!calendarHas("Today service") || (yesterday.startsWith(today.slice(0, 7)) && !calendarHas("Yesterday service"))) throw Error("Month omitted gatherings earlier this month");
   flushSync(() => document.querySelector('.schedule-calendar-toolbar button[aria-label="Previous month"]').click());
@@ -147,4 +166,5 @@ setTimeout(() => {
       JSON.stringify(cancellation).includes("Lee")) throw Error("Incorrect cancellation snapshot");
   root.unmount();
   document.body.textContent = "PASS schedule startup";
-}, 300);
+}
+setTimeout(() => checkSchedule().catch(error => { document.body.textContent = String(error); }), 300);

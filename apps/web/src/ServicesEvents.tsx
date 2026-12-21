@@ -1009,6 +1009,13 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const cancellationReady = cancellationDates.length > 0 && cancellationDates.every(item => !item.importedFrom && item.rosterRevision);
   const [cancellationSaving, setCancellationSaving] = useState(false);
   const [cancellationError, setCancellationError] = useState("");
+  const workloadTrigger = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (detailsEvent || !workloadTrigger.current) return;
+    const trigger = workloadTrigger.current;
+    workloadTrigger.current = null;
+    if (trigger.isConnected) trigger.focus();
+  }, [detailsEvent]);
   const reviewTrigger = useRef<{
     eventId: string; trigger: HTMLButtonElement; fallback: HTMLElement | null;
     update: (report: StaffingRefreshReport) => void;
@@ -2925,7 +2932,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
               if (!snapshot) return;
               setRoleJump({ id: event.id, suggestedContactId, target: { roleNumber: index + 1, snapshot } });
               setDetailsEvent(event);
-            }} history={events} today={today} scheduleRange={filter === "range"} openPerson={onOpenStaffProfile} onNotice={onNotice} events={useWorkloadSelection ? workloadSelection : matchingResponsibleEvents} contacts={contacts} matchesCategory={matchesRole} onOpenEvent={(event, target) => {
+            }} history={events} today={today} scheduleRange={filter === "range"} openPerson={onOpenStaffProfile} onNotice={onNotice} events={useWorkloadSelection ? workloadSelection : matchingResponsibleEvents} contacts={contacts} matchesCategory={matchesRole} onOpenEvent={(event, target, trigger) => {
+              workloadTrigger.current = trigger ?? null;
               if (target) setRoleJump({ id: event.id, target });
               setDetailsEvent(event);
             }} />) : scheduleView === "attendance" ? <div className="attendance-report">
