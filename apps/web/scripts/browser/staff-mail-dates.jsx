@@ -9,9 +9,17 @@ const events = ["First", "Second"].map((id, i) => ({
 }));
 events[1].positions.push({ name: "Band", contactId: "Lee" }, { name: "Video", contactId: "Lee" });
 const requests = [];
+let reviewContents = false;
 window.fetch = async (url, options) => {
   if (!url.endsWith("/preview")) throw Error("Only previews are permitted");
   requests.push(JSON.parse(options.body));
+  if (reviewContents) return Response.json({
+    emailConfigured:true, emailEligibleCount:2, previewToken:"review", sampleContactId:requests.at(-1).eventStaff.sampleContactId ?? "Pat",
+    sampleEmail:{subject:"Ready",text:"Preview"},
+    staffDeliveries:["Lee","Pat"].map((contactId,index)=>({contactId,eventIds:["Second"],eventLinks:[{
+      eventId:"Second",agenda:index===0,attachments:index===1,songCount:index
+    }],agendaLinkCount:1-index,attachmentLinkCount:index,songListCount:index}))
+  });
   return Response.json({ emailConfigured: true, emailEligibleCount: 1,
     staffDeliveries: [{ contactId: "Lee", eventIds: ["Second"], eventLinks: [{ eventId: "Second", agenda: true, attachments: false, duties: true, songCount: 3 }], agendaLinkCount: 1, attachmentLinkCount: 0, songListCount: 3 }],
     previewToken: "example",
@@ -135,6 +143,29 @@ async function check() {
   if (rows[0].hidden || !rows[1].hidden) throw Error("Wrong undeliverable date");
   await showCoverage("all");
   if (!rows[0].hidden || rows[1].hidden) throw Error("Wrong deliverable date");
+  await showCoverage("");
+  pickOne(1,"Add for this event · Pat").click();
+  await tick();
+  pickOne(0,removeLee).click();
+  await tick();
+  reviewContents = true;
+  document.querySelector('button[type="submit"]').click();
+  await tick();
+  const checkLinks=document.querySelector('section[aria-label="Email preview"] option[value="attachments"]').parentElement;
+  const review=checkLinks.closest("details");
+  review.open=true;
+  for(const [key,person] of [["agenda","Pat"],["songs","Lee"],["attachments","Lee"]]){
+    checkLinks.value=key;
+    checkLinks.dispatchEvent(new Event("change",{bubbles:true}));
+    await tick();
+    if(review.querySelectorAll("li").length!==1 || !review.querySelector("li").textContent.includes(person))
+      throw Error("Wrong missing mail content filter "+key);
+  }
+  review.querySelector("li button").click();
+  await tick();
+  if(requests.at(-1).eventStaff.sampleContactId!=="Lee" || requests.at(-1).personIds.length!==2 ||
+      !document.body.textContent.includes("Sample for Lee")) throw Error("Wrong sample or changed recipients");
+  reviewContents=false;
   const team = Array.from({ length: 101 }, (_, i) => ({ id: String(i), firstName: "Person" + i, lastName: "Example" }));
   const series = [[0, 40], [40, 80], [80, 100], [100, 101], [0, 1]].map(([from, to], index) => ({
     ...events[0], id: "event" + index, eventDate: "2027-02-0" + (index + 1),

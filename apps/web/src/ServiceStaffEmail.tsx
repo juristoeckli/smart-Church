@@ -82,6 +82,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   const [selected, setSelected] = useState<string[]>([]);
   const labels = filterLabels[getActiveLanguage()];
   const [recipientQuery, setRecipientQuery] = useState("");
+  const [linkFilter, setLinkFilter] = useState("");
   const [coverageFilter, setCoverageFilter] = useState("");
   const [responseFilter, setResponseFilter] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
@@ -260,6 +261,24 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
       includeSongList && links.songCount !== undefined && songs + " (" + links.songCount + ")"].filter(Boolean).join(" · ");
     return text ? <small> · {text}</small> : null;
   }
+  const [reviewLinks, allEmails, noSongs, showSample, reviewOnly] = {
+    en: ["Check email contents", "All planned emails", "No songs listed", "View sample", "This view does not change the recipients."],
+    de: ["E-Mail-Inhalt prüfen", "Alle geplanten E-Mails", "Keine Lieder aufgeführt", "Vorschau anzeigen", "Die Empfängerliste bleibt unverändert."],
+    fr: ["Vérifier le contenu", "Tous les courriels prévus", "Aucun chant indiqué", "Voir l’aperçu", "Cette vue ne modifie pas les destinataires."],
+    it: ["Controlla contenuto", "Tutte le email previste", "Nessun brano elencato", "Vedi anteprima", "Questa vista non modifica i destinatari."],
+  }[getActiveLanguage()];
+  const linkChecks = [
+    { key: "agenda", label: agendaNo, enabled: includeAgendaLinks },
+    { key: "attachments", label: filesNo, enabled: includeAttachmentLinks },
+    { key: "songs", label: noSongs, enabled: includeSongList },
+  ].filter(check => check.enabled).map(check => ({
+    ...check,
+    rows: deliveries?.filter(row => row.eventLinks?.some(link =>
+      check.key === "agenda" ? link.agenda === false : check.key === "attachments" ? link.attachments === false : link.songCount === 0)) ?? [],
+  })).filter(check => check.rows.length);
+  const selectedCheck = linkChecks.find(check => check.key === linkFilter);
+  const reviewedEmails = selectedCheck?.rows ?? deliveries ?? [];
+  useEffect(() => { if (!confirmedPreview) setLinkFilter(""); }, [confirmedPreview]);
   const missing = deliveries ? personIds.filter(id => !deliveries.some(row => row.contactId === id)) : [];
   const [byEvent, chosenLabel, eligibleLabel, noSelection, noDelivery, pendingCheck] = {
     en: ["Recipients by event", "Selected", "Can receive email", "No recipients selected", "No eligible recipients", "Preview to check eligibility"],
@@ -784,9 +803,20 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
             onClick={() => changeRecipients(missing, false)}>Remove unavailable recipients</button>
         </div>}
         {confirmedPreview.emailConfigured && deliveries && deliveries.length > 0 && <details>
-          <summary>Review planned emails ({deliveries.length})</summary>
-          <ul>{deliveries.map((row, index) => <li key={row.contactId + ":" + index}>
-            <strong data-no-translate>{recipientName(row.contactId)}</strong>
+          <summary>Review planned emails ({selectedCheck ? reviewedEmails.length + " / " : ""}{deliveries.length})</summary>
+          {linkChecks.length > 0 && <label>{reviewLinks}
+            <select disabled={busy} value={selectedCheck?.key ?? ""} onChange={event => setLinkFilter(event.currentTarget.value)}>
+              <option value="">{allEmails} ({deliveries.length})</option>
+              {linkChecks.map(check => <option key={check.key} value={check.key}>{check.label} ({check.rows.length})</option>)}
+            </select>
+            <small>{reviewOnly}</small>
+          </label>}
+          <ul>{reviewedEmails.map((row, index) => <li key={row.contactId + ":" + index}>
+            <strong data-no-translate>{recipientName(row.contactId)}</strong>{" "}
+            {deliveries.length > 1 && <button type="button" className="button button-secondary"
+              disabled={busy || confirmedPreview.sampleContactId === row.contactId}
+              aria-label={showSample + " · " + recipientName(row.contactId)}
+              onClick={() => void submit(false, row.contactId)}>{showSample}</button>}
             {row.eventIds?.map(id => {
               const selectedEvent = selectedEvents.find(candidate => candidate.id === id);
               return selectedEvent && <div key={id}><span data-no-translate>{eventLabel(selectedEvent)}</span>{linkSummary(row, id)}</div>;
