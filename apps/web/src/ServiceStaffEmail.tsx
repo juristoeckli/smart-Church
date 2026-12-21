@@ -39,9 +39,15 @@ function staffAssignments(events: ServiceEvent[], matches?: (position: ServicePo
       ? [{ event, index, contactId: role.contactId, name: role.name, response: role.responseStatus ?? role.sourceResponseStatus ?? "pending", category: role.category?.trim() ?? "" }] : []));
 }
 
+function canRemind(event: ServiceEvent, index: number) {
+  const role = event.positions?.[index];
+  return !!role && !event.importedFrom && !role.churchToolsManaged &&
+    (role.responseStatus ?? role.sourceResponseStatus ?? "pending") === "pending";
+}
+
 export function pendingStaffIndexes(event: ServiceEvent, contacts: Contact[]) {
   const active = new Set(contacts.filter(person => !person.archivedAt).map(person => person.id));
-  return new Set(staffAssignments([event]).filter(slot => slot.response === "pending" && active.has(slot.contactId))
+  return new Set(staffAssignments([event]).filter(slot => canRemind(event, slot.index) && active.has(slot.contactId))
     .map(slot => slot.index));
 }
 
@@ -114,7 +120,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     ? (role: ServicePosition, item: ServiceEvent, index: number) =>
         reminder.slots.has(slotKey(item, index)) && (role.responseStatus ?? role.sourceResponseStatus ?? "pending") === "pending"
     : rosterPending || limitToRoster ? rosterMatches : undefined;
-  const assignments = staffAssignments(selectedEvents, matchPosition);
+  const assignments = staffAssignments(selectedEvents, matchPosition).filter(slot => !reminder || canRemind(slot.event, slot.index));
   const assigned = new Set(assignments.map(role => role.contactId));
   const recipients = contacts.filter(person => assigned.has(person.id) && !person.archivedAt);
   const recipientIds = new Set(recipients.map(person => person.id));
@@ -139,6 +145,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   const matchingDates = new Map<string, Set<string>>();
   const matches = new Map<string, Set<string>>();
   const reminderSlots = new Set<string>();
+  const reminderIds = new Set<string>();
   for (const role of assignments) {
     const person = eligiblePeople.get(role.contactId);
     if (!person) continue;
@@ -155,7 +162,10 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     const text = eventSearchTerms([person.firstName, person.lastName, role.name, role.category,
       eventLabel(role.event), role.event.eventDate.split("-").reverse().join(".")].join(" ")).join(" ");
     if (!terms.every(term => text.includes(term))) continue;
-    if (role.response === "pending") reminderSlots.add(slotKey(role.event, role.index));
+    if (canRemind(role.event, role.index)) {
+      reminderSlots.add(slotKey(role.event, role.index));
+      reminderIds.add(role.contactId);
+    }
     const dates = matchingDates.get(person.id) ?? new Set<string>();
     dates.add(role.event.id);
     matchingDates.set(person.id, dates);
@@ -462,7 +472,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
       const activeIds = new Set(contacts.filter(person => !person.archivedAt).map(person => person.id));
       // A previous cue selection must not narrow the next one.
       for (const role of staffAssignments(selectedEvents)) {
-        if (role.event.id !== event.id || role.response !== "pending" || !indices.has(role.index) ||
+        if (role.event.id !== event.id || !canRemind(role.event, role.index) || !canRemind(event, role.index) || !indices.has(role.index) ||
             !activeIds.has(role.contactId) || !event.positions?.[role.index] ||
             slotKey(role.event, role.index) !== slotKey(event, role.index)) continue;
         slots.add(slotKey(role.event, role.index));
@@ -548,8 +558,8 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
             onClick={() => { setRecipientQuery(""); setRoleCategory(""); setRoleFilter(""); setResponseFilter(""); }}>{labels[6]}</button>
         </div>}
         {!pendingOnly && responseFilter === "pending" && reminderSlots.size > 0 &&
-          <button type="button" className="button button-secondary" disabled={shownIds.size > maxStaffRecipients}
-            onClick={() => prepareReminder(reminderSlots, shownIds)}>
+          <button type="button" className="button button-secondary" disabled={reminderIds.size > maxStaffRecipients}
+            onClick={() => prepareReminder(reminderSlots, reminderIds)}>
             {({ en: "Prepare reminders for matching duties", de: "Erinnerungen für passende Dienste vorbereiten",
               fr: "Préparer les rappels pour les services correspondants", it: "Prepara promemoria per i servizi corrispondenti" })[getActiveLanguage()]} ({reminderSlots.size})
           </button>}

@@ -1,6 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { ServiceStaffEmail } from "../../src/ServiceStaffEmail";
+import { ServiceStaffEmail, pendingStaffIndexes, canEmailAssignedStaff } from "../../src/ServiceStaffEmail";
 
 const contacts = ["Lee", "Pat"].map(id => ({ id, firstName: id, lastName: "Example" }));
 const events = ["First", "Second"].map((id, i) => ({
@@ -190,6 +190,15 @@ async function check() {
   duty(3).click();
   await tick();
   if (document.body.textContent.includes("Review planned emails")) throw Error("Old preview still available");
+  const imported = { ...events[1], importedFrom: "churchtools" };
+  const mixed = { ...events[1], positions: [{ ...events[1].positions[0], churchToolsManaged: true }, events[1].positions[1]] };
+  if (pendingStaffIndexes(imported, contacts).size || !canEmailAssignedStaff([imported], contacts) ||
+      [...pendingStaffIndexes(mixed, contacts)].join() !== "1") throw Error("Wrong imported reminder scope");
+  root.render(<ServiceStaffEmail key="external" event={imported} events={[imported]} contacts={contacts}
+    departmentId="site" csrfToken="" pendingOnly rosterMatches={(_, event, index) => index === 0} />);
+  await tick();
+  if (!document.querySelector(".event-staff-email-recipients")?.textContent.includes("Pat"))
+    throw Error("Explicit external roster email unavailable");
   const reminderRef = React.createRef();
   root.render(<ServiceStaffEmail key="agenda" reminderRef={reminderRef} event={events[1]} events={events}
     contacts={contacts} departmentId="site" csrfToken="" />);
