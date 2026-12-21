@@ -5,6 +5,13 @@ import { ServicesEvents } from "../../src/ServicesEvents";
 
 const requests = [];
 let submitted;
+const dateParts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date()).map(({ type, value }) => [type, value]));
+const today = `${dateParts.year}-${dateParts.month}-${dateParts.day}`;
+const yesterday = new Date(Date.parse(`${today}T12:00:00Z`) - 86400000).toISOString().slice(0, 10);
+const previousMonth = new Date(`${today.slice(0, 7)}-01T12:00:00Z`);
+previousMonth.setUTCMonth(previousMonth.getUTCMonth() - 1, 15);
+const gathering = (id, title, eventDate) => ({ id, title, eventDate, kind: "service", location: "Hall", startTime: "10:00", endTime: "11:00", isAllDay: false, positions: [], assetIds: [], timePlan: [] });
+const events = [gathering("today", "Today service", today), gathering("past", "Yesterday service", yesterday), gathering("previous", "Previous month service", previousMonth.toISOString().slice(0, 10))];
 window.fetch = async (url, options) => {
   if (url === "/api/events" && options?.method === "POST") {
     submitted = JSON.parse(options.body);
@@ -12,7 +19,8 @@ window.fetch = async (url, options) => {
   }
   requests.push(String(url));
   const path = String(url).split("?")[0];
-  return ["/api/events", "/api/resources", "/api/service-plan-templates", "/api/worship/songs", "/api/event-position-swaps",
+  if (path === "/api/events") return Response.json(events);
+  return ["/api/resources", "/api/service-plan-templates", "/api/worship/songs", "/api/event-position-swaps",
     "/api/events/volunteer-qualifications"].includes(path) ? Response.json([]) : Response.json({}, { status: 404 });
 };
 const root = createRoot(document.getElementById("root"));
@@ -20,13 +28,27 @@ const props = { accountId: "manager", departmentLocation: "Test", departmentTime
   contacts: [], canManage: true, csrfToken: "", onNotice() {} };
 const month = () => [...document.querySelectorAll("button")].find(button => button.textContent === "Month");
 const list = () => [...document.querySelectorAll("button")].find(button => button.textContent === "List");
+const dateTab = label => [...document.querySelectorAll('.event-toolbar-dates [role="tab"]')].find(button => button.textContent.startsWith(label));
+const calendarHas = title => [...document.querySelectorAll(".schedule-calendar-event")].some(button => button.textContent.includes(title));
 flushSync(() => root.render(<ServicesEvents {...props} departmentId="" />));
 if (month() || requests.length || !document.querySelector('[role="status"]')) throw Error("Schedule mounted before location");
 flushSync(() => root.render(<ServicesEvents {...props} departmentId="site" />));
 if (month()?.getAttribute("aria-pressed") !== "true") throw Error("Month is not the default schedule view");
+if (dateTab("All")?.getAttribute("aria-selected") !== "true") throw Error("Month must include past events by default");
 list().click();
 setTimeout(() => {
   if (list()?.getAttribute("aria-pressed") !== "true") throw Error("Lost early List selection");
+  if (dateTab("Upcoming")?.getAttribute("aria-selected") !== "true") throw Error("List must still default to upcoming events");
+  flushSync(() => month().click());
+  if (!calendarHas("Today service") || (yesterday.startsWith(today.slice(0, 7)) && !calendarHas("Yesterday service"))) throw Error("Month omitted gatherings earlier this month");
+  flushSync(() => document.querySelector('.schedule-calendar-toolbar button[aria-label="Previous month"]').click());
+  if (!calendarHas("Previous month service")) throw Error("Previous month omitted past gatherings");
+  flushSync(() => dateTab("Upcoming").click());
+  if (calendarHas("Previous month service")) throw Error("Explicit upcoming filter was ignored");
+  flushSync(() => dateTab("All").click());
+  if (!calendarHas("Previous month service")) throw Error("All filter did not restore past gatherings");
+  flushSync(() => list().click());
+  if (dateTab("Upcoming")?.getAttribute("aria-selected") !== "true") throw Error("Calendar filter incorrectly changed the list filter");
   flushSync(() => document.querySelector(".event-heading-actions .button-primary").click());
   const repeat = document.querySelector('select[name="recurrence"]');
   const form = repeat.form;
