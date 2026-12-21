@@ -10,7 +10,7 @@ import { servicePlanPrintHtml } from "../../src/service-plan-print";
 import { agendaPdfRows } from "../../src/print-agenda-view";
 
 const rows = ["Intro", "Solo", "Finale"].map((title, index) => ({
-  title, item: title, itemId: "item" + index, section: index === 0 ? "Opening" : undefined,
+  title, item: title, mine: index === 1, roles: [index === 2 ? "Video" : "Audio"], itemId: "item" + index, section: index === 0 ? "Opening" : undefined,
   time: "10:0" + index, duration: "1", responsibility: "Pat",
 }));
 const columns = [{ key: "audio", label: "Audio" }];
@@ -328,7 +328,7 @@ async function check() {
   if (copied.at(-1).title !== "Later edit" || copied[0].notes !== "Keep")
     throw Error("Replacement undo must restore the latest draft even after choosing a new source");
   root.render(<Fixture />);
-  await waitFor(() => button("Export my view"));
+  await waitFor(() => button("Export my view") && !button("Export my view").disabled);
   const filter = [...document.querySelectorAll("label")].find(el => el.textContent.includes("Only items with notes"));
   filter.querySelector("input").click();
   for (const [id, yes, no, item, hidden] of [
@@ -351,6 +351,24 @@ async function check() {
     }
   }
   document.querySelector("#event-detail-songs summary").click();
+  const assignmentPicker = document.querySelector('option[value="role:video"]').closest("select");
+  function chooseAssignment(value) {
+    assignmentPicker.value = value;
+    assignmentPicker.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  chooseAssignment("role:video");
+  await waitFor(() => button("Export my view").disabled && document.body.textContent.includes("No matching run-sheet items."));
+  chooseAssignment("mine");
+  await waitFor(() => !button("Export my view").disabled);
+  filter.querySelector("input").click();
+  await waitFor(() => !filter.querySelector("input").checked);
+  button("Export my view").click();
+  button("Print my view").click();
+  for (const output of [await blob.text(), printed, JSON.stringify(agendaPdfRows(document.querySelector("table"), "Notes"))]) {
+    if (!output.includes("Solo") || !output.includes("Opening") || /Intro|Finale/.test(output)) throw Error("Incorrect assignment scope " + output);
+  }
+  if (!printed.includes("My assignments")) throw Error("Missing print scope");
+  filter.querySelector("input").click();
   await waitFor(() => button("Show in run sheet"));
   const jumps = [...document.querySelectorAll("#event-detail-songs li button")].filter(el => el.textContent === "Show in run sheet");
   if (jumps.length !== 2) throw Error("Restricted cue linked");
@@ -362,7 +380,7 @@ async function check() {
   jumps[0].click();
   await waitFor(() => document.activeElement.dataset.cueIndex === "0");
   document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-  await waitFor(() => document.activeElement === jumps[0] && filter.querySelector("input").checked);
+  await waitFor(() => document.activeElement === jumps[0] && filter.querySelector("input").checked && assignmentPicker.value === "mine");
 }
 check().then(() => { document.body.textContent = "PASS agenda exports"; })
   .catch(error => { document.body.textContent = "FAIL " + error; });

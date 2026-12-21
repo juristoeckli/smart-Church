@@ -38,7 +38,7 @@ import { ArrangementRepair } from "./ArrangementRepair";
 import { PlanArrangementPicker, WorshipPlanning } from "./WorshipPlanning";
 import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEditor";
 import { ServicePlanPeople } from "./ServicePlanPeople";
-import { effectiveServicePlanRoles, servicePlanContactNames, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
+import { effectiveServicePlanRoles, personalPlanMatcher, servicePlanContactNames, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { planArrangement, rehearsalLinks } from "./service-plan-song-details";
 import { EventSongSequence } from "./EventSongSequence";
 import { EventAgendaGroupNotes, type AgendaNavigator } from "./EventAgendaGroupNotes";
@@ -1183,6 +1183,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const sequenceSongs = worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : [];
   const hasSongSequence = Boolean(detailsEvent?.timePlan?.some(item => !item.songRestricted && !item.isSectionHeading
     && item.songId && sequenceSongs.some(song => song.id === item.songId)));
+  const matchesMyCue = personalPlanMatcher(detailsEvent?.positions ?? [], detailsEvent?.viewerAgendaContactId);
   function detailsItemTime(item: ServicePlanItem, index: number) {
     if (!item.timing) return item.startTime ?? "";
     const timing = detailsPlanSchedule?.[index];
@@ -2686,6 +2687,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         const assignees = servicePlanPeople(item, detailsEvent.positions ?? [], contacts);
         const responsibilityText = servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, detailsEvent.positions ?? [], contacts).map(name => staffingPlaceholder(name) ?? name));
         return { itemId: item.agendaItemId, title: item.title, section, time, isHeading: item.isSectionHeading,
+          mine: matchesMyCue(item), roles: item.songRestricted || item.isSectionHeading ? [] : roles,
           duration: item.isSectionHeading ? formatHeadingDuration(detailsHeadingDurations.get(index) ?? 0)
             : item.durationMinutes !== undefined ? `${item.durationMinutes} ${translate("events.minuteSuffix")}` : "",
           item: <><strong>{item.title}</strong>{item.notes && <small>{item.notes}</small>}{song && <small><button type="button" className="staffing-person-link" disabled={item.arrangementUnavailable} data-no-translate onClick={() => {

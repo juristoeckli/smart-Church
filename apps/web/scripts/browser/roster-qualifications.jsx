@@ -51,8 +51,8 @@ async function test() {
     if (url === "/api/worship/songs") return Response.json([{ id: "music", title: "Hymn", arrangements: [], active: true }]);
     if (url.includes("agenda-group-notes")) return Response.json({ ownerId: "service", canManage: false, columns: [], columnOptions: [], notes: [], importedNotes: [] });
     if (url === "/api/events") return Response.json([{ ...service, eventDate: "2099-06-01", kind: "service", isAllDay: false,
-      endTime: "11:00", assetIds: [], timePlan: [{ title: "Opening", isSectionHeading: true },
-        { title: "Song", songId: "music", position: "Audio", durationMinutes: 3 },
+      endTime: "11:00", viewerAgendaContactId: "lee", assetIds: [], timePlan: [{ title: "Opening", isSectionHeading: true },
+        { title: "Song", songId: "music", position: "Audio", responsibleContactIds: ["lee"], durationMinutes: 3 },
         { title: "Song", songId: "music", durationMinutes: 4 }], positions: [{ name: "Band" }, service.positions[1]] }]);
     if (url === "/api/events/volunteer-qualifications") { checks++; return Response.json(qualifications); }
     return Response.json([]);
@@ -80,6 +80,13 @@ async function test() {
   summary.parentElement.querySelector("li button").click();
   await tick();
   if (document.activeElement.id !== "event-role-row-1") throw Error("Incorrect role focus " + document.activeElement.id);
+  const personal = document.querySelector('#event-detail-agenda option[value="mine"]').closest("select");
+  personal.value = "mine";
+  personal.dispatchEvent(new Event("change", { bubbles: true }));
+  await tick();
+  if (document.querySelectorAll("tr[data-cue-index]").length !== 1 || !document.querySelector('tr[data-cue-index="1"]') ||
+      !document.querySelector(".event-agenda-table-section") || ![...document.querySelectorAll("#event-detail-agenda button")].some(b => b.textContent.includes("Export my view") && !b.disabled))
+    throw Error("Personal run sheet without note columns");
   document.querySelector("#event-detail-songs summary").click();
   await tick();
   const last = [...document.querySelectorAll("#event-detail-songs button")].filter(button => button.textContent === "Show in run sheet").at(-1);
@@ -88,7 +95,7 @@ async function test() {
   if (document.activeElement.dataset.cueIndex !== "2") throw Error("Run sheet jump missed second song");
   document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   await tick();
-  if (!last.isConnected || last !== document.activeElement) throw Error("Escape should return to song without closing event");
+  if (personal.value !== "mine" || document.querySelector('tr[data-cue-index="2"]') || !last.isConnected || last !== document.activeElement) throw Error("Escape should return to song without closing event");
   page(false);
   await tick();
   if (checks !== 1 || roster() || document.body.textContent.includes("Upcoming assignments needing qualification review")) throw Error("Manager review leaked");

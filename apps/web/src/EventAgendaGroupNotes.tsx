@@ -1,6 +1,7 @@
 import { AgendaTeamPicker, AgendaTeamPreference, unavailableTeam } from "./AgendaTeamPreference";
 import { teamSelection, noteChoices, viewLabels, type NoteView } from "./agenda-note-view";
 import { downloadAgendaView, downloadAgendaViewPdf, printAgendaView } from "./print-agenda-view";
+import { roleKey } from "./service-plan-responsibility-ui";
 import { Fragment, useImperativeHandle, useLayoutEffect, type Ref, useRef, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { getActiveLanguage } from "./i18n";
 import { ArrowDown, ArrowUp, Pencil, Plus, X } from "lucide-react";
@@ -9,7 +10,7 @@ type Column = { key: string; label: string };
 type ItemNote = { itemId: string; category: string; categoryKey?: string; note: string };
 type NotesPayload = { notes: ItemNote[]; importedNotes?: ItemNote[]; canManage: boolean; error?: string;
   columns: Column[]; columnOptions: Column[]; columnSelection: string[] | null; ownerId: string };
-type AgendaRow = { itemId?: string; section?: string; isHeading?: boolean; time: string; duration: string;
+type AgendaRow = { mine?: boolean; roles?: string[]; itemId?: string; section?: string; isHeading?: boolean; time: string; duration: string;
   title: string; item: ReactNode; responsibility: ReactNode };
 type Edit = { itemId: string; key: string; baseNote: string | null; value: string; review?: boolean };
 
@@ -49,7 +50,8 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
   const [print, warning] = printLabels[getActiveLanguage()];
   const { focus, setFocus } = noteView;
   const [notesOnly, setNotesOnly] = useState(false);
-  const [jump, setJump] = useState<{ index: number; trigger: HTMLButtonElement; restore: boolean }>();
+  const [assignment, setAssignment] = useState("");
+  const [jump, setJump] = useState<{ index: number; trigger: HTMLButtonElement; restore?: { notesOnly: boolean; assignment: string } }>();
   useLayoutEffect(() => {
     if (!jump) return;
     const row = table.current?.querySelector<HTMLTableRowElement>(`tr[data-cue-index="${jump.index}"]`);
@@ -57,7 +59,10 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
     row?.scrollIntoView({ block: "center" });
   }, [jump]);
   function returnToSong() {
-    if (jump?.restore) setNotesOnly(true);
+    if (jump?.restore) {
+      setNotesOnly(jump.restore.notesOnly);
+      setAssignment(jump.restore.assignment);
+    }
     setJump(undefined);
     const target = jump?.trigger;
     if (target?.isConnected) {
@@ -132,7 +137,21 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
   const local = columns.filter(column => selection.includes("local:" + column.key));
   const imported = importedColumns.filter(label => selection.includes("import:" + label));
   const span = 4 + local.length + imported.length;
-  const filtered = notesOnly && choicesForView.length > 0;
+  const [responsibility, allItems, mine, none] = {
+    en: ["Responsibility", "All items", "My assignments", "No matching run-sheet items."],
+    de: ["Verantwortung", "Alle Punkte", "Meine Dienste", "Keine passenden Ablaufpunkte."],
+    fr: ["Responsabilité", "Tous les éléments", "Mes affectations", "Aucun élément correspondant."],
+    it: ["Responsabilità", "Tutti gli elementi", "I miei incarichi", "Nessun elemento corrispondente."],
+  }[getActiveLanguage()];
+  const assignments = new Map<string, string>();
+  if (rows.some(row => row.mine)) assignments.set("mine", mine);
+  for (const row of rows) for (const role of row.roles ?? []) {
+    const key = "role:" + roleKey(role);
+    if (!assignments.has(key)) assignments.set(key, role);
+  }
+  const filterNotes = notesOnly && choicesForView.length > 0;
+  const filtered = filterNotes || Boolean(assignment);
+  const scope = [selection.label || all, assignments.get(assignment), filterNotes && withNotes].filter(Boolean).join(" · ");
   const visible = new Set<number>();
   const sectionTitles = new Map<number, string>();
   let heading: number | undefined;
@@ -146,8 +165,10 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
     // Older plans attach the section label to the first item, which may be filtered out.
     if (row.section) section = row.section;
     const id = row.itemId;
-    if (!id || !(local.some(column => notes.has(noteKey(id, column.key)))
-      || imported.some(label => importedCells.has(noteKey(id, label))))) continue;
+    if (assignment === "mine" && !row.mine) continue;
+    if (assignment.startsWith("role:") && !row.roles?.some(role => "role:" + roleKey(role) === assignment)) continue;
+    if (filterNotes && (!id || !(local.some(column => notes.has(noteKey(id, column.key)))
+      || imported.some(label => importedCells.has(noteKey(id, label)))))) continue;
     if (heading !== undefined) visible.add(heading);
     if (section) sectionTitles.set(index, section);
     visible.add(index);
@@ -207,8 +228,11 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
     show(index, trigger) {
       if (!rows[index] || rows[index].isHeading) return;
       const hidden = filtered && !visible.has(index);
-      setJump({ index, trigger, restore: hidden || Boolean(jump?.restore) });
-      if (hidden) setNotesOnly(false);
+      setJump({ index, trigger, restore: jump?.restore ?? (hidden ? { notesOnly, assignment } : undefined) });
+      if (hidden) {
+        setNotesOnly(false);
+        setAssignment("");
+      }
     },
   }));
   return <>
@@ -247,7 +271,18 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
       </div>
     </details>}
     {missing && !loading && !error && !choicesForView.length && <p role="status">{unavailableTeam()}</p>}
-    {choicesForView.length > 0 && <div className="form-actions">
+    <div className="form-actions">
+      {(assignments.size > 0 || assignment) && <label>{responsibility}
+        <select value={assignment} disabled={managingColumns} onChange={event => {
+          setJump(undefined);
+          setAssignment(event.target.value);
+        }}>
+          <option value="">{allItems}</option>
+          {assignment && !assignments.has(assignment) && <option value={assignment} disabled>{none}</option>}
+          {Array.from(assignments, ([key, label]) => <option key={key} value={key} data-no-translate>{label}</option>)}
+        </select>
+      </label>}
+      {choicesForView.length > 0 && <>
       <label>{view}<select value={selected} disabled={managingColumns} onChange={event => setFocus(event.target.value)}>
         {missing && <option value={focus} disabled>{unavailableTeam()}</option>}
         {!missing && focus.startsWith("teams:") && <option value={focus} data-no-translate>{selection.label}</option>}
@@ -258,31 +293,32 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
       {!managingColumns && <AgendaTeamPreference view={noteView} missing={missing} />}
       <label><input type="checkbox" checked={notesOnly} disabled={managingColumns}
         onChange={event => { setJump(undefined); setNotesOnly(event.target.checked); }} />{withNotes}</label>
+      </>}
       <button className="button button-secondary" type="button"
-        disabled={managingColumns || draftChanged || missing || Boolean(error) || (filtered && !visible.size)}
+        disabled={loading || managingColumns || draftChanged || missing || Boolean(error) || (filtered && !visible.size)}
         onClick={() => {
           if (table.current) setBlocked(!printAgendaView(table.current, title,
-            [context, selection.label || all, filtered && withNotes].filter(Boolean).join(" · ")));
+            [context, scope].filter(Boolean).join(" · ")));
         }}>{print}</button>
       <button className="button button-secondary" type="button"
         disabled={loading || managingColumns || draftChanged || missing || Boolean(error) || (filtered && !visible.size)}
         onClick={() => {
-          if (table.current) downloadAgendaView(table.current, [title, context, selection.label || all].join("-"));
+          if (table.current) downloadAgendaView(table.current, [title, context, scope].join("-"));
         }}>{downloadLabels[getActiveLanguage()]}</button>
       <button className="button button-secondary" type="button"
         disabled={pdfState === "working" || loading || managingColumns || draftChanged || missing || Boolean(error) || (filtered && !visible.size)}
         onClick={() => {
           if (!table.current) return;
           setPdfState("working");
-          const subtitle = [context, selection.label || all, filtered && withNotes]
+          const subtitle = [context, scope]
             .filter(Boolean).join(" · ");
           void downloadAgendaViewPdf(table.current, title, subtitle, pdfNotes)
             .then(() => setPdfState("idle"), () => setPdfState("failed"));
         }}>{pdfLabel}{pdfState === "working" && "…"}</button>
       {pdfState === "failed" && <p role="alert">{pdfFailure}</p>}
       {blocked && <p role="alert">{warning}</p>}
-    </div>}
-    {filtered && !visible.size && <p role="status">{empty}</p>}
+    </div>
+    {filtered && !visible.size && <p role="status">{assignment ? none : empty}</p>}
     {jump && <button type="button" className="button button-secondary" onClick={returnToSong}>
       {({ en: "Back to song list", de: "Zurück zur Liedliste", fr: "Retour aux chants", it: "Torna ai brani" })[getActiveLanguage()]}
     </button>}
