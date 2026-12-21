@@ -1,6 +1,6 @@
 import type { ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { getActiveLanguage, translate } from "./i18n";
-import { matchesTeamStaffing } from "./staffing-directory";
+import { staffingAssignment, matchesTeamStaffing } from "./staffing-directory";
 import { personalRoleLabel } from "./OwnDutyExports";
 import "./calendar-staffing.css";
 
@@ -24,6 +24,28 @@ export function CalendarStaffing({ event, matches }: {
     {gaps.length > 0 && <span className="calendar-staffing is-open" title={gaps.map(role => role.name).join(", ")}>{cover} · {gaps.length}</span>}
     {pending.length > 0 && <span className="calendar-staffing" title={pending.map(role => role.name).join(", ")}>{waiting} · {pending.length}</span>}
   </>;
+}
+
+export function CalendarRosterSlots({ event, matches, directory, open }: {
+  event: ServiceEvent;
+  matches: (position: ServicePosition) => boolean;
+  directory: ReadonlyMap<string, string>;
+  open: (event: ServiceEvent, index: number) => void;
+}) {
+  if (event.cancelledAt) return null;
+  return <>{event.positions?.map((position, index) => {
+    if (!position.name.trim() || !matches(position)) return null;
+    const { status, assignee } = staffingAssignment(position, directory);
+    const label = status === "Confirmed" ? translate("events.accepted") : status === "Declined" ? translate("events.declined")
+      : status === "Unfilled" ? translate("events.unassigned") : status === "Requested" ? translate("events.awaitingResponse") : "";
+    const role = position.name + " #" + (index + 1);
+    return <button key={index} type="button" className="calendar-roster-slot" onClick={() => open(event, index)}
+      aria-label={[event.title, position.category, role, assignee, label].filter(Boolean).join(" · ")}>
+      <strong data-no-translate>{role}</strong>
+      {assignee && <span data-no-translate>{assignee}</span>}
+      {label && <span>{label}</span>}
+    </button>;
+  })}</>;
 }
 
 export function OwnCalendarDuty({ event, matches }: { event: ServiceEvent; matches?: (position: ServicePosition) => boolean }) {

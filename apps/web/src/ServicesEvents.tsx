@@ -81,7 +81,7 @@ import { EventAgendaTitle } from "./EventAgendaTitle";
 import { EventAgendaDelete } from "./EventAgendaDelete";
 import { useSongReviewFilter } from "./useSongReviewFilter";
 import { EventSongUsageReview } from "./EventSongUsageReview";
-import { CalendarStaffing, OwnCalendarDuty } from "./OwnCalendarDuty";
+import { CalendarRosterSlots, CalendarStaffing, OwnCalendarDuty } from "./OwnCalendarDuty";
 import { SongTimingReview, FillSongDurations, fillMissingSongDurations, servicePlanSongPatch, UseArrangementDuration } from "./WorshipArrangementDuration";
 import { ServiceProjectionExports } from "./ServiceProjectionExports";
 import { ownCalendarAbsenceForDate, useOwnCalendarAbsences } from "./own-calendar-absences";
@@ -956,6 +956,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     setChosenView(allowed);
     rememberScheduleView(accountId, departmentId, allowed);
   }
+  const [showMonthRoster, setShowMonthRoster] = useState(false);
   const [calendarMonth, setCalendarMonth] = useState(() => departmentDateString(departmentTimeZone).slice(0, 7));
   const [detailsRecord, setDetailsEvent] = useState<ServiceEvent | null>(null);
   const detailsEvent = useMemo(() => detailsRecord && withVisiblePastors(detailsRecord, staffNames, isPastorServiceRole), [detailsRecord, staffNames]);
@@ -2703,6 +2704,11 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           {showMyDuties && <div className="event-duty-quick-filters">
             <OwnDutyExports timeZone={departmentTimeZone} rows={ownDutyRows} month={calendarMonth} departmentLocation={departmentLocation} pendingOnly={showMyRequests} onNotice={onNotice} />
           </div>}
+          {canManage && <label className="calendar-roster-toggle">
+            <input type="checkbox" checked={showMonthRoster} onChange={e => setShowMonthRoster(e.currentTarget.checked)} />
+            {({ en: "Show roles and volunteers", de: "Dienste und Mitarbeitende anzeigen",
+              fr: "Afficher les rôles et les bénévoles", it: "Mostra ruoli e volontari" })[getActiveLanguage()]}
+          </label>}
           {monthPairs.length > 0 && <details className="event-schedule-disclosure personal-duty-overlaps">
             <summary>{overlapLabel} ({monthPairs.length})</summary>
             {monthPairs.map(({ first, second, contactId }) =>
@@ -2727,12 +2733,15 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             const absence = ownCalendarAbsenceForDate(monthAbsences.rows, day.date);
             return <article className={`schedule-calendar-day${day.inMonth ? "" : " is-outside"}${day.date === today ? " is-today" : ""}`} role="gridcell" key={day.date}><time dateTime={day.date}>{Number(day.date.slice(-2))}</time>
               {absence && <span className="schedule-calendar-absence">{translate(absence === "timed" ? "events.ownTimedAbsence" : "events.ownAllDayAbsence")}</span>}
-              {dayEvents.map((event) => <button className={`schedule-calendar-event event-kind-${event.kind}`} type="button" key={event.id} onClick={() => openScheduleEvent(event)} title={`${eventTimeLabel(event)} · ${event.title}`}>{eventTimeLabel(event)} {event.title}
+              {dayEvents.map((event) => <div key={event.id}><button className={`schedule-calendar-event event-kind-${event.kind}`} type="button" onClick={() => openScheduleEvent(event)} title={`${eventTimeLabel(event)} · ${event.title}`}>{eventTimeLabel(event)} {event.title}
               {eventsDepartmentId === departmentId && <>{gatheringLeaders(event)}<OwnCalendarDuty event={event} matches={showMyDuties ? dutyPositionMatches : undefined} />
                 {overlapIds.has(event.id) && <span className="calendar-staffing is-open">{overlapLabel}</span>}
                 {hasPersonalConflict(event) && <span className="calendar-staffing is-open">{absenceConflictLabel}</span>}
                 <CalendarStaffing event={event} matches={canManage ? dutyPositionMatches : undefined} /></>}
-            </button>)}</article>;
+            </button>
+            {canManage && showMonthRoster && eventsDepartmentId === departmentId &&
+              <CalendarRosterSlots event={event} matches={dutyPositionMatches} directory={staffNames} open={openRosterSlot} />}
+            </div>)}</article>;
           })}</div></div>
 
           {monthAbsences.failed && <p role="status">{translate("events.ownAbsencesUnavailable")}</p>}

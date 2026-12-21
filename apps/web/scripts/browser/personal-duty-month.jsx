@@ -77,6 +77,7 @@ async function test() {
   const calendar = () => document.querySelector(".schedule-calendar");
   const exportButton = () => [...calendar().querySelectorAll("button")].find(b => b.textContent.includes("Export my duties"));
   await waitFor(() => document.querySelector(".schedule-calendar-event"));
+  if (document.querySelector(".calendar-roster-toggle")) throw Error("Manager roster shown to member");
   if (exportButton()) throw Error("Unexpected personal export");
   const search = document.querySelector('input[aria-label="Search services and events"]');
   function findServices(query) {
@@ -212,6 +213,15 @@ async function test() {
   if (filename !== "song-occurrences.csv" || report.trim().split("\r\n").length !== 3 ||
       !report.includes("23:55") || !report.includes("00:05") || !report.includes("2026-01-01") ||
       !report.includes("Reprise") || report.includes("Hidden")) throw Error("Incorrect occurrence report " + report);
+  root.render(<ServicesEvents key="planner" departmentId="site" departmentLocation="Hall" departmentTimeZone="UTC"
+    canManage accountId="planner" contacts={[{ id: "me", firstName: "Jo", lastName: "Lee" }]} csrfToken="" onNotice={() => {}} />);
+  await waitFor(() => document.querySelector(".schedule-view-toggle"));
+  document.querySelectorAll(".schedule-view-toggle button")[1].click();
+  (await waitFor(() => document.querySelector(".calendar-roster-toggle input"))).click();
+  const band = await waitFor(() => document.querySelector('.calendar-roster-slot[aria-label^="Gathering · Band #2"]'));
+  if (!band.textContent.includes("Jo Lee")) throw Error("Missing volunteer label " + band.textContent);
+  band.click();
+  await waitFor(() => document.activeElement.id === "event-role-row-1" && document.activeElement.textContent.includes("Band"));
   root.unmount();
   document.body.textContent = "PASS personal duty month";
 }
