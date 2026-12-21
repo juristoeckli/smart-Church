@@ -23,8 +23,8 @@ async function test() {
       { name: "Predigt", contactId: "pastor", sourcePastorName: "Alex Example", sourceResponseStatus: "accepted" },
       { name: "Band", contactId: "archived", sourceAssigneeName: "Sam Example", sourceResponseStatus: calls.length === 1 ? "pending" : "accepted" },
       { name: "Audio", contactId: "hidden", sourceResponseStatus: "accepted", sourceAssigneeName: "Name hidden in ChurchTools", assigneeName: "Private person" },
-      { name: "Video", staffingRoleId: "camera" },
-      { name: "Video", staffingRoleId: "camera" },
+      { name: "Video", category: "Média", staffingRoleId: "camera" },
+      { name: "Video", category: "Média", staffingRoleId: "camera" },
       { name: "Moderation", sourceAssigneeName: "Jo Example", responseStatus: "declined", sourceResponseStatus: "accepted" },
     ] }]);
   };
@@ -42,12 +42,29 @@ async function test() {
   if (links.length !== 1 || links[0].textContent !== "Alex Example") throw Error("Unexpected calendar directory access");
   links[0].click();
   if (profile?.join("/") !== "person/pastor") throw Error("Wrong pastor profile");
+  const search = document.querySelector('input[type="search"]');
+  const find = value => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(search, value);
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  if (search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })))
+    throw Error("Search could submit the appointment editor");
+  find("alex predigt");
+  await waitFor(() => team().includes("Alex Example") && !team().includes("Band"));
+  find("Private person");
+  await waitFor(() => team().includes("No matching team positions"));
+  if (document.querySelector(".church-calendar-event-link")) throw Error("Matched hidden assignment");
+  search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await waitFor(() => team().includes("Band"));
   document.querySelector("button[aria-pressed]").click();
   await waitFor(() => !team().includes("Predigt"));
   if (!team().includes("Video") || !team().includes("Moderation") || !team().includes("Band") || team().includes("Audio"))
     throw Error("Incorrect outstanding positions");
   [...document.querySelectorAll("button")].find(b => b.textContent === "Refresh team").click();
   await waitFor(() => !team().includes("Band"));
+  find("media #5");
+  await waitFor(() => document.querySelectorAll(".church-calendar-event-link").length === 1);
+  if (calls.length !== 2 || team().includes("Moderation")) throw Error("Filter scope or unexpected fetch");
   document.querySelector('button[aria-label$="Video #5"]').click();
   if (navigation.id !== "linked" || navigation.roleTarget.roleNumber !== 5 || navigation.roleTarget.staffingRoleId !== "camera")
     throw Error("Wrong calendar target");

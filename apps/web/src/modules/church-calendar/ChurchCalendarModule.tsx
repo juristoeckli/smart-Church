@@ -45,7 +45,7 @@ import { StaffingRoleSlotCounts } from "../../StaffingRoleSlotCounts";
 import { applyServiceRoleSlotCounts, eventDescriptionPlainText, type CalendarTemplateCreationSettings, type EventDescriptionReference, type PublicRegistrationEvent, type ServicePosition, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
 import { restrictedStaffingRoleIds, useStaffingRoleCandidates } from "../../staffing-role-candidates";
 import { translate, translateFor } from "../../i18n";
-import { matchesTeamStaffing, staffingLabel } from "../../staffing-directory";
+import { eventSearchTerms, matchesTeamStaffing, staffingLabel } from "../../staffing-directory";
 import { staffingPlaceholder } from "../../StaffingPerson";
 import { canClaimServiceDuty, claimServiceDuty } from "../../service-duty-claim";
 import { publicText } from "../../public-translations";
@@ -263,7 +263,19 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
     }).catch(() => { if (!controller.signal.aborted) setPositions(null); });
     return () => controller.abort();
   }, [eventId, headers, open, retry]);
-  const attention = positions?.filter(row => matchesTeamStaffing(row, "cover") || matchesTeamStaffing(row, "awaiting")) ?? [];
+  const [teamSearch, setTeamSearch] = useState("");
+  const terms = eventSearchTerms(teamSearch);
+  const matching = (positions ?? []).filter(row => {
+    if (!terms.length) return true;
+    const label = staffingLabel(row);
+    const response = row.responseStatus ?? row.sourceResponseStatus;
+    const text = eventSearchTerms([row.category, row.name, "#" + (row.slot + 1),
+      staffingPlaceholder(label) || label || (row.contactId ? labels.assigned : labels.unassigned),
+      response && labels.status[response]].filter(Boolean).join(" ")).join(" ");
+    return terms.every(term => text.includes(term));
+  });
+  const attention = matching.filter(row => matchesTeamStaffing(row, "cover") || matchesTeamStaffing(row, "awaiting"));
+  const shown = needsAttention ? attention : matching;
   return <details onToggle={event => {
     setOpen(event.currentTarget.open);
     if (!event.currentTarget.open) setPositions(undefined);
@@ -275,13 +287,23 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
       : !positions.length ? <div>{labels.none}</div>
       : <>
         <div>
+          <input type="search" aria-label={labels.teamSearch} placeholder={labels.teamSearch}
+            value={teamSearch} onChange={e => setTeamSearch(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === "Enter") e.preventDefault();
+              if (e.key === "Escape" && teamSearch) {
+                e.stopPropagation();
+                e.preventDefault();
+                setTeamSearch("");
+              }
+            }} />
           <button type="button" aria-pressed={needsAttention} onClick={() => setNeedsAttention(value => !value)}>
-            {needsAttention ? labels.show : labels.attention} ({needsAttention ? positions.length : attention.length})
+            {needsAttention ? labels.show : labels.attention} ({needsAttention ? matching.length : attention.length})
           </button>
           <button type="button" onClick={() => setRetry(value => value+1)}>{labels.refresh}</button>
-          {needsAttention && !attention.length && <p role="status">{labels.done}</p>}
+          {!shown.length && <p role="status">{terms.length ? labels.teamNoResults : labels.done}</p>}
         </div>
-        {(needsAttention ? attention : positions).map(position => {
+        {shown.map(position => {
         const label = staffingLabel(position);
         const placeholder = staffingPlaceholder(label);
         const name = placeholder || label;
