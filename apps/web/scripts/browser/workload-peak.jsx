@@ -26,6 +26,26 @@ await tick();
 const label = text => [...document.querySelectorAll("label")].find(el => el.textContent.includes(text));
 label("Summarize by volunteer").querySelector("input").click();
 await tick();
+async function hours(field, value) {
+  const input = label(field + " scheduled hours").querySelector("input");
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  await tick();
+}
+const listed = name => document.querySelector('button[aria-label*="' + name + ' Example · Busiest day"]');
+await hours("Maximum", "1.5");
+if (listed("Lee") || !listed("Pat")) throw Error("Maximum hours");
+await hours("Minimum", "3");
+if (!document.querySelector('[role="alert"]') || listed("Pat")) throw Error("Invalid range");
+await hours("Maximum", "3");
+if (!listed("Lee") || listed("Pat")) throw Error("Inclusive hours or overlap counting");
+const unknown = label("Only volunteers with untimed events").querySelector("input");
+unknown.click();
+await tick();
+if (listed("Lee")) throw Error("Timed volunteer included");
+unknown.click();
+await hours("Minimum", "");
+await hours("Maximum", "");
 const minimum = label("Minimum events on one day").querySelector("input");
 Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(minimum, "2");
 minimum.dispatchEvent(new Event("input", { bubbles: true }));
@@ -99,6 +119,19 @@ window.fetch = async (url, options) => {
   checks.push([url, options.headers["x-department-id"]]);
   return Response.json({ absent: true, overlap: true });
 };
+root.render(<VolunteerWorkload key="untimed" events={[...events, { ...events[0], id: "all-day", isAllDay: true,
+  positions: [{name:"Video",contactId:"Pat"}] }]} history={events} today="2027-01-01" contacts={contacts}
+  matchesCategory={() => true} onOpenEvent={() => {}} onNotice={() => {}} />);
+await tick();
+label("Summarize by volunteer").querySelector("input").click();
+await tick();
+await hours("Maximum", "1");
+label("Only volunteers with untimed events").querySelector("input").click();
+await tick();
+if (!listed("Pat") || listed("Lee")) throw Error("All-day duty not flagged");
+click("Reset filters");
+await tick();
+if (!listed("Pat") || !listed("Lee")) throw Error("Hours filters did not reset");
 root.render(<VolunteerWorkload key="previous" departmentId="site" events={[{ ...events.at(-1), positions: [{name:"Audio"}, {name:"Audio"}] }]} history={history} today="2027-01-01"
   contacts={contacts} matchesCategory={() => true} onReviewVacancy={(event, index, id) => { opened = [event.id, index, id]; }} onOpenEvent={event => { opened = event.id; }} onNotice={() => {}} />);
 await tick();

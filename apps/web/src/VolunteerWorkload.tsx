@@ -115,6 +115,17 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
   const previous = includeLinked && showPrevious ? previousVolunteers(history, events, contacts, matchesCategory, today, filters)
     .filter(person => person.daysSince >= Number(minimumDays)) : [];
   const [summary, setSummary] = useState(false);
+  const [minHours, setMinHours] = useState("");
+  const [maxHours, setMaxHours] = useState("");
+  const [unknownOnly, setUnknownOnly] = useState(false);
+  const [minLabel, maxLabel, unknownOnlyLabel, invalidHours] = {
+    en: ["Minimum scheduled hours", "Maximum scheduled hours", "Only volunteers with untimed events", "The maximum must be at least the minimum."],
+    de: ["Mindestens geplante Stunden", "Höchstens geplante Stunden", "Nur Mitarbeitende mit Terminen ohne Zeitangabe", "Das Maximum muss mindestens dem Minimum entsprechen."],
+    fr: ["Heures planifiées minimum", "Heures planifiées maximum", "Uniquement les bénévoles avec des événements sans horaire", "Le maximum doit être supérieur ou égal au minimum."],
+    it: ["Ore pianificate minime", "Ore pianificate massime", "Solo volontari con eventi senza orario", "Il massimo deve essere maggiore o uguale al minimo."],
+  }[getActiveLanguage()];
+  const lower = Math.max(0, Number(minHours));
+  const upper = maxHours === "" ? Infinity : Math.max(0, Number(maxHours));
   const [minimumDaily, setMinimumDaily] = useState("");
   const [peakLabel, minimumDailyLabel, peakHelp] = {
     en: ["Busiest day", "Minimum events on one day", "Select the busiest day count to see every date with that many distinct events."],
@@ -130,7 +141,9 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
     it: ["Settimane consecutive", "Minimo di settimane consecutive", "Settimane da lunedì a domenica. Seleziona il numero per vedere la serie più recente di questa durata."],
   }[getActiveLanguage()];
   const people = buildWorkload(events, contacts, matchesCategory, filters)
-    .filter(person => !summary || (person.stretch.count >= Number(minimumWeeks) && person.peak >= Number(minimumDaily)));
+    .filter(person => !summary || (person.stretch.count >= Number(minimumWeeks) && person.peak >= Number(minimumDaily)
+      && person.time.minutes / 60 >= lower && person.time.minutes / 60 <= upper
+      && (!unknownOnly || person.time.unknown.size > 0)));
   const [showConflicts, setShowConflicts] = useState(false);
   const [conflictTitle, conflictHelp, noConflicts] = {
     en: ["Overlapping duties", "Checks linked volunteers against other visible events, including those outside your filters. Declined duties are excluded.", "No overlapping duties found."],
@@ -317,10 +330,17 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
       </details>
       <label>{minimumDailyLabel}<input type="number" min={0} step={1} value={minimumDaily}
         onChange={e => { setMinimumDaily(e.target.value); setExpanded(undefined); }} /></label>
+      <label>{minLabel}<input type="number" min={0} step="any" value={minHours}
+        onChange={e => { setMinHours(e.target.value); setExpanded(undefined); }} /></label>
+      <label>{maxLabel}<input type="number" min={0} step="any" value={maxHours}
+        onChange={e => { setMaxHours(e.target.value); setExpanded(undefined); }} /></label>
+      {lower > upper && <p role="alert">{invalidHours}</p>}
+      <label><input type="checkbox" checked={unknownOnly}
+        onChange={e => { setUnknownOnly(e.target.checked); setExpanded(undefined); }} /> {unknownOnlyLabel}</label>
       <p>{explanation} {shareHelp} {peakHelp} {weeksHelp} {hoursHelp}</p>
     </>}
     <div className="form-actions">
-      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setMinimumDaily(""); setMinimumDays(""); setHideOverlaps(false); setHideAbsences(false); setQualifiedOnly(false); setRoleBasis(false); setSort({ column: 2, descending: true }); setExpanded(undefined); }}>{t.reset}</button>
+      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setMinimumDaily(""); setMinHours(""); setMaxHours(""); setUnknownOnly(false); setMinimumDays(""); setHideOverlaps(false); setHideAbsences(false); setQualifiedOnly(false); setRoleBasis(false); setSort({ column: 2, descending: true }); setExpanded(undefined); }}>{t.reset}</button>
       <button className="button button-secondary" type="button" onClick={exportWorkload} disabled={!total}><Download size={15} />{t.export}</button>
       <button className="button button-secondary" type="button" onClick={printWorkload} disabled={!total}><Printer size={15} />{t.print}</button>
     </div>

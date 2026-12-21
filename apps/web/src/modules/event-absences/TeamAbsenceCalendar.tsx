@@ -47,7 +47,7 @@ function ConflictSummary({ data, dates, onReview, onPosition, allLabel }: {
     it: ["Conflitti di servizio in questa pagina", "Senza categoria"],
   }[getActiveLanguage()];
   const groups = dates.flatMap(day => {
-    const categories = new Map<string, { name: string; duties: { person: string; key: string; role: string; start: string | null; accepted: boolean }[] }>();
+    const categories = new Map<string, { name: string; duties: { person: string; category?: string | null; key: string; role: string; start: string | null; accepted: boolean }[] }>();
     for (const person of data.people) {
       const key = person.dayKeys?.[day];
       if (!key) continue;
