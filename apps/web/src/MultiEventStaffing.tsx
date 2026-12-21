@@ -587,6 +587,23 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
     });
   }
 
+  function selectedSlotLink(event: ServiceEvent) {
+    const index = slots[event.id];
+    if (index === undefined || !staffingRoleId || !included.includes(event.id) ||
+        editableRole(event, index) !== staffingRoleId.toLowerCase()) return null;
+    const slot = event.positions?.[index];
+    if (!slot) return null;
+    const { assignee } = staffingAssignment(slot, directory);
+    const status = assignmentLabel({ positionIndex: index, name: slot.name, occupied: Boolean(assignee),
+      contactName: assignee, response: slot.responseStatus }) || {
+        en: "Unfilled", de: "Unbesetzt", fr: "Non pourvu", it: "Vacante"
+      }[getActiveLanguage()];
+    const text = [slot.name, "#" + (index + 1), status].join(" · ");
+    return <button type="button" className="staffing-person-link selected-staffing-slot" data-no-translate
+      aria-label={[event.title, formatUserDate(event.eventDate), event.startTime, text].join(" · ")}
+      onClick={() => onOpenSlot(event, index)}>{text}</button>;
+  }
+
   function slotPicker(event: ServiceEvent) {
     if (fixedSlots || !staffingRoleId || !included.includes(event.id)) return null;
     const options = (event.positions ?? []).flatMap((slot, index) => {
@@ -794,7 +811,7 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
                 : staffingRoleId && !hasRole(item.id, staffingRoleId) && <small>{translate("events.multiStaffMissing")}</small>}
               {Array.from(unverified.get(item.id) ?? []).map(([index, names]) =>
                 <small key={index} data-no-translate>#{index + 1} · {qualificationWarning}{names.length ? " · " + names.join(", ") : ""}</small>)}
-            </label>{slotPicker(item)}</Fragment>)}
+            </label>{selectedSlotLink(item)}{slotPicker(item)}</Fragment>)}
             <StaffingRotation dates={dates.filter(item => selectedIds.has(item.id))} choose={ids => { setSelectedOnly(true); chooseDates(ids); }} />
           </fieldset>
         </details>

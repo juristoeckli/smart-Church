@@ -468,12 +468,21 @@ async function check() {
   if (resetPicker.value !== "" || volunteer.value !== "" || bulk.querySelector("tbody")) throw Error("Role change retained a stale choice");
   const expiryDates = dates.slice(0, 2).map(event => ({ ...event, positions: [audio, declined] }));
   expiryDates.push({ ...expiryDates[0], id: "long", title: "Long service", endTime: "11:00" });
-  root.render(<MultiEventStaffing key="expiry" coverageRoleId="audio" fixedSlots={{ 0: 1, 1: 1, long: 1 }}
+  root.render(<MultiEventStaffing key="expiry" onOpenSlot={(event, index) => { openedConflict = [event.id, index]; }} coverageRoleId="audio" fixedSlots={{ 0: 1, 1: 1, long: 1 }}
     qualifications={[{ id: "dated", active: true, name: "Sound", contactIds: ["lee"], expirations: { lee: dates[0].eventDate } }]}
     schedule={expiryDates} markedEvents={expiryDates} eventIds={["0", "1", "long"]} roles={[{ id: "audio", name: "Audio" }]}
     groups={[]} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example" }]} departmentId="site" csrfToken="test" t={key => key} />);
   const expiry = await until(() => !bulk.isConnected && document.querySelector(".event-multi-staffing"));
   expiry.querySelector("summary").click();
+  await until(() => expiry.querySelector(".selected-staffing-slot"));
+  const selectedSlots = expiry.querySelectorAll(".selected-staffing-slot");
+  const target = [...selectedSlots].find(button => button.getAttribute("aria-label").includes("Service 0"));
+  if (selectedSlots.length !== 3 || !target?.textContent.includes("Audio · #2") || !target.textContent.includes("Declined"))
+    throw Error("Incorrect fixed position " + target?.textContent);
+  const previewCount = previews.length;
+  target.click();
+  if (openedConflict?.join() !== "0,1" || previews.length !== previewCount)
+    throw Error("Incorrect fixed position link");
   (await until(() => expiry.querySelector(".rotation-comparison summary"))).click();
   const fixed = await until(() => expiry.querySelector(".rotation-matches"));
   if (!fixed.textContent.includes("Service 0") || fixed.textContent.includes("Service 1") ||
@@ -489,6 +498,11 @@ async function check() {
   await until(() => short.disabled && long.checked);
   fixed.querySelector(".button-quiet").click();
   await until(() => short.checked && long.disabled);
+  const firstDate = target.previousElementSibling.querySelector("[data-staffing-date]");
+  firstDate.click();
+  await until(() => !target.isConnected);
+  if (expiry.querySelectorAll(".selected-staffing-slot").length !== 2 || previews.length !== previewCount)
+    throw Error("Excluded date retained a position or started a preview");
   const series = Array.from({ length: 42 }, (_, i) => ({ ...dates[0], id: "series-" + i,
     eventDate: new Date(Date.UTC(2028, 0, i + 1)).toISOString().slice(0, 10) })).reverse();
   let changedTarget;
