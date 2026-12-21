@@ -803,6 +803,11 @@ async function check() {
   const reused = document.querySelector(".event-agenda-cell-editor textarea");
   if (reused.value !== "Local mic" || document.activeElement !== reused || writes.length !== 2)
     throw Error("Reused note must be a local draft only");
+  window.fetch = async () => Response.json({error:"This run-sheet item is unavailable."}, {status:403});
+  button("Save note").click();
+  await waitFor(() => document.querySelector(".event-agenda-notes-error"));
+  if (reused.isConnected || document.querySelector("table")?.innerText.includes("mic") || document.querySelector(".event-agenda-note-edit"))
+    throw Error("Lost permissions retained notes or controls");
   window.fetch = previousFetch;
   root.render(<EventAgendaGroupNotes key="restricted" eventId="service" departmentId="demo" title="Sunday"
     context="Church" csrfToken="" t={text=>text} noteView={{focus:"", setFocus:()=>{}}}

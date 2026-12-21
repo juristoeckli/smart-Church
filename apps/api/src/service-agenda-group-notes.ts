@@ -1,5 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
+import type { ServicePlanItem } from "@smart-church/contracts";
+import { isRestricted as isRestrictedSong, readWorshipAgendaSongAccess } from "./worship-agenda-song-access.js";
 
 type Dependencies = {
   pool: Pool | null;
@@ -11,7 +13,7 @@ type Dependencies = {
 type Params = { id: string };
 type Note = { itemId: string; category: string; note: string };
 type Column = { key: string; label: string };
-type AgendaWriteContext = { owner_id: string; locked: boolean; columns: string[] | null; target_plan: Array<{ agendaItemId?: string; isSectionHeading?: true }>; owner_plan: Array<{ agendaItemId?: string; isSectionHeading?: true }> };
+type AgendaWriteContext = { owner_id: string; locked: boolean; columns: string[] | null; target_plan: ServicePlanItem[]; owner_plan: ServicePlanItem[] };
 const maximumColumns = 20;
 const columnArray = { type: "array", maxItems: maximumColumns, uniqueItems: true,
   items: { type: "string", minLength: 1, maxLength: 80 } } as const;
@@ -85,6 +87,14 @@ async function readAgendaCategoryKeys(client: PoolClient, departmentId: string, 
   return new Set(rows.map(row => row.key));
 }
 
+async function unavailableNoteItems(db: Pool | PoolClient, departmentId: string, userId: string,
+  plans: ServicePlanItem[][]) {
+  const access = await readWorshipAgendaSongAccess(db, departmentId, userId, plans);
+  return new Set(plans.flatMap(plan => plan.flatMap(item =>
+    item.agendaItemId && (item.isSectionHeading || item.songRestricted || isRestrictedSong(item, access))
+      ? [item.agendaItemId.toLowerCase()] : [])));
+}
+
 export function registerServiceAgendaGroupNotes(app: FastifyInstance, deps: Dependencies) {
   const { pool } = deps;
   app.get<{ Params: Params }>(path, { schema: { params: idParams } }, async (request, reply) => {
@@ -93,7 +103,7 @@ export function registerServiceAgendaGroupNotes(app: FastifyInstance, deps: Depe
     const departmentId = await deps.resolveScope(request, reply, false);
     if (!departmentId) return reply;
     const manager = managesEvents(request);
-    const { rows: [result] } = await pool.query<{ categories: string[]; notes: Note[]; importedNotes: Note[] | null;
+    const { rows: [result] } = await pool.query<{ target_plan: ServicePlanItem[]; owner_plan: ServicePlanItem[]; categories: string[]; notes: Note[]; importedNotes: Note[] | null;
       canManage: boolean; columns: Column[]; columnOptions: Column[]; columnSelection: string[] | null; ownerId: string }>(agendaCategories + `
       , visible_notes AS (
         SELECT note.agenda_item_id,category.key,category.label,note.note
@@ -103,7 +113,8 @@ export function registerServiceAgendaGroupNotes(app: FastifyInstance, deps: Depe
          WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(target.time_plan) item WHERE item->>'agendaItemId'=note.agenda_item_id::text)
            AND EXISTS (SELECT 1 FROM jsonb_array_elements(owner.time_plan) item WHERE item->>'agendaItemId'=note.agenda_item_id::text)
       )
-      SELECT ARRAY(SELECT label FROM categories ORDER BY label) AS categories,
+      SELECT target.time_plan AS target_plan, owner.time_plan AS owner_plan,
+        ARRAY(SELECT label FROM categories ORDER BY label) AS categories,
         COALESCE((
           SELECT jsonb_agg(jsonb_build_object('key',category.key,'label',category.label) ORDER BY selected.ordinal)
             FROM unnest(COALESCE(owner.agenda_group_columns,
@@ -148,8 +159,11 @@ export function registerServiceAgendaGroupNotes(app: FastifyInstance, deps: Depe
        FROM target JOIN owner ON owner.id=target.owner_id`,
     [departmentId, request.params.id, request.authenticatedUser?.id ?? null, manager]);
     if (!result) return reply.code(404).send({ error: "Event not found." });
-    const { importedNotes, ...nativeNotes } = result;
-    return importedNotes?.length ? { ...nativeNotes, importedNotes } : nativeNotes;
+    const { target_plan, owner_plan, importedNotes, notes, ...metadata } = result;
+    const denied = await unavailableNoteItems(pool, departmentId, request.authenticatedUser!.id, [target_plan, owner_plan]);
+    const visible = (note: Note) => !denied.has(note.itemId.toLowerCase());
+    const imported = importedNotes?.filter(visible);
+    return { ...metadata, notes: notes.filter(visible), ...(imported?.length ? { importedNotes: imported } : {}) };
   });
 
   app.put<{ Params: Params; Body: { columns: string[] | null; expectedColumns: string[] | null; expectedOwnerId: string } }>(path + "/columns", { schema: {
@@ -231,6 +245,12 @@ export function registerServiceAgendaGroupNotes(app: FastifyInstance, deps: Depe
       if (context.locked) {
         await client.query("ROLLBACK");
         return reply.code(423).send({ error: "Unlock the run sheet before changing group notes." });
+      }
+      const denied = await unavailableNoteItems(client, departmentId, request.authenticatedUser!.id,
+        [context.target_plan.filter(item => item.agendaItemId === itemId), context.owner_plan.filter(item => item.agendaItemId === itemId)]);
+      if (denied.has(itemId)) {
+        await client.query("ROLLBACK");
+        return reply.code(403).send({ error: "This run-sheet item is unavailable." });
       }
       const { rows: [valid] } = await client.query<Column>(agendaCategories + " SELECT key,label FROM categories WHERE key=lower($5)",
         [departmentId, eventId, null, true, category]);

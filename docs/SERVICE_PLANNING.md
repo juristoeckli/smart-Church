@@ -162,6 +162,8 @@ In the run-sheet editor, expand **Review proposed durations** and uncheck any sl
 
 Use **Run-sheet role** to find the cues for one role. A shared cue stays in the list, but names, staffing warnings, role columns and reminder drafts cover only the selected role. Choose **All roles** to see people assigned directly to the cue as well.
 
+Song restrictions also apply to local and imported team notes. A shared cue requires access on both the current event and the source run sheet. If access is denied during a save, the editor clears the notes and draft. Reload the run sheet to check current access.
+
 To repeat instructions, open an empty local team note and choose **Reuse a note from this team**. Select a cue by its number, time and title. Review the copied draft before saving. The picker uses only visible cues in the same local team column and excludes headings, restricted cues and imported notes.
 
 In the run sheet, expand **Missing notes by team** and choose **Export missing notes (CSV)**. Each visible gap gets one row with the event, scheduled time, item, team and source. The checklist follows the current filters and excludes note text, responsible-person fields, restricted items and headings. Fill local gaps in Smart-Church and update imported notes in ChurchTools.

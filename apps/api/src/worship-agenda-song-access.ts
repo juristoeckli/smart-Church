@@ -29,7 +29,7 @@ export async function readWorshipAgendaSongAccess(db: Database, departmentId: st
   return readableAgendaSongIds(db, departmentId, userId, songIds(plans));
 }
 
-function isRestricted(item: ServicePlanItem, access: SongAccess) {
+export function isRestricted(item: ServicePlanItem, access: SongAccess) {
   return access !== null && Boolean((item.songId || item.arrangementId) && (!item.songId || !access.has(item.songId.toLowerCase())));
 }
 

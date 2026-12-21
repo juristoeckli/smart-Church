@@ -33,6 +33,11 @@ try {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
   const participants = new Set();
+  const actor = randomUUID();
+  app.addHook("onRequest", async request => {
+    request.authenticatedUser = { id: actor };
+    request.activeDepartmentPermissions = ["events_manage"];
+  });
   registerServiceAgendaGroupNotes(app, {
     pool, available: () => true, validateMutation: () => true,
     lockDepartmentForWrite: async client => {
@@ -45,7 +50,7 @@ try {
       }
       return true;
     },
-    resolveScope: async (_request, _reply, manage) => { assert.equal(manage, true); return dept; },
+    resolveScope: async () => dept,
   });
   const write = async (event, expectedNote, note, status, expectedOwnerId = source) => {
     const response = await app.inject({ method: "PUT", url: "/api/events/" + event + "/agenda-group-notes/" + item,
@@ -73,7 +78,51 @@ try {
   assert.equal(conflict.json().currentNote, saved.json().note);
   assert.deepEqual((await db.query("SELECT event_id,note FROM service_agenda_group_notes")).rows,
     [{ event_id: source, note: saved.json().note }]);
-  console.log("Shared run-sheet note conflict and simultaneous write checks passed");
+  synchronize = false;
+  const song = randomUUID(), category = randomUUID();
+  await db.query(`
+    ALTER TABLE department_memberships ADD COLUMN role text DEFAULT 'member';
+    CREATE TABLE app_users(id uuid, is_enabled boolean);
+    CREATE TABLE worship_songs(id uuid, department_id uuid);
+    CREATE TABLE worship_song_category_settings(department_id uuid, enabled boolean);
+    CREATE TABLE worship_song_category_assignments(department_id uuid, song_id uuid, category_id uuid);
+    CREATE TABLE worship_song_category_member_grants(department_id uuid, category_id uuid, user_id uuid);
+    CREATE TABLE worship_song_category_group_grants(department_id uuid, category_id uuid, group_id uuid);
+    CREATE TABLE church_groups(department_id uuid,id uuid);
+    CREATE TABLE group_members(group_id uuid,contact_id uuid,status text);
+    CREATE TABLE contacts(id uuid,department_id uuid,archived_at timestamptz);
+    CREATE TABLE churchtools_migration_agenda_group_notes(department_id uuid,event_id uuid,instance_url text,
+      source_event_id text,source_group_id text,agenda_item_id uuid,group_label text,note text);
+    CREATE TABLE churchtools_service_event_provenance(department_id uuid,event_id uuid,instance_url text,source_event_id text);
+    CREATE TABLE churchtools_sync_settings(department_id uuid,instance_url text,enabled boolean);
+    CREATE TABLE churchtools_migration_person_provenance(department_id uuid,instance_url text,source_person_id text,contact_id uuid);
+  `);
+  await db.query("INSERT INTO department_memberships(department_id,user_id) VALUES ($1,$2)",[dept,actor]);
+  await db.query("INSERT INTO app_users VALUES ($1,true)",[actor]);
+  await db.query("INSERT INTO worship_songs VALUES ($1,$2)",[song,dept]);
+  await db.query("INSERT INTO worship_song_category_settings VALUES ($1,true)",[dept]);
+  await db.query("INSERT INTO worship_song_category_assignments VALUES ($1,$2,$3)",[dept,song,category]);
+  await db.query("INSERT INTO churchtools_sync_settings VALUES ($1,'demo',true)",[dept]);
+  await db.query("INSERT INTO churchtools_service_event_provenance VALUES ($1,$2,'demo','1')",[dept,source]);
+  await db.query("INSERT INTO churchtools_migration_agenda_group_notes VALUES ($1,$2,'demo','1','2',$3,'Audio','Imported')",[dept,source,item]);
+  await db.query("UPDATE service_events SET time_plan=$1 WHERE id=$2",[JSON.stringify([{agendaItemId:item,songId:song}]),source]);
+  const read = async event => {
+    const response = await app.inject({method:"GET",url:"/api/events/"+event+"/agenda-group-notes"});
+    assert.equal(response.statusCode,200,response.body);
+    assert.ok(!response.body.includes(song));
+    return response.json();
+  };
+  for (const id of [source,linked]) {
+    const hidden = await read(id);
+    assert.deepEqual(hidden.notes,[]);
+    assert.equal(hidden.importedNotes,undefined);
+    assert.ok(!("currentNote" in await write(id,"stale","overwrite",403)));
+  }
+  await db.query("INSERT INTO worship_song_category_member_grants VALUES ($1,$2,$3)",[dept,category,actor]);
+  assert.equal((await read(source)).importedNotes[0].note,"Imported");
+  assert.equal((await read(linked)).notes[0].note,saved.json().note);
+  await write(linked,saved.json().note,"Allowed",200);
+  console.log("PASS shared and imported song note access, permission changes and simultaneous writes");
 } finally {
   await app.close();
   await pool.end();

@@ -107,6 +107,10 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
       const response = await fetch(path, { headers: { "x-department-id": departmentId }, cache: "no-store", signal });
       const result = await response.json() as NotesPayload;
       if (!response.ok || !Array.isArray(result.notes)) {
+        if (!signal?.aborted && (response.status === 403 || response.status === 401)) {
+          setPayload(undefined);
+          setEdit(undefined);
+        }
         throw new Error(result.error ?? "Could not load run-sheet notes.");
       }
       if (signal?.aborted) return;
@@ -148,6 +152,12 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
   const saved = (payload?.columnSelection ?? columns.map(column => column.key)).slice(0, maximumColumns);
   const draftChanged = saved.length !== draftColumns.length || saved.some((key, index) => draftColumns[index] !== key);
   const working = busy || loading;
+  useEffect(() => {
+    if (edit && !rows.some(row => row.itemId === edit.itemId && !row.isHeading && !row.restricted)) {
+      setEdit(undefined);
+      setError("This run-sheet item is unavailable.");
+    }
+  }, [edit, rows]);
   const managingColumns = working || Boolean(edit);
   const canManage = payload?.canManage === true;
   const choicesForView = noteChoices(columns, importedColumns);
@@ -338,6 +348,12 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
         body: JSON.stringify(body) });
       if (!response.ok) {
         const failure = await response.json().catch(() => ({})) as { error?: string; currentNote?: unknown };
+        if (response.status === 403 || response.status === 401) {
+          setPayload(undefined);
+          setEdit(undefined);
+          setError(failure.error ?? "Run-sheet access changed. Reload the run sheet.");
+          return;
+        }
         const latest = failure.currentNote;
         if (response.status === 409 && edit && (latest === null || typeof latest === "string")) {
           setEdit({ ...edit, baseNote: latest, review: true });
