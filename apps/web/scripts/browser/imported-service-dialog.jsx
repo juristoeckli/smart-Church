@@ -193,6 +193,14 @@ async function check() {
   retry.click();
   const editor = await waitFor(() => document.querySelectorAll(".event-staff-note")[1]);
   const field = editor.querySelector("textarea");
+  const openNote = await waitFor(() => document.querySelector("#event-role-row-1 .staff-note-jump"));
+  if (!openNote.innerText.includes("Open staff note") ||
+      !document.querySelector("#event-role-row-0 .staff-note-jump")?.innerText.includes("Add staff note"))
+    throw Error("Saved and blank role notes need distinct actions");
+  openNote.click();
+  if (document.activeElement !== field) throw Error("Wrong Audio editor");
+  editor.querySelector(".button-quiet").click();
+  if (document.activeElement.id !== "event-role-row-1") throw Error("Wrong Audio return position");
   const save = editor.querySelector("button");
   if (!editor.innerText.includes("#2 · Band · Audio") || field.value !== "Check microphones" || !save.disabled)
     throw Error("Incorrect role note after retry");
@@ -215,10 +223,14 @@ async function check() {
     linkedEventNavigation={{ id: local.id, requestId: 3 }} onLinkedEventHandled={() => {}} />);
   await waitFor(() => document.querySelector(".event-staff-note")?.innerText.includes("Member note"));
   if (document.querySelector(".event-staff-notes textarea")) throw Error("Member note editable");
+  const memberJump = await waitFor(() => document.querySelector("#event-role-row-1 .staff-note-jump"));
+  if (document.querySelectorAll(".staff-note-jump").length !== 1) throw Error("Other note disclosed");
+  memberJump.click();
+  if (document.activeElement.innerText !== "Member note") throw Error("Volunteer note jump failed");
   memberResponse = () => Response.json([{ positionIndex: 1, roleName: "Audio", category: "Tech", note: "Other team" }]);
   window.dispatchEvent(new Event("focus"));
   await waitFor(() => document.body.innerText.includes("roster changed before staff notes loaded"));
-  if (document.body.innerText.includes("Other team") || document.body.innerText.includes("Member note"))
+  if (document.querySelector(".staff-note-jump") || document.body.innerText.includes("Other team") || document.body.innerText.includes("Member note"))
     throw Error("Member notes shown under stale categories");
   memberResponse = () => Response.json({ error: "No access" }, { status: 403 });
   window.dispatchEvent(new Event("focus"));

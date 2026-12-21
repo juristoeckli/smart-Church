@@ -302,7 +302,16 @@ function eventPayload(form: HTMLFormElement, draft: EventDescriptionDraft): Crea
   };
 }
 
-function EventPositionStaffNotes({ event, departmentId, canManage, csrfToken }: {
+type RoleNoteLinks = { event: ServiceEvent; slots: Map<number, "add" | "open"> };
+
+function focusStaffingItem(id: string) {
+  const target = document.getElementById(id);
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ block: "center" });
+}
+
+function EventPositionStaffNotes({ event, departmentId, canManage, csrfToken, onLinks }: {
+  onLinks: (links: RoleNoteLinks | undefined) => void;
   event: ServiceEvent; departmentId: string; canManage: boolean; csrfToken: string;
 }) {
   const editable = canManage && event.importedFrom !== "churchtools" && event.importedFrom !== "elvanto";
@@ -379,6 +388,18 @@ function EventPositionStaffNotes({ event, departmentId, canManage, csrfToken }: 
     finally { setSavingIndex(null); }
   }
 
+  useEffect(() => {
+    if (load !== "ready") return;
+    const slots: RoleNoteLinks["slots"] = new Map();
+    event.positions?.forEach((position, index) => {
+      if (!position.name) return;
+      if (saved[index]) slots.set(index, "open");
+      else if (editable && !stale) slots.set(index, "add");
+    });
+    onLinks({ event, slots });
+    return () => onLinks(undefined);
+  }, [event, load, saved, editable, stale, onLinks]);
+
   if (!event.positions?.length) return null;
   if (load === "loading") return null;
   if (load === "outdated") return <p role="alert">The roster changed before staff notes loaded. Refresh the schedule and reopen this service.</p>;
@@ -387,14 +408,14 @@ function EventPositionStaffNotes({ event, departmentId, canManage, csrfToken }: 
     <button type="button" className="button button-secondary" onClick={() => setAttempt(value => value + 1)}>Retry loading notes</button>
   </section>;
   const visiblePositions = event.positions.map((position, positionIndex) => ({ position, positionIndex }))
-    .filter(({ positionIndex }) => editable || Boolean(notes[positionIndex]));
+    .filter(({ position, positionIndex }) => position.name && (editable || Boolean(notes[positionIndex])));
   if (!visiblePositions.length) return null;
   return <section className="event-details-section event-staff-notes"><h3>Staff-only role notes</h3>
     {editable && stale && <p role="alert">Check the latest roster. Copy your draft and reopen the event before saving.</p>}
     {visiblePositions.map(({ position, positionIndex }) => <div className="event-staff-note" key={`${position.name}-${positionIndex}`}>
       <strong id={"staff-note-label-" + positionIndex}>#{positionIndex + 1} · {[position.category, position.name].filter(Boolean).join(" · ")}</strong>
       {editable ? <>
-        <textarea aria-labelledby={"staff-note-label-" + positionIndex} maxLength={500} rows={3}
+        <textarea id={"staff-note-field-" + positionIndex} aria-labelledby={"staff-note-label-" + positionIndex} maxLength={500} rows={3}
           disabled={savingIndex === positionIndex} value={notes[positionIndex] ?? ""} onChange={change => {
             const value = change.currentTarget.value;
             setMessage(""); setError("");
@@ -414,7 +435,11 @@ function EventPositionStaffNotes({ event, departmentId, canManage, csrfToken }: 
               setConflicts(current => ({ ...current, [positionIndex]: undefined }));
             }}>{keep ? "Keep my draft" : "Use latest note"}</button>)}
         </div>}
-      </> : <p>{notes[positionIndex]}</p>}
+      </> : <p tabIndex={-1} id={"staff-note-field-" + positionIndex}
+        aria-labelledby={"staff-note-label-" + positionIndex}>{notes[positionIndex]}</p>}
+      <button type="button" className="button button-quiet" onClick={() => focusStaffingItem("event-role-row-" + positionIndex)}>
+        {{ en: "Back to position", de: "Zurück zum Dienst", fr: "Retour au poste", it: "Torna al ruolo" }[getActiveLanguage()]} #{positionIndex + 1}
+      </button>
     </div>)}
     {message && <p role="status">{message}</p>}{error && <p role="alert">{error}</p>}
   </section>;
@@ -763,6 +788,7 @@ function EventSectionLinks({ facts, agenda, songs, absences }: { absences?: () =
 
 function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilter" | "directRoleIndex"> & { initialSuggestion?: { index: number; contactId: string; snapshot: ServicePosition }; csrfToken: string; onRefreshed: (report: StaffingRefreshReport) => Promise<void>; openDuties?: boolean; dutyNumbers?: number[]; dutyWarnings?: ReactNode; mayRefreshChurchToolsStaffing?: boolean; onRespondPosition: RespondToDuty;
   onOpenStaffProfile?: (id: string) => void;
+  noteSlots?: RoleNoteLinks["slots"];
   copyPosition?: (number: number) => void;
   cueStaffing: ReturnType<typeof useRunSheetStaffing>;
   roleWatches: ReturnType<typeof useEventStaffingSubscriptions>;
@@ -858,6 +884,13 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
         {position.staffingRoleDescription && <small className="staffing-role-description">{position.staffingRoleDescription}</small>}
         {canManage && <DutyReminderTime confirmedAt={position.lastConfirmedReminderEmailSentAt}
           unansweredAt={position.lastUnansweredReminderEmailSentAt} />}
+        {props.noteSlots?.has(index) && <button type="button" className="button button-quiet staff-note-jump"
+          aria-controls={"staff-note-field-" + index} onClick={() => focusStaffingItem("staff-note-field-" + index)}>
+          {props.noteSlots.get(index) === "add"
+            ? { en: "Add staff note", de: "Dienstnotiz hinzufügen", fr: "Ajouter une note", it: "Aggiungi nota" }[getActiveLanguage()]
+            : { en: "Open staff note", de: "Dienstnotiz öffnen", fr: "Voir la note", it: "Apri nota" }[getActiveLanguage()]}
+          <span className="sr-only" data-no-translate> #{index + 1} · {[position.category, position.name].filter(Boolean).join(" · ")}</span>
+        </button>}
         {props.copyPosition && (event.rosterRevision || visiblePositionRoleId(position)) && index < 40 &&
           <button type="button" className="button button-quiet" onClick={() => props.copyPosition?.(index + 1)}>
             <Link2 size={15} />{{ en: "Copy position link", de: "Dienstlink kopieren", fr: "Copier le lien du poste", it: "Copia link incarico" }[getActiveLanguage()]}
@@ -1065,6 +1098,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   }
   const [showMonthRoster, setShowMonthRoster] = useState(false);
   const [calendarMonth, setCalendarMonth] = useState(() => departmentDateString(departmentTimeZone).slice(0, 7));
+  const [noteLinks, setNoteLinks] = useState<RoleNoteLinks>();
   const [detailsRecord, setDetailsEvent] = useState<ServiceEvent | null>(null);
   const detailsEvent = useMemo(() => detailsRecord && withVisiblePastors(detailsRecord, staffNames, isPastorServiceRole), [detailsRecord, staffNames]);
   const [rosterMail, setRosterMail] = useState<{ department: string; ids: string[]; dutyScope?: "pending" | "accepted" | "mixed"; matches: (position: ServicePosition, event: ServiceEvent, index: number) => boolean }>();
@@ -3331,7 +3365,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           t={translateEventText} />}
         {!detailsEvent.cancelledAt && (detailsEvent.canViewAttachments || (canManage && detailsEvent.canManageAttachments)) && <ServiceEventFilesPanel key={`files:${departmentId}:${detailsEvent.id}:${attachmentNavigation?.eventId === detailsEvent.id ? attachmentNavigation.requestId : 0}`} initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} canManage={Boolean(canManage && detailsEvent.canManageAttachments)} />}{detailsEvent.cancelledAt && <span className="event-cancelled-badge">Cancelled</span>}</div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}><X size={19} /></button></div><dl className="event-details-grid"><div><dt>{translate("events.date")}</dt><dd>{formatEventDate(detailsEvent.eventDate)}</dd></div><div><dt>{translate("events.time")}</dt><dd>{eventTimeLabel(detailsEvent)}</dd></div><div><dt>{translate("events.location")}</dt><dd>{detailsEvent.location}{detailsEvent.room ? ` · ${detailsEvent.room}` : ""}</dd></div>{Boolean(detailsEvent.pastorNames?.length) && <div><dt>{detailsEvent.pastorNames!.length === 1 ? "Pastor" : "Pastors"}</dt><dd data-no-translate>{detailsEvent.pastorNames?.join(", ")}</dd></div>}{preachingNames(detailsEvent) && <div><dt>{preachingLabel}</dt><dd data-no-translate>{preachingNames(detailsEvent)}</dd></div>}{responsibleName(detailsEvent) && <div><dt>Responsible person</dt><dd><ResponsiblePeople people={responsiblePeople(detailsEvent, staffNames, unavailableLabel)} openPerson={onOpenStaffProfile} /></dd></div>}</dl><EventSectionLinks absences={onOpenAbsenceConflicts && !detailsEvent.cancelledAt && eventsDepartmentId === departmentId
         ? () => onOpenAbsenceConflicts({ id: detailsEvent.id, title: detailsEvent.title, eventDate: detailsEvent.eventDate }) : undefined}
-        songs={Boolean(hasSongSequence || catalogNotice)} facts={canManage} agenda={Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle)} /><EventDetailStaffing copyPosition={eventsDepartmentId === departmentId ? number => void copyPositionLink(detailsEvent, number) : undefined} dutyWarnings={dutyWarnings} cueStaffing={cueStaffing} initialSuggestion={roleJump?.id === detailsEvent.id && roleJump.suggestedContactId && roleJump.target && "snapshot" in roleJump.target
+        songs={Boolean(hasSongSequence || catalogNotice)} facts={canManage} agenda={Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle)} /><EventDetailStaffing noteSlots={noteLinks?.event === detailsEvent ? noteLinks.slots : undefined} copyPosition={eventsDepartmentId === departmentId ? number => void copyPositionLink(detailsEvent, number) : undefined} dutyWarnings={dutyWarnings} cueStaffing={cueStaffing} initialSuggestion={roleJump?.id === detailsEvent.id && roleJump.suggestedContactId && roleJump.target && "snapshot" in roleJump.target
           ? { index: roleJump.target.roleNumber - 1, contactId: roleJump.suggestedContactId, snapshot: roleJump.target.snapshot } : undefined} onOpenStaffProfile={onOpenStaffProfile} roleWatches={staffingRoleWatches} key={detailsEvent.id} event={detailsEvent} rosterEvents={events} contacts={contacts}
         qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} onRefreshed={report => {
           const review = reviewTrigger.current;
@@ -3421,7 +3455,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         plan={detailsEvent.timePlan ?? []}
         contacts={contacts} openPerson={onOpenStaffProfile}
         songs={sequenceSongs} timeAt={detailsItemTime} openSong={(id, arrangementId, cue) => openServiceSong(detailsEvent.id, id, arrangementId, false, undefined, cue)} />}
-      <EventPositionStaffNotes key={JSON.stringify([departmentId, accountId, detailsEvent.id, canManage, detailsEvent.positions?.map(slot => [slot.category, slot.name, slot.staffingRoleId, canManage ? null : slot.contactId])])} csrfToken={csrfToken} event={detailsEvent} departmentId={departmentId} canManage={canManage} />{Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle) && <section id="event-detail-agenda" tabIndex={-1} className="event-details-section"><div className="service-planning-heading"><EventAgendaTitle key={detailsEvent.id} event={detailsEvent} departmentId={departmentId} csrfToken={csrfToken}
+      <EventPositionStaffNotes onLinks={setNoteLinks} key={JSON.stringify([departmentId, accountId, detailsEvent.id, canManage, detailsEvent.positions?.map(slot => [slot.category, slot.name, slot.staffingRoleId, canManage ? null : slot.contactId])])} csrfToken={csrfToken} event={detailsEvent} departmentId={departmentId} canManage={canManage} />{Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle) && <section id="event-detail-agenda" tabIndex={-1} className="event-details-section"><div className="service-planning-heading"><EventAgendaTitle key={detailsEvent.id} event={detailsEvent} departmentId={departmentId} csrfToken={csrfToken}
         canRename={canManageAgenda}
         onChanged={title => {
           const update = (event: ServiceEvent) => event.id === detailsEvent.id || event.sharedAgendaSourceId === detailsEvent.id
