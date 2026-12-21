@@ -418,7 +418,8 @@ function PositionSwapPicker({ positionName, candidates, onRequest }: {
   </div>;
 }
 
-function EventPositionSwapControls({ event, today, matchesDuty, rosterEvents, contacts, swaps, categoryFilter, onRequest, onRespond }: {
+function EventPositionSwapControls({ savingSwap, event, today, matchesDuty, rosterEvents, contacts, swaps, categoryFilter, onRequest, onRespond }: {
+  savingSwap: boolean;
   event: ServiceEvent; rosterEvents: ServiceEvent[]; contacts: Contact[]; swaps: EventPositionSwap[];
   categoryFilter: string;
   today: string;
@@ -464,10 +465,10 @@ function EventPositionSwapControls({ event, today, matchesDuty, rosterEvents, co
     })}
     {eventSwaps.map((swap) => <div className="event-position-swap-request" key={swap.id}>
       <span>{swap.requester_name} requests a swap: {swap.from_position_name}{swap.target_event_id !== swap.event_id ? ` (${formatEventDate(swap.event_date)} · ${swap.event_title})` : ""} ↔ {swap.to_position_name}{swap.target_event_id !== swap.event_id ? ` (${formatEventDate(swap.target_event_date)} · ${swap.target_event_title})` : ""} with {swap.target_name} · {swap.status}</span>
-      {swap.canRespond && <><button type="button" className="button button-primary" disabled={swap.canAccept === false}
+      {swap.canRespond && <><button type="button" className="button button-primary" disabled={savingSwap || swap.canAccept === false}
         title={swap.canAccept === false ? translate("events.swapDisabledForRole") : undefined}
-        onClick={() => onRespond(swap, "accepted")}>Accept swap</button><button type="button" className="button button-secondary" onClick={() => onRespond(swap, "declined")}>Decline</button></>}
-      {swap.canCancel && <button type="button" className="button button-secondary" onClick={() => onRespond(swap, "cancelled")}>Cancel request</button>}
+        onClick={() => onRespond(swap, "accepted")}>Accept swap</button><button type="button" className="button button-secondary" disabled={savingSwap} onClick={() => onRespond(swap, "declined")}>Decline</button></>}
+      {swap.canCancel && <button type="button" className="button button-secondary" disabled={savingSwap} onClick={() => onRespond(swap, "cancelled")}>Cancel request</button>}
     </div>)}
   </div>;
 }
@@ -873,6 +874,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const [eventRecords, setEvents] = useState<ServiceEvent[]>([]);
   const events = useMemo(() => eventRecords.map(event => withVisiblePastors(event, staffNames, isPastorServiceRole)), [eventRecords, staffNames]);
   const staffingRoleWatches = useEventStaffingSubscriptions(departmentId, accountId, csrfToken);
+  const savingSwapRef = useRef(false);
+  const [savingSwap, setSavingSwap] = useState(false);
   const [positionSwaps, setPositionSwaps] = useState<EventPositionSwap[]>([]);
   const [claimingPositions, setClaimingPositions] = useState<ReadonlySet<string>>(() => new Set());
   const pendingClaims = useRef(new Map<string, AbortController>());
@@ -2163,13 +2166,29 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   }
 
   async function respondToPositionSwap(swap: EventPositionSwap, decision: "accepted" | "declined" | "cancelled") {
+    if (savingSwapRef.current || swap.status !== "pending") return;
+    savingSwapRef.current = true;
+    setSavingSwap(true);
     try {
-      const response = await fetch(`/api/event-position-swaps/${swap.id}`, { method: "PUT", headers: { "content-type": "application/json", "x-department-id": departmentId }, body: JSON.stringify({ decision }) });
-      const result = await response.json() as { error?: string };
-      if (!response.ok) throw new Error(result.error ?? "Could not update this swap request.");
-      if (decision === "accepted") await loadEvents(); else await refreshPositionSwaps();
+      const response = await fetch(`/api/event-position-swaps/${swap.id}`, {
+        method: "PUT", headers: { "content-type": "application/json", "x-department-id": departmentId,
+          ...(csrfToken ? { "x-csrf-token": csrfToken } : {}) }, body: JSON.stringify({ decision }),
+      });
+      const result = await response.json().catch(() => null) as { status?: string; error?: string } | null;
+      if (!response.ok || result?.status !== decision) {
+        if (response.ok || response.status === 409 || response.status === 404) await loadEvents(undefined, true);
+        throw new Error(result?.error ?? "Could not confirm this swap response. Check the schedule before retrying.");
+      }
+      setPositionSwaps(current => current.map(row => row.id === swap.id
+        ? { ...row, status: decision, canRespond: false, canCancel: false } : row));
+      if (decision === "accepted") await loadEvents(undefined, true);
+      else await refreshPositionSwaps().catch(() => setLoadError("Response saved. Refresh the schedule to see the latest offers."));
       onNotice(decision === "accepted" ? "The assignments were swapped." : decision === "declined" ? "Swap request declined." : "Swap request cancelled.");
     } catch (error) { onNotice(error instanceof Error ? error.message : "Could not update this swap request."); }
+    finally {
+      savingSwapRef.current = false;
+      setSavingSwap(false);
+    }
   }
 
   function openAttendance(event: ServiceEvent) {
@@ -2909,7 +2928,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                   onClick={() => openRosterSlot(event, index)}>{position.name}</button>: <StaffingPerson person={person} position={position} openPerson={onOpenStaffProfile} /> {(position.responseStatus || position.contactId) && <> · {responseLabel}</>}</small>{canManage && <DutyReminderTime confirmedAt={position.lastConfirmedReminderEmailSentAt}
                 unansweredAt={position.lastUnansweredReminderEmailSentAt} />}{claimButton(event, position, index)}{responseUndoButton(event, position, index)}{position.canRespond && !event.cancelledAt && !event.importedFrom && !position.churchToolsManaged && <ServicePositionResponse
                 key={position.name + ":" + position.contactId} position={position}
-                onChange={(status, reason) => respondToPosition(event, index, status, position.name, reason)} />}</div>; })}</div>{!teamFilter && <EventPositionSwapControls today={today} matchesDuty={dutyPositionMatches} event={event} rosterEvents={events} contacts={contacts} swaps={positionSwaps} onRequest={(positionIndex, targets) => requestPositionSwap(event, positionIndex, targets)} onRespond={(swap, decision) => void respondToPositionSwap(swap, decision)} categoryFilter={roleCategoryFilter} />}{(!teamFilter || teamFilter === "cover" || showUnfilledRoles) && !showMyDuties && <EventBulkRoleAssignment key={JSON.stringify([activeRole, roleCategoryFilter, teamFilter])} matchesDuty={dutyPositionMatches} event={event} rosterEvents={events} contacts={contacts} qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} categoryFilter={roleCategoryFilter} onAssigned={() => void loadEvents()} />}</details>}{Boolean(event.timePlan?.length || event.assetIds?.length) && <details className="event-row-disclosure"><summary>{scheduleUi.agenda}<ChevronDown size={14} /></summary><div className="event-row-agenda">{Boolean(event.timePlan?.length) && <small>{translate("events.timePlan")}: {event.timePlan!.map((item) => (item.startTime ? item.startTime + " " : "") + item.title + (item.position ? ` · ${translate("events.responsiblePosition")}: ${item.position}` : "") + (item.durationMinutes !== undefined ? ` (${item.durationMinutes} ${translate("events.minuteSuffix")})` : "")).join(" → ")}</small>}{event.timePlan?.map((item, index) => { if (item.songRestricted || worshipSongsDepartment !== departmentId || eventsDepartmentId !== departmentId) return null; const song = worshipSongs.find((candidate) => candidate.id === item.songId); if (!song) return null; const arrangement = planArrangement(song, item.arrangementUnavailable ? null : item.arrangementId); const { chart, audio } = rehearsalLinks(song, arrangement); return <small className="event-song-links" key={`${event.id}-${item.songId}-${index}`}>
+                onChange={(status, reason) => respondToPosition(event, index, status, position.name, reason)} />}</div>; })}</div>{!teamFilter && <EventPositionSwapControls savingSwap={savingSwap} today={today} matchesDuty={dutyPositionMatches} event={event} rosterEvents={events} contacts={contacts} swaps={positionSwaps} onRequest={(positionIndex, targets) => requestPositionSwap(event, positionIndex, targets)} onRespond={(swap, decision) => void respondToPositionSwap(swap, decision)} categoryFilter={roleCategoryFilter} />}{(!teamFilter || teamFilter === "cover" || showUnfilledRoles) && !showMyDuties && <EventBulkRoleAssignment key={JSON.stringify([activeRole, roleCategoryFilter, teamFilter])} matchesDuty={dutyPositionMatches} event={event} rosterEvents={events} contacts={contacts} qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} categoryFilter={roleCategoryFilter} onAssigned={() => void loadEvents()} />}</details>}{Boolean(event.timePlan?.length || event.assetIds?.length) && <details className="event-row-disclosure"><summary>{scheduleUi.agenda}<ChevronDown size={14} /></summary><div className="event-row-agenda">{Boolean(event.timePlan?.length) && <small>{translate("events.timePlan")}: {event.timePlan!.map((item) => (item.startTime ? item.startTime + " " : "") + item.title + (item.position ? ` · ${translate("events.responsiblePosition")}: ${item.position}` : "") + (item.durationMinutes !== undefined ? ` (${item.durationMinutes} ${translate("events.minuteSuffix")})` : "")).join(" → ")}</small>}{event.timePlan?.map((item, index) => { if (item.songRestricted || worshipSongsDepartment !== departmentId || eventsDepartmentId !== departmentId) return null; const song = worshipSongs.find((candidate) => candidate.id === item.songId); if (!song) return null; const arrangement = planArrangement(song, item.arrangementUnavailable ? null : item.arrangementId); const { chart, audio } = rehearsalLinks(song, arrangement); return <small className="event-song-links" key={`${event.id}-${item.songId}-${index}`}>
                   <button type="button" className="staffing-person-link" data-no-translate disabled={item.arrangementUnavailable}
                     onClick={click => openServiceSong(event.id, song.id, arrangement?.id ?? item.arrangementId, false, click.currentTarget)}>
                     {servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage())}
@@ -2973,7 +2992,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           onNotice("Staffing updated.");
           void loadEvents();
         }} />
-        <EventPositionSwapControls key={departmentId + ":" + detailsEvent.id} today={today} event={detailsEvent}
+        <EventPositionSwapControls savingSwap={savingSwap} key={departmentId + ":" + detailsEvent.id} today={today} event={detailsEvent}
           rosterEvents={events} contacts={contacts} swaps={positionSwaps} categoryFilter="" matchesDuty={() => true}
           onRequest={(index, targets) => requestPositionSwap(detailsEvent, index, targets)}
           onRespond={(swap, decision) => void respondToPositionSwap(swap, decision)} />

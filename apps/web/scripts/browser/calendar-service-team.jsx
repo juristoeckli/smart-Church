@@ -12,10 +12,26 @@ async function waitFor(check) {
 }
 
 async function test() {
-  let navigation, profile, cueNavigation, swapBody;
+  let navigation, profile, cueNavigation, swapBody, finishDecision;
+  const decisions = [];
+  let swapStatus = "pending", incoming = false, swapped = false;
   const calls = [];
   let personal = false, directOnly = false, reassigned = false;
   window.fetch = async (url, options) => {
+    if (url === "/api/event-position-swaps/offer" && options.method === "PUT") {
+      decisions.push(JSON.parse(options.body).decision);
+      return new Promise(resolve => { finishDecision = (status, code = 200) => {
+        swapStatus = status;
+        if (code === 200 && status === "accepted") swapped = true;
+        resolve(Response.json({ status }, { status: code }));
+      }; });
+    }
+    if (url === "/api/event-position-swaps" && swapBody) return Response.json([{
+      id: "offer", event_id: "linked", target_event_id: "linked", from_position_index: 3, to_position_index: 4,
+      from_position_name: "Host", to_position_name: "Video", requester_contact_id: incoming ? "peer" : "me", target_contact_id: incoming ? "me" : "peer",
+      requester_name: "Alex", target_name: "Jamie", status: swapStatus,
+      canRespond: incoming && swapStatus === "pending", canCancel: !incoming && swapStatus === "pending"
+    }]);
     if (url === "/api/events/linked/position-swaps" && options.method === "POST") {
       swapBody = JSON.parse(options.body);
       return Response.json({ ids: ["offer"], status: "pending" });
@@ -29,8 +45,8 @@ async function test() {
       { name: "Guitar", staffingRoleId: "instrument", canClaim: true },
       { name: "Keys", staffingRoleId: "keys", canClaim: false },
       { name: "Imported", staffingRoleId: "import", canClaim: true, churchToolsManaged: true, canRespond: true },
-      { name: "Host", canRespond: true, contactId: "me", responseStatus: "pending" },
-      { name: "Video", contactId: "peer", assigneeName: "Jamie", canSwap: true },
+      { name: "Host", canRespond: !incoming || swapped, contactId: incoming && !swapped ? "peer" : "me", responseStatus: swapped ? "accepted" : "pending", assigneeName: swapped ? "New host" : undefined },
+      { name: "Video", contactId: incoming && !swapped ? "me" : "peer", canRespond: incoming && !swapped, assigneeName: "Jamie", canSwap: true },
       { name: "Lighting", contactId: "excluded", assigneeName: "Excluded", canSwap: false },
       { name: "Sound", canRespond: true, contactId: "me", responseStatus: "accepted" },
     ] }]);
@@ -179,6 +195,27 @@ async function test() {
   await waitFor(() => swapBody);
   if (swapBody.fromPositionIndex !== 3 || swapBody.targets.length !== 1 || swapBody.targets[0].targetContactId !== "peer" ||
       swapBody.targets[0].targetEventId !== "linked" || swapBody.targets[0].toPositionIndex !== 4) throw Error("Wrong swap offer");
+  const dialog = () => document.querySelector("#event-detail-roles").closest('[role="dialog"]');
+  const cancel = () => [...dialog().querySelectorAll("button")].find(button => button.textContent === "Cancel request");
+  await waitFor(cancel);
+  cancel().click();
+  cancel().click();
+  await waitFor(() => cancel()?.disabled);
+  if (decisions.join() !== "cancelled") throw Error("Repeated cancellation");
+  finishDecision("accepted", 409);
+  await waitFor(() => !cancel() && dialog().textContent.includes("Jamie · accepted"));
+  incoming = true;
+  for (const [id, label, decision] of [[9, "Decline", "declined"], [10, "Accept swap", "accepted"]]) {
+    swapStatus = "pending";
+    showRoster(id, navigation.roleTarget);
+    const action = () => [...dialog().querySelectorAll(".event-position-swaps button")].find(button => button.textContent === label);
+    await waitFor(() => document.querySelector("#event-detail-roles") && action());
+    action().click();
+    await waitFor(() => decisions.at(-1) === decision);
+    finishDecision(decision);
+    await waitFor(() => !action() && dialog().textContent.includes("Jamie · " + decision));
+  }
+  await waitFor(() => dialog().textContent.includes("New host"));
   root.unmount();
   document.body.textContent = "PASS calendar service team";
 }
