@@ -1352,7 +1352,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
 
     && (!teamFilter || teamFilter === "allFilled" || teamFilter === "allConfirmed" || matchesTeamStaffing(position, teamFilter))
     && (!showMyDuties || Boolean(position.canRespond))
-    && (!showMyRequests || (position.responseStatus ?? "pending") === "pending");
+    && (!showMyRequests || (position.responseStatus ?? position.sourceResponseStatus ?? "pending") === "pending");
   const responsibleContacts = useMemo(() => {
     const responsibleIds = new Set(events.flatMap(responsibleIdsForEvent));
     return contacts.filter((contact) => responsibleIds.has(contact.id) && !contact.archivedAt);
@@ -1454,9 +1454,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     : activeRole || roleCategoryFilter || teamFilter || showMyDuties
     ? matchingResponsibleEvents.filter((event) => (!(teamFilter || showMyRequests) || !event.cancelledAt) && event.positions?.some(dutyPositionMatches))
     : matchingResponsibleEvents;
-  const calendarEventCount = scheduleView === "month" ? dutyRosterEvents.filter(event => event.eventDate.startsWith(calendarMonth)).length : 0;
-  const ownDutyRows = scheduleView === "list" && showMyDuties && !isLoading && !loadError && eventsDepartmentId === departmentId
-    ? buildOwnDutyRows(dutyRosterEvents, dutyPositionMatches, showMyRequests, eventTimeLabel)
+  const calendarEvents = scheduleView === "month" ? dutyRosterEvents.filter(event => event.eventDate.startsWith(calendarMonth)) : [];
+  const calendarEventCount = calendarEvents.length;
+  const ownDutyRows = (scheduleView === "list" || scheduleView === "month") && showMyDuties && !isLoading && !loadError && eventsDepartmentId === departmentId
+    ? buildOwnDutyRows(scheduleView === "month" ? calendarEvents : dutyRosterEvents, dutyPositionMatches, showMyRequests, eventTimeLabel)
     : [];
   const staffingMatrix = canManage && scheduleView === "roster" && eventsDepartmentId === departmentId
     ? buildStaffingMatrix(dutyRosterEvents, contacts, dutyPositionMatches, formatEventDate, eventTimeLabel, staffingCategories, unavailableLabel) : null;
@@ -2588,13 +2589,21 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           </tbody></table></div>
         </div> : scheduleView === "month" ? <div className="schedule-calendar" aria-label={translate("events.calendarLabel")}>
           <div className="schedule-calendar-toolbar"><div><strong>{new Intl.DateTimeFormat(document.documentElement.lang || "en", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${calendarMonth}-01T12:00:00Z`))}</strong><span>{translate("events.gatheringCount").replace("{count}", String(calendarEventCount))}</span></div><div><button className="community-row-action" type="button" aria-label={translate("events.previousMonth")} onClick={() => moveCalendarMonth(-1)}><ArrowLeft size={16} /></button><button className="button button-secondary" type="button" onClick={() => { setCalendarMonth(today.slice(0, 7)); }}>{translate("events.today")}</button><button className="community-row-action" type="button" aria-label={translate("events.nextMonth")} onClick={() => moveCalendarMonth(1)}><ArrowRight size={16} /></button></div></div>
+          {showMyDuties && <div className="event-duty-quick-filters">
+            <OwnDutyExports rows={ownDutyRows} month={calendarMonth} departmentLocation={departmentLocation} pendingOnly={showMyRequests} onNotice={onNotice} />
+          </div>}
           <div className="schedule-calendar-grid" role="grid" aria-label={translate("events.calendarDates")}><div className="schedule-calendar-weekdays" role="row">{["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05", "2024-01-06", "2024-01-07"].map((date) => { const day = new Intl.DateTimeFormat(document.documentElement.lang || "en", { weekday: "short", timeZone: "UTC" }).format(new Date(`${date}T12:00:00Z`)); return <span role="columnheader" key={date}>{day}</span>; })}</div><div className="schedule-calendar-days">{calendarDays.map((day) => {
             const dayEvents = dutyRosterEvents.filter((event) => event.eventDate === day.date);
             const absence = ownCalendarAbsenceForDate(monthAbsences.rows, day.date);
             return <article className={`schedule-calendar-day${day.inMonth ? "" : " is-outside"}${day.date === today ? " is-today" : ""}`} role="gridcell" key={day.date}><time dateTime={day.date}>{Number(day.date.slice(-2))}</time>
               {absence && <span className="schedule-calendar-absence">{translate(absence === "timed" ? "events.ownTimedAbsence" : "events.ownAllDayAbsence")}</span>}
-              {dayEvents.map((event) => <button className={`schedule-calendar-event event-kind-${event.kind}`} type="button" key={event.id} onClick={() => setDetailsEvent(event)} title={`${eventTimeLabel(event)} · ${event.title}`}>{eventTimeLabel(event)} {event.title}
-              {eventsDepartmentId === departmentId && <>{gatheringLeaders(event)}<OwnCalendarDuty event={event} />
+              {dayEvents.map((event) => <button className={`schedule-calendar-event event-kind-${event.kind}`} type="button" key={event.id} onClick={() => {
+                const pending = showMyDuties && !event.cancelledAt && !event.importedFrom && event.positions?.some(position =>
+                  dutyPositionMatches(position) && !position.churchToolsManaged && position.responseStatus === "pending");
+                setDutyLink(pending ? { id: event.id } : null);
+                setDetailsEvent(event);
+              }} title={`${eventTimeLabel(event)} · ${event.title}`}>{eventTimeLabel(event)} {event.title}
+              {eventsDepartmentId === departmentId && <>{gatheringLeaders(event)}<OwnCalendarDuty event={event} matches={showMyDuties ? dutyPositionMatches : undefined} />
                 <CalendarStaffing event={event} matches={canManage ? dutyPositionMatches : undefined} /></>}
             </button>)}</article>;
           })}</div></div>

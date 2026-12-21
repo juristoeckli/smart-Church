@@ -67,7 +67,8 @@ export function ownDutyPrintHtml(rows: readonly OwnDuty[], departmentLocation: s
     <tbody>${rows.map((duty) => `<tr>${values(duty, include).map((value) => `<td>${printHtml(value)}</td>`).join("")}</tr>`).join("")}</tbody></table></body></html>`;
 }
 
-export function OwnDutyExports({ rows, departmentLocation, pendingOnly, onNotice }: {
+export function OwnDutyExports({ rows, departmentLocation, pendingOnly, onNotice, month }: {
+  month?: string;
   rows: OwnDuty[];
   departmentLocation: string;
   pendingOnly: boolean;
@@ -80,7 +81,7 @@ export function OwnDutyExports({ rows, departmentLocation, pendingOnly, onNotice
     const url = URL.createObjectURL(new Blob([ownDutyCsv(rows, include)], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = pendingOnly ? "my-pending-duties.csv" : "my-service-schedule.csv";
+    link.download = (pendingOnly ? "my-pending-duties" : "my-service-schedule") + (month ? "-" + month : "") + ".csv";
     document.body.append(link);
     link.click();
     link.remove();
@@ -95,12 +96,17 @@ export function OwnDutyExports({ rows, departmentLocation, pendingOnly, onNotice
     }
     popup.opener = null;
     popup.document.open();
-    popup.document.write(ownDutyPrintHtml(rows, departmentLocation, pendingOnly, include));
+    popup.document.write(ownDutyPrintHtml(rows, [departmentLocation, month].filter(Boolean).join(" · "), pendingOnly, include));
     popup.document.close();
     popup.document.getElementById("print-own-duty")?.addEventListener("click", () => popup.print());
   }
 
   return <>
+    {month && <span role="status">{month} · {({
+      en: "My duties", de: "Meine Dienste", fr: "Mes services", it: "I miei servizi"
+    })[getActiveLanguage()]} ({rows.length}) · {({
+      en: "Awaiting response", de: "Antwort ausstehend", fr: "En attente", it: "In attesa"
+    })[getActiveLanguage()]} ({rows.filter(row => !row.cancelled && row.status === "Requested").length})</span>}
     {available && <label><input type="checkbox" checked={include} onChange={e => setWithCues(e.currentTarget.checked)} />
       {({ en: "Include run-sheet items for my roles", de: "Ablaufpunkte für meine Dienste einschließen",
         fr: "Inclure les éléments du déroulé pour mes rôles", it: "Includi le voci della scaletta per i miei ruoli" })[getActiveLanguage()]}

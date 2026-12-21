@@ -18,6 +18,7 @@ const fixtures = [
   ["service-recurrence.jsx", "service recurrence"],
   ["series-staffing.jsx", "series staffing"],
   ["schedule-startup.jsx", "schedule startup"],
+  ["personal-duty-month.jsx", "personal duty month"],
   ["staff-mail-dates.jsx", "staff mail dates"],
   ["event-facts.jsx", "event facts"],
   ["workload-peak.jsx", "workload peak"],

@@ -1,0 +1,67 @@
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { ServicesEvents } from "../../src/ServicesEvents";
+
+const today = new Date().toISOString().slice(0, 10);
+const next = new Date(today.slice(0, 7) + "-01T12:00:00Z");
+next.setUTCMonth(next.getUTCMonth() + 1);
+const audio = { name: "Audio", contactId: "me", canRespond: true, responseStatus: "pending" };
+const event = { id: "current", title: "Gathering", eventDate: today, kind: "service", startTime: "10:00",
+  endTime: "11:00", assetIds: [], location: "Hall", positions: [audio,
+    { ...audio, name: "Band", responseStatus: "accepted" }, { name: "Private", contactId: "other" }],
+  timePlan: [{ title: "Line check", startTime: "09:45", position: "Audio", durationMinutes: 10 }] };
+window.fetch = async (url, options) => {
+  if (options?.method && options.method !== "GET") throw Error("Unexpected write");
+  if (url === "/api/events") return Response.json([event,
+    { ...event, id: "other", title: "Next gathering", eventDate: next.toISOString().slice(0, 10), positions: [audio] }]);
+  if (url.includes("agenda-group-notes")) return Response.json({ ownerId: event.id, columns: [], columnOptions: [], notes: [], importedNotes: [] });
+  return Response.json([]);
+};
+let blob, filename;
+URL.createObjectURL = value => { blob = value; return "blob:test"; };
+HTMLAnchorElement.prototype.click = function () { filename = this.download; };
+async function waitFor(find) {
+  for (let i = 0; i < 90; i++) {
+    const value = find();
+    if (value) return value;
+    await new Promise(resolve => setTimeout(resolve, 35));
+  }
+  throw Error("Missing " + find + " " + document.body.innerText.slice(0, 160));
+}
+async function test() {
+  const root = createRoot(document.getElementById("root"));
+  root.render(<ServicesEvents departmentId="site" departmentLocation="Hall" departmentTimeZone="UTC"
+    canManage={false} accountId="member" contacts={[]} csrfToken="" onNotice={() => {}} />);
+  const calendar = () => document.querySelector(".schedule-calendar");
+  const exportButton = () => [...calendar().querySelectorAll("button")].find(b => b.textContent.includes("Export my duties"));
+  await waitFor(() => document.querySelector(".schedule-calendar-event"));
+  if (exportButton()) throw Error("Unexpected personal export");
+  const filters = document.querySelectorAll(".event-toolbar-main .event-duty-quick-filters button");
+  filters[1].click();
+  await waitFor(() => calendar().textContent.includes("My duties (2)"));
+  calendar().querySelector('input[type="checkbox"]').click();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  exportButton().click();
+  const csv = await blob.text();
+  if (!csv.includes("Line check") || !csv.includes("Band") || /Private|Next gathering/.test(csv) ||
+      !filename.includes(today.slice(0, 7))) throw Error("Wrong month " + csv);
+  filters[2].click();
+  await waitFor(() => calendar().textContent.includes("My duties (1)"));
+  exportButton().click();
+  if ((await blob.text()).includes("Band") || calendar().querySelector(".is-confirmed")) throw Error("Accepted duty leaked");
+  const move = index => calendar().querySelectorAll(".schedule-calendar-toolbar button")[index].click();
+  move(2);
+  const nextMonth = next.toISOString().slice(0, 7);
+  await waitFor(() => calendar().textContent.includes(nextMonth + " · My duties (1)"));
+  exportButton().click();
+  const nextCsv = await blob.text();
+  if (!nextCsv.includes("Next gathering") || nextCsv.includes('"Gathering"') || !filename.includes(nextMonth))
+    throw Error("Month navigation did not refresh export");
+  move(0);
+  await waitFor(() => calendar().textContent.includes(today.slice(0, 7) + " · My duties (1)"));
+  calendar().querySelector(".schedule-calendar-event").click();
+  await waitFor(() => document.querySelector(".event-my-duty-requests")?.textContent.includes("Audio"));
+  root.unmount();
+  document.body.textContent = "PASS personal duty month";
+}
+test().catch(error => { document.body.textContent = String(error); });

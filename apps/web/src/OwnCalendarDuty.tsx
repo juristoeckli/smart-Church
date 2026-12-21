@@ -25,11 +25,11 @@ export function CalendarStaffing({ event, matches }: {
   </>;
 }
 
-export function OwnCalendarDuty({ event }: { event: ServiceEvent }) {
+export function OwnCalendarDuty({ event, matches }: { event: ServiceEvent; matches?: (position: ServicePosition) => boolean }) {
   if (event.cancelledAt) return null;
-  const own = event.positions?.filter((position) => position.canRespond) ?? [];
-  const confirmed = own.some((position) => position.responseStatus === "accepted");
-  const requested = own.some((position) => (position.responseStatus ?? "pending") === "pending");
+  const own = event.positions?.filter(position => position.canRespond && (!matches || matches(position))) ?? [];
+  const confirmed = own.some((position) => (position.responseStatus ?? position.sourceResponseStatus) === "accepted");
+  const requested = own.some((position) => (position.responseStatus ?? position.sourceResponseStatus ?? "pending") === "pending");
   if (!confirmed && !requested) return null;
   return <span className="schedule-calendar-own-duty">
     {confirmed && <span className="is-confirmed">{translate("events.ownDutyConfirmed")}</span>}
