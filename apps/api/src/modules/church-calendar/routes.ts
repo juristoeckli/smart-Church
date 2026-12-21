@@ -39,7 +39,7 @@ import { loadCalendarInfoScreen, registerCalendarInfoScreens } from "./info-scre
 import { isCalendarInfoScreenId } from "./info-screen-settings.js";
 import { calendarDescriptionForWrite, calendarDescriptionOverride, calendarDescriptionProperties, effectiveCalendarDescription,
   generatedCalendarEventDescription, normalizeCalendarDescription, type CalendarDescriptionInput } from "./appointment-description.js";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import { serviceStaffingRolesBelongToDepartment } from "../../event-staffing-roles.js";
@@ -1758,12 +1758,15 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const locationZone = canonicalTimeZone(row.location_time_zone) ?? "UTC";
       const appointmentZone = row.time_zone ?? locationZone;
       const extraEnds = new Map(extraDates.rows.map((date) => [date.starts_at, date.ends_at]));
-      const planned: Array<{ original: string; date: string; startTime: string; endTime: string | null; allDay: boolean }> = [];
+      const planned: Array<{ original: string; title: string; location: string; date: string; startTime: string; endTime: string | null; allDay: boolean }> = [];
       for (const original of pending) {
         const override = byStart.get(original)?.overrides ?? {};
         const allDay = (override.allDay ?? row.all_day) === true;
         const start = cleanLocalDateTime(override.startsAt) ?? original;
-        if (allDay) { planned.push({ original, date: start.slice(0, 10), startTime: "00:00", endTime: null, allDay }); continue; }
+        const title = typeof override.title === "string" && override.title.trim() ? override.title.trim() : row.title;
+        const place = typeof override.place === "string" ? override.place.trim() : row.place;
+        const location = (place || row.calendar_name || "Church").slice(0, 160);
+        if (allDay) { planned.push({ original, title, location, date: start.slice(0, 10), startTime: "00:00", endTime: null, allDay }); continue; }
         const end = cleanLocalDateTime(override.endsAt) ?? extraEnds.get(original) ?? localDateTime(new Date(wallDate(original).getTime() + duration));
         const instants = appointmentInstants(start, end, appointmentZone);
         if (!instants) { await client.query("ROLLBACK"); return responseError(reply, 400, "The appointment duration is not valid for a service event."); }
@@ -1774,9 +1777,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const startTime = localStart.slice(11, 16);
         const endTime = localEnd.slice(11, 16);
         if (endTime <= startTime) { await client.query("ROLLBACK"); return responseError(reply, 400, "The appointment duration is not valid for a service event."); }
-        planned.push({ original, date, startTime, endTime, allDay });
+        planned.push({ original, title, location, date, startTime, endTime, allDay });
       }
-      const schedules = planned.map(item => JSON.stringify([item.original, item.date, item.startTime, item.endTime, item.allDay]));
+      const schedules = planned.map(item => JSON.stringify([item.original,
+        createHash("sha256").update(JSON.stringify(item)).digest("base64url")]));
       if (requestedSchedules && (requestedSchedules.length !== schedules.length || schedules.some((value, i) => requestedSchedules[i] !== value))) {
         await client.query("ROLLBACK");
         return responseError(reply, 409, "Selected service dates changed. Preview the dates again.");
@@ -1804,18 +1808,17 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             : { dates: planned.map((item, i) => ({ ...item, schedule: schedules[i], allowsPublicSignup: allowsPublicSignup(item.original) })) }), staffingSlotCount: positions.length,
           alreadyLinked: starts.filter((start) => Boolean(effectiveLink(start))).length, skippedCancelled: starts.filter((start) => Boolean(byStart.get(start)?.cancelled)).length, throughDate };
       }
-      const generated: { original: string; eventId: string; date: string; startTime: string; allDay: boolean }[] = [];
+      const generated: { original: string; title: string; location: string; eventId: string; date: string; startTime: string; allDay: boolean }[] = [];
       const staffedPositions = [...assignmentsByIndex];
       const staffedIndexes = staffedPositions.map(([index]) => index);
       const staffedContacts = staffedPositions.map(([, contactId]) => contactId);
-      for (const { original: start, date, startTime, endTime, allDay } of planned) {
+      for (const { original: start, title, location: eventLocation, date, startTime, endTime, allDay } of planned) {
         const eventId = randomUUID();
-        const eventLocation = (row.place || row.calendar_name || "Church").slice(0, 160);
         const description = generatedCalendarEventDescription(effectiveCalendarDescription(row, byStart.get(start)?.overrides));
         await client.query(
           `INSERT INTO service_events(id,department_id,title,kind,event_date,is_all_day,start_time,end_time,location,description,room,asset_ids,positions,time_plan,recurrence_id,registration_enabled,registration_capacity,registration_token,fact_definition_ids,built_in_fact_keys,responsible_contact_id,additional_responsible_contact_ids,delegate_staffing,description_markdown)
            VALUES($1,$2,$3,$4,$5::date,$6,$7::time,$8::time,$9,$10,'',ARRAY[]::uuid[],$11::jsonb,$12::jsonb,$13,$14,$15,$16,$17::uuid[],$18::text[],$19::uuid,$20::uuid[],$21,$22)`,
-          [eventId, departmentId, row.title, request.body.kind, date, allDay, startTime, endTime, eventLocation, description.description, JSON.stringify(positionsWithAssignments), JSON.stringify(items), row.id, registrationEnabled, registrationCapacity, registrationEnabled ? randomUUID() : null, factDefinitionIds, builtInFactKeys, localResponsibleContactIds[0] ?? null, localResponsibleContactIds.slice(1), delegateStaffing, description.descriptionMarkdown],
+          [eventId, departmentId, title, request.body.kind, date, allDay, startTime, endTime, eventLocation, description.description, JSON.stringify(positionsWithAssignments), JSON.stringify(items), row.id, registrationEnabled, registrationCapacity, registrationEnabled ? randomUUID() : null, factDefinitionIds, builtInFactKeys, localResponsibleContactIds[0] ?? null, localResponsibleContactIds.slice(1), delegateStaffing, description.descriptionMarkdown],
         );
         if (staffedPositions.length) {
           await client.query(
@@ -1839,7 +1842,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           "INSERT INTO church_calendar_event_generations(id,department_id,appointment_id,occurrence_start,service_event_id,template_id,actor_user_id) VALUES($1,$2,$3,$4::timestamp,$5,$6,$7)",
           [randomUUID(), departmentId, row.id, start, eventId, request.body.templateId, userId(request)],
         );
-        generated.push({ original: start, eventId, date, startTime, allDay });
+        generated.push({ original: start, title, location: eventLocation, eventId, date, startTime, allDay });
       }
       await client.query("COMMIT");
       context.realtime.publish("module:church-calendar:changed", departmentId, { action: "service-events-generated" });

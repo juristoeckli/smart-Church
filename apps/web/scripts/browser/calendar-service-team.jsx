@@ -292,7 +292,7 @@ async function test() {
         const dates=["08","15","17"].map(hour=>({original:day+"T"+hour+":00:00", date:day, startTime:hour+":00",endTime:hour+":30",schedule:hour,allowsPublicSignup:hour!=="15"})).filter(row=>!body.selectedSchedules || body.selectedSchedules.includes(row.schedule));
         return Response.json({planned:dates.length,dates,created:body.preview ? 0 : dates.length,alreadyLinked:0,skippedCancelled:0});
       }
-      return Response.json({generated:body.preview ? undefined : [{original,date:day,startTime:"11:00",eventId:"new-service"}],planned:1,originalStartAt:original,schedule:"confirmed-time",occurrence:{date:day,startTime:"11:00",endTime:"12:00"},alreadyLinked:0,skippedCancelled:0,created:1});
+      return Response.json({generated:body.preview ? undefined : [{original,date:day,startTime:"11:00",eventId:"new-service"}],planned:1,originalStartAt:original,schedule:"confirmed-time",occurrence:{title:"Advent",location:"Chapel",date:day,startTime:"11:00",endTime:"12:00"},alreadyLinked:0,skippedCancelled:0,created:1});
     }
     return Response.json([]);
   };
@@ -334,7 +334,7 @@ async function test() {
   if (!single().getClientRects().length || title.getClientRects().length || title.value!=="Moved worship") throw Error("Draft changed while switching sections");
   single().click();
   await waitFor(()=>confirmations.length && !single().disabled);
-  if (generation.length !== 1 || !generation[0].preview || !confirmations[0].includes("11:00–12:00")) throw Error("Unexpected preview " + confirmations);
+  if (generation.length !== 1 || !generation[0].preview || !confirmations[0].includes("11:00–12:00") || !confirmations[0].includes("Chapel")) throw Error("Unexpected preview " + confirmations);
   approve = true;
   single().click();
   await waitFor(()=>generation.length === 3);

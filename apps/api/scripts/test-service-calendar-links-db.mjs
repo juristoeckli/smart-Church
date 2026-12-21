@@ -354,7 +354,7 @@ try {
       VALUES($1,$2,$3,'Series','2026-12-01 10:00','2026-12-01 11:00',false,
       '{"frequency":"manual","dates":["2026-12-01","2026-12-02","2026-12-03"]}','Europe/Zurich','','')`,[seriesId,publicId,dept]);
     await db.query(`INSERT INTO church_calendar_appointment_exceptions(appointment_id,original_start,cancelled,overrides) VALUES
-      ($1,'2026-12-02 10:00',true,'{}'),($1,'2026-12-03 10:00',false,'{"startsAt":"2026-12-04T12:00","endsAt":"2026-12-04T13:00"}')`,[seriesId]);
+      ($1,'2026-12-02 10:00',true,'{}'),($1,'2026-12-03 10:00',false,'{"title":"Advent","place":"Chapel","startsAt":"2026-12-04T12:00","endsAt":"2026-12-04T13:00"}')`,[seriesId]);
     await db.query("INSERT INTO church_calendar_extra_dates VALUES($1,'2026-12-03 15:00','2026-12-03 16:00')",[seriesId]);
     const generate = (originalStartAt,preview=true,expectedSchedule,selectedSchedules,registrationEnabled) => calendarApp.inject({method:"POST",url:base+"appointments/"+seriesId+"/service-events",
       payload:{originalStartAt,expectedSchedule,selectedSchedules,registrationEnabled,throughDate:originalStartAt?.slice(0,10) ?? "2026-12-03",templateId,kind:"service",preview}});
@@ -376,11 +376,11 @@ try {
     assert.equal(applied.statusCode,200,applied.body);
     assert.equal(applied.json().created,1);
     const storedId=(await db.query("SELECT id FROM service_events WHERE recurrence_id=$1",[seriesId])).rows[0].id;
-    assert.deepEqual(applied.json().generated,[{original:selected,eventId:storedId,date:"2026-12-04",startTime:"12:00",allDay:false}]);
+    assert.deepEqual(applied.json().generated,[{original:selected,title:"Advent",location:"Chapel",eventId:storedId,date:"2026-12-04",startTime:"12:00",allDay:false}]);
     assert.equal((await generate(selected,false)).json().alreadyLinked,1);
     assert.equal((await generate()).json().planned,2);
-    assert.deepEqual((await db.query("SELECT event_date::text,positions->0->>'name' AS role FROM service_events WHERE recurrence_id=$1",[seriesId])).rows,
-      [{event_date:"2026-12-04",role:"Audio"}]);
+    assert.deepEqual((await db.query("SELECT title,location,event_date::text,positions->0->>'name' AS role FROM service_events WHERE recurrence_id=$1",[seriesId])).rows,
+      [{title:"Advent",location:"Chapel",event_date:"2026-12-04",role:"Audio"}]);
     console.log("PASS single occurrence generation, moved dates, extra dates, cancellations, repeat and bulk preview");
     await db.query(`ALTER TABLE church_groups ADD description text, ADD starts_on date, ADD ends_on date;
       CREATE TEMP TABLE group_join_requests(id uuid)`);
@@ -428,7 +428,9 @@ try {
     const extraSchedule=serviceChoices[1].schedule;
     assert.equal((await generate(undefined,false,undefined,[])).statusCode,400);
     assert.equal((await generate(undefined,false,undefined,[extraSchedule,extraSchedule])).statusCode,400);
-    assert.equal((await generate(undefined,false,undefined,[extraSchedule.replace("16:00","16:30")])).statusCode,409);
+    await db.query("UPDATE church_calendar_appointments SET place='Hall' WHERE id=$1",[seriesId]);
+    assert.equal((await generate(undefined,false,undefined,[extraSchedule])).statusCode,409);
+    await db.query("UPDATE church_calendar_appointments SET place=null WHERE id=$1",[seriesId]);
     const extraPreview=(await generate(undefined,true,undefined,[extraSchedule])).json();
     assert.equal(extraPreview.planned,1);
     assert.equal(extraPreview.dates[0].original,"2026-12-03T15:00:00");
