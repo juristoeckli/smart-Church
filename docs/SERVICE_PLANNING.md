@@ -72,6 +72,8 @@ Choose **Catalog team** to show only roles with an active match in that team. Ma
 
 When several services have missing roles, choose an event by date, time, location and room. The event filter applies to vacancy drafts, cue links, CSV exports and printing. Choose **Print missing roles** for a table per service with the affected items grouped by role. If the selected service is no longer available, choose **All events** to see the remaining services.
 
+If the event already has the right positions under different names, open its editor. Choose the existing position for each missing role, review the displayed mappings and select **Link selected roles**. This changes the run sheet without adding roster positions. **Undo role link** restores the entire batch before further plan or roster edits.
+
 For local events, use **Review new vacancy** for one catalog match. If the catalog has no match, choose **Event-only position** to draft a vacancy without adding a catalog role. This option requires an explicit choice in a batch. For several matches, open **Prepare vacancies**, choose **Select unique matches**, then choose the team for any ambiguous names. Review the editor before saving. To verify the workflow without changing the event, cancel the editor. Imported services must be corrected at their source.
 
 ### Export duty conflicts from the absence calendar

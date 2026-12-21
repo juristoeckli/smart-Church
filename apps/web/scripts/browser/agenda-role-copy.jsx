@@ -123,6 +123,36 @@ async function test() {
   if (endpoint !== "/api/service-plan-templates" || template.positions[0].staffingRoleId !== "audio" ||
       "onlyAssignFromGroups" in template.positions[0] || template.positions[1].name !== "Bild" ||
       template.items.length !== 3) throw Error("Incorrect template " + JSON.stringify(template));
+  const roster = [{ name: "Audio" }, { name: "Video" }];
+  const originalPlan = [
+    { title: "Welcome", responsiblePositions: ["Ton", "Bild", "Audio"], responsibilityText: "[TON] [Bild]", responsibleContactIds: ["person"] },
+    { title: "Later", position: "Bild" }, { title: "Private", position: "Ton", songRestricted: true },
+    { title: "Part", position: "Bild", isSectionHeading: true }, { title: "Other", position: "Band" },
+  ];
+  let linkedPlan = originalPlan;
+  const renderLinks = (items, positions = roster) => root.render(<MissingRunSheetRoles plan={items} positions={positions}
+    catalog={catalog} onChange={() => { throw Error("Roster changed"); }}
+    onRelink={next => { linkedPlan = next; renderLinks(next); }} />);
+  renderLinks(originalPlan);
+  const chooseLink = async (name, target) => {
+    const field = await waitFor(() => document.querySelector('select[aria-label="Choose existing position · ' + name + '"]'));
+    field.value = target;
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  await chooseLink("Ton", "audio");
+  await chooseLink("Bild", "video");
+  (await waitFor(() => button("Link selected roles (2)"))).click();
+  const undoLinks = await waitFor(() => button("Undo role link"));
+  if (linkedPlan[0].responsiblePositions.join() !== "Audio,Video" || linkedPlan[0].responsibilityText !== "[Audio] [Video]" ||
+      linkedPlan[0].responsibleContactIds.join() !== "person" || linkedPlan[1].position !== "Video" ||
+      linkedPlan.slice(2).some((item, index) => item !== originalPlan[index+2]) || !undoLinks.textContent.includes("Bild → Video"))
+    throw Error("Incorrect batch links");
+  undoLinks.click();
+  await waitFor(() => linkedPlan === originalPlan && button("Link selected roles (2)"));
+  button("Link selected roles (2)").click();
+  await waitFor(() => button("Undo role link"));
+  renderLinks(linkedPlan, [...roster, {name:"Stage"}]);
+  await waitFor(() => !button("Undo role link"));
   root.unmount();
   document.body.textContent = "PASS agenda role copy";
 }

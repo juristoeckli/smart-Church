@@ -35,7 +35,7 @@ export function MissingRunSheetRoles({ plan, positions, catalog, onChange, onRel
   onRelink?: (plan: ServicePlanItem[]) => void;
   onChange: (positions: ServicePosition[]) => void;
 }) {
-  const [undo, setUndo] = useState<{ before: ServicePlanItem[]; after: ServicePlanItem[]; roster: ServicePosition[]; name: string; target: string }>();
+  const [undo, setUndo] = useState<{ before: ServicePlanItem[]; after: ServicePlanItem[]; roster: ServicePosition[]; summary: string }>();
   const [batch, setBatch] = useState<{ before: ServicePosition[]; after: ServicePosition[]; plan: ServicePlanItem[] }>();
   const undoBatch = batch?.after === positions && batch.plan === plan;
   const [targets, setTargets] = useState(new Map<string, string>());
@@ -68,13 +68,36 @@ export function MissingRunSheetRoles({ plan, positions, catalog, onChange, onRel
     fr: ["Rôles du déroulé sans poste", "Ajouter un poste vacant", "Limite de postes atteinte", "Impossible de vérifier le catalogue des rôles."],
     it: ["Ruoli della scaletta senza posizione", "Aggiungi posto vacante", "Limite di posti raggiunto", "Impossibile verificare il catalogo dei ruoli."],
   }[getActiveLanguage()];
+  const applyLinks = {
+    en: "Link selected roles", de: "Ausgewählte Dienste verknüpfen",
+    fr: "Associer les rôles sélectionnés", it: "Collega i ruoli selezionati",
+  }[getActiveLanguage()];
+  const links = [...missing].flatMap(([key, { name }]) => {
+    const target = existing.get(targets.get(key) ?? "");
+    return target ? [{ name, target }] : [];
+  });
+  const describe = (changes: typeof links) => changes.map(({ name, target }) => name + " → " + target).join(", ");
+  function relink(changes: typeof links) {
+    if (!onRelink || !changes.length) return;
+    const after = changes.reduce((items, { name, target }) =>
+      updateServicePlanRoleReference(items, positions, name, target), plan).map((item, index) =>
+      item.isSectionHeading || item.songRestricted || !item.title.trim() ? plan[index] : item);
+    setUndo({ before: plan, after, roster: positions, summary: describe(changes) });
+    onRelink(after);
+  }
   const atLimit = positions.length >= serviceRoleSlotLimit;
   return <section className="stack">
     {canUndo && <button type="button" className="button button-secondary" onClick={() => {
       onRelink(undo.before);
       setUndo(undefined);
-    }}>{restore} · <span data-no-translate>{undo.name} → {undo.target}</span></button>}
+    }}>{restore} · <span data-no-translate>{undo.summary}</span></button>}
     {missing.size > 0 && <strong>{heading} ({missing.size})</strong>}
+    {onRelink && links.length > 1 && <div className="form-actions">
+      <button type="button" className="button button-secondary" onClick={() => relink(links)}>
+        {applyLinks} ({links.length})
+      </button>
+      <span data-no-translate>{describe(links)}</span>
+    </div>}
     {undoBatch && <button type="button" className="button button-secondary" onClick={() => {
       onChange(batch.before);
       setBatch(undefined);
@@ -105,10 +128,7 @@ export function MissingRunSheetRoles({ plan, positions, catalog, onChange, onRel
           </select>
           <button type="button" className="button button-secondary" disabled={!target} onClick={() => {
             if (!target) return;
-            const after = updateServicePlanRoleReference(plan, positions, name, target).map((item, index) =>
-              item.isSectionHeading || item.songRestricted || !item.title.trim() ? plan[index] : item);
-            setUndo({ before: plan, after, roster: positions, name, target });
-            onRelink(after);
+            relink([{ name, target }]);
           }}>{apply} ({titles.length})</button>
         </>}
         {catalog.loading ? <small>{translate("events.loading")}</small> : !catalog.error &&
