@@ -181,13 +181,8 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
       {reports[event.id]?.comparison?.positionsChanged !== undefined &&
         <strong> · {reports[event.id].comparison?.positionsChanged ? changed : unchanged}</strong>}
       {reports[event.id]?.comparison && <StaffingComparison eventLabel={eventLabel(event)} comparison={reports[event.id].comparison!} t={t}
-        renderPositions={onOpenPositions && (row => row.saved > 0 && event.positions?.map((slot, index) =>
-          slot.name.trim() === row.role && (slot.category?.trim() ?? "") === row.category &&
-          <button type="button" className="button button-quiet" key={index} disabled={Boolean(progress) || disabled}
-            onClick={e => openPositions(event, e.currentTarget, index)}>
-            {{en: "Open position", de: "Dienst öffnen", fr: "Voir le poste", it: "Apri ruolo"}[getActiveLanguage()]} #{index + 1}
-            <span className="sr-only" data-no-translate> · {eventLabel(event)} · {row.category} · {row.role}</span>
-          </button>))} />}
+        positions={event.positions} disabled={Boolean(progress) || disabled}
+        onPosition={onOpenPositions && ((index, trigger) => openPositions(event, trigger, index))} />}
       {onOpenPositions && reports[event.id] && <button type="button" className="button button-quiet"
         disabled={Boolean(progress) || disabled} onClick={e => openPositions(event, e.currentTarget)}>
         {{ en: "Open positions", de: "Dienste öffnen", fr: "Voir les postes", it: "Apri ruoli" }[getActiveLanguage()]}

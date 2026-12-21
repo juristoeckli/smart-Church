@@ -704,12 +704,19 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
     staffingRoleId: suggestion.snapshot.staffingRoleId ?? null, positionName: suggestion.snapshot.name,
   } : undefined);
   const positions = event.positions ?? [];
+  const comparisonTrigger = useRef<HTMLButtonElement | null>(null);
   const [delegateQualifications, setDelegateQualifications] = useState<VolunteerQualification[]>([]);
   const [loadingQualifications, setLoadingQualifications] = useState(false);
   const [qualificationError, setQualificationError] = useState("");
   const staffingRefresh = props.mayRefreshChurchToolsStaffing && !event.cancelledAt
     && (event.importedFrom === "churchtools" || event.churchToolsAttachmentSource)
     ? <EventStaffingRefresh eventId={event.id} eventLabel={[event.eventDate, event.startTime, event.title].join(" · ")} departmentId={props.departmentId} csrfToken={props.csrfToken}
+        positions={positions} onPosition={(index, trigger) => {
+          comparisonTrigger.current = trigger;
+          const row = document.getElementById("event-role-row-" + index);
+          row?.focus({ preventScroll: true });
+          row?.scrollIntoView({ block: "center" });
+        }}
         onRefreshed={props.onRefreshed} t={translateEventText} />
     : null;
   if (!positions.some(position => position.name)) return <>{props.openDuties && <MyDutyRequests warnings={props.dutyWarnings} event={event} roleItems={props.cueStaffing.items} dutyNumbers={props.dutyNumbers} onRespond={props.onRespondPosition} />}<section className="event-details-section">
@@ -757,7 +764,15 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
       const responseLabel = response === "accepted" ? translate("events.accepted")
         : response === "declined" ? translate("events.declined")
         : response === "pending" || position.contactId ? translate("events.awaitingResponse") : "";
-      return <li key={index} id={"event-role-row-" + index} tabIndex={-1} onKeyDown={e => {
+      return <li key={index} id={"event-role-row-" + index} tabIndex={-1}
+        onBlur={e => { if (e.target === e.currentTarget) comparisonTrigger.current = null; }}
+        onKeyDown={e => {
+        if (e.key === "Escape" && e.target === e.currentTarget && comparisonTrigger.current?.isConnected) {
+          e.preventDefault();
+          e.stopPropagation();
+          comparisonTrigger.current.focus();
+          return;
+        }
         if (e.key === "Escape" && e.target === e.currentTarget && props.cueStaffing.current === index) {
           e.stopPropagation();
           props.cueStaffing.returnToCue();

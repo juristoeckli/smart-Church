@@ -99,12 +99,18 @@ export type Comparison = {
   filled: number; imported: number; reviewRequired: number; contactsLinked: number; responsesUpdated: number; redacted: number;
 };
 
+type PositionLinks = {
+  positions?: readonly { name: string; category?: string | null }[];
+  onPosition?: (index: number, trigger: HTMLButtonElement) => void;
+  disabled?: boolean;
+};
+
 export function EventStaffingRefresh(props: Parameters<typeof ScopedStaffingRefresh>[0]) {
   return <ScopedStaffingRefresh key={props.departmentId + ":" + props.eventId} {...props} />;
 }
 
-function ScopedStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, t, disabled, eventLabel, onBusy, onMessages }: {
-  disabled?: boolean; eventLabel?: string; onBusy?: (busy: boolean) => void; onMessages?: (messages: string[]) => void;
+function ScopedStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, t, disabled, eventLabel, onBusy, onMessages, positions, onPosition }: PositionLinks & {
+  eventLabel?: string; onBusy?: (busy: boolean) => void; onMessages?: (messages: string[]) => void;
   eventId: string;
   departmentId: string;
   csrfToken: string;
@@ -163,7 +169,8 @@ function ScopedStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, 
       {t(comparing ? "Comparing staffing…" : "Compare ChurchTools staffing")}
     </button>
     {comparison && !comparison.revision && <p role="alert">{t("Refresh unavailable. Compare again after updating the server.")}</p>}
-    {comparison && <StaffingComparison eventLabel={eventLabel ?? eventId} comparison={comparison} t={t} />}
+    {comparison && <StaffingComparison positions={positions} onPosition={onPosition} disabled={disabled || busy || comparing}
+      eventLabel={eventLabel ?? eventId} comparison={comparison} t={t} />}
     <button type="button" className="button button-secondary" disabled={busy || disabled || comparing || (reviewRequired && !comparison?.revision)} aria-label={eventLabel ? t("Refresh ChurchTools staffing") + " · " + eventLabel : undefined}
       onClick={() => void refresh()}>{t(busy ? "Refreshing staffing…" : "Refresh ChurchTools staffing")}</button>
     {messages.length > 0 && <ul role="status">{messages.map(message => <li key={message}>{message}</li>)}</ul>}
@@ -223,8 +230,7 @@ export function StaffingCsv({ entries, t, batch = false }: {
   return <button type="button" className="button button-secondary" onClick={download}>{batch ? multiple : single} (CSV)</button>;
 }
 
-export function StaffingComparison({ comparison, t, eventLabel, renderPositions }: {
-  renderPositions?: (row: Comparison["roles"][number]) => React.ReactNode;
+export function StaffingComparison({ comparison, t, eventLabel, positions, onPosition, disabled }: PositionLinks & {
   eventLabel: string; comparison: Comparison; t: (key: string) => string }) {
   const [issuesOnly, setIssuesOnly] = useState(false);
   const [gap, setGap] = useState("");
@@ -262,7 +268,13 @@ export function StaffingComparison({ comparison, t, eventLabel, renderPositions 
       <tbody>{visible.map((row, i) => <tr key={i}>
         <th scope="row"><span data-no-translate>{[row.category, row.role].filter(Boolean).join(" · ")}</span>
           {staffingReviewReasons(row.reviewReasons).map(reason => <small style={{display:"block"}} key={reason}>{reason}</small>)}
-          {renderPositions?.(row)}
+          {onPosition && row.saved > 0 && positions?.map((slot, index) =>
+            slot.name.trim() === row.role && (slot.category?.trim() ?? "") === row.category &&
+            <button type="button" className="button button-quiet" key={index} disabled={disabled}
+              onClick={e => onPosition(index, e.currentTarget)}>
+              {{en: "Open position", de: "Dienst öffnen", fr: "Voir le poste", it: "Apri ruolo"}[getActiveLanguage()]} #{index + 1}
+              <span className="sr-only" data-no-translate> · {eventLabel} · {row.category} · {row.role}</span>
+            </button>)}
         </th>
         {coverageCell(row.source, row.coverage?.source)}
         {coverageCell(row.saved, row.coverage?.saved)}

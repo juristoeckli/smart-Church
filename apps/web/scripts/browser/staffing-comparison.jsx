@@ -27,8 +27,10 @@ window.fetch = async (url, options = {}) => {
   });
 };
 
+const singleJumps = [];
 const render = id => root.render(
-  <EventStaffingRefresh eventId={id} departmentId="site" csrfToken="demo" t={s => s} />
+  <EventStaffingRefresh eventId={id} positions={[{ name: "Audio", category: "Band" }, { name: "Audio", category: "Tech" }]}
+    onPosition={(index, trigger) => singleJumps.push([index, trigger.textContent.includes("#2")])} departmentId="site" csrfToken="demo" t={s => s} />
 );
 const tick = () => new Promise(resolve => setTimeout(resolve, 200));
 function exportRows(label) {
@@ -80,6 +82,10 @@ async function check() {
         !document.body.innerText.includes("whole event") || document.querySelector("tfoot") || calls.length !== 1)
       throw Error("Wrong role gap or unexpected request " + gap);
   }
+  const jumpButtons = rows()[0].querySelectorAll("button");
+  if (jumpButtons.length !== 1) throw Error("Expected one saved audio slot in Tech");
+  jumpButtons[0].click();
+  if (JSON.stringify(singleJumps) !== "[[1,true]]" || calls.length !== 1) throw Error("Single service linked wrong slot");
   const audioCsv = exportRows("Export visible roles");
   if (audioCsv.length !== 1 || !audioCsv[0].includes('"Tech","Audio","1","1","","","1","0","1",""'))
     throw Error("Expected only audio with zero and missing coverage distinguished " + audioCsv);
