@@ -1230,8 +1230,29 @@ async function testLogin(base: string, token: string) {
   if (!token.trim()) throw new Error("Enter a ChurchTools login token.");
   await get(base, token.trim(), "whoami");
 }
+// Normalize both roster sources before catalog lookup, comparison and persistence.
+function staffingFields(item: JsonObject): JsonObject {
+  const service = item.service;
+  return {
+    ...item,
+    serviceId: item.serviceId ?? item.service_id,
+    serviceName: item.serviceName ?? item.service_name,
+    serviceGroup: item.serviceGroup ?? item.service_group,
+    serviceGroupId: item.serviceGroupId ?? item.service_group_id,
+    serviceGroupName: item.serviceGroupName ?? item.service_group_name,
+    service: service && {
+      ...service,
+      serviceGroup: service.serviceGroup ?? service.service_group,
+      serviceGroupId: service.serviceGroupId ?? service.service_group_id,
+      serviceGroupName: service.serviceGroupName ?? service.service_group_name,
+    },
+    isValid: item.isValid === false || item.is_valid === false ? false : item.isValid ?? item.is_valid,
+    isAccepted: item.isAccepted ?? item.is_accepted,
+  };
+}
+
 function churchToolsAssignments(row: JsonObject): JsonObject[] {
-  return objectRows(row.eventServices ?? row.event_services ?? row.services);
+  return objectRows(row.eventServices ?? row.event_services ?? row.services).map(staffingFields);
 }
 
 // Direct sync stores the source on the event. Reviewed migrations use provenance,
@@ -1284,7 +1305,7 @@ async function readChurchToolsEventDetails(config: Settings, token: string, id: 
     }
     if (!Array.isArray(assignments) || assignments.some(item => !item || typeof item !== "object" || Array.isArray(item))) break;
     if (!attempt && retryEmpty && data.isCanceled !== true && assignments.length === 0) continue;
-    return { data, assignments: objectRows(assignments) };
+    return { data, assignments: objectRows(assignments).map(staffingFields) };
   }
   throw new Error("ChurchTools did not return event staffing. Check the integration account's event access.");
 }

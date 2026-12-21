@@ -198,11 +198,13 @@ try {
   assert.equal(typeof tick, "function");
   const priorPageCount = pages.length;
   events[1].eventServices[0].name = "Scheduled Pastor";
-  events[1].eventServices[0].isAccepted = true;
+  delete events[1].eventServices[0].isAccepted;
+  events[1].eventServices[0].is_accepted = true;
   events[0].eventServices[0].serviceGroupId = 404;
   events[0].eventServices.push({ id: 44, serviceId: 999, person: { icon: "user-shield" },
     name: "Never display this name", isValid: true });
-  events[1].eventServices.push({ id: 43, serviceId: 3, service: { id: 3, title: "Video" }, serviceGroupId: 27, name: "Video volunteer", isValid: true });
+  events[1].eventServices.push({ id: 43, service_id: 3, service_name: "Video", service_group_id: 27, name: "Video volunteer", is_valid: true });
+  events[1].eventServices.push({ id: 45, service_id: 3, service_name: "Video", name: "Removed volunteer", is_valid: false });
   await query("UPDATE churchtools_sync_settings SET last_sync_attempt_at=now()-interval '2 hours', last_staffing_summary=NULL");
   tick();
   for (let attempt = 0; attempt < 150; attempt++) {
@@ -216,6 +218,7 @@ try {
   assert.deepEqual((await settings()).breakdown,{conflicts:0,named:5,idOnly:0,hidden:0,vacant:0,accepted:1,pending:1});
   assert.equal((await settings()).reviewEvents[0].title, "Current title");
   assert.deepEqual((await roster(second))[0], local);
+  events[1].eventServices.pop();
   const scheduledRoster = await roster(second);
   assert.equal(scheduledRoster.length,3);
   assert.equal(scheduledRoster[2].name,"Video");
