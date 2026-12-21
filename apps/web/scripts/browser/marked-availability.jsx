@@ -472,7 +472,7 @@ async function check() {
     { ...expiryDates[0], id: "after", title: "Overnight service", eventDate: "2026-11-29", startTime: "23:30", endTime: "00:15" });
   root.render(<MultiEventStaffing key="expiry" onOpenSlot={(event, index) => { openedConflict = [event.id, index]; }} coverageRoleId="audio" fixedSlots={{ 0: 1, 1: 1, long: 1, middle: 1, after: 1 }}
     qualifications={[{ id: "dated", active: true, name: "Sound", contactIds: ["lee"], expirations: { lee: dates[0].eventDate } }]}
-    schedule={expiryDates} markedEvents={expiryDates} eventIds={expiryDates.map(event => event.id)} roles={[{ id: "audio", name: "Audio" }]}
+    schedule={[...expiryDates, {...otherDuty, id:"existing", eventDate:"2026-12-03", startTime:"09:00", endTime:"10:00"}]} markedEvents={expiryDates} eventIds={expiryDates.map(event => event.id)} roles={[{ id: "audio", name: "Audio" }]}
     groups={[]} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example" }]} departmentId="site" csrfToken="test" t={key => key} />);
   const expiry = await until(() => !bulk.isConnected && document.querySelector(".event-multi-staffing"));
   expiry.querySelector("summary").click();
@@ -495,6 +495,9 @@ async function check() {
   const short = option("Service 0"), long = option("Long service");
   if (!short.checked || !long.disabled || !fixed.textContent.includes("(3/4)")) throw Error("Suggested overlapping services");
   const middle = option("Second service"), later = option("Overnight service");
+  const workloadChange = () => fixed.querySelector(".rotation-workload")?.textContent;
+  if (!workloadChange()?.includes("Events 1 · 1:00 h · Untimed 0 → Events 4 · 2:45 h · Untimed 1"))
+    throw Error("Incorrect existing workload " + workloadChange());
   const selectedTime = () => fixed.querySelector(".rotation-duration")?.textContent ?? "";
   if (!selectedTime().includes("1:45 h") || !selectedTime().includes("Duration unknown (1)"))
     throw Error("Missing overnight or unknown time " + selectedTime());
@@ -507,6 +510,8 @@ async function check() {
   replaceShort.click();
   await until(() => long.checked && short.disabled);
   if (!selectedTime().includes("2:45 h") || selectedTime().includes("unknown") || !weeks()[1]?.includes("2:15 h")) throw Error("Stale selected hours");
+  if (!workloadChange()?.includes("Events 1 · 1:00 h · Untimed 0 → Events 3 · 3:45 h · Untimed 0"))
+    throw Error("Incorrect revised workload " + workloadChange());
   if (middle.checked || !later.checked || previews.length !== previewCount) throw Error("Switch affected unrelated dates or started a preview");
   fixed.querySelector(".button-quiet").click();
   await until(() => short.checked && long.disabled);

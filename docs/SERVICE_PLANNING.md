@@ -100,7 +100,7 @@ Select a day, team or role in the summary to narrow the conflict list. Role coun
 
 ### Choose non-overlapping services
 
-The volunteer comparison shows scheduled hours for the checked services before preview. Expand a selection spanning multiple weeks to see Monday–Sunday totals. Overnight services split at the week boundary. All-day services and those with no usable end time are counted separately as unknown durations.
+The volunteer comparison shows scheduled hours for the checked services before preview. Expand a volunteer’s suggested dates to compare existing workload in the target months with the total after adding the checked services. Two roles at the same service count as separate duties but one event. Overlapping minutes count once. Expand a selection spanning multiple weeks to see Monday–Sunday totals. Overnight services split at the week boundary. All-day services and those with no usable end time are counted separately as unknown durations.
 
 When comparing volunteers, suggested dates cover as many compatible services as possible. If two schedules cover the same number, the suggestion favors the one with fewer declined assignments to replace. Services can start when the previous one ends. For an overlapping service, review the dates and slot numbers listed beside it. **Select this service and uncheck** replaces just those conflicts in the proposed schedule. Other checked dates stay selected. **Restore suggested dates** returns to the automatic selection. Review the selected positions before applying.
 

@@ -49,6 +49,12 @@ function ProjectedWorkload({ schedule, rows, contactId }: {
   const months = new Set(additions.map(event => event.eventDate.slice(0, 7)));
   const existing = schedule.filter(event => !event.cancelledAt && months.has(event.eventDate.slice(0, 7))
     && visibleDutySlots(event).some(slot => slot.contactId === contactId));
+  return <WorkloadChange existing={existing} additions={additions} months={months} />;
+}
+
+function WorkloadChange({existing, additions, months}: {
+  existing: ServiceEvent[]; additions: ServiceEvent[]; months?: Set<string>;
+}) {
   const [heading, events, untimed, note] = {
     en: ["Projected workload", "Events", "Untimed", "Visible duties in months with ready assignments. Overlapping minutes count once."],
     de: ["Voraussichtliche Auslastung", "Termine", "Ohne Zeitangabe", "Sichtbare Dienste in Monaten mit bereiten Zuweisungen. Überschneidungen zählen einmal."],
@@ -60,6 +66,11 @@ function ProjectedWorkload({ schedule, rows, contactId }: {
     const duration = Math.floor(time.minutes / 60) + ":" + String(time.minutes % 60).padStart(2, "0");
     return [events + " " + (time.known.size + time.unknown.size), duration + " h", untimed + " " + time.unknown.size].join(" · ");
   }
+  if (!months) return <small className="rotation-workload">
+    {{ en: "Current → with checked services", de: "Aktuell → mit ausgewählten Diensten",
+      fr: "Actuel → avec les services cochés", it: "Attuale → con i servizi selezionati" }[getActiveLanguage()]}
+    {" · "}{describe(existing)} → {describe([...existing, ...additions])}
+  </small>;
   return <div className="staffing-projection">
     <strong>{heading}</strong>
     <p>{describe(existing)} → {describe([...existing, ...additions])}</p>
@@ -133,7 +144,8 @@ function rotationMatches(events: ServiceEvent[], roleId: string, personId: strin
   });
 }
 
-function RotationPicker({ matches, verified, matching, selectLabel, checkFirst, select }: {
+function RotationPicker({ existing, matches, verified, matching, selectLabel, checkFirst, select }: {
+  existing: ServiceEvent[];
   matches: ReturnType<typeof rotationMatches>;
   verified: boolean;
   matching: string;
@@ -164,6 +176,7 @@ function RotationPicker({ matches, verified, matching, selectLabel, checkFirst, 
       {selected.size > 0 && <small className="rotation-duration"> · {duration} · {time.known.size ? hours(time.minutes) : "—"}
         {time.unknown.size > 0 && " · " + unknown + " (" + time.unknown.size + ")"}</small>}
     </summary>
+    <WorkloadChange existing={existing} additions={checked.map(item => item.event)} />
     {time.allWeeks.length > 1 && <ul className="rotation-weeks">
       {time.allWeeks.map(row => <li key={row.monday}>
         {week} {formatUserDate(row.monday)} – {formatUserDate(row.sunday)} · {row.events.size ? hours(row.minutes) : "—"}
@@ -319,6 +332,7 @@ function RotationComparison({ people, targets, schedule, selected, choose, onOpe
         </details>}
         <RotationPicker key={JSON.stringify([roleId, ...matches.map(({ event, index }) =>
           [event.id, index, event.eventDate, event.startTime, event.endTime, event.isAllDay])])}
+          existing={workload ? [...workload.services.values()] : []}
           matches={matches} verified={verified} matching={matching} checkFirst={checkFirst} selectLabel={selectLabel}
           select={items => selectMatches(person.id, items)} />
       </li>; })}</ul>

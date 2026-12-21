@@ -9,7 +9,12 @@ const loads = rotationWorkloads([midnightTarget, late, { ...late, id: "touch", e
   { ...midnightTarget, id: "extra", positions: [{ name: "Video", contactId: "lee" }, { name: "Sound", contactId: "other", responseStatus: "declined" }] },
   { ...midnightTarget, id: "cancel", cancelledAt: "2026-12-20" }], [midnightTarget]);
 assert.deepEqual([...loads.keys()], ["lee"]);
-const { conflicts: rotationConflicts, ...totals } = loads.get("lee");
+const { services, conflicts: rotationConflicts, ...totals } = loads.get("lee");
+assert.deepEqual([...services.keys()], ["target", "extra"]);
+const sharedService = {...midnightTarget, positions: [...midnightTarget.positions, {name:"Video", contactId:"lee"}]};
+const sharedLoad = rotationWorkloads([sharedService], [midnightTarget]).get("lee");
+assert.equal(sharedLoad.services.size, 1);
+assert.equal(sharedLoad.confirmed + sharedLoad.requested, 2);
 assert.deepEqual(totals, { confirmed: 1, requested: 1, assigned: new Set(["target"]) });
 assert.deepEqual([...rotationConflicts.keys()], ["target"]);
 assert.deepEqual(rotationConflicts.get("target").map(({ event, slot }) => [event.id, slot.roleNumber, slot.role]),

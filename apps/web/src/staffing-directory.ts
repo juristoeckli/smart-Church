@@ -368,6 +368,7 @@ export function rotationWorkloads(schedule: readonly ServiceEvent[], targets: re
     return { id: item.id, start, end };
   }).sort((a, b) => a.start - b.start);
   type Workload = {
+    services: Map<string, ServiceEvent>;
     confirmed: number;
     requested: number;
     assigned: Set<string>;
@@ -387,8 +388,9 @@ export function rotationWorkloads(schedule: readonly ServiceEvent[], targets: re
     }
     if (!inMonth && !concurrent.length) continue;
     for (const slot of slots) {
-      const counts: Workload = result.get(slot.contactId) ?? { confirmed: 0, requested: 0, assigned: new Set(), conflicts: new Map() };
+      const counts: Workload = result.get(slot.contactId) ?? { services: new Map(), confirmed: 0, requested: 0, assigned: new Set(), conflicts: new Map() };
       if (inMonth) {
+        counts.services.set(event.id, event);
         if (staffingStatus(event.positions![slot.roleNumber - 1]) === "Confirmed") counts.confirmed++;
         else counts.requested++;
       }
