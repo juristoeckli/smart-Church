@@ -746,19 +746,28 @@ async function check() {
   window.fetch = async (url, options) => {
     if (options.method === "PUT") {
       writes.push([url, JSON.parse(options.body)]);
+      if (writes.length === 1) return Response.json({currentNote:"Open inputs"}, {status:409});
       return Response.json({});
     }
     const data = await (await previousFetch(url)).json();
-    data.notes.push({itemId:"item0",category:"Audio",categoryKey:"audio",note:"Check levels"});
+    data.notes.push({itemId:"item0",category:"Audio",categoryKey:"audio",note:"Open inputs\n\nCheck levels"});
     return Response.json(data);
   };
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(first,"Check levels");
   first.dispatchEvent(new Event("input",{bubbles:true}));
   await waitFor(()=>button("Save and open next gap") && !button("Save and open next gap").disabled);
   button("Save and open next gap").click();
+  await waitFor(()=>button("Combine both in draft"));
+  if (!first.isConnected || first.value !== "Check levels" || !button("Save note").disabled ||
+      button("Save and open next gap") || writes.length !== 1) throw Error("Conflict lost draft or advanced");
+  button("Combine both in draft").click();
+  await waitFor(()=>first.value === "Open inputs\n\nCheck levels");
+  if (writes.length !== 1 || !first.isConnected) throw Error("Combined note saved before review");
+  button("Save and open next gap").click();
   const nextEditor = await waitFor(()=>!first.isConnected && document.querySelector(".event-agenda-cell-editor textarea"));
   if (!nextEditor.getAttribute("aria-label").includes("Finale") || nextEditor.value || !without.checked ||
-      writes.length !== 1 || !writes[0][0].endsWith("/item0") || writes[0][1].expectedNote !== null ||
+      writes.length !== 2 || writes[1][0] !== writes[0][0] || writes[1][1].expectedNote !== "Open inputs" ||
+      writes[1][1].note !== "Open inputs\n\nCheck levels" || !writes[0][0].endsWith("/item0") || writes[0][1].expectedNote !== null ||
       writes[0][1].note !== "Check levels" || writes[0][1].category !== "audio")
     throw Error("Wrong next note or write scope");
   window.fetch = previousFetch;

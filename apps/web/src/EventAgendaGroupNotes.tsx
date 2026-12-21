@@ -538,6 +538,8 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
               const itemId = row.itemId;
               const note = itemId ? notes.get(noteKey(itemId, key)) : undefined;
               const active = edit?.itemId === itemId && edit?.key === key ? edit : undefined;
+              const combined = active?.review && active.baseNote && active.value.trim() && active.value.trim() !== active.baseNote
+                ? [active.baseNote, active.value].join("\n\n") : "";
               return <td key={key} className="event-agenda-category-cell">
                 {active ? <form className="event-agenda-cell-editor" onSubmit={saveNote}>
                   {active.review && <section role="alert">
@@ -545,6 +547,11 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
                     <p style={{ whiteSpace: "pre-wrap" }}>{active.baseNote ?? t("The saved note was removed.")}</p>
                     <button type="button" className="button button-secondary"
                       onClick={() => setEdit({ ...active, review: false })}>{t("Continue with my draft")}</button>
+                    {combined && combined.length <= 4000 && <button type="button" className="button button-secondary"
+                      onClick={() => setEdit({ ...active, value: combined, review: false })}>
+                      {{ en: "Combine both in draft", de: "Beide im Entwurf zusammenführen",
+                        fr: "Réunir les deux dans le brouillon", it: "Combina entrambe nella bozza" }[getActiveLanguage()]}
+                    </button>}
                   </section>}
                   <textarea autoFocus rows={3} maxLength={4000} disabled={working} value={active.value}
                     aria-label={t("Note") + " · " + row.title + " · " + label}
