@@ -90,7 +90,7 @@ export async function downloadServicePlanPdf(options: ServicePlanPrintOptions, f
   }, filename);
 }
 
-export function servicePlanPrintHtml(options: ServicePlanPrintOptions): string {
+function servicePlanSectionHtml(options: ServicePlanPrintOptions): string {
   const { title, context, cancelled, responsible } = options;
   const rows = servicePlanPrintRows(options).map((row, index) => {
     if ("section" in row) {
@@ -101,10 +101,20 @@ export function servicePlanPrintHtml(options: ServicePlanPrintOptions): string {
       <td>${printHtml(row.roles)}${row.assignedNames ? `<div>${printHtml(row.assignedNames)}</div>` : ""}${row.responsibilityText ? `<div class="notes">${printHtml(row.responsibilityText)}</div>` : ""}</td>
       <td>${printHtml(row.songDetails)}</td></tr>`;
   });
+  return `<section>      <h1>${printHtml(title)}</h1>${context ? `<p>${printHtml(context)}</p>` : ""}
+      ${cancelled ? "<p><strong>Cancelled</strong></p>" : ""}
+      ${responsible ? `<p>Responsible person: ${printHtml(responsible)}</p>` : ""}
+      <table><caption>Service run sheet</caption><thead><tr>${agendaColumns.map(heading => `<th scope="col">${heading}</th>`).join("")}</tr></thead>
+      <tbody>${rows.join("")}</tbody></table></section>`;
+}
+
+export function servicePlanPrintHtml(options: ServicePlanPrintOptions | ServicePlanPrintOptions[]): string {
+  const plans = Array.isArray(options) ? options : [options];
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Service run sheet</title>
       <style>
         @page { margin: 14mm; }
         body { font: 12px/1.4 Arial, sans-serif; color: #17211a; }
+        section + section { break-before: page; }
         h1 { margin-bottom: 0; }
         table { width: 100%; border-collapse: collapse; }
         thead { display: table-header-group; }
@@ -114,15 +124,11 @@ export function servicePlanPrintHtml(options: ServicePlanPrintOptions): string {
         .notes { white-space: pre-wrap; margin-top: 4px; }
         @media print { button { display: none; } }
       </style></head><body>
-      <button type="button" id="print-run-sheet">Print run sheet</button>
-      <h1>${printHtml(title)}</h1>${context ? `<p>${printHtml(context)}</p>` : ""}
-      ${cancelled ? "<p><strong>Cancelled</strong></p>" : ""}
-      ${responsible ? `<p>Responsible person: ${printHtml(responsible)}</p>` : ""}
-      <table><caption>Service run sheet</caption><thead><tr>${agendaColumns.map(heading => `<th scope="col">${heading}</th>`).join("")}</tr></thead>
-      <tbody>${rows.join("")}</tbody></table></body></html>`;
+      <button type="button" id="print-run-sheet">Print run sheet${plans.length > 1 ? "s" : ""}</button>
+${plans.map(servicePlanSectionHtml).join("")}</body></html>`;
 }
 
-export function openServicePlanPrint(options: ServicePlanPrintOptions): boolean {
+export function openServicePlanPrint(options: ServicePlanPrintOptions | ServicePlanPrintOptions[]): boolean {
   const popup = window.open("", "_blank", "popup");
   if (!popup) return false;
   popup.opener = null;

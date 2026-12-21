@@ -2238,6 +2238,14 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     };
   }
 
+  const markedRunSheets = canManage && !isLoading && !loadError
+    ? markedScheduleEvents.filter(event => !event.cancelledAt && event.timePlan?.length) : [];
+  function printMarkedRunSheets() {
+    if (markedRunSheets.length && !openServicePlanPrint(markedRunSheets.map(runSheetPrintOptions))) {
+      onNotice("Allow pop-ups to print the service run sheets.");
+    }
+  }
+
   function printRunSheet(event: ServiceEvent) {
     if (event.timePlan?.length && !openServicePlanPrint(runSheetPrintOptions(event))) {
       onNotice("Allow pop-ups to print the service run sheet.");
@@ -2616,6 +2624,12 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                   </button>}
                 {canManage && !isLoading && !loadError && markedScheduleEvents.length > 0 &&
                   <MarkedFactsDownload key={departmentId + markedStaffingEventIds.join(",")} departmentId={departmentId} events={markedScheduleEvents} />}
+                {markedRunSheets.length > 0 &&
+                  <button type="button" className="button button-secondary marked-run-sheets" onClick={printMarkedRunSheets}>
+                    <Printer size={15} />{({ en: "Print marked run sheets", de: "Markierte Ablaufpläne drucken",
+                      fr: "Imprimer les déroulés sélectionnés", it: "Stampa scalette selezionate" })[getActiveLanguage()]}
+                    {" "}({markedRunSheets.length}/{markedScheduleEvents.length})
+                  </button>}
                 {canManage && markedReportEvents.length > 0 && <div className="event-duty-quick-filters marked-roster-report">
                   <span>{markedReportLabel}</span>
                   <button type="button" className="button button-secondary" onClick={() => downloadStaffingReport("marked")}>

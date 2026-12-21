@@ -273,6 +273,16 @@ async function test() {
       markedDoc.querySelectorAll("tbody tr").length !== 5 ||
       !markedDoc.querySelector("tbody").textContent.includes("Next gathering") ||
       markedDoc.querySelector("tbody").textContent.includes("Lighting")) throw Error("Incorrect marked print");
+  let agendas;
+  window.open = () => ({ focus() {}, document: { open() {}, write(text) {
+    agendas = new DOMParser().parseFromString(text, "text/html");
+  }, close() {}, getElementById(id) { return agendas.getElementById(id); } } });
+  document.querySelector(".marked-run-sheets").click();
+  window.open = savedOpen;
+  if ([...agendas.querySelectorAll("section h1")].map(el => el.textContent).join("|") !== "Gathering|Next gathering" ||
+      agendas.querySelectorAll("table").length !== 2 || agendas.body.textContent.includes("Hidden") ||
+      !agendas.body.textContent.includes("Restricted song") || !agendas.body.textContent.includes("Line check") ||
+      !agendas.body.textContent.includes("Jo Lee")) throw Error("Incorrect marked run sheets " + agendas.body.textContent.slice(0, 180));
   document.querySelector(".marked-workload").click();
   const workloadFilter = await waitFor(() => document.querySelector(".marked-workload-filter input"));
   if (!workloadFilter.checked || !workloadFilter.parentElement.textContent.includes("2/2")) throw Error("Wrong workload scope");
@@ -335,6 +345,7 @@ async function test() {
   (await waitFor(() => document.querySelectorAll(".event-toolbar-dates .filter-tabs button")[1])).click();
   await waitFor(() => document.querySelectorAll(".event-comparison-toggle input").length === 5);
   markAction("Mark visible events").click();
+  await waitFor(() => document.querySelector(".marked-run-sheets")?.textContent.includes("4/5"));
   (await waitFor(() => document.querySelector(".marked-attendance"))).click();
   await waitFor(() => document.querySelector(".missing-attendance"));
   if (attendanceRows().length !== 3 || document.querySelector(".attendance-report").textContent.includes("Cancelled report") ||
