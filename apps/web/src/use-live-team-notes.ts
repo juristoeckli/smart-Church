@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
+import { subscribeRealtime } from "./realtime";
 import { indexTeamCues, noteChoices, teamSelection } from "./agenda-note-view";
 import type { ServiceEvent } from "@smart-church/contracts";
 
 type Note = { itemId: string; category: string; categoryKey?: string; note: string };
-type Payload = { columns?: { key: string; label: string }[]; notes: Note[]; importedNotes?: Note[] };
+type Payload = { ownerId?: string; columns?: { key: string; label: string }[]; notes: Note[]; importedNotes?: Note[] };
 
 function validPayload(data: Payload | undefined): data is Payload {
   const validNote = (item: Note) => item && typeof item.itemId === "string" && typeof item.category === "string"
@@ -56,6 +57,19 @@ export function useLiveTeamNotes(event: ServiceEvent, departmentId: string, visi
   }, [scope, event.id, departmentId, revision]);
 
   const data = snapshot?.scope === scope ? snapshot.data : undefined;
+  const ownerId = data?.ownerId ?? event.sharedAgendaSourceId;
+  useEffect(() => {
+    if (!scope) return;
+    return subscribeRealtime("core:data:changed", change => {
+      if (document.hidden || (change.departmentId !== departmentId && change.departmentId !== "*")) return;
+      const path = (change.payload as { path?: unknown } | undefined)?.path;
+      if (typeof path !== "string") return;
+      const match = /^\/api\/events\/([^/]+)\/agenda-group-notes(?:\/|$)/u.exec(path);
+      if (match && (match[1] === event.id || match[1] === ownerId || match[1] === event.sharedAgendaSourceId)) {
+        setRevision(value => value + 1);
+      }
+    });
+  }, [scope, departmentId, event.id, event.sharedAgendaSourceId, ownerId]);
   const { choices, selection, items } = useMemo(() => {
     const columns = data?.columns ?? [...new Map((data?.notes ?? []).map(n => {
       const key = n.categoryKey ?? n.category.toLowerCase();

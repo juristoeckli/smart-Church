@@ -6,6 +6,7 @@ import { buildOwnDutyRows, ownDutyCsv, ownDutyPrintHtml } from "../../src/OwnDut
 import { EventAgendaGroupNotes } from "../../src/EventAgendaGroupNotes";
 import { FillCueTimes, RunSheetTimingReview } from "../../src/RunSheetTimingReview";
 import { FillSongDurations, fillMissingSongDurations, SongTimingReview, servicePlanArrangementPatch, servicePlanSongPatch } from "../../src/WorshipArrangementDuration";
+import { configureRealtime } from "../../src/realtime";
 import { PersonalRunSheets, LiveRunSheet } from "../../src/LiveRunSheet";
 import { returningSongIndex } from "../../src/service-plan-song-details";
 import { SongArrangementDetails } from "../../src/WorshipPlanning";
@@ -262,7 +263,19 @@ async function check() {
   }
   if (!ownDutyPrintHtml(exportedDuties, "Demo", false, true).includes("Line &lt;check&gt;")) throw Error("Unsafe cue title");
   const previousFetch = window.fetch;
-  window.fetch = async url => url.includes("agenda-group-notes") ? previousFetch(url) : Response.json({ active: { mode: "running", title: "Opening block", index: 0, remainingMs: null } });
+  const nativeSocket = window.WebSocket;
+  let socket, reads = 0, denied = false;
+  window.WebSocket = class { constructor() { socket = this; } close() {} };
+  configureRealtime("demo", true);
+  const notifyNotes = path => socket.onmessage({ data: JSON.stringify({
+    topic: "core:data:changed", departmentId: "demo", payload: { path, method: "PUT" }
+  }) });
+  async function liveNotes(url) {
+    reads++;
+    if (denied) return new Response(null, { status: 403 });
+    return Response.json({ ...await (await previousFetch(url)).json(), ownerId: "shared" });
+  }
+  window.fetch = async url => url.includes("agenda-group-notes") ? liveNotes(url) : Response.json({ active: { mode: "running", title: "Opening block", index: 0, remainingMs: null } });
   root.render(<LiveRunSheet expanded event={{ id: "test", title: "Sunday", eventDate: "2099-01-01", startTime: "10:00",
     viewerAgendaContactId: "self", positions: [{ name: "Band", canRespond: true }, { name: "Audio", canRespond: true, responseStatus: "declined" }],
     timePlan: [
@@ -275,6 +288,19 @@ async function check() {
   await waitFor(() => document.querySelector(".personal-run-sheet"));
   await waitFor(() => document.querySelector('section[aria-label="Next for me"]'));
   await waitFor(() => document.querySelector(".live-note-gaps summary"));
+  const initialReads = reads;
+  notifyNotes("/api/events/other/agenda-group-notes/item1");
+  await new Promise(resolve => setTimeout(resolve, 20));
+  if (reads !== initialReads) throw Error("Unrelated agenda refreshed live notes");
+  denied = true;
+  notifyNotes("/api/events/shared/agenda-group-notes/item1");
+  await waitFor(() => reads > initialReads && !document.querySelector(".live-note-gaps summary"));
+  if (document.body.textContent.includes("Local mic")) throw Error("Revoked notes still visible");
+  denied = false;
+  notifyNotes("/api/events/test/agenda-group-notes/columns");
+  await waitFor(() => document.querySelector(".live-note-gaps summary"));
+  configureRealtime("demo", false);
+  window.WebSocket = nativeSocket;
   document.querySelector(".live-note-gaps summary").click();
   await waitFor(() => document.querySelector(".live-note-gaps li"));
   const gapsText = document.querySelector(".live-note-gaps").textContent;
