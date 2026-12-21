@@ -108,7 +108,12 @@ async function check() {
   dates[6].eventDate = "2026-12-15";
   const inputs = [];
   const previews = [];
+  let appliedInput, kept;
   window.fetch = async (url, options) => {
+    if (url.endsWith("/staffing-bulk/apply")) {
+      appliedInput = JSON.parse(options.body);
+      return Response.json({ applied: 1, skipped: 1 });
+    }
     if (!url.endsWith("/staffing-bulk/preview")) throw Error("Unexpected request " + url);
     const input = JSON.parse(options.body);
     inputs.push(input);
@@ -124,7 +129,7 @@ async function check() {
     { id: "pending", active: true, name: "Safety", contactIds: ["lee"], requiresVerification: true },
   ]} schedule={dates} markedEvents={dates} eventIds={[...dates.map(e => e.id), "missing"]}
     roles={[{ id: "audio", name: "Audio" }]} groups={[]} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example" }]}
-    departmentId="site" csrfToken="test" t={key => key} />);
+    departmentId="site" csrfToken="test" t={key => key} onApplied={(_, keep) => { kept = keep; }} />);
   async function until(find) {
     for (let i = 0; i < 100; i++) { const result = find(); if (result) return result; await delay(10); }
     throw Error("Missing " + find + " " + document.body.textContent);
@@ -158,7 +163,18 @@ async function check() {
   (await until(() => rotation.querySelector("button").textContent.includes("(2)") && rotation.querySelector("button"))).click();
   const checkedDates = () => [...bulk.querySelectorAll("[data-staffing-date]")].flatMap((input,i) => input.checked ? [i] : []);
   await until(() => checkedDates().join() === "0,6");
-  if (inputs.length) throw Error("Rotation should not submit assignments");
+  const scope = bulk.querySelector("[data-selection-scope]");
+  const invert = [...bulk.querySelectorAll("button")].find(button => button.textContent.includes("Invert date selection"));
+  const shortcut = name => [...bulk.querySelectorAll("button")].find(button => button.textContent.includes(name));
+  if (!scope.checked || !shortcut("First declined slot per date (1)")) throw Error("Rotation lost its scope");
+  invert.click();
+  await until(() => checkedDates().join() === "1,2,3,4,5");
+  if (!shortcut("First vacant slot per date (0)")?.disabled) throw Error("Vacancy outside complementary dates");
+  invert.click();
+  await until(() => checkedDates().join() === "0,6");
+  shortcut("Only editable events with this role").click();
+  await delay(20);
+  if (checkedDates().join() !== "0,6" || inputs.length) throw Error("Role shortcut widened selection or submitted assignments");
   const pickSlots = async (label, expectedMode, expectedSlots) => {
     (await until(() => [...bulk.querySelectorAll("button")].find(button => button.textContent.includes(label)))).click();
     await until(() => !bulk.querySelector("tbody") && bulk.querySelectorAll(".event-staffing-dates [data-staffing-date]:checked").length === expectedSlots.length);
@@ -176,6 +192,8 @@ async function check() {
   await pickSlots("First declined slot per date (1)", "cover", [["0", 3]]);
   await pickSlots("First vacant slot per date (1)", "skip", [["0", 2]]);
   qualified.click();
+  await until(() => shortcut("First declined slot per date (1)") && scope.checked);
+  scope.click();
   await pickSlots("First declined slot per date (2)", "cover", [["0", 3], ["1", 0]]);
   await until(() => rotation.querySelector("button").textContent.includes("(1)"));
   rotation.querySelector("button").click();
@@ -239,6 +257,11 @@ async function check() {
   if (inputs.at(-2).slotChoices.length !== 1 || inputs.at(-2).slotChoices[0].positionIndex !== 2 ||
       inputs.at(-2).slotChoices[0].eventId !== "0" || inputs.at(-1).slotChoices.length) throw Error("Incorrect retained slot choices");
   if (previews.join("|") !== "0|0|0,1|0|0|0,1,2|1,2") throw Error("Excluded unrelated dates");
+  (await until(() => bulk.querySelector("button.button-primary:enabled"))).click();
+  await until(() => kept && !bulk.querySelector("tbody"));
+  if (appliedInput.expectedRevision !== "1" || appliedInput.eventIds.join() !== "1,2" ||
+      checkedDates().join() !== "1,2" || !scope.checked || volunteer.value !== "")
+    throw Error("Applying changed rotation or retained the previous volunteer");
   const role = bulk.querySelector('option[value="audio"]').closest("select");
   for (const value of ["", "audio"]) {
     role.value = value;

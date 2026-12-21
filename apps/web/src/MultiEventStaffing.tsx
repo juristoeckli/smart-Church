@@ -173,6 +173,9 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
   const [excluded, setExcluded] = useState<PreviewRow[]>([]);
   const loadedIds = eventIds.filter(id => rolesByEvent.has(id));
   const included = loadedIds.filter(id => !excluded.some(row => row.eventId === id));
+  const [selectedOnly, setSelectedOnly] = useState(false);
+  const selectedIds = new Set(included);
+  const shortcutDates = selectedOnly ? dates.filter(item => selectedIds.has(item.id)) : dates;
   const [qualifiedOnly, setQualifiedOnly] = useState(false);
   const unverified = new Map<string, Map<number, string[]>>();
   if (open && contactId && staffingRoleId) for (const event of dates) {
@@ -189,7 +192,7 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
   const qualificationWarning = ({ en: "Qualification unconfirmed", de: "Qualifikation unbestätigt", fr: "Qualification non confirmée", it: "Qualifica non confermata" })[getActiveLanguage()];
   function matchingSlots(declined: boolean) {
     if (!open || !staffingRoleId) return [];
-    return dates.flatMap(event => {
+    return shortcutDates.flatMap(event => {
       const positions = event.positions ?? [];
       const role = staffingRoleId.toLowerCase();
       if (contactId && positions.some(slot => slot.staffingRoleId?.toLowerCase() === role
@@ -411,7 +414,14 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
       else if (kind === "apply" && "applied" in result) {
         setReview(undefined);
         setSlots({});
-        setExcluded([]);
+        if (keepSelection && selectedOnly && !coverageRoleId) {
+          // Keep the reviewed dates for another role, without reusing the previous volunteer.
+          setContactId("");
+          setContactSearch("");
+        } else {
+          setExcluded([]);
+          setSelectedOnly(false);
+        }
         onApplied(result, keepSelection);
       } else throw new Error(translate("events.multiStaffFailed"));
     } catch (cause) {
@@ -476,9 +486,17 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
         <details className="event-staffing-dates">
           <summary>{translate("events.gathering")} ({included.length}/{eventIds.length})</summary>
           <fieldset disabled={Boolean(busy)}>
-            <button type="button" className="button button-quiet" onClick={() => chooseDates(loadedIds)}>{restore} ({loadedIds.length})</button>
-            <button type="button" className="button button-quiet" disabled={!staffingRoleId}
-              onClick={() => chooseDates(dates.filter(item => !item.cancelledAt && !item.importedFrom && hasRole(item.id, staffingRoleId)).map(item => item.id))}>
+            <button type="button" className="button button-quiet" onClick={() => { setSelectedOnly(false); chooseDates(loadedIds); }}>{restore} ({loadedIds.length})</button>
+            <button type="button" className="button button-quiet" disabled={!included.length || included.length === loadedIds.length}
+              onClick={() => { setSelectedOnly(true); chooseDates(loadedIds.filter(id => !selectedIds.has(id))); }}>
+              {({ en: "Invert date selection", de: "Terminauswahl umkehren", fr: "Inverser la sélection des dates", it: "Inverti selezione date" })[getActiveLanguage()]} ({loadedIds.length - included.length})
+            </button>
+            <label><input type="checkbox" data-selection-scope checked={selectedOnly} onChange={e => setSelectedOnly(e.currentTarget.checked)} />
+              {({ en: "Limit role shortcuts to checked dates", de: "Dienstauswahl auf markierte Termine begrenzen",
+                fr: "Limiter les raccourcis de rôle aux dates cochées", it: "Limita le scorciatoie dei ruoli alle date selezionate" })[getActiveLanguage()]}
+            </label>
+            <button type="button" className="button button-quiet" disabled={!staffingRoleId || !shortcutDates.length}
+              onClick={() => chooseDates(shortcutDates.filter(item => !item.cancelledAt && !item.importedFrom && hasRole(item.id, staffingRoleId)).map(item => item.id))}>
               {({ en: "Only editable events with this role", de: "Nur bearbeitbare Termine mit diesem Dienst", fr: "Événements modifiables avec ce rôle", it: "Solo eventi modificabili con questo ruolo" })[getActiveLanguage()]}
             </button>
             {unverified.size > 0 && <label>
@@ -504,7 +522,7 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
               {Array.from(unverified.get(item.id) ?? []).map(([index, names]) =>
                 <small key={index} data-no-translate>#{index + 1} · {qualificationWarning}{names.length ? " · " + names.join(", ") : ""}</small>)}
             </label>{slotPicker(item)}</Fragment>)}
-            <StaffingRotation dates={dates.filter(item => included.includes(item.id))} choose={chooseDates} />
+            <StaffingRotation dates={dates.filter(item => selectedIds.has(item.id))} choose={ids => { setSelectedOnly(true); chooseDates(ids); }} />
           </fieldset>
         </details>
         <button className="button button-secondary" type="submit" disabled={!canReview || Boolean(busy)}>{translate("events.multiStaffPreview")}</button>
