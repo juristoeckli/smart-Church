@@ -6,7 +6,8 @@ import { translateFor } from "../../src/i18n";
 let language = "de";
 let dateTimeFormat = "DD.MM.YYYY HH:MM";
 let rejectPreference = false;
-const department = { id: "site", location: "Test location", timeZone: "Europe/Zurich", role: "site_admin", enabledModules: [], permissions: [] };
+const eventId = "00000000-0000-4000-8000-000000000002";
+const department = { id: "00000000-0000-4000-8000-000000000001", location: "Test location", timeZone: "Europe/Zurich", role: "site_admin", enabledModules: [], permissions: [] };
 const menuPreferences = { order: [], hidden: [], hiddenSections: [], sections: [{ id: "custom", name: "Custom shortcuts", itemIds: ["duplicate-resource"] }], duplicates: [{ id: "duplicate-resource", targetId: "core:Resources" }] };
 window.fetch = async (input, options) => {
   const path = String(input).split("?")[0];
@@ -18,6 +19,11 @@ window.fetch = async (input, options) => {
     if (preference.dateTimeFormat) dateTimeFormat = preference.dateTimeFormat;
     return Response.json({ language, languageIsCustom: true, dateTimeFormat });
   }
+  if (path === "/api/events" && location.hash.endsWith("/duties/1")) return Response.json([{
+    id: eventId, title: "Linked service", eventDate: "2027-01-03", startTime: "10:00", endTime: "11:00",
+    kind: "service", location: "Hall", assetIds: [], timePlan: [],
+    positions: [{ name: "Audio", contactId: "me", canRespond: true, responseStatus: "pending" }],
+  }]);
   if (path === "/api/departments") return Response.json([department]);
   if (path === "/api/branding") return Response.json({ logoDataUrl: null });
   if (path === "/api/health") return Response.json({ status: "ok", services: { api: "ok", database: "ok" } });
@@ -89,6 +95,25 @@ try {
   select(languageSection, "en");
   await save(languageSection);
   await waitFor(() => languageSection.querySelector('[role="status"]')?.textContent === translateFor("en", "settings.personal.languageSaved"));
+  menuPreferences.startPageId = "core:Resources";
+  const duty = "#services-events/" + department.id + "/" + eventId + "/duties/1";
+  for (const [hash, target, key] of [
+    [duty, duty, "nav.events"],
+    ["#services-events", "#services-events", "nav.events"],
+    ["", "#resources", "nav.resources"],
+  ]) {
+    window.history.replaceState(null, "", window.location.pathname + hash);
+    root.render(<App key={"start-" + hash} />);
+    await waitFor(() => document.querySelector(".brand-location")?.textContent.includes(department.location));
+    await waitFor(() => location.hash === target && navButtons(key).some(button => button.getAttribute("aria-current") === "page"))
+      .catch(error => { throw Error(target + " " + error.message + " " + document.querySelector(".main-nav [aria-current=page]")?.textContent); });
+    await new Promise(resolve => setTimeout(resolve, 150));
+    if (hash === duty) await waitFor(() => {
+      const requests = document.querySelector(".event-my-duty-requests")?.textContent ?? "";
+      return requests.includes("Linked duty") && requests.includes("Audio");
+    });
+    if (location.hash !== target) throw Error("Start page replaced " + target + " with " + location.hash);
+  }
   root.unmount();
   document.body.textContent = "PASS localized core navigation";
 } catch (error) { document.body.textContent = `FAIL ${error.message}`; }

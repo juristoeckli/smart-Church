@@ -758,7 +758,7 @@ function WorkspaceApp() {
       const routePage = workspacePageFromHash(hash);
       const savedPage = savedWorkspacePage();
       if (routePage?.startsWith("module:")) setPage(routePage);
-      else if (savedPage.startsWith("module:")) setPage(savedPage);
+      else if (!routePage && savedPage.startsWith("module:")) setPage(savedPage);
     });
     return () => { active = false; };
   }, [authUser?.id, department.id, department.enabledModules]);
@@ -770,7 +770,8 @@ function WorkspaceApp() {
     }
     if (!department.id || !modulesReady || appliedStartPageUserId.current === authUser.id) return;
     appliedStartPageUserId.current = authUser.id;
-    if (workspaceLocationLinkFromHash(window.location.hash)) return;
+    // Apply the preferred landing page only when no explicit workspace route was requested.
+    if (workspaceLocationLinkFromHash(window.location.hash) || workspacePageFromHash(window.location.hash)) return;
     const startPageId = authUser.menuPreferences?.startPageId;
     if (!startPageId) return;
     const corePages: Record<string, WorkspacePage> = {
@@ -978,7 +979,11 @@ function WorkspaceApp() {
     if (page === "Services & events" && servicePlanLinkFromHash(window.location.hash)) return;
     if (page === calendarPage && calendarWorkspaceLinkFromHash(window.location.hash)) return;
     if (page === "Groups" && (groupNoteLinkFromHash(window.location.hash) || groupDirectoryLinkFromHash(window.location.hash))) return;
-    if (window.location.hash !== hash) window.location.hash = hash;
+    if (!window.location.hash && hash) {
+      // A hashchange for the provisional saved page can race the preferred start page.
+      window.history.replaceState(window.history.state, "", hash);
+      setWorkspaceHash(hash);
+    } else if (window.location.hash !== hash) window.location.hash = hash;
   }, [modulesReady, page]);
 
   useEffect(() => {
