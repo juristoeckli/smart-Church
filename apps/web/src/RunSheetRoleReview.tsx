@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { serviceRoleSlotLimit, type ServicePosition, type ServiceEvent } from "@smart-church/contracts";
-import { downloadServiceCsv } from "./service-exports";
+import { downloadServiceCsv, printHtml } from "./service-exports";
 import { roleKey } from "./service-plan-responsibility-ui";
 import type { ServiceStaffingRole } from "./StaffingRoleCatalog";
 import { runSheetRoleGaps, runSheetVacancy } from "./MissingRunSheetRoles";
@@ -77,6 +77,13 @@ export function RunSheetRoleReview({ events, formatDate, formatTime = event => e
     de: ["Katalogteam", "Alle Katalogteams", "Ohne Kategorie"],
     fr: ["Équipe du catalogue", "Toutes les équipes du catalogue", "Sans catégorie"],
     it: ["Squadra del catalogo", "Tutte le squadre del catalogo", "Senza categoria"],
+  }[getActiveLanguage()];
+  const [printBlocked, setPrintBlocked] = useState(false);
+  const [printLabel, popupHelp] = {
+    en: ["Print missing roles", "Allow pop-ups to print missing roles."],
+    de: ["Fehlende Dienste drucken", "Zum Drucken bitte Pop-ups erlauben."],
+    fr: ["Imprimer les rôles manquants", "Autorisez les fenêtres contextuelles pour imprimer."],
+    it: ["Stampa ruoli mancanti", "Consenti le finestre a comparsa per stampare."],
   }[getActiveLanguage()];
   const [eventId, setEventId] = useState("");
   const [allEvents, unavailable, timeColumn, roomColumn] = {
@@ -158,11 +165,37 @@ export function RunSheetRoleReview({ events, formatDate, formatTime = event => e
     return count > 1 ? "multiple" : count === 1 ? "single" : "none";
   }
   const visible = match ? candidates.filter(row => catalogReady && matchType(row.key) === match) : candidates;
+  function catalogNames(key: string) {
+    return (catalogByName.get(key) ?? []).map(entry => [entry.category, entry.name].filter(Boolean).join(" · "));
+  }
+  function printGaps() {
+    const popup = window.open("", "_blank", "width=1000,height=760");
+    setPrintBlocked(!popup);
+    if (!popup) return;
+    popup.opener = null;
+    const sections = new Map<ServiceEvent, string[]>();
+    for (const { event, name, cues, key } of visible) {
+      const entries = sections.get(event) ?? [];
+      const matches = catalogReady ? catalogNames(key).map(printHtml).join("<br>") || printHtml(noMatch) : printHtml(catalogUnavailable);
+      entries.push(`<tr><th scope="row">${printHtml(name)}</th><td>${cues.map(cue => printHtml(cue.label)).join("<br>")}</td><td>${matches}</td></tr>`);
+      sections.set(event, entries);
+    }
+    const headers = columns.slice(4).map(value => `<th scope="col">${printHtml(value)}</th>`).join("");
+    popup.document.open();
+    popup.document.write(`<!doctype html><html lang="${getActiveLanguage()}"><meta charset="utf-8"><title>${printHtml(heading)}</title>
+      <style>body{font:13px system-ui;color:#172030}h1{font-size:21px}table{width:100%;border-collapse:collapse;margin-bottom:20px}
+      th,td{text-align:left;vertical-align:top;padding:7px;border:1px solid #abb3bf;overflow-wrap:anywhere}
+      thead th{background:#edf1f5}thead tr:first-child th{font-size:15px}tr{break-inside:avoid}</style>
+      <h1>${printHtml(heading)} (${visible.length}/${rows.length})</h1>
+      ${[...sections].map(([event, entries]) => `<table><thead><tr><th colspan="3">${printHtml(eventLabel(event))} · ${printHtml(sourceName(event))}</th></tr>
+        <tr>${headers}</tr></thead><tbody>${entries.join("")}</tbody></table>`).join("")}</html>`);
+    popup.document.close();
+    popup.print();
+  }
   function exportGaps() {
     downloadServiceCsv("missing-run-sheet-roles.csv", [[...columns, timeColumn, roomColumn], ...visible.flatMap(({ event, key, name, cues }) =>
       cues.map(cue => [sourceName(event), formatDate(event.eventDate), event.title, event.location ?? "", name, cue.label,
-        catalog.loading || catalog.error ? "—" : (catalogByName.get(key) ?? []).map(entry =>
-          [entry.category, entry.name].filter(Boolean).join(" · ")).join(" | "), formatTime(event), event.room ?? ""]))]);
+        catalogReady ? catalogNames(key).join(" | ") : "—", formatTime(event), event.room ?? ""]))]);
   }
   const batches = new Map<ServiceEvent, DraftRole[]>();
   for (const { event, key, name } of visible) {
@@ -204,6 +237,9 @@ export function RunSheetRoleReview({ events, formatDate, formatTime = event => e
     {!catalogReady && <span role="status">{catalogUnavailable}</span>}
     <button type="button" className="button button-secondary export-role-gaps" disabled={!visible.length}
       onClick={exportGaps}>{download}</button>
+    <button type="button" className="button button-secondary print-role-gaps" disabled={!visible.length}
+      onClick={printGaps}>{printLabel}</button>
+    {printBlocked && <p role="alert">{popupHelp}</p>}
     {[...batches].map(([event, entries]) => entries.length > 1 && <VacancyBatch
       key={JSON.stringify([event.id, event.rosterRevision, entries.map(row => [row.key, row.matches.map(match => match.id)])])}
       event={event} label={eventLabel(event)} roles={entries} onEdit={onEdit} />)}

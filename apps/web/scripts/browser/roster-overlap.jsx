@@ -623,6 +623,21 @@ async function check() {
   if (draftPositions[1].staffingRoleId !== "pastor" || !draftPositions[1].onlyAssignFromGroups) throw Error("Wrong team restrictions");
   gaps.querySelector(".export-role-gaps").click();
   const teachingCsv = await csv.text();
+  const printGaps = gaps.querySelector(".print-role-gaps");
+  const originalOpen = window.open;
+  window.open = () => null;
+  printGaps.click();
+  await pause();
+  if (!gaps.querySelector('[role="alert"]')?.textContent.includes("Allow pop-ups")) throw Error("Blocked report window");
+  window.open = originalOpen;
+  printed = false;
+  printGaps.click();
+  await pause();
+  const teachingReport = new DOMParser().parseFromString(reportHtml, "text/html");
+  if (!printed || gaps.querySelector('[role="alert"]') || teachingReport.querySelectorAll("table").length !== 2 ||
+      teachingReport.querySelectorAll("tbody tr").length !== 2 || !teachingReport.body.textContent.includes("Sermon") ||
+      !teachingReport.body.textContent.includes("Closing") || !teachingReport.body.textContent.includes("Teaching · Pastor") ||
+      /Guest|Archived|Hidden|Opening/.test(teachingReport.body.textContent)) throw Error("Wrong printed team scope");
   if (!teachingCsv.includes("Teaching · Pastor") || !teachingCsv.includes("ChurchTools") || /Guest|Archived/.test(teachingCsv))
     throw Error("Other team in export");
   gapRole.value = "";
@@ -736,9 +751,12 @@ async function check() {
   const oneService = await csv.text();
   if (!oneService.includes("Studio") || !oneService.includes("10:00–11:00") || oneService.includes("Chapel"))
     throw Error("Incorrect service export " + oneService);
+  document.querySelector(".print-role-gaps").click();
+  if (!reportHtml.includes("Studio") || !reportHtml.includes("10:00–11:00") || reportHtml.includes("Chapel"))
+    throw Error("Wrong printed event");
   renderServices([sameDay[0]]);
   await pause();
-  if (!document.querySelector(".export-role-gaps").disabled || batchPanel() || document.querySelector(".run-sheet-role-review li"))
+  if (!document.querySelector(".export-role-gaps").disabled || !document.querySelector(".print-role-gaps").disabled || batchPanel() || document.querySelector(".run-sheet-role-review li"))
     throw Error("Lost selection expanded to other services");
   const teamReview = catalog => root.render(<RunSheetRoleReview key="team-batches" catalog={catalog} events={sameDay}
     formatDate={date=>date} onOpenCue={()=>{}} onEdit={(event, draft)=>{ edited=event.id; draftPositions=draft; }} />);
