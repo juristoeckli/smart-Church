@@ -219,6 +219,37 @@ async function check() {
   const duplicateReport = await exported.text();
   if (!duplicateReport.includes("Chris Smith · #Lee") || !duplicateReport.includes("Chris Smith · #Pat") ||
       duplicateReport.includes("private@example")) throw Error("Ambiguous duplicate report");
+  const refreshComposer = async (people, meeting) => {
+    root.render(<ServiceStaffEmail key="duplicates" event={meeting} events={[events[0],meeting]}
+      contacts={people} initialEventIds={["Second"]} departmentId="site" csrfToken="" />);
+    await tick();
+  };
+  const requireNewPreview = () => {
+    if (button("Queue email") || document.querySelector('section[aria-label="Email preview"]'))
+      throw Error("Outdated staff email remained actionable");
+    if (document.querySelector("textarea[required]").value !== "Test")
+      throw Error("Roster refresh erased message draft");
+  };
+  await refreshComposer([{...twins[0],email:"updated@example.org"},twins[1]],events[1]);
+  requireNewPreview();
+  await refreshComposer(twins,events[1]);
+  requireNewPreview();
+  document.querySelector('button[type="submit"]').click();
+  await tick();
+  if (!button("Queue email")) throw Error("Could not preview after contact update");
+  const successfulPreview = window.fetch;
+  window.fetch = async () => Response.json({error:"Preview unavailable"},{status:503});
+  const switchSample = document.querySelector('section[aria-label="Email preview"] option[value="Lee"]').parentElement;
+  switchSample.value = "Lee";
+  switchSample.dispatchEvent(new Event("change",{bubbles:true}));
+  await tick();
+  window.fetch = successfulPreview;
+  requireNewPreview();
+  document.querySelector('button[type="submit"]').click();
+  await tick();
+  if (!button("Queue email")) throw Error("Could not retry failed sample preview");
+  await refreshComposer(twins,{...events[1],room:"Auditorium",endTime:"12:00"});
+  requireNewPreview();
   reviewContents=false;
   const team = Array.from({ length: 101 }, (_, i) => ({ id: String(i), firstName: "Person" + i, lastName: "Example" }));
   const series = [[0, 40], [40, 80], [80, 100], [100, 101], [0, 1]].map(([from, to], index) => ({

@@ -241,11 +241,18 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     it: "Seleziona almeno un evento per persona nella lista dei destinatari.",
   })[getActiveLanguage()];
   const requestKey = JSON.stringify({
+    departmentId,
+    // Local preview identity only. The mail request continues to use contact IDs.
+    recipientData: personIds.map(id => {
+      const person = eligiblePeople.get(id);
+      return [person?.firstName, person?.lastName, person?.email];
+    }),
     recipientEvents,
     pendingDuties,
     personIds,
     eventIds: selectedEventIds,
     eventData: selectedEvents.map((selectedEvent) => [selectedEvent.id, selectedEvent.title, selectedEvent.eventDate, selectedEvent.startTime,
+      selectedEvent.endTime, selectedEvent.isAllDay, selectedEvent.location, selectedEvent.room,
       (selectedEvent.positions ?? []).map((role) => [role.contactId, role.responseStatus ?? role.sourceResponseStatus, role.name, role.category]),
       includeSongList ? selectedEvent.timePlan?.map(item => [item.songId, item.arrangementId]) : undefined]),
     includeAttachmentLinks,
@@ -257,6 +264,10 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     body: body.trim(),
   });
   const confirmedPreview = preview?.requestKey === requestKey ? preview : undefined;
+  useEffect(() => {
+    // Don't revive a previous approval if a later refresh reverts the change.
+    if (preview && preview.requestKey !== requestKey) setPreview(undefined);
+  }, [preview, requestKey]);
   const deliveries = confirmedPreview?.staffDeliveries;
   const [agendaYes, agendaNo, filesYes, filesNo] = {
     en: ["Run sheet included", "No run sheet link", "Attachment link included", "No attachment link"],
@@ -539,6 +550,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
         setPreview({ ...(result as Preview), requestKey });
       }
     } catch (failure) {
+      setPreview(undefined);
       setError(failure instanceof Error ? failure.message : "Could not prepare staff email.");
     } finally { setBusy(false); }
   }
