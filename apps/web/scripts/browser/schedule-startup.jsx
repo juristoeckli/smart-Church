@@ -23,7 +23,10 @@ const previousMonth = new Date(`${today.slice(0, 7)}-01T12:00:00Z`);
 previousMonth.setUTCMonth(previousMonth.getUTCMonth() - 1, 15);
 const gathering = (id, title, eventDate) => ({ id, title, eventDate, kind: "service", location: "Hall", startTime: "10:00", endTime: "11:00", isAllDay: false, positions: [], assetIds: [], timePlan: [] });
 const events = [gathering("today", "Today service", today), gathering("past", "Yesterday service", yesterday), gathering("previous", "Previous month service", previousMonth.toISOString().slice(0, 10))];
-events.push({ ...gathering("imported", "Imported service", today), importedFrom: "churchtools", positions: [
+events.push({ ...gathering("imported", "Imported service", today), timePlan: [
+  { title: "Opening", songId: "known" }, { title: "Unknown", songId: "missing" },
+  { title: "Private", songId: "restricted", songRestricted: true },
+], importedFrom: "churchtools", positions: [
   { name: "Audio", category: "Sound", sourceAssigneeName: "Guest Example", sourceResponseStatus: "accepted" },
   { name: "Pastor", sourcePastorName: "Pastor Example" },
   { name: "Audio", category: "Stream", sourceAssigneeName: "Guest Example", sourceResponseStatus: "pending" },
@@ -36,6 +39,8 @@ window.fetch = async (url, options) => {
   requests.push(String(url));
   const path = String(url).split("?")[0];
   if (path === "/api/events") return Response.json(events);
+  if (path === "/api/service-plan-templates") throw Error("Template server unavailable");
+  if (path === "/api/worship/songs") return Response.json([{ id: "known", title: "Catalog song", active: true, arrangements: [] }]);
   return ["/api/resources", "/api/service-plan-templates", "/api/worship/songs", "/api/event-position-swaps",
     "/api/events/volunteer-qualifications"].includes(path) ? Response.json([]) : Response.json({}, { status: 404 });
 };
@@ -62,6 +67,13 @@ async function checkSchedule() {
     duty.closest("details").open = true;
     flushSync(() => duty.querySelector("button").click());
     await new Promise(resolve => setTimeout(resolve, 80));
+    const songs = document.querySelector("#event-detail-songs");
+    if (!songs?.querySelector("summary").textContent.includes("Songs unavailable in this catalog (1)"))
+      throw Error("Missing catalog warning or restricted item counted");
+    songs.open = true;
+    await new Promise(resolve => setTimeout(resolve, 50));
+    if (!songs.textContent.includes("Catalog song") || !songs.querySelector(".unavailable-song-cues")?.textContent.includes("#2") ||
+        songs.textContent.includes("Private")) throw Error("Song catalog failed independently " + songs.textContent.slice(0,180));
     const row = document.activeElement;
     if (row.id !== "event-role-row-" + index || !row.textContent.includes(name))
       throw Error("Imported duty focus " + role + " " + row.outerHTML.slice(0, 240));

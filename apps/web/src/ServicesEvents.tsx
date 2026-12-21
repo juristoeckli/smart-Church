@@ -1266,20 +1266,13 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     return () => controller.abort();
   }, [departmentId, canManage, scheduleRevision]);
 
+  const libraryRequest = useRef<AbortController | null>(null);
   useEffect(() => {
-    const controller = new AbortController();
-    const headers = { "x-department-id": departmentId };
-    void Promise.all([
-      fetch("/api/service-plan-templates", { headers, signal: controller.signal }).then(async (response) => ({ response, data: await response.json() as ServicePlanTemplate[] | { error?: string } })),
-      fetch("/api/worship/songs", { headers, signal: controller.signal }).then(async (response) => ({ response, data: await response.json() as WorshipSong[] | { error?: string } })),
-    ]).then(([templates, songs]) => {
-      if (templates.response.ok && Array.isArray(templates.data)) setServicePlanTemplates(templates.data);
-      if (!controller.signal.aborted && songs.response.ok && Array.isArray(songs.data)) {
-        setWorshipSongs(songs.data);
-        setWorshipSongsDepartment(departmentId);
-      }
-    }).catch(() => {});
-    return () => controller.abort();
+    setServicePlanTemplates([]);
+    setWorshipSongs([]);
+    setWorshipSongsDepartment("");
+    refreshWorshipLibrary();
+    return () => libraryRequest.current?.abort();
   }, [departmentId]);
 
   useEffect(() => {
@@ -1308,7 +1301,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   }
   const sequenceSongs = worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : [];
   const hasSongSequence = Boolean(detailsEvent?.timePlan?.some(item => !item.songRestricted && !item.isSectionHeading
-    && item.songId && sequenceSongs.some(song => song.id === item.songId)));
+    && item.songId && ((canManage && worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId) || sequenceSongs.some(song => song.id === item.songId))));
   const matchesMyCue = personalPlanMatcher(detailsEvent?.positions ?? [], detailsEvent?.viewerAgendaContactId);
   function detailsItemTime(item: ServicePlanItem, index: number) {
     if (!item.timing) return item.startTime ?? "";
@@ -1873,20 +1866,24 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       .reduce((plan, position) => updateServicePlanRoleReference(plan, next, position.name), current));
   }
 
-  async function refreshWorshipLibrary() {
-    try {
-      const headers = { "x-department-id": departmentId };
-      const [templateResponse, songResponse] = await Promise.all([
-        fetch("/api/service-plan-templates", { headers }),
-        fetch("/api/worship/songs", { headers }),
-      ]);
-      const [templates, songs] = await Promise.all([templateResponse.json(), songResponse.json()]) as [ServicePlanTemplate[] | { error?: string }, WorshipSong[] | { error?: string }];
-      if (templateResponse.ok && Array.isArray(templates)) setServicePlanTemplates(templates);
-      if (songResponse.ok && Array.isArray(songs)) {
-        setWorshipSongs(songs);
-        setWorshipSongsDepartment(departmentId);
-      }
-    } catch { /* Keep the last successfully loaded library data. */ }
+  function refreshWorshipLibrary() {
+    libraryRequest.current?.abort();
+    const controller = new AbortController();
+    libraryRequest.current = controller;
+    const headers = { "x-department-id": departmentId };
+    async function loadList<T>(path: string, update: (items: T[]) => void) {
+      try {
+        const response = await fetch(path, { headers, signal: controller.signal });
+        if (!response.ok) return;
+        const data = await response.json();
+        if (!controller.signal.aborted && Array.isArray(data)) update(data);
+      } catch { /* Keep the last successfully loaded list for this department. */ }
+    }
+    void loadList<ServicePlanTemplate>("/api/service-plan-templates", setServicePlanTemplates);
+    void loadList<WorshipSong>("/api/worship/songs", songs => {
+      setWorshipSongs(songs);
+      setWorshipSongsDepartment(departmentId);
+    });
   }
 
   async function saveEvent(formEvent: FormEvent<HTMLFormElement>) {
@@ -3184,7 +3181,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       {canManage && eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && detailsEvent.eventDate <= today &&
         <EventSongUsageReview onSaved={refreshReviews} key={departmentId + ":" + detailsEvent.id} eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken}
           songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}
-      {hasSongSequence && <EventSongSequence onShowCue={(index, trigger) => agendaNavigator.current?.show(index, trigger)} viewerContactId={detailsEvent.viewerAgendaContactId} positions={detailsEvent.positions} key={departmentId + ":" + detailsEvent.id} title={detailsEvent.title}
+      {hasSongSequence && <EventSongSequence reviewMissing={canManage} onShowCue={(index, trigger) => agendaNavigator.current?.show(index, trigger)} viewerContactId={detailsEvent.viewerAgendaContactId} positions={detailsEvent.positions} key={departmentId + ":" + detailsEvent.id} title={detailsEvent.title}
         departmentId={departmentId} localFiles={Boolean(worshipFileAccess)} importedFiles={canViewChurchToolsArrangementFiles}
         context={[formatEventDate(detailsEvent.eventDate), eventTimeLabel(detailsEvent), departmentTimeZone, detailsEvent.location, detailsEvent.room].filter(Boolean).join(" · ")}
         plan={detailsEvent.timePlan ?? []}

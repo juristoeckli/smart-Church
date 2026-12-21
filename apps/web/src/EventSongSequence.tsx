@@ -74,10 +74,11 @@ const checks = ["key", "tempo", "meter", "unavailable", "overrun"] as const;
 const reviewFilters = [...checks, "flagged", "clear"] as const;
 type SongCheck = typeof reviewFilters[number];
 
-export function EventSongSequence({ onShowCue, plan, viewerContactId, positions = [], songs, timeAt, openSong, title, context, contacts = [], openPerson, departmentId, localFiles, importedFiles }: {
+export function EventSongSequence({ reviewMissing, onShowCue, plan, viewerContactId, positions = [], songs, timeAt, openSong, title, context, contacts = [], openPerson, departmentId, localFiles, importedFiles }: {
   departmentId: string;
   localFiles: boolean;
   importedFiles: boolean;
+  reviewMissing?: boolean;
   onShowCue?: (index: number, trigger: HTMLButtonElement) => void;
   contacts?: Contact[];
   openPerson?: (id: string) => void;
@@ -124,7 +125,13 @@ export function EventSongSequence({ onShowCue, plan, viewerContactId, positions 
     const people = [duties, assignees.map(person => staffingPlaceholder(person.name) ?? person.name).join(", "), description].filter(Boolean).join(" · ");
     return [{ item, index, song, arrangement, people, assignees, duties, description, length: formatArrangementDuration(arrangement?.durationSeconds) }];
   });
-  if (!selections.length) return null;
+  const missing = reviewMissing ? plan.flatMap((item, index) =>
+    item.songId && !item.songRestricted && !item.isSectionHeading && !catalog.has(item.songId) ? [index] : []) : [];
+  if (!selections.length && !missing.length) return null;
+  const missingLabel = {
+    en: "Songs unavailable in this catalog", de: "In diesem Katalog nicht verfügbare Lieder",
+    fr: "Chants indisponibles dans ce catalogue", it: "Brani non disponibili in questo catalogo",
+  }[getActiveLanguage()];
   const excess = songSegmentOverruns(plan, new Map(selections.map(({ index, arrangement }) =>
     [index, arrangement?.durationSeconds ?? 0] as const)));
   const roles = new Map<string, string>();
@@ -243,7 +250,12 @@ export function EventSongSequence({ onShowCue, plan, viewerContactId, positions 
     return table;
   }
   return <details id="event-detail-songs" className="event-details-section" onToggle={e => setExpanded(e.currentTarget.open)}>
-    <summary>{translate("events.agendaSongs")} ({terms.length || roleFilter || selectedPerson || review ? entries.length + " / " : ""}{selections.length})</summary>
+    <summary>{translate("events.agendaSongs")} ({terms.length || roleFilter || selectedPerson || review ? entries.length + " / " : ""}{selections.length}){missing.length > 0 && " · " + missingLabel + " (" + missing.length + ")"}</summary>
+    {expanded && missing.length > 0 && <ul className="unavailable-song-cues">{missing.map(index =>
+      <li key={index}>{onShowCue && <button type="button" className="staffing-person-link"
+        onClick={event => onShowCue(index, event.currentTarget)}>
+        {({ en: "Show in run sheet", de: "Im Ablauf anzeigen", fr: "Voir dans le déroulé", it: "Mostra nella scaletta" })[getActiveLanguage()]}
+      </button>} #{index + 1} · {timeAt(plan[index], index)}</li>)}</ul>}
     {expanded && (roles.size > 0 || hasMine || roleFilter) && <label>{roleLabel}
       <select value={roleFilter} onChange={event => setRoleFilter(event.currentTarget.value)}>
         <option value="">{allRoles}</option>
@@ -261,7 +273,7 @@ export function EventSongSequence({ onShowCue, plan, viewerContactId, positions 
           <option value={id} key={id} data-no-translate>{person.name} · #{person.numbers.join(", #")}</option>)}
       </select>
     </label>}
-    {expanded && <input type="search" aria-label={placeholder} placeholder={placeholder}
+    {expanded && selections.length > 0 && <input type="search" aria-label={placeholder} placeholder={placeholder}
       value={search} onChange={event => setSearch(event.currentTarget.value)} />}
     {expanded && (review || reviewed.some(entry => entry.checks.flagged)) &&
       <div className="form-actions" role="group" aria-label={reviewTitle}>
@@ -273,7 +285,7 @@ export function EventSongSequence({ onShowCue, plan, viewerContactId, positions 
             onClick={() => setReview(review === check ? undefined : check)}>{checkLabels[index]} ({count})</button>;
         })}
       </div>}
-    {expanded && !entries.length && <p role="status">{noResults}</p>}
+    {expanded && selections.length > 0 && !entries.length && <p role="status">{noResults}</p>}
     {expanded && entries.length > 0 && <div className="form-actions">
       <button className="button button-secondary" type="button" onClick={() => setBlocked(!printAgendaView(printTable(), title, [context, scope].filter(Boolean).join(" · ")))}>{print}</button>
       <button className="button button-secondary" type="button" onClick={() => downloadAgendaView(exportTable(), [title, context, fileLabel].join("-"))}>{download}</button>

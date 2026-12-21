@@ -175,6 +175,17 @@ async function check() {
   if (catalogTarget?.id !== song.id || catalogTarget.version !== null || !catalogTarget.item.arrangementUnavailable) throw Error("Missing arrangement opened the default");
   button("Unavailable arrangement (1)").click();
   await waitFor(()=>document.querySelectorAll("ol li").length===3);
+  let unresolvedIndex;
+  root.render(<EventSongSequence key="missing" reviewMissing title="Sunday" context="Church" departmentId="demo"
+    timeAt={() => "10:05"} onShowCue={index => { unresolvedIndex = index; }} songs={[]}
+    plan={[{ title:"Private",songId:"secret",songRestricted:true }, {title:"Heading",isSectionHeading:true,songId:"skip"},
+      {title:"Unknown",songId:"unavailable"}]} />);
+  await waitFor(()=>document.querySelector("summary")?.textContent.includes("Songs unavailable in this catalog (1)"));
+  document.querySelector("summary").click();
+  await waitFor(()=>button("Show in run sheet"));
+  button("Show in run sheet").click();
+  if (unresolvedIndex !== 2 || button("Export songs") || /Private|Heading|Unknown|No matching songs/.test(document.body.textContent))
+    throw Error("Unresolved cue leaked metadata or lost position");
   const alternate = {...timedSong.arrangements[0],chartUrl:"https://example.test/alternate"};
   root.render(<SongArrangementDetails song={timedSong} initialArrangementId={catalogTarget.version}
     planned={new Set(["band"])} arrangements={[alternate]} showAll={false} />);
