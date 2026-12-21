@@ -93,6 +93,20 @@ async function check() {
   if (!roleLink.textContent.includes("Lee Example") || !roleLink.textContent.includes("Early")) throw Error("Missing pending role details");
   roleLink.click();
   if (opened.join() !== "a,0") throw Error("Wrong role link");
+  const grouped = [...coveragePanel.querySelectorAll("label")].find(label=>label.textContent.trim()==="Coverage by category").querySelector("input");
+  grouped.click();
+  await pause();
+  const tech = [...coveragePanel.querySelectorAll("tbody tr")].find(row=>row.cells[0].textContent==="Tech");
+  const values = [...tech.cells].map(cell=>(cell.querySelector("summary")??cell).textContent).join();
+  if (values!=="Tech,4,4,0,2,2,0,0,2") throw Error("Wrong category coverage "+values);
+  const requested = tech.cells[5].querySelectorAll("button");
+  if (!requested[1].textContent.includes("Video")) throw Error("Missing role in category details");
+  requested[1].click();
+  if (opened.join()!=="b,1") throw Error("Category opened wrong slot");
+  [...coveragePanel.querySelectorAll("button")].find(button=>button.textContent==="Export coverage").click();
+  const categoryCsv=await csv.text();
+  if (filename!=="category-coverage.csv" || !categoryCsv.includes("Distinct roles") || categoryCsv.includes("Lee Example") ||
+      categoryCsv.split("\r\n").length!==3) throw Error("Wrong category export "+categoryCsv);
   totals.querySelector("input").click();
   await pause();
   const rows = [...coveragePanel.querySelectorAll("tbody tr")];

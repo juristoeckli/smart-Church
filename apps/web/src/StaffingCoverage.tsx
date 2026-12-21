@@ -50,8 +50,9 @@ export function eventCoverageRows(matrix: StaffingMatrix) {
   });
 }
 
-export function coverageRows(matrix: StaffingMatrix) {
+export function coverageRows(matrix: StaffingMatrix, byCategory = false) {
   return matrix.categories.flatMap(category => {
+    const names = new Set<string>();
     const roles = new Map<string, {
       name: string; duties: DutyGroups; total: number;
       gaps: { event: ServiceEvent; index: number; label: string }[];
@@ -60,20 +61,21 @@ export function coverageRows(matrix: StaffingMatrix) {
       if (row.event.cancelledAt) continue;
       for (const role of row.roles.get(category.key) ?? []) {
         const name = role.name.trim().normalize("NFC");
-        const key = name.toLowerCase();
+        names.add(name.toLowerCase());
+        const key = byCategory ? "" : name.toLowerCase();
         if (!roles.has(key)) roles.set(key, { name, duties: new Map(), total: 0, gaps: [] });
         const item = roles.get(key)!;
         item.total++;
         addDuty(item.duties, role.status, { event: row.event, index: role.index,
-          label: [row.date, row.time, row.event.title, role.assignee, "#" + (role.index + 1)].filter(Boolean).join(" · ") });
+          label: [row.date, row.time, row.event.title, byCategory && name, role.assignee, "#" + (role.index + 1)].filter(Boolean).join(" · ") });
         if (role.status === "Unfilled" || role.status === "Declined") item.gaps.push({
-          event: row.event, index: role.index, label: [row.date, row.time, row.event.title, "#" + (role.index + 1)].join(" · "),
+          event: row.event, index: role.index, label: [row.date, row.time, row.event.title, ...(byCategory ? [name] : []), "#" + (role.index + 1)].join(" · "),
         });
       }
     }
     return Array.from(roles, ([key, item]) => ({
       key: JSON.stringify([category.key, key]), gaps: item.gaps, duties: item.duties,
-      cells: [category.name, item.name, item.total, ...coverageStatuses
+      cells: [category.name, byCategory ? names.size : item.name, item.total, ...coverageStatuses
         .map(status => item.duties.get(status)?.length ?? 0), item.gaps.length],
     }));
   });
@@ -138,7 +140,12 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
   const [filter, setFilter] = useState("gaps");
   const [eventTotals, setEventTotals] = useState(false);
   const totalsLabel = { en: "Coverage by event", de: "Besetzung pro Anlass", fr: "Couverture par événement", it: "Copertura per evento" }[getActiveLanguage()];
-  const rows = eventTotals ? eventCoverageRows(matrix) : coverageRows(matrix);
+  const [categoryTotals, setCategoryTotals] = useState(false);
+  const [categoryLabel, rolesLabel] = {
+    en: ["Coverage by category", "Distinct roles"], de: ["Besetzung pro Kategorie", "Verschiedene Dienste"],
+    fr: ["Couverture par catégorie", "Rôles distincts"], it: ["Copertura per categoria", "Ruoli distinti"],
+  }[getActiveLanguage()];
+  const rows = eventTotals ? eventCoverageRows(matrix) : coverageRows(matrix, categoryTotals);
   if (!rows.length) return null;
   const [title, help, download, print, ...columns] = copy[getActiveLanguage()];
   const [detailTitle, date, time, eventTitle, location, slot, status, empty, exportDetails, printDetails] = followUpLabels[getActiveLanguage()];
@@ -203,8 +210,8 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
   }[getActiveLanguage()];
   const selectable = renderPlanner && details.some(item => item.roleId);
   const headings = byEvent ? [date, time, eventTitle, location, columns[0], columns[1], slot, status, ...(pendingReport ? [lastReminder] : [])]
-    : eventTotals ? [date, time, eventTitle, location, ...columns.slice(2)] : columns;
-  const reportTitle = byEvent ? detailTitle + " · " + (statuses.get(filter) ?? columns[8]) : eventTotals ? totalsLabel : title;
+    : eventTotals ? [date, time, eventTitle, location, ...columns.slice(2)] : categoryTotals ? [columns[0], rolesLabel, ...columns.slice(2)] : columns;
+  const reportTitle = byEvent ? detailTitle + " · " + (statuses.get(filter) ?? columns[8]) : eventTotals ? totalsLabel : categoryTotals ? categoryLabel : title;
   const report = byEvent ? details : rows;
   const [exportSelected, printSelected] = {
     en: ["Export selected positions", "Print selected positions"],
@@ -217,7 +224,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
     const text = "\uFEFF" + table.map(row => row.map(csvCell).join(",")).join("\r\n");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
-    link.download = onlySelected ? "selected-staffing-positions.csv" : byEvent ? "staffing-positions.csv" : eventTotals ? "event-coverage.csv" : "staffing-coverage.csv";
+    link.download = onlySelected ? "selected-staffing-positions.csv" : byEvent ? "staffing-positions.csv" : eventTotals ? "event-coverage.csv" : categoryTotals ? "category-coverage.csv" : "staffing-coverage.csv";
     document.body.append(link);
     link.click();
     link.remove();
@@ -241,10 +248,13 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
     <summary>{title} · {columns[8]} ({rows.reduce((sum, row) => sum + row.gaps.length, 0)})</summary>
     <p>{help}</p>
     <div className="staffing-roster-tools">
-      <label><input type="checkbox" checked={byEvent} onChange={e => { setChoices(new Map()); setEventTotals(false); setByEvent(e.target.checked); setExpanded(new Set()); }} /> {detailTitle}</label>
+      <label><input type="checkbox" checked={byEvent} onChange={e => { setChoices(new Map()); setEventTotals(false); setCategoryTotals(false); setByEvent(e.target.checked); setExpanded(new Set()); }} /> {detailTitle}</label>
       <label><input type="checkbox" checked={eventTotals} onChange={e => {
-        setByEvent(false); setEventTotals(e.target.checked); setExpanded(new Set()); setChoices(new Map());
+        setByEvent(false); setCategoryTotals(false); setEventTotals(e.target.checked); setExpanded(new Set()); setChoices(new Map());
       }} /> {totalsLabel}</label>
+      <label><input type="checkbox" checked={categoryTotals} onChange={e => {
+        setByEvent(false); setEventTotals(false); setCategoryTotals(e.target.checked); setExpanded(new Set()); setChoices(new Map());
+      }} /> {categoryLabel}</label>
       {byEvent && <label>{status}<select value={filter} onChange={e => { setFilter(e.target.value); setChoices(new Map()); }}>
         <option value="gaps">{columns[8]}</option>
         {[...statuses].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -330,7 +340,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
         {row.cells.slice(0,-1).map((value, i) => {
           const slots = row.duties.get(coverageStatuses[i - (eventTotals ? 5 : 3)]);
           return <td key={i} data-no-translate>{slots?.length ? <details>
-            <summary aria-label={[headings[i], value, ...row.cells.slice(0, eventTotals ? 3 : 2)].join(" · ")}>{value}</summary>
+            <summary aria-label={[headings[i], value, ...row.cells.slice(0, eventTotals ? 3 : categoryTotals ? 1 : 2)].join(" · ")}>{value}</summary>
             {slots.map(slot => <button key={slot.event.id + ":" + slot.index} type="button" className="staffing-person-link"
               onClick={() => onOpenSlot(slot.event, slot.index)}>{slot.label}</button>)}
           </details> : value}</td>;
