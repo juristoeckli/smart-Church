@@ -346,28 +346,43 @@ function EventSpeakers({ event, directory, preachingLabel }: {
 }
 
 function EventTeamHighlights({ event, directory }: { event: ServiceEvent; directory: ReadonlyMap<string, string> }) {
-  if (event.kind !== "service" || event.cancelledAt) return null;
+  if (event.cancelledAt) return null;
   const labels = {
     en: ["Audio", "Video or projection", "Music", "Host"],
     de: ["Ton", "Video oder Projektion", "Musik", "Moderation"],
     fr: ["Son", "Vidéo ou projection", "Musique", "Présidence"],
     it: ["Audio", "Video o proiezione", "Musica", "Conduzione"]
   }[getActiveLanguage()];
-  return <>{(["Audio", "Video", "Music", "Moderation"] as const).map((team, familyIndex) => {
-    const entries = (event.positions ?? []).flatMap((slot, index) => {
-      const response = slot.responseStatus ?? slot.sourceResponseStatus;
-      if (response === "declined" || !serviceRoleFamilies[team](slot.name)) return [];
-      const label = staffingLabel(slot);
-      if (isStaffingPlaceholder(label)) return [];
-      const name = (slot.contactId && directory.get(slot.contactId)?.trim()) || label;
-      if (!name || isStaffingPlaceholder(name)) return [];
-      return [{slot, index, name}];
-    });
+  const teams = ["Audio", "Video", "Music", "Moderation"] as const;
+  const visible = orderStaffingPositions(event.positions ?? []).flatMap(({position: slot, index}) => {
+    if (!slot.name.trim() || (slot.responseStatus ?? slot.sourceResponseStatus) === "declined"
+      || isPastorServiceRole(slot.name) || isPreachingRole(slot.name)) return [];
+    const label = staffingLabel(slot);
+    if (isStaffingPlaceholder(label)) return [];
+    const name = (slot.contactId && directory.get(slot.contactId)?.trim()) || label;
+    if (!name || isStaffingPlaceholder(name)) return [];
+    return [{slot, index, name, families: teams.filter(team => serviceRoleFamilies[team](slot.name))}];
+  });
+  const other = visible.filter(entry => !entry.families.length);
+  const otherLinks = other.map(({slot, index, name}) => <div key={index}>
+    {teamPositionLink(slot, index, name, true)}
+  </div>);
+  return <>{teams.map((team, familyIndex) => {
+    const entries = visible.filter(entry => entry.families.includes(team));
     return entries.length ? <div className="event-team-highlight" key={team}><dt>{labels[familyIndex]}</dt>
       <dd>{entries.map(({slot, index, name}) => <div key={index}>
         {teamPositionLink(slot, index, name, entries.length > 1)}
       </div>)}</dd></div> : null;
-  })}</>;
+  })}
+    {other.length > 0 && <div className="event-other-assignments">
+      <dt>{{en:"Other assignments", de:"Weitere Dienste", fr:"Autres affectations", it:"Altri incarichi"}[getActiveLanguage()]}</dt>
+      <dd>{otherLinks.slice(0, 4)}
+        {other.length > 4 && <details><summary>{{
+          en:"More assignments", de:"Mehr Dienste", fr:"Plus d’affectations", it:"Altri incarichi"
+        }[getActiveLanguage()]} ({other.length - 4})</summary>{otherLinks.slice(4)}</details>}
+      </dd>
+    </div>}
+  </>;
 }
 
 type RoleNoteDraft = { value: string; original: string };

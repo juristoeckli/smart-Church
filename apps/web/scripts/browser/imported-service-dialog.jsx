@@ -40,7 +40,10 @@ window.fetch = async (url, options) => {
         { name: "Band", sourceAssigneeName: "Name hidden in ChurchTools", contactId: "private" },
         { name: "Video", sourceAssigneeName: "Assigned in ChurchTools (name unavailable)" },
         { name: "Pastor", sourcePastorName: "Dana Pastor", sourceResponseStatus: "pending" },
-        { name: "Pfarrer", sourcePastorName: "Dana Pastor", category: "Music" }
+        { name: "Pfarrer", sourcePastorName: "Dana Pastor", category: "Music" },
+        ...["Welcome", "Translation", "Children", "Coffee", "Setup"].map(name => ({name, category:"Community", sourceAssigneeName:"Team " + name})),
+        { name:"Welcome", sourceAssigneeName:"Name hidden in ChurchTools" },
+        { name:"Coffee", sourceAssigneeName:"Declined Example", responseStatus:"declined" }
       ] };
       return Response.json({ imported: 5, sourcePositions: 5, savedPositions: 5 });
     }
@@ -109,6 +112,15 @@ async function check() {
     throw Error("Unavailable or declined duty in header");
   if (!header.innerText.includes("Alex Example") || header.querySelectorAll(".event-team-highlight").length !== 4)
     throw Error("Missing service header assignments " + header.innerText);
+  const other = header.querySelector(".event-other-assignments");
+  if (!other || other.querySelectorAll("button").length !== 5 || !other.innerText.includes("Community · Welcome #11") ||
+      other.innerText.includes("Team Setup") || !other.innerText.includes("More assignments (1)"))
+    throw Error("Missing or private custom role " + other?.innerText);
+  other.querySelector("summary").click();
+  const setup = other.querySelector("details button");
+  if (!setup.innerText.includes("Team Setup")) throw Error("Wrong overflow role");
+  setup.click();
+  if (document.activeElement.id !== "event-role-row-14") throw Error("Custom position jump lost roster order");
   const speakers = [...header.querySelectorAll(".event-speakers button")];
   if (!header.innerText.includes("Summary Only") || speakers.length !== 3 ||
       speakers.some(el => el.textContent.includes("Summary Only"))) throw Error("Wrong speaker summary");
