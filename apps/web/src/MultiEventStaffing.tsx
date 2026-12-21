@@ -78,6 +78,50 @@ const reasonKey = {
 } as const;
 const personName = (person: Contact) => [person.firstName, person.lastName].filter(Boolean).join(" ");
 
+function StaffingRotation({ dates, choose }: {
+  dates: { id: string; eventDate: string }[];
+  choose: (ids: string[]) => void;
+}) {
+  const [from, setFrom] = useState("");
+  const [until, setUntil] = useState("");
+  const [interval, setInterval] = useState(1);
+  const [weekday, setWeekday] = useState("");
+  const language = getActiveLanguage();
+  const [title, first, last, day, any, weeks, keep, invalid] = {
+    en: ["Narrow selected dates", "Start of first week", "Through", "Weekday", "Any day", "Repeat every (weeks)", "Keep matching dates", "End date precedes start date."],
+    de: ["Auswahl eingrenzen", "Beginn der ersten Woche", "Bis", "Wochentag", "Alle Tage", "Abstand (Wochen)", "Passende Termine behalten", "Enddatum liegt vor dem Startdatum."],
+    fr: ["Affiner la sélection", "Début de la première semaine", "Jusqu’au", "Jour", "Tous les jours", "Intervalle (semaines)", "Garder les dates correspondantes", "La fin précède le début."],
+    it: ["Restringi la selezione", "Inizio della prima settimana", "Fino al", "Giorno", "Tutti i giorni", "Intervallo (settimane)", "Mantieni le date corrispondenti", "La fine precede l’inizio."],
+  }[language];
+  const start = from || dates[0]?.eventDate || "";
+  const reversed = Boolean(until && until < start);
+  const anchor = Date.parse(start);
+  const matches = dates.filter(({ eventDate }) => {
+    if (eventDate < start || (until && eventDate > until)) return false;
+    const date = new Date(eventDate);
+    return (!weekday || date.getUTCDay() === Number(weekday))
+      && Math.floor((date.getTime() - anchor) / 604800000) % interval === 0;
+  });
+  const names = new Intl.DateTimeFormat(language, { weekday: "long", timeZone: "UTC" });
+  return <details className="staffing-rotation">
+    <summary>{title} ({matches.length}/{dates.length})</summary>
+    <div className="form-row">
+      <label>{first}<input type="date" value={start} onChange={e => setFrom(e.target.value)} /></label>
+      <label>{last}<input type="date" value={until} onChange={e => setUntil(e.target.value)} /></label>
+      <label>{day}<select value={weekday} onChange={e => setWeekday(e.target.value)}>
+        <option value="">{any}</option>
+        {[1, 2, 3, 4, 5, 6, 0].map(n => <option key={n} value={n}>{names.format(Date.UTC(2024, 0, 7 + n))}</option>)}
+      </select></label>
+      <label>{weeks}<select value={interval} onChange={e => setInterval(Number(e.target.value))}>
+        {[1, 2, 3, 4, 5, 6, 7, 8].map(n => <option key={n} value={n}>{n}</option>)}
+      </select></label>
+    </div>
+    {reversed && <p role="alert">{invalid}</p>}
+    <button type="button" className="button button-secondary" disabled={!matches.length || matches.length === dates.length}
+      onClick={() => { setFrom(start); choose(matches.map(item => item.id)); }}>{keep} ({matches.length})</button>
+  </details>;
+}
+
 export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, coverageRoleId, fixedSlots, eventIds, markedEvents, roles, contacts, groups, departmentId, csrfToken, t, onApplied }: {
   qualifications?: VolunteerQualification[];
   schedule: ServiceEvent[];
@@ -460,6 +504,7 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
               {Array.from(unverified.get(item.id) ?? []).map(([index, names]) =>
                 <small key={index} data-no-translate>#{index + 1} · {qualificationWarning}{names.length ? " · " + names.join(", ") : ""}</small>)}
             </label>{slotPicker(item)}</Fragment>)}
+            <StaffingRotation dates={dates.filter(item => included.includes(item.id))} choose={chooseDates} />
           </fieldset>
         </details>
         <button className="button button-secondary" type="submit" disabled={!canReview || Boolean(busy)}>{translate("events.multiStaffPreview")}</button>

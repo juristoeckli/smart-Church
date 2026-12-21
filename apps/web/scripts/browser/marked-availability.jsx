@@ -104,6 +104,8 @@ async function check() {
     [audio], [audio], [{ ...audio, canEditAssignment: false }], [filled],
   ].map((positions, i) => ({ ...schedule[i], positions, importedFrom: i === 3 ? "churchtools" : undefined,
     cancelledAt: i === 4 ? "2026-11-01" : undefined }));
+  dates[5].eventDate = "2026-12-08";
+  dates[6].eventDate = "2026-12-15";
   const inputs = [];
   const previews = [];
   window.fetch = async (url, options) => {
@@ -137,6 +139,26 @@ async function check() {
   }
   if (!bulk.textContent.includes("Events missing from the schedule are excluded (1)")) throw Error("Missing date not reported");
   bulk.querySelector(".event-staffing-dates summary").click();
+  const rotation = bulk.querySelector(".staffing-rotation");
+  rotation.querySelector("summary").click();
+  const [day, interval] = rotation.querySelectorAll("select");
+  for (const control of [day, interval]) {
+    control.value = "2";
+    control.dispatchEvent(new Event("change", { bubbles: true }));
+    await delay(10);
+  }
+  const end = rotation.querySelectorAll("input")[1];
+  const changeEnd = value => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(end, value);
+    end.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  changeEnd("2026-11-30");
+  await until(() => rotation.querySelector('[role="alert"]') && rotation.querySelector("button").disabled);
+  changeEnd("2026-12-15");
+  (await until(() => rotation.querySelector("button").textContent.includes("(2)") && rotation.querySelector("button"))).click();
+  const checkedDates = () => [...bulk.querySelectorAll("[data-staffing-date]")].flatMap((input,i) => input.checked ? [i] : []);
+  await until(() => checkedDates().join() === "0,6");
+  if (inputs.length) throw Error("Rotation should not submit assignments");
   const pickSlots = async (label, expectedMode, expectedSlots) => {
     (await until(() => [...bulk.querySelectorAll("button")].find(button => button.textContent.includes(label)))).click();
     await until(() => !bulk.querySelector("tbody") && bulk.querySelectorAll(".event-staffing-dates [data-staffing-date]:checked").length === expectedSlots.length);
@@ -155,6 +177,13 @@ async function check() {
   await pickSlots("First vacant slot per date (1)", "skip", [["0", 2]]);
   qualified.click();
   await pickSlots("First declined slot per date (2)", "cover", [["0", 3], ["1", 0]]);
+  await until(() => rotation.querySelector("button").textContent.includes("(1)"));
+  rotation.querySelector("button").click();
+  await until(() => !bulk.querySelector("tbody") && checkedDates().join() === "0");
+  bulk.querySelector("form").requestSubmit();
+  await until(() => bulk.querySelectorAll("tbody tr").length === 1);
+  if (inputs.at(-1).slotChoices.length !== 1 || inputs.at(-1).slotChoices[0].positionIndex !== 3)
+    throw Error("Narrowing dates lost selected role or included hidden dates");
   await pickSlots("First vacant slot per date (1)", "skip", [["0", 1]]);
   const picker = bulk.querySelector(".event-staffing-dates select");
   if (picker.value !== "1" || !picker.querySelector('[value="0"]').disabled || !picker.querySelector('[value="3"]').disabled)
@@ -207,9 +236,9 @@ async function check() {
   await until(() => !bulk.querySelector("tbody"));
   bulk.querySelector("form").requestSubmit();
   await until(() => bulk.querySelectorAll("tbody tr").length === 2);
-  if (inputs[4].slotChoices.length !== 1 || inputs[4].slotChoices[0].positionIndex !== 2 ||
-      inputs[4].slotChoices[0].eventId !== "0" || inputs[5].slotChoices.length) throw Error("Incorrect retained slot choices");
-  if (previews.join("|") !== "0|0|0,1|0|0,1,2|1,2") throw Error("Excluded unrelated dates");
+  if (inputs.at(-2).slotChoices.length !== 1 || inputs.at(-2).slotChoices[0].positionIndex !== 2 ||
+      inputs.at(-2).slotChoices[0].eventId !== "0" || inputs.at(-1).slotChoices.length) throw Error("Incorrect retained slot choices");
+  if (previews.join("|") !== "0|0|0,1|0|0|0,1,2|1,2") throw Error("Excluded unrelated dates");
   const role = bulk.querySelector('option[value="audio"]').closest("select");
   for (const value of ["", "audio"]) {
     role.value = value;
