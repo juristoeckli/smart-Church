@@ -191,9 +191,10 @@ function savedCalendarSelection(key?: string): string[] | null {
   } catch { return null; }
 }
 
-export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEventRole, labels = dutyLabels.en, eventId, headers, realtime, csrfToken, onSaved }: {
+export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEventCue, onOpenEventRole, labels = dutyLabels.en, eventId, headers, realtime, csrfToken, onSaved }: {
   staffProfileIds?: ModuleContext["staffProfileIds"];
   onNavigateEntity?: ModuleContext["onNavigateEntity"];
+  onOpenEventCue?: ModuleContext["onOpenEventCue"];
   onOpenEventRole?: ModuleContext["onOpenEventRole"];
   labels?: typeof dutyLabels.en; csrfToken: string; onSaved: () => void;
   eventId: string; headers: Record<string,string>; realtime?: ModuleContext["realtime"];
@@ -228,7 +229,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   }
   const [open, setOpen] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [positions, setPositions] = useState<(ServicePosition & { slot: number; cues: string[] })[] | null>();
+  const [positions, setPositions] = useState<(ServicePosition & { slot: number; cues: { label: string; agendaItemId?: string }[] })[] | null>();
   useEffect(() => {
     if (!open) return;
     let timer: number | undefined;
@@ -260,7 +261,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
       const event = events.find(row => row.id === eventId);
       const cues = event && !event.cancelledAt && event.timePlan?.length ? scheduledRoleCues(event) : undefined;
       setPositions(event ? (event.positions ?? []).map((position,slot) => ({
-        cues: cues?.(position.name).map(cue => cue.label) ?? [],
+        cues: cues?.(position.name) ?? [],
         ...position, slot, canClaim: canClaimServiceDuty(event,position), canRespond: !!position.canRespond && !event.importedFrom && !event.cancelledAt,
       })).filter(position => position.name.trim()) : null);
     }).catch(() => { if (!controller.signal.aborted) setPositions(null); });
@@ -272,7 +273,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
     if (!terms.length) return true;
     const label = staffingLabel(row);
     const response = row.responseStatus ?? row.sourceResponseStatus;
-    const text = eventSearchTerms([row.category, row.name, ...row.cues, "#" + (row.slot + 1),
+    const text = eventSearchTerms([row.category, row.name, ...row.cues.map(cue => cue.label), "#" + (row.slot + 1),
       staffingPlaceholder(label) || label || (row.contactId ? labels.assigned : labels.unassigned),
       response && labels.status[response]].filter(Boolean).join(" ")).join(" ");
     return terms.every(term => /^#\d+$/.test(term) ? term === "#" + (row.slot + 1) : text.includes(term));
@@ -326,7 +327,10 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
             {response && " · " + labels.status[response]}</div>
           {position.cues.length > 0 && <details className="calendar-role-cues">
             <summary>{labels.roleCues} ({position.cues.length})</summary>
-            <ul>{position.cues.map(cue => <li key={cue} data-no-translate>{cue}</li>)}</ul>
+            <ul>{position.cues.map(cue => <li key={cue.label} data-no-translate>
+              {onOpenEventCue ? <button type="button" className="calendar-open-cue staffing-person-link"
+                onClick={() => onOpenEventCue(eventId, { ...cue, role: position.name })}>{cue.label}</button> : cue.label}
+            </li>)}</ul>
           </details>}
           {position.canClaim && csrfToken && <button type="button" className="button button-secondary"
             disabled={claiming !== undefined} onClick={() => void claim(position)}
@@ -489,7 +493,7 @@ function CalendarEventPicker({ headers, initial, value, onChange }: {
   </>;
 }
 
-export function ChurchCalendarModule({ departmentId, accountId, csrfToken, department, canManageSite, language, realtime, onNavigateEntity, staffProfileIds, onOpenEventRole, state, onStateChange, calendarAppointmentNavigation, onCalendarAppointmentOpened, onOpenCheckInAppointment }: ModuleContext) {
+export function ChurchCalendarModule({ departmentId, accountId, csrfToken, department, canManageSite, language, realtime, onNavigateEntity, staffProfileIds, onOpenEventCue, onOpenEventRole, state, onStateChange, calendarAppointmentNavigation, onCalendarAppointmentOpened, onOpenCheckInAppointment }: ModuleContext) {
   const viewerPreference = displayPreference(state);
   const locationTimeZone = validNamedZone(department.timeZone) ?? "UTC";
   const deviceTimeZone = validNamedZone(Intl.DateTimeFormat().resolvedOptions().timeZone) ?? "UTC";
@@ -1504,7 +1508,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       {item.linkedEventCancelled && <span className="church-calendar-signup-link">{labels.cancelled}</span>}
       {dutyFilter === "open" && item.openRoles?.length ? <strong>{labels.filters.open} · {dutyText(item,dutyFilter,labels.status)}</strong> : null}
       {dutyFilter !== "open" && item.myDuties?.length ? <strong>{labels.filters.mine} · {dutyText(item,dutyFilter,labels.status)}</strong> : null}
-      {linkedEventId && !item.linkedEventCancelled && <CalendarStaffing staffProfileIds={staffProfileIds} onNavigateEntity={onNavigateEntity} onOpenEventRole={onOpenEventRole} labels={labels} key={JSON.stringify([departmentId,accountId,linkedEventId])} eventId={linkedEventId} headers={headers} realtime={realtime} csrfToken={csrfToken} onSaved={() => { void load(); }} />}
+      {linkedEventId && !item.linkedEventCancelled && <CalendarStaffing staffProfileIds={staffProfileIds} onNavigateEntity={onNavigateEntity} onOpenEventCue={onOpenEventCue} onOpenEventRole={onOpenEventRole} labels={labels} key={JSON.stringify([departmentId,accountId,linkedEventId])} eventId={linkedEventId} headers={headers} realtime={realtime} csrfToken={csrfToken} onSaved={() => { void load(); }} />}
       {linkedEventId && onNavigateEntity && <button type="button" className="church-calendar-event-link" aria-label={`${labels.openEvent} ${item.title}`} onClick={() => onNavigateEntity("event", linkedEventId)}>{labels.openEvent}</button>}
     </>;
   }

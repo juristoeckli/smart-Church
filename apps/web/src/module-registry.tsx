@@ -17,10 +17,12 @@ export type CheckInAppointmentNavigation = CheckInAppointmentTarget & { accountI
 
 export type DirectorySearchNavigation = { query: string; requestId: number; onHandled: (requestId: number) => void };
 
+export type EventCueTarget = { role: string; agendaItemId?: string; label: string };
 export type EventRoleTarget = { roleNumber: number; role: string; contactId?: string; staffingRoleId?: string | null; assignmentLabel?: string | null };
 
 export interface ModuleContext {
   staffProfileIds?: ReadonlySet<string>;
+  onOpenEventCue?: (eventId: string, target: EventCueTarget) => void;
   onOpenEventRole?: (eventId: string, target: EventRoleTarget) => void;
   absenceEvent?: { id: string; title: string; eventDate: string };
   language: UserLanguage;

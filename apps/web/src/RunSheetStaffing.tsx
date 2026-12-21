@@ -30,7 +30,7 @@ export function runSheetRoleCues(plan: ServicePlanItem[], timeAt: (item: Service
   return (name: string) => (cues.get(roleKey(name)) ?? []).map(index => {
     const item = plan[index];
     const label = ["#" + (index + 1), timeAt(item, index), sections.get(item), item.title].filter(Boolean).join(" · ");
-    return { index, label };
+    return { index, label, agendaItemId: item.agendaItemId };
   });
 }
 

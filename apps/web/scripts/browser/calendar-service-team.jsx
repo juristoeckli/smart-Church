@@ -12,7 +12,7 @@ async function waitFor(check) {
 }
 
 async function test() {
-  let navigation, profile;
+  let navigation, profile, cueNavigation;
   const calls = [];
   window.fetch = async (url, options) => {
     if (url !== "/api/events?eventId=linked" && url !== "/api/events") return Response.json([]);
@@ -20,10 +20,11 @@ async function test() {
     if (options.headers["x-department-id"] !== "site")
       return Response.json({}, { status: 404 });
     return Response.json([{ id: "linked", title: "Service", kind: "service", eventDate: "2027-01-01", startTime: "10:00", endTime: "11:00", location: "Hall", assetIds: [], importedFrom: "churchtools", timePlan: [
+      ...(url === "/api/events" ? [{ title: "New first cue" }] : []),
       { title: "Welcome", startTime: "09:55", position: "Moderation" },
       { title: "Restricted cue", songRestricted: true, position: "Video" },
       { title: "Opening", startTime: "10:05", responsiblePositions: ["Video", "Band"] },
-      { title: "Camera change", startTime: "10:15", position: "video" },
+      { agendaItemId: "camera-change", title: "Camera change", startTime: "10:15", position: "video" },
       { title: "Message", position: "Predigt" },
       { title: "Restricted heading", isSectionHeading: true, songRestricted: true },
       { title: "Closing", position: "Moderation" },
@@ -37,7 +38,7 @@ async function test() {
     ] }]);
   };
   const root = createRoot(document.getElementById("root"));
-  root.render(<CalendarStaffing staffProfileIds={new Set(["pastor", "hidden"])}
+  root.render(<CalendarStaffing onOpenEventCue={(id, cueTarget) => { cueNavigation = { id, cueTarget }; }} staffProfileIds={new Set(["pastor", "hidden"])}
     onNavigateEntity={(type, id) => { profile = [type, id]; }} onOpenEventRole={(id, roleTarget) => { navigation = { id, roleTarget }; }} eventId="linked" headers={{ "x-department-id": "site" }} csrfToken="" onSaved={() => {}} />);
   await waitFor(() => document.querySelector("summary"));
   if (calls.length) throw Error("Loaded before opening");
@@ -46,7 +47,7 @@ async function test() {
   await waitFor(() => team().includes("Alex Example · accepted"));
   if (team().includes("Private person") || !team().includes("Name hidden in ChurchTools") ||
       !team().includes("Jo Example · declined") || !team().includes("Sam Example · pending")) throw Error("Wrong staffing " + team());
-  const links = document.querySelectorAll(".staffing-person-link");
+  const links = document.querySelectorAll(".staffing-person-link:not(.calendar-open-cue)");
   if (links.length !== 1 || links[0].textContent !== "Alex Example") throw Error("Unexpected calendar directory access");
   links[0].click();
   if (profile?.join("/") !== "person/pastor") throw Error("Wrong pastor profile");
@@ -81,6 +82,10 @@ async function test() {
   find("media #5");
   await waitFor(() => document.querySelectorAll(".church-calendar-event-link").length === 1);
   if (calls.length !== 2 || team().includes("Moderation")) throw Error("Filter scope or unexpected fetch");
+  document.querySelector(".calendar-role-cues").open = true;
+  const cues = document.querySelectorAll(".calendar-open-cue");
+  cues[1].click();
+  if (cueNavigation.id !== "linked" || cueNavigation.cueTarget.agendaItemId !== "camera-change") throw Error("Wrong agenda target");
   document.querySelector('button[aria-label$="Video #5"]').click();
   if (navigation.id !== "linked" || navigation.roleTarget.roleNumber !== 5 || navigation.roleTarget.staffingRoleId !== "camera")
     throw Error("Wrong calendar target");
@@ -91,6 +96,15 @@ async function test() {
   await waitFor(() => document.activeElement.id === "event-role-row-4");
   showRoster(2, { ...navigation.roleTarget, assignmentLabel: "Previous volunteer" });
   await waitFor(() => document.activeElement.id === "event-detail-roles");
+  const jump = (requestId, cueTarget) => root.render(<ServicesEvents key={requestId} departmentId="site"
+    departmentLocation="Hall" departmentTimeZone="UTC" canManage contacts={[]} csrfToken="" onNotice={() => {}}
+    linkedEventNavigation={{ id: cueNavigation.id, cueTarget, requestId }} />);
+  jump(3, cueNavigation.cueTarget);
+  await waitFor(() => document.activeElement.dataset.cueIndex === "4");
+  jump(4, { ...cueNavigation.cueTarget, agendaItemId: "removed" });
+  await waitFor(() => document.activeElement.id === "event-detail-agenda");
+  jump(5, { role: "Video", label: "#4 · 10:05 · Opening" });
+  await waitFor(() => document.activeElement.dataset.cueIndex === "3");
   root.render(<CalendarStaffing onNavigateEntity={() => {}} eventId="linked" headers={{ "x-department-id": "site" }} csrfToken="" onSaved={() => {}} />);
   await waitFor(() => document.querySelector("summary.church-calendar-signup-link"));
   document.querySelector("summary.church-calendar-signup-link").click();

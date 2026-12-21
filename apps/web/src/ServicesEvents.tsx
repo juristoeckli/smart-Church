@@ -39,7 +39,7 @@ import { ArrangementRepair } from "./ArrangementRepair";
 import { PlanArrangementPicker, WorshipPlanning } from "./WorshipPlanning";
 import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEditor";
 import { MissingRunSheetRoles } from "./MissingRunSheetRoles";
-import { useRunSheetStaffing } from "./RunSheetStaffing";
+import { scheduledRoleCues, useRunSheetStaffing } from "./RunSheetStaffing";
 import { ServicePlanPeople } from "./ServicePlanPeople";
 import { effectiveServicePlanRoles, personalPlanMatcher, servicePlanContactNames, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { planArrangement, rehearsalLinks } from "./service-plan-song-details";
@@ -868,7 +868,7 @@ export function ServicesEvents(props: Parameters<typeof LocationServicesEvents>[
   return <LocationServicesEvents {...props} />;
 }
 
-function LocationServicesEvents({ departmentId, accountId, departmentLocation, departmentTimeZone, csrfToken, contacts, canManage, canConfigureDutyReminders = false, worshipFileAccess, canViewChurchToolsAttachments = false, canViewChurchToolsArrangementFiles = false, canLookupSongSelect = false, onOpenCcliReport, canEmailStaff, canInviteEventChat, onOpenStaffProfile, onOpenAbsenceConflicts, onOpenEventChat, onOpenCalendarAppointment, onOpenSignupGroup, onOpenDescriptionReference, onNotice, linkedSongNavigation, songSearchNavigation, onLinkedSongHandled, linkedEventNavigation, onLinkedEventHandled }: { departmentId: string; accountId?: string; departmentLocation: string; departmentTimeZone: string; csrfToken: string; contacts: Contact[]; canManage: boolean; canConfigureDutyReminders?: boolean; worshipFileAccess?: { canUpload: boolean }; canViewChurchToolsAttachments?: boolean; canViewChurchToolsArrangementFiles?: boolean; canLookupSongSelect?: boolean; onOpenCcliReport?: () => void; canEmailStaff?: boolean; canInviteEventChat?: boolean; onOpenStaffProfile?: (id: string) => void; onOpenAbsenceConflicts?: (origin?: { id: string; title: string; eventDate: string }) => void; onOpenEventChat?: (conversationId: string) => void; onOpenCalendarAppointment?: (target: import("./module-registry").CalendarAppointmentTarget) => void; onOpenSignupGroup?: (groupId: string) => void; onOpenDescriptionReference?: (reference: EventDescriptionReference) => void; onNotice: (message: string) => void; linkedSongNavigation?: { id: string; requestId: number } | null; songSearchNavigation?: DirectorySearchNavigation; onLinkedSongHandled?: (requestId: number) => void; linkedEventNavigation?: { id: string; requestId: number; roleTarget?: import("./module-registry").EventRoleTarget; openAttachments?: boolean; openDuties?: boolean; dutyNumbers?: number[]; openPositions?: boolean } | null; onLinkedEventHandled?: (requestId: number) => void }) {
+function LocationServicesEvents({ departmentId, accountId, departmentLocation, departmentTimeZone, csrfToken, contacts, canManage, canConfigureDutyReminders = false, worshipFileAccess, canViewChurchToolsAttachments = false, canViewChurchToolsArrangementFiles = false, canLookupSongSelect = false, onOpenCcliReport, canEmailStaff, canInviteEventChat, onOpenStaffProfile, onOpenAbsenceConflicts, onOpenEventChat, onOpenCalendarAppointment, onOpenSignupGroup, onOpenDescriptionReference, onNotice, linkedSongNavigation, songSearchNavigation, onLinkedSongHandled, linkedEventNavigation, onLinkedEventHandled }: { departmentId: string; accountId?: string; departmentLocation: string; departmentTimeZone: string; csrfToken: string; contacts: Contact[]; canManage: boolean; canConfigureDutyReminders?: boolean; worshipFileAccess?: { canUpload: boolean }; canViewChurchToolsAttachments?: boolean; canViewChurchToolsArrangementFiles?: boolean; canLookupSongSelect?: boolean; onOpenCcliReport?: () => void; canEmailStaff?: boolean; canInviteEventChat?: boolean; onOpenStaffProfile?: (id: string) => void; onOpenAbsenceConflicts?: (origin?: { id: string; title: string; eventDate: string }) => void; onOpenEventChat?: (conversationId: string) => void; onOpenCalendarAppointment?: (target: import("./module-registry").CalendarAppointmentTarget) => void; onOpenSignupGroup?: (groupId: string) => void; onOpenDescriptionReference?: (reference: EventDescriptionReference) => void; onNotice: (message: string) => void; linkedSongNavigation?: { id: string; requestId: number } | null; songSearchNavigation?: DirectorySearchNavigation; onLinkedSongHandled?: (requestId: number) => void; linkedEventNavigation?: { id: string; requestId: number; cueTarget?: import("./module-registry").EventCueTarget; roleTarget?: import("./module-registry").EventRoleTarget; openAttachments?: boolean; openDuties?: boolean; dutyNumbers?: number[]; openPositions?: boolean } | null; onLinkedEventHandled?: (requestId: number) => void }) {
   const staffNames = useMemo(() => staffingDirectory(contacts), [contacts]);
   const [eventRecords, setEvents] = useState<ServiceEvent[]>([]);
   const events = useMemo(() => eventRecords.map(event => withVisiblePastors(event, staffNames, isPastorServiceRole)), [eventRecords, staffNames]);
@@ -1023,6 +1023,18 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     destination?.scrollIntoView({ block: "center" });
   }, [roleJump, detailsEvent]);
   const agendaNavigator = useRef<AgendaNavigator>(null);
+  const calendarCue = useRef<{ eventId: string; cue: import("./module-registry").EventCueTarget } | null>(null);
+  useEffect(() => {
+    const pending = calendarCue.current;
+    if (!pending || !detailsEvent) return;
+    calendarCue.current = null;
+    if (pending.eventId !== detailsEvent.id) return;
+    const { cue } = pending;
+    const matches = scheduledRoleCues(detailsEvent)(cue.role).filter(row =>
+      cue.agendaItemId ? row.agendaItemId === cue.agendaItemId : row.label === cue.label);
+    if (!detailsEvent.cancelledAt && matches.length === 1) agendaNavigator.current?.show(matches[0].index, undefined);
+    else document.getElementById("event-detail-agenda")?.focus();
+  }, [detailsEvent]);
   const usageCue = useRef<{ eventId: string; index: number; songId: string } | null>(null);
   useEffect(() => {
     const target = usageCue.current;
@@ -1096,6 +1108,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     if (!linkedEventNavigation || isLoading || loadError || eventsDepartmentId !== departmentId) return;
     const target = events.find((event) => event.id === linkedEventNavigation.id);
     if (target) {
+      calendarCue.current = linkedEventNavigation.cueTarget ? { eventId: target.id, cue: linkedEventNavigation.cueTarget } : null;
       setDetailsEvent(target);
       if (linkedEventNavigation.openPositions || linkedEventNavigation.roleTarget) setRoleJump({ id: target.id, target: linkedEventNavigation.roleTarget });
       setDutyLink(linkedEventNavigation.openDuties ? { id: target.id, numbers: linkedEventNavigation.dutyNumbers } : null);

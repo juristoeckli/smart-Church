@@ -365,7 +365,7 @@ function WorkspaceApp() {
   useEffect(() => {
     if (page !== modulePage("event-absences")) setAbsenceOrigin(undefined);
   }, [page]);
-  const [pendingEventNavigation, setPendingEventNavigation] = useState<{ id: string; requestId: number; roleTarget?: import("./module-registry").EventRoleTarget; openAttachments?: boolean; openDuties?: boolean; dutyNumbers?: number[]; openPositions?: boolean } | null>(null);
+  const [pendingEventNavigation, setPendingEventNavigation] = useState<{ id: string; requestId: number; cueTarget?: import("./module-registry").EventCueTarget; roleTarget?: import("./module-registry").EventRoleTarget; openAttachments?: boolean; openDuties?: boolean; dutyNumbers?: number[]; openPositions?: boolean } | null>(null);
   const [pendingResourceNavigation, setPendingResourceNavigation] = useState<{ id: string; requestId: number } | null>(null);
   const [pendingDirectorySearch, setPendingDirectorySearch] = useState<{ destination: FullSearchDestination; departmentId: string; query: string; requestId: number } | null>(null);
   const finishDirectorySearch = useCallback((requestId: number) => {
@@ -2043,6 +2043,11 @@ function WorkspaceApp() {
   const moduleContext = {
     staffProfileIds: page === calendarPage && canSearchPeople
       ? new Set(contacts.filter(person => !person.archivedAt).map(person => person.id)) : undefined,
+    onOpenEventCue: page === calendarPage ? (id: string, cueTarget: import("./module-registry").EventCueTarget) => {
+      setPendingDirectorySearch(null);
+      setPendingEventNavigation({ id, requestId: ++entityNavigationRequestId.current, cueTarget });
+      setPage("Services & events");
+    } : undefined,
     onOpenEventRole: (page === modulePage("event-absences") && canManageEventAbsences) || (page === calendarPage && canManageEvents)
       ? (id: string, roleTarget: import("./module-registry").EventRoleTarget) => {
           setPendingEventNavigation({ id, requestId: ++entityNavigationRequestId.current, roleTarget });
