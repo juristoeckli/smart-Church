@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import pg from "pg";
+import { renderNotificationEmail } from "../src/modules/notifications/email-templates.ts";
+import { currentServiceDutyNoticeSql } from "../src/modules/notifications/service-duty-notice.ts";
 import { getHomeDutyRequests } from "../src/modules/notifications/home-duty-requests.ts";
 
 const connectionString = process.env.DUTY_TEST_DATABASE_URL;
@@ -48,7 +50,33 @@ try {
   assert.deepEqual(await offers(), []);
   await db.query("UPDATE service_events SET department_id='site', cancelled_at=now() WHERE id='early'");
   assert.deepEqual(await offers(), []);
-  console.log("PASS home duty swap event links and scope");
+  await db.query(`
+    CREATE TEMP TABLE departments(id text, time_zone text);
+    INSERT INTO departments VALUES ('site','UTC');
+    ALTER TABLE service_events ADD PRIMARY KEY(id), ADD room text;
+    ALTER TABLE service_staffing_roles ADD description text, ADD send_service_request_emails boolean;
+    ALTER TABLE event_position_responses ADD updated_at timestamptz DEFAULT now();
+    INSERT INTO service_staffing_roles(id,department_id,send_service_request_emails) VALUES ('quiet','site',false);
+    UPDATE service_events SET positions='[{"contactId":"me","name":"Audio"},
+      {"contactId":"other","name":"Other"},{"contactId":"me","name":"Host","staffingRoleId":"quiet"},
+      {"contactId":"me","name":"Video"},{"contactId":"me","name":"Band"}]' WHERE id='late';
+    INSERT INTO event_position_responses(event_id,position_index,contact_id,status) VALUES
+      ('late',0,'me','pending'),('late',1,'other','pending'),('late',2,'me','pending'),
+      ('late',3,'me','accepted'),('late',4,'me','pending');
+  `);
+  const notice = async audience => (await db.query(currentServiceDutyNoticeSql("$1","$2","$3",audience),
+    ["site","late","user"])).rows[0];
+  assert.deepEqual((await notice("in-app")).duty_numbers, [1,3,5]);
+  assert.deepEqual((await notice("initial-email")).duty_numbers, [1,5]);
+  const reminder = await notice("unanswered-reminder");
+  assert.deepEqual(reminder.duty_numbers, [1,5]);
+  const origin = "https://example.org";
+  const url = origin + "/#services-events/12345678-0000-4000-8000-000000000001/12345678-0000-4000-8000-000000000002/duties/" + reminder.duty_numbers.join(",");
+  const message = renderNotificationEmail(reminder.title, reminder.body, origin, "en", undefined, [{ label: "Review", url }]);
+  assert.ok(message.text.includes(url) && message.html.includes(url));
+  await db.query("UPDATE event_position_responses SET status='declined' WHERE position_index=0");
+  assert.deepEqual((await notice("in-app")).duty_numbers, [3,5]);
+  console.log("PASS home duty swaps and targeted duty notices");
 } finally {
   await db.end();
 }

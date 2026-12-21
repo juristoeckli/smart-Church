@@ -48,6 +48,7 @@ type NotificationRow = {
   body: string;
   event_id: string | null;
   duty_request: boolean | null;
+  duty_numbers: number[] | null;
   related_contact_id: string | null;
   email_delivery_status: "pending" | "sent" | "delayed" | "delivered" | "bounced" | "complained" | "suppressed" | "failed" | "skipped" | null;
   created_at: Date | string;
@@ -680,7 +681,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           const dutyOrigin = duty?.action_available ? eventStaffMailOrigin(process.env.SMART_CHURCH_WEB_ORIGIN) : null;
           if (dutyOrigin && delivery.duty_request_event_id) {
             actions.push({ label: "Review my duty requests",
-              url: dutyOrigin + "/#services-events/" + delivery.department_id + "/" + delivery.duty_request_event_id + "/duties" });
+              url: dutyOrigin + "/#services-events/" + delivery.department_id + "/" + delivery.duty_request_event_id + "/duties"
+                + (duty?.duty_numbers?.length ? "/" + duty.duty_numbers.join(",") : "") });
           }
           const confirmed = delivery.confirmed_duty_event_id
             ? await loadConfirmedDutyReminder(client, delivery.department_id, delivery.confirmed_duty_event_id, delivery.recipient_user_id, delivery.recipient_language)
@@ -1146,7 +1148,7 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
       const result = await pool!.query<NotificationRow>(
         `SELECT notification.id, notification.kind, COALESCE(duty.title,notification.title) AS title,
                 COALESCE(duty.body,notification.body) AS body, COALESCE(notification.event_id,notification.related_event_id) AS event_id,
-                duty.action_available AS duty_request,notification.related_contact_id,delivery.status AS email_delivery_status,notification.created_at,notification.read_at
+                duty.action_available AS duty_request,duty.duty_numbers,notification.related_contact_id,delivery.status AS email_delivery_status,notification.created_at,notification.read_at
            FROM module_notifications notification
            LEFT JOIN module_notification_email_deliveries delivery ON delivery.notification_id=notification.id
            LEFT JOIN LATERAL (
@@ -1173,7 +1175,7 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
         body: row.body,
         ...(row.event_id ? { eventId: row.event_id } : {}),
         ...(row.related_contact_id ? { contactId: row.related_contact_id } : {}),
-        ...(row.duty_request ? { dutyRequest: true } : {}),
+        ...(row.duty_request ? { dutyRequest: true, dutyNumbers: row.duty_numbers ?? undefined } : {}),
         ...(row.email_delivery_status ? { emailDeliveryStatus: row.email_delivery_status } : {}),
         createdAt: new Date(row.created_at).toISOString(),
         ...(row.read_at ? { readAt: new Date(row.read_at).toISOString() } : {}),

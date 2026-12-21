@@ -1,4 +1,4 @@
-import { servicePlanLinkFromHash } from "../../src/service-plan-link";
+import { servicePlanLinkFromHash, serviceDutyLinkUrl } from "../../src/service-plan-link";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { HomeDutyRequests } from "../../src/HomeDutyRequests";
@@ -62,6 +62,9 @@ async function test() {
   if (targets.some(t => !t?.openDuties || t.departmentId !== site || t.eventId !== eventId) ||
       targets[0].dutyNumbers?.join() !== "1" || targets[1].dutyNumbers?.join() !== "40" || targets[2].dutyNumbers ||
       !document.body.textContent.includes("Welcome · Host · #40")) throw Error("Wrong linked duty");
+  const parse = numbers => servicePlanLinkFromHash(new URL(serviceDutyLinkUrl(location.href, site, eventId, numbers)).hash);
+  if (parse([1,3,5])?.dutyNumbers?.join() !== "1,3,5" || parse([2,2])?.dutyNumbers ||
+      parse([0,2])?.dutyNumbers || !parse(undefined)?.openDuties) throw Error("Incorrect grouped duty link");
   root.unmount();
   document.body.textContent = "PASS home duty swaps";
 }

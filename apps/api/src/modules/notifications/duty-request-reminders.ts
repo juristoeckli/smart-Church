@@ -10,7 +10,7 @@ type Candidate = {
   notification_id: string; department_id: string; event_id: string; recipient_user_id: string; assigned_at: string;
   email: string; language: UserLanguage; title: string; body: string; subject_template: string | null; body_template: string | null;
 };
-type RecheckedCandidate = Candidate & { response_slots: { positionIndex: number; contactId: string; updatedAt: string }[] };
+type RecheckedCandidate = Candidate & { duty_numbers: number[] | null; response_slots: { positionIndex: number; contactId: string; updatedAt: string }[] };
 type Receipt = Pick<Candidate, "event_id" | "recipient_user_id" | "assigned_at"> & { state: "claimed" | "sent" | "uncertain" };
 type ReminderSnapshot = { delayHours: number | null; receipts: Receipt[] };
 
@@ -83,7 +83,7 @@ function candidateSql(checkPromotion: boolean, mode: "scan" | "recheck") {
     SELECT notification.id AS notification_id,notification.department_id,event.id AS event_id,notification.recipient_user_id,
       ${utcTimestamp("duty.assigned_at")} AS assigned_at,trim(account.email) AS email,account.language,
       duty.title,duty.body,template.subject_template,template.body_template
-      ${mode === "recheck" ? ",duty.response_slots" : ""}
+      ${mode === "recheck" ? ",duty.response_slots,duty.duty_numbers" : ""}
     FROM module_notifications notification
     JOIN module_notification_duty_request_settings settings ON settings.department_id=notification.department_id
     JOIN module_notification_email_deliveries initial ON initial.notification_id=notification.id AND initial.status IN ('sent','delivered')
@@ -167,7 +167,8 @@ export async function deliverDutyRequestReminders(pool: Pool, departmentIds: str
         const message = renderNotificationEmail(
           `${prefixes[current.language] ?? prefixes.en}: ${current.title}`, current.body, webOrigin, current.language,
           { subjectTemplate: current.subject_template, bodyTemplate: current.body_template },
-          origin ? [{ label: "Review and respond", url: origin + "/#services-events/" + current.department_id + "/" + current.event_id + "/duties" }] : [],
+          origin ? [{ label: "Review and respond", url: origin + "/#services-events/" + current.department_id + "/" + current.event_id + "/duties"
+            + (current.duty_numbers?.length ? "/" + current.duty_numbers.join(",") : "") }] : [],
         );
         await email.send({ recipientEmail: current.email, ...message }, current.department_id);
         state = "sent";

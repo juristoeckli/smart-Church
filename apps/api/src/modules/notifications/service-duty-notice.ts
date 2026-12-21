@@ -38,6 +38,9 @@ type NoticeAudience = "in-app" | "initial-email" | "unanswered-reminder";
 export function currentServiceDutyNoticeSql(departmentSql: string, eventSql: string, recipientSql: string, audience: NoticeAudience = "in-app") {
   const emailOnly = audience !== "in-app";
   return `SELECT ${noticeTextSql(emailOnly)},e.source_system IS NULL AS action_available
+    ,array_agg(p.ordinal::integer ORDER BY p.ordinal) FILTER (
+      WHERE p.ordinal BETWEEN 1 AND 40 AND COALESCE(p.position->>'churchToolsManaged','false')='false'
+        ${emailOnly ? ` AND ${emailEnabledRole}` : ""}) AS duty_numbers
     ${emailOnly ? ",max(response.updated_at) AS assigned_at" : ""}
     ${audience === "unanswered-reminder" ? `,jsonb_agg(jsonb_build_object(
       'positionIndex',response.position_index,'contactId',response.contact_id,'updatedAt',response.updated_at)
@@ -78,8 +81,8 @@ export async function loadCurrentServiceDutyNotice(
   const event = await client.query("SELECT id FROM service_events WHERE department_id=$1 AND id=$2 FOR SHARE", [departmentId, eventId]);
   if (!event.rowCount) return null;
   await lockServiceDutyEmailRoles(client, departmentId, eventId);
-  const { rows: [notice] } = await client.query<{ title: string; body: string; action_available: boolean }>(
-    `SELECT duty.title,duty.body,duty.action_available FROM (${currentServiceDutyNoticeSql("$1", "$2", "$3", "initial-email")}) duty
+  const { rows: [notice] } = await client.query<{ title: string; body: string; action_available: boolean; duty_numbers: number[] | null }>(
+    `SELECT duty.title,duty.body,duty.action_available,duty.duty_numbers FROM (${currentServiceDutyNoticeSql("$1", "$2", "$3", "initial-email")}) duty
       WHERE $4::uuid IS NULL OR EXISTS (
         SELECT 1 FROM module_notifications notification
         WHERE notification.id=$4 AND notification.department_id=$1 AND (${serviceDutyNoticeEventId})=$2

@@ -19,6 +19,7 @@ type Notification = {
   body: string;
   eventId?: string;
   dutyRequest?: boolean;
+  dutyNumbers?: number[];
   contactId?: string;
   emailDeliveryStatus?: "pending" | "sent" | "delayed" | "delivered" | "bounced" | "complained" | "suppressed" | "failed" | "skipped";
   createdAt: string;
@@ -68,7 +69,7 @@ const emailTemplateKinds: Array<{ kind: EmailTemplateKind; label: string }> = [
 export function NotificationsModule({ departmentId, csrfToken, language, onNavigateEntity }: ModuleContext) {
   const t = (key: string) => moduleTranslation(notificationTranslations, language, key);
   const dutyLink = (notification: Notification) => notification.kind === "service_request" && notification.dutyRequest && notification.eventId
-    ? serviceDutyLinkUrl(window.location.href, departmentId, notification.eventId)
+    ? serviceDutyLinkUrl(window.location.href, departmentId, notification.eventId, notification.dutyNumbers)
     : undefined;
   const format = (key: string, values: Record<string, string>) => Object.entries(values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), t(key));
   const [notifications, setNotifications] = useState<Notification[]>([]);

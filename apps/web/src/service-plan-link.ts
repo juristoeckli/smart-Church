@@ -14,7 +14,7 @@ export function servicePlanLinkFromHash(hash: string) {
   };
 }
 
-function serviceEventUrl(currentUrl: string, departmentId: string, eventId: string, destination: "" | "/attachments" | "/duties" | `/duties/${number}`) {
+function serviceEventUrl(currentUrl: string, departmentId: string, eventId: string, destination: "" | "/attachments" | "/duties" | `/duties/${string}`) {
   const url = new URL(currentUrl);
   url.search = "";
   url.hash = "#services-events/" + departmentId + "/" + eventId + destination;
@@ -25,7 +25,9 @@ export function servicePlanLinkUrl(currentUrl: string, departmentId: string, eve
   return serviceEventUrl(currentUrl, departmentId, eventId, openAttachments ? "/attachments" : "");
 }
 
-export function serviceDutyLinkUrl(currentUrl: string, departmentId: string, eventId: string, dutyNumber?: number) {
-  return serviceEventUrl(currentUrl, departmentId, eventId,
-    dutyNumber && Number.isInteger(dutyNumber) && dutyNumber > 0 && dutyNumber <= 40 ? `/duties/${dutyNumber}` : "/duties");
+export function serviceDutyLinkUrl(currentUrl: string, departmentId: string, eventId: string, target?: number | number[]) {
+  const numbers = Array.isArray(target) ? target : [target];
+  const valid = numbers.length > 0 && numbers.length <= 40 && new Set(numbers).size === numbers.length &&
+    numbers.every(n => typeof n === "number" && Number.isInteger(n) && n > 0 && n <= 40);
+  return serviceEventUrl(currentUrl, departmentId, eventId, valid ? `/duties/${numbers.join(",")}` : "/duties");
 }
