@@ -1500,10 +1500,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   });
 
   // A dedicated preview URL cannot trigger a write against an older server.
-  for (const preview of [true, false]) app.post<{ Params: { id: string }; Body: { throughDate: string; templateGroupId?: string; expectedDates?: string[] } }>(
-    "/api/modules/church-calendar/appointments/:id/registration-groups" + (preview ? "/preview" : ""), { schema: {
+  for (const operation of ["", "/preview", "/selected"]) app.post<{ Params: { id: string }; Body: { throughDate: string; templateGroupId?: string; expectedDates?: string[] } }>(
+    "/api/modules/church-calendar/appointments/:id/registration-groups" + operation, { schema: {
     params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
-    body: { type: "object", additionalProperties: false, required: ["throughDate"], properties: { expectedDates: { type: "array", maxItems: 500, items: { type: "string", maxLength: 39 } }, throughDate: { type: "string", format: "date" }, templateGroupId: { type: "string", format: "uuid" } } },
+    body: { type: "object", additionalProperties: false, required: operation === "/selected" ? ["throughDate", "expectedDates"] : ["throughDate"], properties: { expectedDates: { type: "array", maxItems: 500, items: { type: "string", maxLength: 39 } }, throughDate: { type: "string", format: "date" }, templateGroupId: { type: "string", format: "uuid" } } },
   } }, async (request, reply) => {
     if (!context.pool || !context.isDatabaseReady()) return unavailable(reply);
     if (!context.validateMutation(request, reply)) return reply;
@@ -1570,19 +1570,25 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const { eligible, alreadyLinked, skippedCancelled, skippedInternal } = planCalendarSignupOccurrences(starts, {
         signupGroupId: row.signup_group_id, internalOnly: row.internal_only,
       }, byStart);
-      if (preview) {
+      if (operation === "/preview") {
         await client.query("ROLLBACK");
         return { eligible, alreadyLinked, skippedCancelled, skippedInternal, throughDate };
       }
       const expected = request.body.expectedDates;
-      if (expected && (expected.length !== eligible.length ||
-          eligible.some(({ original, startsAt }, i) => expected[i] !== original + "/" + startsAt))) {
+      const selection = operation === "/selected" ? new Set(expected) : undefined;
+      if (selection && (!selection.size || selection.size !== expected?.length)) {
+        await client.query("ROLLBACK");
+        return responseError(reply, 400, "Select at least one date and include each date only once.");
+      }
+      const planned = selection ? eligible.filter(item => selection.has(item.original + "/" + item.startsAt)) : eligible;
+      if (expected && (expected.length !== planned.length ||
+          planned.some(({ original, startsAt }, i) => expected[i] !== original + "/" + startsAt))) {
         await client.query("ROLLBACK");
         return responseError(reply, 409, "Registration dates changed. Preview the groups again.");
       }
       await client.query("SELECT set_config('smart_church.actor_id',$1,true)", [userId(request)]);
       const createdGroupIds: string[] = [];
-      for (const { original, startsAt } of eligible) {
+      for (const { original, startsAt } of planned) {
         const occurrenceTitle = byStart.get(original)?.overrides.title;
         const title = typeof occurrenceTitle === "string" && occurrenceTitle.trim() ? occurrenceTitle : row.title;
         let groupId: string;
@@ -1609,7 +1615,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         context.realtime.publish("core:groups:changed", departmentId, { action: "registration-group-created" });
       }
       return { created, alreadyLinked, skippedCancelled, skippedInternal, throughDate,
-        generated: eligible.map(({ original, startsAt }, index) => ({ original, startsAt, groupId: createdGroupIds[index] })) };
+        generated: planned.map(({ original, startsAt }, index) => ({ original, startsAt, groupId: createdGroupIds[index] })) };
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
   });

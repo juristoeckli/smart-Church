@@ -634,6 +634,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const appointmentForm = useRef({ scope: visibilityScope });
   if (appointmentForm.current.scope !== visibilityScope) appointmentForm.current = { scope: visibilityScope };
   const saveIssue = appointmentSaveIssue?.form === appointmentForm.current ? appointmentSaveIssue : undefined;
+  const [signupSelection, setSignupSelection] = useState<Set<string>>(new Set());
   type SignupPreview = { eligible: { original: string; startsAt: string }[]; alreadyLinked: number; skippedCancelled: number; skippedInternal: number };
   type GeneratedSignup = { original: string; startsAt: string; groupId: string };
   const [signupGenerationFeedback, setSignupGenerationFeedback] = useState<{ form: { scope: string }; message: string; error?: boolean; preview?: SignupPreview; generated?: GeneratedSignup[] }>();
@@ -1256,13 +1257,15 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     try {
       if (!preview) {
         const plan = await api<SignupPreview>(url + "/preview", { method: "POST", headers: mutationHeaders, body: JSON.stringify(body) });
-        if (appointmentForm.current === form) setSignupGenerationFeedback({ form, preview: plan,
-          message: `${plan.eligible.length} draft groups planned. Skipping ${plan.alreadyLinked} linked, ${plan.skippedCancelled} cancelled and ${plan.skippedInternal} internal occurrences.` });
+        if (appointmentForm.current !== form) return;
+        setSignupSelection(new Set(plan.eligible.map(item => item.original)));
+        setSignupGenerationFeedback({ form, preview: plan,
+          message: `${plan.eligible.length} dates available. Skipping ${plan.alreadyLinked} linked, ${plan.skippedCancelled} cancelled and ${plan.skippedInternal} internal occurrences.` });
         return;
       }
-      const expectedDates = preview.eligible.map(item => item.original + "/" + item.startsAt);
+      const expectedDates = preview.eligible.filter(item => signupSelection.has(item.original)).map(item => item.original + "/" + item.startsAt);
       const result = await api<{ created: number; alreadyLinked: number; skippedCancelled: number; skippedInternal?: number; generated?: GeneratedSignup[] }>(
-        url, { method: "POST", headers: mutationHeaders, body: JSON.stringify({ ...body, expectedDates }) });
+        url + "/selected", { method: "POST", headers: mutationHeaders, body: JSON.stringify({ ...body, expectedDates }) });
       if (appointmentForm.current === form) {
         const message = signupGenerationNotice(language, result);
         setSignupGenerationFeedback({ form, message, generated: result.generated });
@@ -2067,15 +2070,29 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       <div><label>Generate through<input type="date" min={editing.seriesStartsAt.slice(0,10)} max={(() => { const date = new Date(`${editing.seriesStartsAt.slice(0,10)}T00:00:00`); date.setFullYear(date.getFullYear() + 5); return dateInput(date); })()} disabled={busy} value={registrationThrough} onChange={(event) => { setSignupGenerationFeedback(undefined); setRegistrationThrough(event.target.value); }} /></label><button type="button" className="button button-secondary" onClick={() => void generateRegistrationGroups()} disabled={!registrationThrough || busy}><Plus size={14} /> Preview groups</button></div><small>Creates an unpublished group for each occurrence through this date. Signup starts disabled. Up to 500 occurrences are processed.</small>
       {signupFeedback && <small role={signupFeedback.error ? "alert" : "status"}>{signupFeedback.message}</small>}
       {signupFeedback?.preview?.eligible.length ? <div className="wide">
+        <button type="button" className="button button-secondary" disabled={busy}
+          onClick={() => setSignupSelection(new Set(signupFeedback.preview?.eligible.map(item => item.original)))}>Select all dates</button>
+        <button type="button" className="button button-secondary" disabled={busy}
+          onClick={() => setSignupSelection(new Set())}>Clear dates</button>
         <ol style={{maxHeight:200,overflowY:"auto"}} aria-label="Planned registration dates">
           {signupFeedback.preview.eligible.map(({original, startsAt}) => <li key={original}>
+            <label className="church-calendar-check">
+            <input type="checkbox" disabled={busy} checked={signupSelection.has(original)} onChange={event => {
+              const checked = event.target.checked;
+              setSignupSelection(current => {
+                const next = new Set(current);
+                if (checked) next.add(original); else next.delete(original);
+                return next;
+              });
+            }} />
             {startsAt.replace("T"," ").slice(0,16)}
             {original !== startsAt && <small> (moved from {original.replace("T"," ").slice(0,16)})</small>}
+            </label>
           </li>)}
         </ol>
         <p>These groups will be unpublished with public signup disabled.</p>
-        <button type="button" disabled={busy} className="button button-secondary"
-          onClick={() => void generateRegistrationGroups(signupFeedback.preview)}>Create draft groups ({signupFeedback.preview.eligible.length})</button>
+        <button type="button" disabled={busy || !signupSelection.size} className="button button-secondary"
+          onClick={() => void generateRegistrationGroups(signupFeedback.preview)}>Create draft groups ({signupSelection.size})</button>
         <button type="button" disabled={busy} className="button button-secondary" onClick={() => setSignupGenerationFeedback(undefined)}>Cancel preview</button>
       </div> : null}
       {signupFeedback?.generated?.length ? <details open={signupFeedback.generated.length === 1}>

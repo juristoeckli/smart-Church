@@ -384,7 +384,7 @@ try {
     console.log("PASS single occurrence generation, moved dates, extra dates, cancellations, repeat and bulk preview");
     await db.query(`ALTER TABLE church_groups ADD description text, ADD starts_on date, ADD ends_on date;
       CREATE TEMP TABLE group_join_requests(id uuid)`);
-    const signupGroups=(preview=false,expectedDates)=>calendarApp.inject({method:"POST",url:base+"appointments/"+seriesId+"/registration-groups"+(preview?"/preview":""),payload:{throughDate:"2026-12-03",expectedDates}});
+    const signupGroups=(preview=false,expectedDates,selectedOnly=false)=>calendarApp.inject({method:"POST",url:base+"appointments/"+seriesId+"/registration-groups"+(preview?"/preview":selectedOnly?"/selected":""),payload:{throughDate:"2026-12-03",expectedDates}});
     assert.equal((await signupGroups(true)).statusCode,403);
     assert.equal((await signupGroups()).statusCode,403);
     manageGroups=true;
@@ -397,10 +397,14 @@ try {
     assert.equal((await signupGroups(false,dates)).statusCode,409);
     assert.equal((await db.query("SELECT * FROM church_groups WHERE department_id=$1 AND status='draft'",[dept])).rowCount,0);
     const refreshedDates=(await signupGroups(true)).json().eligible.map(({original,startsAt})=>original+"/"+startsAt);
-    const groupsResult=await signupGroups(false,refreshedDates);
+    const movedDates=refreshedDates.filter(date=>date.startsWith(selected+"/"));
+    assert.equal((await signupGroups(false,[],true)).statusCode,400);
+    assert.equal((await signupGroups(false,[...movedDates,...movedDates],true)).statusCode,400);
+    assert.equal((await signupGroups(false,dates,true)).statusCode,409);
+    const groupsResult=await signupGroups(false,movedDates,true);
     assert.equal(groupsResult.statusCode,200,groupsResult.body);
     const drafts=groupsResult.json().generated;
-    assert.equal(drafts.length,3);
+    assert.equal(drafts.length,1);
     assert.equal(groupsResult.json().skippedCancelled,1);
     const movedGroup=drafts.find(group=>group.original===selected);
     assert.equal(movedGroup.startsAt,"2026-12-04T12:30:00");
@@ -408,6 +412,10 @@ try {
       FROM church_groups g JOIN church_calendar_appointment_exceptions e ON e.overrides->>'signupGroupId'=g.id::text
       WHERE e.appointment_id=$1 AND g.id=$2`,[seriesId,movedGroup.groupId]);
     assert.deepEqual(savedGroups.rows,[{status:"draft",public_signup_enabled:false,starts_on:"2026-12-04",service:storedId}]);
+    assert.equal((await signupGroups(false,movedDates,true)).statusCode,409);
+    const remaining=(await signupGroups(true)).json().eligible;
+    assert.deepEqual(remaining.map(item=>item.original),["2026-12-01T10:00:00","2026-12-03T15:00:00"]);
+    assert.equal((await signupGroups()).json().generated.length,2);
     assert.deepEqual((await signupGroups()).json().generated,[]);
     console.log("PASS registration draft links, permission, moved date, disabled signup and existing service preservation");
   } finally { await calendarApp.close(); }

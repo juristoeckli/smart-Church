@@ -278,9 +278,9 @@ async function test() {
       occurrenceEndAt:end,seriesStartsAt:original,seriesEndsAt:end,startsAt:moved,endsAt:end,displayStartsAt:moved,displayEndsAt:end,
       recurrence:{frequency:"daily",interval:1},timeZone:"UTC",canManage:true,tags:[],resourceBookingIds:[],resourceBookings:[],description:"",place:"Hall",url:"",subtitle:""}]);
     if (url.endsWith("/appointments/series/registration-groups/preview")) return Response.json({
-      eligible:[{original,startsAt:moved}],alreadyLinked:0,skippedCancelled:1,skippedInternal:0
+      eligible:[{original,startsAt:moved},{original:day+"T15:00:00",startsAt:day+"T15:00:00"}],alreadyLinked:0,skippedCancelled:1,skippedInternal:0
     });
-    if (url.endsWith("/appointments/series/registration-groups")) {
+    if (url.endsWith("/appointments/series/registration-groups/selected")) {
       if (JSON.parse(options.body).expectedDates.join()!==original+"/"+moved) throw Error("Wrong registration date");
       return Response.json({
       created:1,alreadyLinked:0,skippedCancelled:1,skippedInternal:0,generated:[{original,startsAt:moved,groupId:"draft-group"}]
@@ -354,7 +354,7 @@ async function test() {
   const generateGroups = () => findButton("Preview groups");
   await waitFor(()=>generateGroups() && !generateGroups().disabled);
   generateGroups().click();
-  const createGroups = () => findButton("Create draft groups (1)");
+  const createGroups = () => findButton("Create draft groups (");
   await waitFor(()=>createGroups());
   if (!document.querySelector('[aria-label="Planned registration dates"]').textContent.includes("moved from "+day+" 08:00")) throw Error("Missing original date");
   findButton("Cancel preview").click();
@@ -362,6 +362,13 @@ async function test() {
   if (!signup()) throw Error("Preview cancellation changed the registration");
   generateGroups().click();
   await waitFor(()=>createGroups());
+  if (!createGroups().textContent.includes("(2)")) throw Error("Missing selected dates");
+  findButton("Clear dates").click();
+  await waitFor(()=>createGroups().disabled);
+  findButton("Select all dates").click();
+  await waitFor(()=>createGroups().textContent.includes("(2)"));
+  document.querySelectorAll('[aria-label="Planned registration dates"] input')[1].click();
+  await waitFor(()=>createGroups().textContent.includes("(1)"));
   createGroups().click();
   const draftLink = () => [...document.querySelectorAll("summary")].find(s=>s.textContent.includes("Draft registration groups (1)"))?.parentElement;
   await waitFor(()=>draftLink()?.textContent.includes(day + " 11:00"));
