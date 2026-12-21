@@ -262,7 +262,7 @@ async function check() {
     { name: "Video", contactId: "Lee", responseStatus: "accepted" }
   ] };
   root.render(<ServiceStaffEmail key="confirmed" event={confirmed} events={[confirmed]} contacts={contacts}
-    confirmedOnly initialEventIds={["Second"]} rosterMatches={(_, item, index) => index < 2}
+    dutyScope="accepted" initialEventIds={["Second"]} rosterMatches={(_, item, index) => index < 2}
     departmentId="site" csrfToken="" />);
   await tick();
   if (!document.body.innerText.includes("Only selected confirmed duties") || !document.body.innerText.includes("Lee Example · Audio")
@@ -276,6 +276,21 @@ async function check() {
   const guarded = requests.at(-1)?.eventStaff.pendingDuties;
   if (guarded?.length !== 1 || guarded[0].index !== 0 || guarded[0].expectedResponse !== "accepted")
     throw Error("Confirmed duty missing response guard");
+  root.render(<ServiceStaffEmail key="mixed" event={confirmed} events={[confirmed]} contacts={contacts}
+    dutyScope="mixed" initialEventIds={["Second"]} rosterMatches={(_, item, index) => index < 2}
+    departmentId="site" csrfToken="" />);
+  await tick();
+  if (!document.body.innerText.includes("Only selected pending and confirmed duties") || document.body.innerText.includes("Video") ||
+      document.querySelectorAll(".event-staff-email-recipients input").length !== 1) throw Error("Mixed recipient scope");
+  document.querySelector(".event-staff-email-recipients input").click();
+  await tick();
+  for (const field of document.querySelectorAll("input[required],textarea[required]")) input(field, "Team update");
+  await tick();
+  document.querySelector('button[type="submit"]').click();
+  await tick();
+  const mixedDuties = requests.at(-1)?.eventStaff.pendingDuties;
+  if (mixedDuties?.length !== 2 || mixedDuties[0].expectedResponse !== "accepted" || mixedDuties[1].expectedResponse ||
+      mixedDuties.map(role => role.name).join() !== "Audio,Band") throw Error("Wrong mixed duty guard");
   const duplicate = { ...events[1], positions: [...events[1].positions, { name: "Band", contactId: "Lee" }] };
   root.render(<ServiceStaffEmail key="separate" event={duplicate} events={[duplicate, events[0]]} contacts={contacts}
     pendingOnly initialEventIds={["Second", "First"]} rosterMatches={position => position.contactId === "Lee"}

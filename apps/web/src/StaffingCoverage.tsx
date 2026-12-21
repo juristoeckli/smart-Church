@@ -127,7 +127,7 @@ function pendingBatches<T extends { event: ServiceEvent; contactId?: string }>(r
   return batches;
 }
 
-export type PendingDraft = (slots: { event: ServiceEvent; index: number }[], response?: "pending" | "accepted") => void;
+export type PendingDraft = (slots: { event: ServiceEvent; index: number }[], response?: "pending" | "accepted" | "mixed") => void;
 
 export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, onPendingDraft }: {
   onPendingDraft?: PendingDraft;
@@ -166,8 +166,15 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
     it: ["Ultimo promemoria del turno confermato", "Confermato · promemoria inviato", "Confermato · nessun promemoria visibile", "Confermato · evento importato"],
   }[getActiveLanguage()];
   const confirmedReport = ["Confirmed", "confirmedSent", "confirmedMissing", "confirmedExternal"].includes(filter);
-  const lineup = confirmedReport || filter === "all" || filter === "Assigned";
-  const statuses = new Map([["all", allPositions], ["Confirmed", columns[6]], ["Assigned", columns[7]], ["Unfilled", columns[3]], ["Declined", columns[4]], ["Requested", columns[5]],
+  const mixed = filter === "mixed";
+  const [combined, selectCombined, reviewCombined] = {
+    en: ["Pending and confirmed", "Select all linked duties", "Review email for selected duties"],
+    de: ["Angefragt und bestätigt", "Alle verknüpften Dienste auswählen", "E-Mail für ausgewählte Dienste prüfen"],
+    fr: ["En attente et confirmés", "Sélectionner tous les services liés", "Vérifier le courriel pour les services sélectionnés"],
+    it: ["In attesa e confermati", "Seleziona tutti i turni collegati", "Verifica email per i turni selezionati"],
+  }[getActiveLanguage()];
+  const lineup = mixed || confirmedReport || filter === "all" || filter === "Assigned";
+  const statuses = new Map([["all", allPositions], ["mixed", combined], ["Confirmed", columns[6]], ["Assigned", columns[7]], ["Unfilled", columns[3]], ["Declined", columns[4]], ["Requested", columns[5]],
     ["confirmedSent", confirmedSent], ["confirmedMissing", confirmedMissing], ["confirmedExternal", confirmedExternal],
     ["sent", sent], ["missing", missing], ["external", external]]);
   const pendingReport = ["Requested", "sent", "missing", "external"].includes(filter);
@@ -177,7 +184,9 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
       if (!label) return [];
       const reminder = row.event.importedFrom ? "external" : role.unansweredReminderAt ? "sent" : "missing";
       const confirmation = row.event.importedFrom ? "confirmedExternal" : role.confirmedReminderAt ? "confirmedSent" : "confirmedMissing";
-      if (confirmedReport) {
+      if (mixed) {
+        if (role.status !== "Confirmed" && role.status !== "Requested") return [];
+      } else if (confirmedReport) {
         if (role.status !== "Confirmed" || (filter !== "Confirmed" && filter !== confirmation)) return [];
       } else if (pendingReport) {
         if (role.status !== "Requested" || (filter !== "Requested" && filter !== reminder)) return [];
@@ -186,7 +195,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
       } else if (filter !== "all" && role.status !== filter) return [];
       return [{
         event: row.event, index: role.index, status: role.status,
-        mailable: (pendingReport || confirmedReport) && Boolean(onPendingDraft && role.contactId),
+        mailable: (mixed || pendingReport || confirmedReport) && Boolean(onPendingDraft && role.contactId),
         assignee: role.assignee, contactId: role.contactId,
         roleId: lineup || role.status === "Requested" ? undefined : editableRole(row.event, role.index),
         token: JSON.stringify([role.index, role.name, role.status, row.event.positions?.[role.index]?.contactId]),
@@ -298,7 +307,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
     {canDraft && <div className="staffing-roster-tools">
       <button type="button" className="button button-secondary" disabled={selected.length === mailable.length}
         onClick={() => setChoices(new Map(mailable.map(row => [selectionKey(row), row.token])))}>
-        {confirmedReport ? ({ en: "Select all linked confirmations", de: "Alle verknüpften Zusagen auswählen", fr: "Sélectionner toutes les confirmations liées", it: "Seleziona tutte le conferme collegate" })[getActiveLanguage()] : selectRequests} ({mailable.length})
+        {mixed ? selectCombined : confirmedReport ? ({ en: "Select all linked confirmations", de: "Alle verknüpften Zusagen auswählen", fr: "Sélectionner toutes les confirmations liées", it: "Seleziona tutte le conferme collegate" })[getActiveLanguage()] : selectRequests} ({mailable.length})
       </button>
       {batches.length > 1 && <label>{batchLabel}
         <select value={batches.findIndex(batch => batch.rows.length === selected.length &&
@@ -317,8 +326,8 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
         onClick={() => setChoices(new Map())}>{clear}</button>
       <span role="status">{peopleLabel} · {selectedPeople.size} · {eventLabel} · {selectedDates.size}{draftLimit && " · " + limitLabel}</span>
       <button type="button" className="button button-secondary"
-        disabled={!selected.length || draftLimit} onClick={() => onPendingDraft?.(selected, confirmedReport ? "accepted" : "pending")}>
-      {confirmedReport ? ({ en: "Review email for confirmed staff", de: "E-Mail für bestätigte Mitarbeitende prüfen", fr: "Vérifier le courriel aux équipiers confirmés", it: "Verifica email per i collaboratori confermati" })[getActiveLanguage()] : ({ en: "Review email for selected requests", de: "E-Mail für ausgewählte Anfragen prüfen", fr: "Vérifier le courriel pour les demandes sélectionnées", it: "Verifica email per le richieste selezionate" })[getActiveLanguage()]} ({selected.length})
+        disabled={!selected.length || draftLimit} onClick={() => onPendingDraft?.(selected, mixed ? "mixed" : confirmedReport ? "accepted" : "pending")}>
+      {mixed ? reviewCombined : confirmedReport ? ({ en: "Review email for confirmed staff", de: "E-Mail für bestätigte Mitarbeitende prüfen", fr: "Vérifier le courriel aux équipiers confirmés", it: "Verifica email per i collaboratori confermati" })[getActiveLanguage()] : ({ en: "Review email for selected requests", de: "E-Mail für ausgewählte Anfragen prüfen", fr: "Vérifier le courriel pour les demandes sélectionnées", it: "Verifica email per le richieste selezionate" })[getActiveLanguage()]} ({selected.length})
       </button>
     </div>}
     {selectable && <>

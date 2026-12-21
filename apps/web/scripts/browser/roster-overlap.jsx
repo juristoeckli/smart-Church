@@ -313,6 +313,14 @@ async function check() {
   bulkButton("Print selected positions").click();
   if (!reportHtml.includes("Last confirmed duty reminder") || reportHtml.includes("Late") || reportHtml.includes("Imported"))
     throw Error("Wrong confirmed reminder print");
+  requestFilter.value = "mixed";
+  requestFilter.dispatchEvent(new Event("change", { bubbles: true }));
+  await pause();
+  bulkButton("Select all linked duties").click();
+  await pause();
+  bulkButton("Review email for selected duties").click();
+  if (approvedDraft.response !== "mixed" || approvedDraft.slots.length !== 4 ||
+      approvedDraft.slots.map(s => s.index).join() !== "0,1,0,1") throw Error("Wrong combined roster scope");
   const opening = { name: "Audio", staffingRoleId: "sound", canEditAssignment: true, category: "Tech" };
   const declinedSlot = { ...opening, contactId: "person", responseStatus: "declined" };
   const vacancies = [{ ...early, positions: [declinedSlot, opening] }, { ...both[1], positions: [declinedSlot, opening] },

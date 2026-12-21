@@ -67,17 +67,22 @@ function eventLabel(event: ServiceEvent) {
   return `${event.eventDate} · ${event.title}${event.isAllDay ? " · All day" : ` · ${event.startTime}`}`;
 }
 
-export function ServiceStaffEmail({ reminderRef, event, events, contacts, departmentId, csrfToken, agendaRequestId, initialEventIds, rosterMatches, pendingOnly: rosterPending, confirmedOnly, fromEditor }: {
+export function ServiceStaffEmail({ reminderRef, event, events, contacts, departmentId, csrfToken, agendaRequestId, initialEventIds, rosterMatches, pendingOnly, dutyScope, fromEditor }: {
   reminderRef?: Ref<(slots: Set<number>) => void>;
   rosterMatches?: (position: ServicePosition, event: ServiceEvent, index: number) => boolean;
   pendingOnly?: boolean;
-  confirmedOnly?: boolean;
+  dutyScope?: "pending" | "accepted" | "mixed";
   event: ServiceEvent; events: ServiceEvent[]; contacts: Contact[]; departmentId: string; csrfToken: string; agendaRequestId?: number; initialEventIds?: readonly string[]; fromEditor?: boolean;
 }) {
   const [reminder, setReminder] = useState<{
     filters: string[]; slots: Set<string>; selected: string[]; dates: Map<string, string[]>; includeDuties: boolean;
   }>();
-  const scopedDuties = confirmedOnly || rosterPending || Boolean(reminder);
+  const confirmedOnly = dutyScope === "accepted";
+  const mixed = dutyScope === "mixed";
+  const rosterPending = pendingOnly || dutyScope === "pending";
+  const scopedDuties = mixed || confirmedOnly || rosterPending || Boolean(reminder);
+  const mixedLabel = { en: "Only selected pending and confirmed duties", de: "Nur ausgewählte angefragte und bestätigte Dienste",
+    fr: "Services en attente et confirmés sélectionnés uniquement", it: "Solo turni selezionati in attesa e confermati" }[getActiveLanguage()];
   const confirmedLabel = { en: "Only selected confirmed duties", de: "Nur ausgewählte bestätigte Dienste",
     fr: "Services confirmés sélectionnés uniquement", it: "Solo turni confermati selezionati" }[getActiveLanguage()];
   const [selectedEventIds, setSelectedEventIds] = useState<string[]>(() => initialEventIds ? [...initialEventIds] : [event.id]);
@@ -125,6 +130,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   const matchPosition = reminder
     ? (role: ServicePosition, item: ServiceEvent, index: number) =>
         reminder.slots.has(slotKey(item, index)) && (role.responseStatus ?? role.sourceResponseStatus ?? "pending") === "pending"
+    : mixed ? (role: ServicePosition, item: ServiceEvent, index: number) => Boolean(rosterMatches?.(role, item, index))
     : confirmedOnly ? (role: ServicePosition, item: ServiceEvent, index: number) =>
       (role.responseStatus ?? role.sourceResponseStatus) === "accepted" && Boolean(rosterMatches?.(role, item, index))
     : rosterPending || limitToRoster ? rosterMatches : undefined;
@@ -220,8 +226,8 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   const included = (slot: typeof assignments[number]) => !excludedSlots.has(slotKey(slot.event, slot.index));
   const needsDuty = scopedDuties && personIds.some(id => eventChoices.get(id)?.some(eventId =>
     !pendingByDate.get(dateKey(id, eventId))?.some(included)));
-  const pendingDuties = scopedDuties ? assignments.filter(included).flatMap(({ event, index, contactId, name }) =>
-    eventChoices.get(contactId)?.includes(event.id) ? [{ eventId: event.id, index, contactId, name, ...(confirmedOnly ? { expectedResponse: "accepted" } : {}) }] : []) : undefined;
+  const pendingDuties = scopedDuties ? assignments.filter(included).flatMap(({ event, index, contactId, name, response }) =>
+    eventChoices.get(contactId)?.includes(event.id) ? [{ eventId: event.id, index, contactId, name, ...(confirmedOnly || (mixed && response === "accepted") ? { expectedResponse: "accepted" } : {}) }] : []) : undefined;
   const recipientEvents = matchPosition || personIds.some(id => dateChoices.has(id))
     ? personIds.map(contactId => ({ contactId, eventIds: eventChoices.get(contactId)! })) : undefined;
   const datePrompt = ({
@@ -544,7 +550,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   useImperativeHandle(reminderRef, () => (indices: Set<number>) => {
     const details = composer.current;
     if (!details) return;
-    if (!busy && !confirmedOnly && !rosterPending && !rosterMatches) {
+    if (!busy && !mixed && !confirmedOnly && !rosterPending && !rosterMatches) {
       const slots = new Set<string>();
       const ids = new Set<string>();
       const activeIds = new Set(contacts.filter(person => !person.archivedAt).map(person => person.id));
@@ -606,7 +612,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
           setPreview(undefined); setStatus(""); setError("");
         }}>{({ en: "Restore previous selection", de: "Vorherige Auswahl wiederherstellen",
           fr: "Rétablir la sélection précédente", it: "Ripristina selezione precedente" })[getActiveLanguage()]}</button>}
-        {scopedDuties && <p>{confirmedOnly ? confirmedLabel : ({ en: "Only selected pending duties", de: "Nur ausgewählte offene Anfragen", fr: "Demandes en attente sélectionnées uniquement", it: "Solo richieste in attesa selezionate" })[getActiveLanguage()]}</p>}
+        {scopedDuties && <p>{mixed ? mixedLabel : confirmedOnly ? confirmedLabel : ({ en: "Only selected pending duties", de: "Nur ausgewählte offene Anfragen", fr: "Demandes en attente sélectionnées uniquement", it: "Solo richieste in attesa selezionate" })[getActiveLanguage()]}</p>}
         {rosterMatches && !scopedDuties && <label>
           <input type="checkbox" checked={limitToRoster} onChange={change => {
             setLimitToRoster(change.target.checked);
@@ -765,7 +771,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
                 </label>
                 {showSlots && slots.map(slot => {
                   const key = slotKey(slot.event, slot.index);
-                  const duty = [slot.category, slot.name, "#" + (slot.index + 1)].filter(Boolean).join(" · ");
+                  const duty = [slot.category, slot.name, "#" + (slot.index + 1), mixed && labels[slot.response === "accepted" ? 3 : 4]].filter(Boolean).join(" · ");
                   return <label key={key}><input type="checkbox" disabled={!dates.includes(eventId)}
                     aria-label={[name, label, duty].join(" · ")} checked={included(slot)}
                     onChange={change => {
@@ -808,7 +814,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
         })[getActiveLanguage()]}</label>}
         <label><input type="checkbox" checked={includeDuties} onChange={change => {
           setIncludeDuties(change.currentTarget.checked); setPreview(undefined);
-        }} /> {confirmedOnly ? confirmedLabel : scopedDuties ? ({
+        }} /> {mixed ? mixedLabel : confirmedOnly ? confirmedLabel : scopedDuties ? ({
           en: "Include only the selected unanswered duties",
           de: "Nur ausgewählte unbeantwortete Dienstanfragen einfügen",
           fr: "Inclure uniquement les demandes sélectionnées sans réponse",
@@ -824,7 +830,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
         }} /> {translate("events.staffMailIncludeSongList")}</label>
       </fieldset>
       {needsDate && <p role="alert">{datePrompt}</p>}
-      {needsDuty && <p role="alert">{confirmedOnly ? ({ en: "Select a confirmed duty for each date.", de: "Für jeden Termin einen bestätigten Dienst auswählen.", fr: "Sélectionnez un service confirmé par date.", it: "Seleziona un turno confermato per data." })[getActiveLanguage()] : ({
+      {needsDuty && <p role="alert">{mixed ? ({ en: "Select a duty for each date.", de: "Pro Termin einen Dienst auswählen.", fr: "Sélectionnez un service par date.", it: "Seleziona un turno per data." })[getActiveLanguage()] : confirmedOnly ? ({ en: "Select a confirmed duty for each date.", de: "Für jeden Termin einen bestätigten Dienst auswählen.", fr: "Sélectionnez un service confirmé par date.", it: "Seleziona un turno confermato per data." })[getActiveLanguage()] : ({
         en: "Choose at least one pending duty for each selected date in the recipient review.",
         de: "Wähle in der Empfängerliste für jeden ausgewählten Termin mindestens eine offene Anfrage.",
         fr: "Choisissez au moins un service en attente pour chaque date sélectionnée dans la liste des destinataires.",
