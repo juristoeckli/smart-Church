@@ -128,6 +128,15 @@ async function check() {
   filterSongs("");
   chooseRole("");
   await waitFor(() => document.querySelectorAll("ol li").length === 2);
+  button("Any warning (1)").click();
+  await waitFor(()=>document.querySelectorAll("ol li").length===1);
+  button("Export songs").click();
+  const flaggedCsv = await blob.text();
+  if (!flaggedCsv.includes("Reprise") || /Opening|Private/.test(flaggedCsv)) throw Error("Overrun missing from combined song review");
+  button("No warnings (1)").click();
+  await waitFor(()=>document.querySelector("ol").textContent.includes("Opening"));
+  button("Print song list").click();
+  if (!printed.includes("No warnings") || !printed.includes("Opening") || printed.includes("Reprise")) throw Error("Incorrect clear song print");
   button("Over scheduled time (1)").click();
   await waitFor(()=>document.querySelectorAll("ol li").length===1);
   const reprise = {...cue,agendaItemId:"reprise"};
@@ -138,12 +147,18 @@ async function check() {
   let catalogTarget;
   root.render(<EventSongSequence key="review" title="Sunday" context="Church" departmentId="demo"
     timeAt={()=>"10:00"} openSong={(id,version,item)=>{catalogTarget={id,version,item};}} songs={[timedSong,{id:"new",title:"New song",active:true,arrangements:[]}]}
-    plan={[cue,{...cue,arrangementUnavailable:true},{title:"New",songId:"new"},{title:"Hidden",songId:"new",songRestricted:true}]} />);
+    plan={[{...cue,durationMinutes:5},{...cue,arrangementUnavailable:true},{title:"New",songId:"new"},{title:"Hidden",songId:"new",songRestricted:true}]} />);
   await waitFor(()=>!button("Export songs") && document.querySelector("summary"));
   document.querySelector("summary").click();
   await waitFor(()=>button("Missing key (1)"));
   if (!button("Missing tempo (1)") || !button("Missing time signature (1)") || !button("Unavailable arrangement (1)"))
     throw Error("Wrong arrangement and default field counts");
+  button("Any warning (2)").click();
+  await waitFor(()=>document.querySelectorAll("ol li").length===2);
+  button("Export songs").click();
+  const reviewCsv = await blob.text();
+  if (reviewCsv.includes("Hidden") || !reviewCsv.includes("Selected arrangement unavailable") ||
+      reviewCsv.split("New song").length !== 2) throw Error("Duplicate warnings or restricted cue in combined review");
   button("Missing key (1)").click();
   await waitFor(()=>document.querySelectorAll("ol li").length===1);
   button("Export songs").click();

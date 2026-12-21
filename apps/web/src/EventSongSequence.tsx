@@ -71,7 +71,8 @@ const reviewLabels = {
   it: ["Controllo brani", "Tonalità mancante", "Tempo mancante", "Metro mancante", "Arrangiamento non disponibile", "Durata superata"],
 };
 const checks = ["key", "tempo", "meter", "unavailable", "overrun"] as const;
-type SongCheck = typeof checks[number];
+const reviewFilters = [...checks, "flagged", "clear"] as const;
+type SongCheck = typeof reviewFilters[number];
 
 export function EventSongSequence({ onShowCue, plan, viewerContactId, positions = [], songs, timeAt, openSong, title, context, contacts = [], openPerson, departmentId, localFiles, importedFiles }: {
   departmentId: string;
@@ -93,7 +94,13 @@ export function EventSongSequence({ onShowCue, plan, viewerContactId, positions 
   const [roleFilter, setRoleFilter] = useState("");
   const [roleLabel, allRoles, myRoles] = roleLabels[getActiveLanguage()];
   const [review, setReview] = useState<SongCheck>();
-  const [reviewTitle, ...checkLabels] = reviewLabels[getActiveLanguage()];
+  const [reviewTitle, ...individualLabels] = reviewLabels[getActiveLanguage()];
+  const checkLabels = [...individualLabels, ...{
+    en: ["Any warning", "No warnings"],
+    de: ["Mit Warnungen", "Ohne Warnungen"],
+    fr: ["Avec avertissements", "Sans avertissement"],
+    it: ["Con avvisi", "Senza avvisi"],
+  }[getActiveLanguage()]];
   const [search, setSearch] = useState("");
   const [placeholder, noResults] = searchLabels[getActiveLanguage()];
   const [expanded, setExpanded] = useState(false);
@@ -159,12 +166,13 @@ export function EventSongSequence({ onShowCue, plan, viewerContactId, positions 
       meter: !unavailable && !fields.meter?.trim(), unavailable, overrun: Boolean(overrun),
     };
     const warnings = checks.flatMap((key, i) => flags[key] && key !== "overrun" ? [checkLabels[i]] : []);
-    return { ...entry, checks: flags, warnings };
+    const flagged = checks.some(check => flags[check]);
+    return { ...entry, checks: { ...flags, flagged, clear: !flagged }, warnings };
   });
   const entries = review ? reviewed.filter(entry => entry.checks[review]) : reviewed;
   const subset = entries.length < selections.length;
   const scope = subset || review ? [translate("events.agendaSongs"), entries.length + " / " + selections.length,
-    review && checkLabels[checks.indexOf(review)]].filter(Boolean).join(" ") : "";
+    review && checkLabels[reviewFilters.indexOf(review)]].filter(Boolean).join(" ") : "";
   const fileLabel = subset ? translate("events.agendaSongs") + "-" + entries.length + "-of-" + selections.length : translate("events.agendaSongs");
   function songTable() {
     const rows = entries.map(({ item, index, song, arrangement, warnings, overrun, people, length, order }) => ({
@@ -255,9 +263,9 @@ export function EventSongSequence({ onShowCue, plan, viewerContactId, positions 
     </label>}
     {expanded && <input type="search" aria-label={placeholder} placeholder={placeholder}
       value={search} onChange={event => setSearch(event.currentTarget.value)} />}
-    {expanded && (review || reviewed.some(entry => checks.some(check => entry.checks[check]))) &&
+    {expanded && (review || reviewed.some(entry => entry.checks.flagged)) &&
       <div className="form-actions" role="group" aria-label={reviewTitle}>
-        {checks.map((check, index) => {
+        {reviewFilters.map((check, index) => {
           const count = reviewed.filter(entry => entry.checks[check]).length;
           if (!count && check !== review) return null;
           return <button key={check} type="button" aria-pressed={review === check}
