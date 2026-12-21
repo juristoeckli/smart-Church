@@ -93,14 +93,14 @@ function EventAgendaMapping({ source, targets, draft, onCopy, from, to }: {
     const names = new Set<string>();
     for (const name of effectiveServicePlanRoles(original)) {
       const selected = mapping.get(roleKey(name));
-      if (selected && targets.includes(selected)) names.add(selected);
+      if (selected && (targets.includes(selected) || selected === roles.get(roleKey(name)))) names.add(selected);
     }
     if (!names.size) return [item];
     const responsiblePositions = [...names];
     return [{ ...item, responsiblePositions, ...(names.size === 1 ? { position: responsiblePositions[0] } : {}) }];
   });
   return <>
-    {roles.size > 0 && targets.length > 0 && <details className="agenda-role-mapping">
+    {roles.size > 0 && <details className="agenda-role-mapping">
       <summary>{heading} ({mapping.size}/{roles.size})</summary>
       <button type="button" className="button button-quiet" disabled={![...roles.keys()].some(key => matches.has(key) && !mapping.has(key))}
         onClick={() => {
@@ -121,6 +121,9 @@ function EventAgendaMapping({ source, targets, draft, onCopy, from, to }: {
           setMapping(next);
         }}>
           <option value="">{skip}</option>
+          {!matches.has(key) && name.length <= 80 && <option value={name}>
+            {({ en: "Keep for staffing review", de: "Für die Dienstplanung behalten", fr: "Conserver pour la planification", it: "Mantieni per la pianificazione" })[getActiveLanguage()]} · {name}
+          </option>}
           {targets.map(target => <option key={target} value={target} data-no-translate>{target}</option>)}
         </select>
       </label>)}

@@ -1,5 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { MissingRunSheetRoles } from "../../src/MissingRunSheetRoles";
 import { EventAgendaGroupNotes } from "../../src/EventAgendaGroupNotes";
 import { SongTimingReview, servicePlanArrangementPatch, servicePlanSongPatch } from "../../src/WorshipArrangementDuration";
 import { PersonalRunSheets, LiveRunSheet } from "../../src/LiveRunSheet";
@@ -328,6 +329,48 @@ async function check() {
   button("Undo agenda copy").click();
   if (copied.at(-1).title !== "Later edit" || copied[0].notes !== "Keep")
     throw Error("Replacement undo must restore the latest draft even after choosing a new source");
+  const roleSource = { ...source, timePlan: [
+    { title: "Start", position: "audio", responsibleContactIds: ["private"], notes: "private" },
+    { title: "Finish", responsiblePositions: ["Audio", "Band", "Skip"] },
+    { title: "Hidden", songRestricted: true, position: "Secret" },
+  ] };
+  root.render(<CopyEventAgenda key="role-test" events={[roleSource]} date={source.eventDate} today={source.eventDate}
+    formatTime={e => e.startTime} onCopy={items => { copied = items; }} />);
+  await waitFor(() => document.querySelector("select") && !button("Undo agenda copy") && !button("Redo agenda copy"));
+  selectSource("one");
+  await waitFor(() => document.querySelector(".agenda-role-mapping"));
+  const roleChoices = document.querySelectorAll(".agenda-role-mapping select");
+  if (roleChoices.length !== 3 || [...roleChoices].some(el => el.value)) throw Error("Copy changed default role exclusions");
+  for (const el of [...roleChoices].slice(0, 2)) {
+    el.selectedIndex = 1;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => el.value);
+  }
+  await waitFor(() => document.querySelector(".agenda-role-mapping summary").textContent.includes("2/3"));
+  button("Replace draft agenda").click();
+  if (copied.length !== 2 || copied[0].position !== "Audio" || copied[1].responsiblePositions.join() !== "Audio,Band" ||
+      /private|Skip|Secret/.test(JSON.stringify(copied))) throw Error("Wrong roster carry-over " + JSON.stringify(copied));
+  const existingSlot = { name: "Video", contactId: "keep" };
+  const catalogRoles = [{ id: "first", name: "Audio", category: "Music" },
+    { id: "second", name: "Audio", category: "Tech", onlyAssignFromGroups: true }];
+  let roster = [existingSlot];
+  function reviewRoles(positions) {
+    root.render(<MissingRunSheetRoles plan={copied} positions={positions} catalog={{ roles: catalogRoles }}
+      onChange={next => { roster = next; }} />);
+  }
+  reviewRoles(Array(40).fill(existingSlot));
+  await waitFor(() => button("Tech")?.disabled);
+  reviewRoles(roster);
+  await waitFor(() => !button("Tech").disabled);
+  button("Tech").click();
+  if (roster.length !== 2 || roster[0] !== existingSlot || roster[1].staffingRoleId !== "second" ||
+    !roster[1].onlyAssignFromGroups || roster[1].contactId || roster[1].category !== "Tech") throw Error("Incorrect role catalog link");
+  reviewRoles(roster);
+  await waitFor(() => !button("Tech"));
+  button("Add vacant position").click();
+  if (roster.length !== 3 || roster[2].name !== "Band" || roster[2].staffingRoleId) throw Error("Incorrect vacant role");
+  reviewRoles(roster);
+  await waitFor(() => !button("Add vacant position"));
   root.render(<Fixture />);
   await waitFor(() => button("Export my view") && !button("Export my view").disabled);
   const filter = [...document.querySelectorAll("label")].find(el => el.textContent.includes("Only items with notes"));

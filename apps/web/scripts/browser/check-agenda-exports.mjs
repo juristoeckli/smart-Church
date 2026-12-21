@@ -13,6 +13,7 @@ const browser = process.env.CHROME_PATH || (process.platform === "win32"
 for (const [entry, expected] of [
   ["insert-template-items.jsx", "template insertion"],
   ["agenda-exports.jsx", "agenda exports"],
+  ["agenda-role-copy.jsx", "agenda role copy"],
   ["staffing-comparison.jsx", "staffing comparison"],
   ["service-recurrence.jsx", "service recurrence"],
   ["series-staffing.jsx", "series staffing"],

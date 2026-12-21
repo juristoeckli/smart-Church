@@ -1,0 +1,59 @@
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { ServicesEvents } from "../../src/ServicesEvents";
+
+const target = { id: "target", title: "Service", eventDate: "2099-05-10", kind: "service", location: "Hall",
+  rosterRevision: "123.000001", startTime: "10:00", endTime: "11:00", isAllDay: false, assetIds: [],
+  positions: [{ name: "Video", guestAssigneeName: "Guest" }], timePlan: [] };
+const source = { ...target, id: "source", title: "Earlier", startTime: "08:00", endTime: "09:00",
+  positions: [{ name: "Audio", contactId: "private" }],
+  timePlan: [{ title: "Opening", durationMinutes: 5, position: "Audio", notes: "private", responsibleContactIds: ["private"] }] };
+const writes = [];
+window.fetch = async (url, options) => {
+  if (options?.method && options.method !== "GET") {
+    writes.push([url, JSON.parse(options.body)]);
+    return Response.json({ error: "Captured" }, { status: 400 });
+  }
+  if (url === "/api/events") return Response.json([target, source]);
+  if (url === "/api/events/staffing-roles") return Response.json({ roles: [{ id: "sound", category: "Tech", name: "Audio" }] });
+  if (url === "/api/events/target") return Response.json(target);
+  return Response.json([]);
+};
+const root = createRoot(document.getElementById("root"));
+root.render(<ServicesEvents accountId="manager" departmentId="site" departmentLocation="Hall" departmentTimeZone="Europe/Zurich"
+  contacts={[]} canManage csrfToken="test" onNotice={() => {}} />);
+async function waitFor(find) {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const result = find();
+    if (result) return result;
+    await new Promise(resolve => setTimeout(resolve, 30));
+  }
+  throw Error("Missing " + find + " " + document.body.innerText.slice(-240));
+}
+const button = label => [...document.querySelectorAll("button")].find(el => el.textContent.includes(label));
+function choose(input, value) {
+  input.value = value;
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+async function test() {
+  (await waitFor(() => document.querySelector('button[aria-label="Edit Service"]'))).click();
+  choose(await waitFor(() => document.querySelector(".service-agenda-copy select")), "source");
+  choose(await waitFor(() => document.querySelector(".agenda-role-mapping select")), "Audio");
+  await waitFor(() => document.querySelector(".agenda-role-mapping summary").textContent.includes("1/1"));
+  (await waitFor(() => button("Replace draft agenda"))).click();
+  const add = await waitFor(() => button("Add vacant position"));
+  const form = add.form;
+  add.click();
+  await waitFor(() => form.querySelectorAll(".service-position-row").length === 2);
+  if (writes.length) throw Error("Draft sent a request before save");
+  form.requestSubmit();
+  await waitFor(() => writes.length);
+  const [url, payload] = writes[0];
+  if (writes.length !== 1 || url !== "/api/events/target" || payload.positions.length !== 2 ||
+    payload.positions[0].guestAssigneeName !== "Guest" || payload.positions[1].staffingRoleId !== "sound" ||
+    payload.positions[1].category !== "Tech" || payload.positions[1].contactId || payload.timePlan[0].position !== "Audio" ||
+    JSON.stringify(payload).includes("private")) throw Error("Incorrect draft " + JSON.stringify(payload));
+  root.unmount();
+  document.body.textContent = "PASS agenda role copy";
+}
+test().catch(error => { document.body.textContent = String(error); });
