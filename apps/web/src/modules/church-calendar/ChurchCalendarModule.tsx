@@ -1675,6 +1675,10 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     || ((canManageCalendarResources || canBookSavedPersonalOccurrence) && editing?.resourceWindow && editing.resourceWindow.endsAt > editing.resourceWindow.startsAt)) {
     sections.push("Resources");
   }
+  const linkedOccurrences = editing?.recurrence && onNavigateEntity ? appointments
+    .filter(item => item.appointmentId === editing.appointmentId && item.calendarId === editing.calendarId &&
+      (item.linkedEventId || (item.canManage && item.signupGroupId && item.signupGroupName)))
+    .sort((a, b) => displayStart(a).localeCompare(displayStart(b))) : [];
   const visibleSection = sections.includes(appointmentSection) ? appointmentSection : "All";
   function sectionStyle(section: AppointmentSection) {
     return { display: visibleSection === "All" || visibleSection === section ? "contents" : "none" };
@@ -1982,6 +1986,26 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         departmentId={departmentId} csrfToken={csrfToken} onOpen={(target) => setAttendance({ departmentId, target })}
       />}
       </div>
+      {linkedOccurrences.length > 0 && onNavigateEntity && (visibleSection === "All" || visibleSection === "Events" || visibleSection === "Registration") &&
+        <details className="wide calendar-series-links">
+          <summary>{{
+            en: "Linked services and groups in the loaded calendar range",
+            de: "Verknüpfte Dienste und Gruppen im geladenen Kalenderzeitraum",
+            fr: "Services et groupes liés sur la période chargée",
+            it: "Servizi e gruppi collegati nel periodo caricato",
+          }[language]} ({linkedOccurrences.length})</summary>
+          <ul style={{ maxHeight: 260, overflowY: "auto" }}>{linkedOccurrences.map(item => {
+            const group = item.canManage && item.signupGroupName && item.signupGroupId;
+            const service = item.linkedEventId;
+            return <li key={item.originalOccurrenceStartAt ?? item.occurrenceStartAt}>
+              <span data-no-translate>{displayStart(item).slice(0,10)} · {timeLabel(item)} · {item.title}</span>
+              {service && <button type="button" className="church-calendar-event-link"
+                onClick={() => onNavigateEntity("event", service)}>{labels.openEvent}{item.linkedEventCancelled && " · " + labels.cancelled}</button>}
+              {group && <button type="button" className="church-calendar-event-link"
+                onClick={() => onNavigateEntity("group", group)}><bdi data-no-translate>{item.signupGroupName}</bdi></button>}
+            </li>;
+          })}</ul>
+        </details>}
       <div data-appointment-section="Registration" style={sectionStyle("Registration")}>
         {editorLinks && (editorLinks.signupToken || editorLinks.signupGroupName || editorLinks.eventRegistration) &&
           <div className="church-calendar-list-links wide">{registrationLinks(editorLinks)}</div>}

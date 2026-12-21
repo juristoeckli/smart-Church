@@ -486,6 +486,34 @@ async function test() {
     throw Error("Draft group linked to unrelated service");
   pairedGroups[0].click();
   if (navigation.join() !== "group,draft-group") throw Error("Wrong registration from service");
+  const beforeReopen = window.fetch;
+  window.fetch = async (url, options) => {
+    const response = await beforeReopen(url, options);
+    if (!String(url).includes("/appointments?")) return response;
+    const [saved] = await response.json();
+    return Response.json([
+      { ...saved, linkedEventId:"new-service", signupGroupId:"draft-group", signupGroupName:"Saved group" },
+      { ...saved, originalOccurrenceStartAt:day+"T15:00:00", occurrenceStartAt:day+"T15:00:00",
+        title:"Later service", linkedEventId:"later", linkedEventCancelled:true, canManage:false,
+        signupGroupId:"private", signupGroupName:"Private group" },
+      { ...saved, appointmentId:"unrelated", title:"Unrelated service", linkedEventId:"other" },
+    ]);
+  };
+  root.render(<ChurchCalendarModule key="reopened" departmentId="dept" accountId="me" csrfToken="test" department={{timeZone:"UTC"}}
+    language="en" onNavigateEntity={(kind,id)=>{ navigation=[kind,id]; }} canManageSite state="" onStateChange={()=>{}} />);
+  await waitFor(()=>!history.isConnected && findButton("Moved worship"));
+  findButton("Moved worship").click();
+  await waitFor(()=>document.querySelector(".calendar-series-links"));
+  await switchTo("Registration");
+  const seriesLinks = document.querySelector(".calendar-series-links");
+  seriesLinks.querySelector("summary").click();
+  const persistedLinks = seriesLinks.querySelectorAll("button");
+  if (persistedLinks.length!==3 || seriesLinks.textContent.includes("Private group") || seriesLinks.textContent.includes("Unrelated") ||
+      !seriesLinks.textContent.includes(dutyLabels.en.cancelled)) throw Error("Wrong saved occurrence links " + seriesLinks.textContent);
+  for (const [i, expected] of ["event,new-service","group,draft-group","event,later"].entries()) {
+    persistedLinks[i].click();
+    if (navigation.join() !== expected) throw Error("Wrong persisted link " + navigation);
+  }
   root.unmount();
   document.body.textContent = "PASS calendar service team";
 }
