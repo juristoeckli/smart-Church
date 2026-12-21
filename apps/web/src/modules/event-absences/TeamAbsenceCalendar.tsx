@@ -48,6 +48,7 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
   }
   const [totals, setTotals] = useState(false);
   const [reportDate, setReportDate] = useState("");
+  const [reportResponse, setReportResponse] = useState("");
   const [reportRole, setReportRole] = useState("");
   const [reportTeam, setReportTeam] = useState("");
   const [blocked, setBlocked] = useState(false);
@@ -93,10 +94,17 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
     if (!roleOptions.has(id)) roleOptions.set(id, { label: duty.role, count: 0 });
   }
   for (const group of matching) for (const duty of group.duties) roleOptions.get(roleId(duty.role))!.count++;
-  const visible = reportRole ? matching.flatMap(group => {
+  const byRole = reportRole ? matching.flatMap(group => {
     const duties = group.duties.filter(duty => roleId(duty.role) === reportRole);
     return duties.length ? [{ ...group, duties }] : [];
   }) : matching;
+  const responseCounts = { accepted: 0, pending: 0 };
+  for (const group of byRole) for (const duty of group.duties) responseCounts[duty.accepted ? "accepted" : "pending"]++;
+  const visible = reportResponse ? byRole.flatMap(group => {
+    const duties = group.duties.filter(duty => duty.accepted === (reportResponse === "accepted"));
+    return duties.length ? [{ ...group, duties }] : [];
+  }) : byRole;
+  const responseTotal = responseCounts.accepted + responseCounts.pending;
   const count = visible.reduce((sum, group) => sum + group.duties.length, 0);
   const [totalsLabel, peopleLabel, totalLabel] = {
     en: ["Export and print totals without names", "People", "Duties"],
@@ -150,6 +158,12 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
         {[...roleOptions].map(([id, option]) => <option key={id} value={id} disabled={!option.count} data-no-translate>
           {option.label} ({option.count})
         </option>)}
+      </select>
+      <select className="conflict-response" aria-label={columns[5]} value={reportResponse}
+        onChange={e => { closePicker(); setReportResponse(e.currentTarget.value); }}>
+        <option value="">{allResponsesLabel()} ({responseTotal})</option>
+        <option value="accepted" disabled={!responseCounts.accepted}>{translate("events.accepted")} ({responseCounts.accepted})</option>
+        <option value="pending" disabled={!responseCounts.pending}>{translate("events.awaitingResponse")} ({responseCounts.pending})</option>
       </select>
       <label><input type="checkbox" checked={totals} onChange={e => setTotals(e.target.checked)} /> {totalsLabel}</label>
       <button type="button" className="button button-secondary conflict-csv" disabled={!count} onClick={() => report(false)}>{download} ({count})</button>
@@ -385,11 +399,15 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
   </>;
 }
 
+function allResponsesLabel() {
+  return { en: "All responses", de: "Alle Antworten", fr: "Toutes les réponses", it: "Tutte le risposte" }[getActiveLanguage()];
+}
+
 export function DutyResponseFilter({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const language = getActiveLanguage();
   return <label>{{ en: "Duty response", de: "Dienstantwort", fr: "Réponse au service", it: "Risposta al servizio" }[language]}
     <select value={value} onChange={e => onChange(e.target.value)}>
-      <option value="">{calendarLabels[language].all}</option>
+      <option value="">{allResponsesLabel()}</option>
       <option value="accepted">{translate("events.accepted")}</option>
       <option value="pending">{translate("events.awaitingResponse")}</option>
     </select>

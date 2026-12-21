@@ -196,6 +196,24 @@ async function test(){
   panel().querySelector(".conflict-print").click();
   if (printed.querySelectorAll("tbody tr").length !== 1 || /Alex|midweek|18:00/.test(printed.body.textContent))
     throw Error("Names included in printed totals");
+  const reportRole = panel().querySelector('select[aria-label="All conflict roles"]');
+  reportRole.value = "keys";
+  reportRole.dispatchEvent(new Event("change",{bubbles:true}));
+  const response = panel().querySelector(".conflict-response");
+  for (const status of ["pending", "accepted"]) {
+    response.value = status;
+    response.dispatchEvent(new Event("change",{bubbles:true}));
+    const expected = status === "pending" ? "19:00" : "18:00";
+    await waitFor(()=>panel().querySelector("details li")?.textContent.includes(expected) &&
+      panel().querySelectorAll("details li").length === 1);
+    if (dateFilter.value !== "2027-02-03" || reportRole.value !== "keys" ||
+        !panel().querySelector(".conflict-csv").textContent.includes("(1)")) throw Error("Lost report scope");
+    panel().querySelector(".conflict-csv").click();
+    const scoped = await blob.text();
+    if (/Alex|midweek|18:00|19:00/.test(scoped) ||
+        !scoped.includes(status === "pending" ? '"1","0","1","1"' : '"1","1","0","1"'))
+      throw Error("Wrong response totals " + scoped);
+  }
   const otherTeam = panel().querySelector('select[aria-label="All teams"]');
   otherTeam.value = "team:tech";
   otherTeam.dispatchEvent(new Event("change",{bubbles:true}));
