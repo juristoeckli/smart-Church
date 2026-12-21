@@ -190,7 +190,7 @@ async function test() {
   filters[2].click();
   await waitFor(() => calendar().textContent.includes("My duties (1)"));
   exportButton().click();
-  if (!mySongs()?.textContent.includes("Gathering × 1") || mySongs().textContent.includes("Rehearsal")) throw Error("Incorrect pending songs");
+  if (!mySongs()?.textContent.includes("Gathering × 1") || [...mySongs().querySelectorAll(".song-service-cues")].some(row => row.textContent.includes("Rehearsal"))) throw Error("Incorrect pending songs");
   const pair = calendar().querySelector(".personal-duty-overlaps");
   if (!pair?.textContent.includes("Overlaps my other duties (1)") || !pair.textContent.includes("Lighting #1") ||
       pair.textContent.includes("Private") || !calendar().querySelector(".schedule-calendar-event").textContent.includes("Overlaps my other duties"))
@@ -453,7 +453,7 @@ async function test() {
       [...rehearsal.querySelectorAll("a")].map(a => a.href).join(",") !== "https://example.org/chart,https://example.org/audio")
     throw Error("Incorrect local rehearsal access");
   if (rehearsal.querySelectorAll(".event-duty-quick-filters > .staffing-person-link").length !== 1 ||
-      rehearsal.querySelectorAll(".song-service-cues > .button").length !== 2 || rehearsal.textContent.includes("Rehearsal") ||
+      rehearsal.querySelectorAll(".song-service-cues > .button").length !== 2 || [...rehearsal.querySelectorAll(".song-service-cues")].some(row => row.textContent.includes("Rehearsal")) ||
       !rehearsal.textContent.includes("90 BPM") || !rehearsal.textContent.includes("6/8") ||
       ![...rehearsal.querySelectorAll(".song-service-cues > .button")].every(b => b.textContent.includes("× 2"))) throw Error("Wrong rehearsal list " + rehearsal.textContent);
   if (rehearsal.querySelectorAll(".song-run-sheet-cue").length !== 4 || rehearsal.textContent.includes("Hidden")) throw Error("Incorrect marked cues");
@@ -571,6 +571,20 @@ async function test() {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(rehearsalSearch, query);
     rehearsalSearch.dispatchEvent(new Event("input", { bubbles: true }));
   };
+  const materials = versions.querySelector(".rehearsal-link-filter");
+  const chooseLinks = value => {
+    materials.value = value;
+    materials.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  chooseLinks("both");
+  await waitFor(() => versions.querySelectorAll(".staffing-person-link").length === 1);
+  if (!versions.querySelector('a[href="https://example.org/chart"]') || !versions.querySelector('a[href="https://example.org/audio"]'))
+    throw Error("Missing selected rehearsal links");
+  versions.querySelector(".rehearsal-export").click();
+  if (!blob.content.includes("Acoustic") || /Organ|example.org/.test(blob.content)) throw Error("Incorrect rehearsal link export");
+  chooseLinks("none");
+  await waitFor(() => versions.querySelectorAll(".staffing-person-link").length === 2);
+  if (versions.querySelector('a[href*="example.org"]')) throw Error("Unexpected rehearsal URL");
   findMusic("  4/4  ORGAN  110  hymn ");
   await waitFor(() => versions.querySelectorAll(".staffing-person-link").length === 1);
   versions.querySelector(".rehearsal-export").click();
@@ -579,6 +593,7 @@ async function test() {
   findMusic("Organ 6/8");
   await waitFor(() => versions.querySelector(".rehearsal-export").disabled);
   findMusic("");
+  chooseLinks("");
   await waitFor(() => versions.querySelectorAll(".staffing-person-link").length === 3);
   const music = versions.querySelector(".song-details-filter");
   const changeMusic = value => {

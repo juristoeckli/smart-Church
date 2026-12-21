@@ -9,7 +9,7 @@ import { RehearsalMaterials } from "./EventSongSequence";
 import { scheduleServicePlan, type Contact, type ServiceEvent, type WorshipSong } from "@smart-church/contracts";
 import { matchesTeamStaffing } from "./staffing-directory";
 import { getActiveLanguage, translate } from "./i18n";
-import { missingDurationLabels, rehearsalSeconds, planArrangement, planSongFields, servicePlanSongDetails } from "./service-plan-song-details";
+import { rehearsalLinks, missingDurationLabels, rehearsalSeconds, planArrangement, planSongFields, servicePlanSongDetails } from "./service-plan-song-details";
 
 function songStaffing(event: ServiceEvent, roles: string[]) {
   const issues: { kind: "missing" | "unfilled" | "declined" | "awaiting"; role: string; index?: number }[] = [];
@@ -42,6 +42,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
 }) {
   const language = getActiveLanguage();
   const [personId, setPersonId] = useState("");
+  const [linkFilter, setLinkFilter] = useState("");
   const [search, setSearch] = useState("");
   const normalize = (value: string) => value.normalize("NFC").toLocaleLowerCase(language);
   const terms = normalize(search).split(/\s+/).filter(Boolean);
@@ -157,7 +158,20 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
       return services.length ? [{ ...entry, services }] : [];
     });
   }
-  const visible = filterMusic(musicFilter);
+  const [linksLabel, anyLinks, bothLinks, noLinks] = {
+    en: ["Rehearsal links", "All arrangements", "Chart and audio", "No rehearsal links"],
+    de: ["Probenlinks", "Alle Arrangements", "Noten und Audio", "Keine Probenlinks"],
+    fr: ["Liens de répétition", "Toutes les versions", "Partition et audio", "Aucun lien de répétition"],
+    it: ["Link per le prove", "Tutti gli arrangiamenti", "Partitura e audio", "Nessun link per le prove"],
+  }[language];
+  const linkOptions = { chart: translate("events.chartLink"), audio: translate("events.audioLink"), both: bothLinks, none: noLinks };
+  const arrangements = filterMusic(musicFilter).map(entry => {
+    const { song, arrangement, unavailable } = entry.group;
+    const { chart, audio } = rehearsalLinks(song, unavailable ? undefined : arrangement);
+    const links = { chart: !!chart, audio: !!audio, both: !!chart && !!audio, none: !chart && !audio };
+    return { ...entry, links };
+  });
+  const visible = arrangements.filter(entry => !linkFilter || entry.links[linkFilter as keyof typeof linkOptions]);
   const [exportLabel, ...headings] = {
     en: ["Export rehearsal list (CSV)", "Event", "Cue", "Song", "Arrangement", "Key", "BPM", "Time signature", "Roles", "Missing details"],
     de: ["Probenliste exportieren (CSV)", "Anlass", "Ablaufpunkt", "Lied", "Arrangement", "Tonart", "BPM", "Taktart", "Dienste", "Fehlende Angaben"],
@@ -230,7 +244,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
     drafts[drafts.length - 1].push(...indexes.map(index => ({ event, index })));
   }
   return <details className={personal ? "personal-service-songs" : "marked-service-songs"}>
-    <summary>{title} ({visible.length}{(selected || activeIssue || musicFilter || terms.length > 0) && " / " + groups.size})</summary>
+    <summary>{title} ({visible.length}{(selected || activeIssue || musicFilter || linkFilter || terms.length > 0) && " / " + groups.size})</summary>
     <label>
       {{ en: "Search songs, arrangements and cues", de: "Lieder, Arrangements und Ablaufpunkte suchen",
         fr: "Rechercher des chants, versions et éléments", it: "Cerca canti, arrangiamenti e voci" }[language]}
@@ -263,6 +277,14 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
         {musicOptions.map(([value, label]) => <option key={value} value={value}>
           {label} ({matching.filter(({ group, services }) =>
             services.some(([, cues]) => cues.some(cue => matchesMusic(group.gaps, cue, value)))).length})
+        </option>)}
+      </select>
+    </label>
+    <label>{linksLabel}
+      <select className="rehearsal-link-filter" value={linkFilter} onChange={e => setLinkFilter(e.target.value)}>
+        <option value="">{anyLinks} ({arrangements.length})</option>
+        {Object.entries(linkOptions).map(([key, label]) => <option key={key} value={key}>
+          {label} ({arrangements.filter(entry => entry.links[key as keyof typeof linkOptions]).length})
         </option>)}
       </select>
     </label>
