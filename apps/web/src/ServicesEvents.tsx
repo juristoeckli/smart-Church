@@ -52,7 +52,7 @@ import { ServiceResponsiblePeopleFields, ServiceStaffingDelegationField } from "
 import { ServiceEventFactsPanel } from "./ServiceEventFactsPanel";
 import { ServiceEventFilesPanel } from "./ServiceEventFilesPanel";
 import { ChurchToolsEventAttachments } from "./ChurchToolsEventAttachments";
-import { RosterQualificationReview } from "./RosterQualificationReview";
+import { RosterQualificationReview, type QualificationTarget } from "./RosterQualificationReview";
 import { hasQualifications, useVolunteerQualifications, VolunteerQualificationReview, type VolunteerQualification } from "./VolunteerQualificationReview";
 import { VolunteerQualificationVerification } from "./VolunteerQualificationVerification";
 import { EventVolunteerAvailabilityWarning, MarkedAvailabilityReview, VolunteerAvailability } from "./VolunteerAvailability";
@@ -106,11 +106,17 @@ type QualificationDraft = Omit<VolunteerQualification, "id" | "expirations"> & {
 
 
 
-function VolunteerQualificationSettings({ alert, departmentId, csrfToken, today, contacts, qualifications, onChanged, onClose }: { alert: ReactNode; departmentId: string; csrfToken: string; today: string; contacts: Contact[]; qualifications: VolunteerQualification[]; onChanged: () => Promise<void>; onClose: () => void }) {
+function VolunteerQualificationSettings({ initialTarget, alert, departmentId, csrfToken, today, contacts, qualifications, onChanged, onClose }: { initialTarget?: QualificationTarget; alert: ReactNode; departmentId: string; csrfToken: string; today: string; contacts: Contact[]; qualifications: VolunteerQualification[]; onChanged: () => Promise<void>; onClose: () => void }) {
   const [name, setName] = useState("");
   const [category, setCategory] = useState("General");
   const [drafts, setDrafts] = useState<Record<string, QualificationDraft>>({});
-  const [requestedReview, setRequestedReview] = useState<{ qualificationId: string; contactId: string } | null>(null);
+  const [requestedReview, setRequestedReview] = useState<{ qualificationId: string; contactId: string } | null>(initialTarget?.verify ? initialTarget : null);
+  useEffect(() => {
+    if (!initialTarget || initialTarget.verify) return;
+    const { qualificationId, contactId } = initialTarget;
+    (document.getElementById(`qualification-expiration-${qualificationId}-${contactId}`)
+      ?? document.getElementById(`qualification-settings-${qualificationId}`))?.focus();
+  }, [initialTarget]);
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");
   async function create(event: FormEvent<HTMLFormElement>) {
@@ -875,7 +881,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
 
   const groupDirectory = canManage && staffingGroupDirectory?.departmentId === departmentId ? staffingGroupDirectory.groups : undefined;
   const staffingGroups = useMemo(() => groupDirectory ? staffingGroupsFromDirectory(groupDirectory) : [], [groupDirectory]);
-  const [qualificationManagerOpen, setQualificationManagerOpen] = useState(false);
+  const [qualificationManagerOpen, setQualificationManagerOpen] = useState<boolean | QualificationTarget>(false);
+  useEffect(() => { setQualificationManagerOpen(false); }, [departmentId, accountId, canManage]);
   const [staffingRoleCatalogOpen, setStaffingRoleCatalogOpen] = useState(false);
   const staffingRoleCatalog = useServiceStaffingRoles(departmentId, canManage);
   const staffingCategoryDirectory = useStaffingCategories(departmentId);
@@ -2431,7 +2438,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             onOpen={event => hasLiveRunSheet(event) ? openLiveRunSheet(event) : setDetailsEvent(event)} />}
         {scheduleView === "roster" && canManage ? (!staffingMatrix || isLoading || loadError ? <p className="empty-state">{loadError ? translate("events.scheduleLoadFailed") : translate("events.loading")}</p> : <>
           {qualificationsFailed === false && <RosterQualificationReview key={departmentId} matrix={staffingMatrix}
-            qualifications={volunteerQualifications} today={today} onOpenSlot={openRosterSlot} />}
+            qualifications={volunteerQualifications} today={today} onOpenSlot={openRosterSlot} onReview={setQualificationManagerOpen} />}
           {!detailsEvent && <EventStaffingSubscriptions positionRoles={dutyRosterEvents.flatMap(event => (event.positions ?? []).filter(dutyPositionMatches))}
             watch={staffingRoleWatches} />}
           <StaffingRosterMatrix onPendingDraft={canEmailStaff ? slots => {
@@ -2541,7 +2548,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       {staffingRoleCatalogOpen && canManage && <StaffingRoleCatalog key={departmentId} departmentId={departmentId} csrfToken={csrfToken} catalog={staffingRoleCatalog} categoryNames={staffingCategoryDirectory.categories.map(category => category.name)} groups={groupDirectory} t={translateEventText} onRosterSettingsChanged={() => void loadEvents()} onClose={() => setStaffingRoleCatalogOpen(false)} />}
       {dutyPreferencesOpen && <EventDutyPreferences key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
         close={() => setDutyPreferencesOpen(false)} t={translateEventText} />}
-      {qualificationManagerOpen && canManage && <VolunteerQualificationSettings key={JSON.stringify([departmentId, accountId])} alert={qualificationAlert} departmentId={departmentId} csrfToken={csrfToken} today={today} contacts={contacts} qualifications={volunteerQualifications} onChanged={() => loadVolunteerQualifications()} onClose={() => setQualificationManagerOpen(false)} />}{isWorshipLibraryOpen && <WorshipPlanning key={departmentId} csrfToken={csrfToken} today={today} agenda={worshipAgenda} initialAgendaSong={worshipAgenda ? agendaSong : undefined} worshipFileAccess={worshipFileAccess} canLookupSongSelect={canLookupSongSelect} onOpenCcliReport={onOpenCcliReport} canViewChurchToolsArrangementFiles={canViewChurchToolsArrangementFiles}
+      {qualificationManagerOpen && canManage && <VolunteerQualificationSettings initialTarget={typeof qualificationManagerOpen === "object" ? qualificationManagerOpen : undefined} key={JSON.stringify([departmentId, accountId])} alert={qualificationAlert} departmentId={departmentId} csrfToken={csrfToken} today={today} contacts={contacts} qualifications={volunteerQualifications} onChanged={() => loadVolunteerQualifications()} onClose={() => setQualificationManagerOpen(false)} />}{isWorshipLibraryOpen && <WorshipPlanning key={departmentId} csrfToken={csrfToken} today={today} agenda={worshipAgenda} initialAgendaSong={worshipAgenda ? agendaSong : undefined} worshipFileAccess={worshipFileAccess} canLookupSongSelect={canLookupSongSelect} onOpenCcliReport={onOpenCcliReport} canViewChurchToolsArrangementFiles={canViewChurchToolsArrangementFiles}
         calendarIndex={calendarIndex} usageEvents={eventsDepartmentId === departmentId && !loadError ? events : undefined}
         onOpenUsageEvent={(id) => { const match = events.find((event) => event.id === id); if (match) { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setAgendaSong(undefined); setWorshipAgendaEventId(undefined); setAttachmentNavigation(null); setDetailsEvent(match); } }} staffingRoles={staffingRoleCatalog.roles} departmentId={departmentId} canManage={canManage} contacts={contacts} initialTemplate={newWorshipTemplate} onClose={() => { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setAgendaSong(undefined); setWorshipAgendaEventId(undefined); if (worshipAgenda && agendaSong?.returnToLive && !worshipAgenda.cancelledAt && hasLiveRunSheet(worshipAgenda)) setLiveRunSheet({ departmentId, eventId: worshipAgenda.id }); else if (worshipAgenda) setDetailsEvent(worshipAgenda); }} onChanged={() => void refreshWorshipLibrary()} onNotice={onNotice} selectedSongId={linkedSongNavigation?.id} directorySearch={songSearchNavigation} selectedSongRequestId={linkedSongNavigation?.requestId} onSelectedSongHandled={(requestId) => onLinkedSongHandled?.(requestId)} />}
 

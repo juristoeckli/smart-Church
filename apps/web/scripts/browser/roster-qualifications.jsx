@@ -45,7 +45,9 @@ async function test() {
   await tick();
   if (document.querySelector("summary")) throw Error("Resolved assignments still shown");
   let checks = 0;
-  window.fetch = async url => {
+  window.fetch = async (url, options) => {
+    if (options?.method && options.method !== "GET") throw Error("Unexpected write");
+    if (url.endsWith("/verifications")) return Response.json({ verifications: {} });
     if (url === "/api/events") return Response.json([{ ...service, eventDate: "2099-06-01", kind: "service", isAllDay: false,
       endTime: "11:00", assetIds: [], timePlan: [], positions: [{ name: "Band" }, service.positions[1]] }]);
     if (url === "/api/events/volunteer-qualifications") { checks++; return Response.json(qualifications); }
@@ -62,6 +64,15 @@ async function test() {
   const summary = [...document.querySelectorAll("summary")].find(el => el.textContent.includes("Upcoming assignments needing qualification review (1)"));
   if (!summary) throw Error("Roster review missing " + document.body.textContent.slice(-320));
   summary.click();
+  for (const name of ["Mixer", "Safety"]) {
+    [...summary.parentElement.querySelectorAll("li button")].find(button => button.textContent.includes(name)).click();
+    await tick();
+    if (name === "Mixer" && document.activeElement.id !== "qualification-expiration-sound-lee") throw Error("Wrong expiration focus");
+    if (name === "Safety" && ![...document.querySelectorAll("#qualification-settings-training details[open] summary")].some(el => el.textContent.includes("Credential verification")))
+      throw Error("Verification panel not open");
+    document.querySelector('.qualification-manager-modal button[aria-label="Close"]').click();
+    await tick();
+  }
   summary.parentElement.querySelector("li button").click();
   await tick();
   if (document.activeElement.id !== "event-role-row-1") throw Error("Incorrect role focus " + document.activeElement.id);

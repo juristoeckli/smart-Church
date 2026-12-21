@@ -12,7 +12,10 @@ const labels = {
   it: ["Turni futuri con qualifiche da verificare", "Cerca evento, ruolo, volontario o qualifica", "Mostra altri", "Nessun risultato", "Scaduta", "Verifica richiesta", "Non posseduta", "Requisito non disponibile"],
 };
 
-export function RosterQualificationReview({ matrix, qualifications, today, onOpenSlot }: {
+export type QualificationTarget = { qualificationId: string; contactId: string; verify: boolean };
+
+export function RosterQualificationReview({ matrix, qualifications, today, onOpenSlot, onReview }: {
+  onReview?: (target: QualificationTarget) => void;
   matrix: StaffingMatrix;
   qualifications: VolunteerQualification[];
   today: string;
@@ -32,7 +35,9 @@ export function RosterQualificationReview({ matrix, qualifications, today, onOpe
         const issue = qualificationIssue(contactId, item, event.eventDate);
         if (!issue) return [];
         const expiry = issue === "expired" && item?.expirations?.[contactId];
-        return [[item?.name, reasons[issue], expiry && formatUserDate(expiry)].filter(Boolean).join(" · ")];
+        const text = [item?.name, reasons[issue], expiry && formatUserDate(expiry)].filter(Boolean).join(" · ");
+        const target = item?.active ? { qualificationId: id, contactId, verify: issue === "verification" } : undefined;
+        return [{ text, target }];
       });
       const label = [date, time, event.title, name + " #" + (index + 1), assignee].filter(Boolean).join(" · ");
       return problems.length ? [{ event, index, label, problems }] : [];
@@ -40,7 +45,7 @@ export function RosterQualificationReview({ matrix, qualifications, today, onOpe
   }).sort((a, b) => a.event.eventDate.localeCompare(b.event.eventDate) || a.event.startTime.localeCompare(b.event.startTime));
   if (!assignments.length) return null;
   const query = search.trim().toLocaleLowerCase();
-  const matches = assignments.filter(row => [row.label, ...row.problems].some(value => value.toLocaleLowerCase().includes(query)));
+  const matches = assignments.filter(row => [row.label, ...row.problems.map(problem => problem.text)].some(value => value.toLocaleLowerCase().includes(query)));
   return <details className="qualification-verification">
     <summary>{title} ({assignments.length})</summary>
     <label>{find}<input type="search" value={search} onChange={e => { setSearch(e.currentTarget.value); setLimit(20); }} /></label>
@@ -48,7 +53,9 @@ export function RosterQualificationReview({ matrix, qualifications, today, onOpe
     <ul className="qualification-review-list">
       {matches.slice(0, limit).map(({ event, index, label, problems }) => <li key={event.id + ":" + index}>
         <button type="button" className="button button-secondary" data-no-translate onClick={() => onOpenSlot(event, index)}>{label}</button>
-        <div data-no-translate>{problems.map((problem, i) => <span key={i}>{problem}</span>)}</div>
+        <div data-no-translate>{problems.map(({ text, target }, i) => target && onReview
+          ? <button key={i} className="button button-quiet" type="button" onClick={() => onReview(target)}>{text}</button>
+          : <span key={i}>{text}</span>)}</div>
       </li>)}
     </ul>
     {matches.length > limit && <button type="button" className="button button-secondary" onClick={() => setLimit(limit + 20)}>{more} ({matches.length - limit})</button>}

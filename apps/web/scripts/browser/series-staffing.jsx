@@ -146,6 +146,8 @@ renderLocation("slow");
 await waitFor(() => finishLate);
 if (document.querySelector("#qualification-settings-first")) throw Error("Previous qualifications still visible");
 renderLocation("second");
+await waitFor(() => qualificationCalls.includes("second") && !document.querySelector(".qualification-manager-modal"));
+[...document.querySelectorAll("button")].find(button => button.textContent.includes("Volunteer qualifications")).click();
 const retry = await waitFor(() => document.querySelector(".qualification-manager-modal [role=alert] button"));
 retry.click();
 await waitFor(() => document.querySelector("#qualification-settings-second"));
