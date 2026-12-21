@@ -28,6 +28,18 @@ try {
   const [offer] = await offers();
   assert.deepEqual([offer.sourceEventId, offer.sourceTime, offer.fromPositionName, offer.eventId, offer.time,
     offer.toPositionName, offer.canAccept], ["early", "09:00", "Host", "late", "11:00", "Audio", true]);
+  await db.query(`INSERT INTO service_events
+    SELECT 'duty-' || n,'site','Morning',current_date+1,'10:00','[{"contactId":"me","name":"Piano"}]'::jsonb
+    FROM generate_series(1,19) n`);
+  const first = await getHomeDutyRequests(db, "site", "user");
+  const second = await getHomeDutyRequests(db, "site", "user", false, 2);
+  assert.equal(first.assignments.length, 20);
+  assert.equal(first.swaps.length, 0);
+  assert.equal(first.hasMore, true);
+  assert.deepEqual(second.swaps, [offer]);
+  assert.equal(second.hasMore, false);
+  await db.query("DELETE FROM service_events WHERE id='duty-1'");
+  assert.deepEqual(await offers(), [offer]);
   await db.query("UPDATE service_events SET department_id='elsewhere' WHERE id='early'");
   assert.deepEqual(await offers(), []);
   await db.query("UPDATE service_events SET department_id='site', cancelled_at=now() WHERE id='early'");

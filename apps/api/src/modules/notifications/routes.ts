@@ -1080,12 +1080,16 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
 
     registerHomeWelcome(routes, { getPool: () => pool!, department, validateMutation, lockDepartmentForWrite: context.lockDepartmentForWrite });
 
-    routes.get("/api/modules/notifications/home-duty-requests", async (request, reply) => {
+    routes.get<{ Querystring: { page?: number } }>("/api/modules/notifications/home-duty-requests", {
+      schema: { querystring: { type: "object", additionalProperties: false, properties: {
+        page: { type: "integer", minimum: 1, maximum: 1000000 },
+      } } },
+    }, async (request, reply) => {
       const departmentId = await department(request, reply);
       if (!departmentId) return reply;
       const user = request.authenticatedUser!;
       const [result, recentResponses] = await Promise.all([
-        getHomeDutyRequests(pool!, departmentId, user.id, !user.isServiceUser && !request.headers.authorization),
+        getHomeDutyRequests(pool!, departmentId, user.id, !user.isServiceUser && !request.headers.authorization, request.query.page),
         user.isServiceUser || request.headers.authorization ? [] : readHomeDutyResponseUndo(pool!, departmentId, user.id),
       ]);
       return reply.header("Cache-Control", "private, no-store").send({ ...result, recentResponses });

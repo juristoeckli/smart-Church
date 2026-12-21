@@ -11,10 +11,11 @@ const myUpcomingEvents = `SELECT event.*, person.id AS my_contact_id
  WHERE member.department_id=$1 AND member.user_id=$2 AND event.cancelled_at IS NULL
    AND event.source_system IS NULL AND event.event_date >= (now() AT TIME ZONE 'UTC')::date`;
 
-export async function getHomeDutyRequests(pool: Pick<Pool, "query">, departmentId: string, userId: string, allowPrivateComments = false) {
-  const [assignments, swaps] = await Promise.all([
-    pool.query<Assignment>(
-      `SELECT event.id AS "eventId", event.title, to_char(event.event_date,'YYYY-MM-DD') AS date, to_char(event.start_time,'HH24:MI') AS time,
+export async function getHomeDutyRequests(pool: Pick<Pool, "query">, departmentId: string, userId: string, allowPrivateComments = false, page = 1) {
+  const size = 20;
+  const { rows } = await pool.query<{ item: Assignment | Swap }>(
+    `WITH assignments AS (
+       SELECT event.id AS "eventId", event.title, to_char(event.event_date,'YYYY-MM-DD') AS date, to_char(event.start_time,'HH24:MI') AS time,
               (position.number - 1)::integer AS "positionIndex", position.item->>'name' AS "positionName",
               COALESCE(role.self_decline_allowed,true) AS "canDecline",
               ($3::boolean AND role.archived_at IS NULL AND COALESCE(role.allow_comment_on_confirmation,false)
@@ -31,11 +32,8 @@ export async function getHomeDutyRequests(pool: Pick<Pool, "query">, departmentI
          LEFT JOIN event_position_responses response ON response.event_id=event.id AND response.position_index=position.number - 1 AND response.contact_id=event.my_contact_id
         WHERE position.item->>'contactId'=event.my_contact_id::text
           AND COALESCE(response.status,position.item->>'sourceResponseStatus','pending')='pending'
-        ORDER BY event.event_date,event.start_time,event.id,position.number LIMIT 21`,
-      [departmentId, userId, allowPrivateComments],
-    ),
-    pool.query<Swap>(
-      `SELECT swap.id, event.id AS "eventId", event.title, to_char(event.event_date,'YYYY-MM-DD') AS date, to_char(event.start_time,'HH24:MI') AS time,
+     ), swaps AS (
+       SELECT swap.id, event.id AS "eventId", event.title, to_char(event.event_date,'YYYY-MM-DD') AS date, to_char(event.start_time,'HH24:MI') AS time,
               concat_ws(' ', requester.first_name, requester.last_name) AS "requesterName",
               source_event.id AS "sourceEventId", to_char(source_event.start_time,'HH24:MI') AS "sourceTime",
               source_event.title AS "sourceTitle", to_char(source_event.event_date,'YYYY-MM-DD') AS "sourceDate",
@@ -51,10 +49,21 @@ export async function getHomeDutyRequests(pool: Pick<Pool, "query">, departmentI
         WHERE swap.status='pending'
           AND source_event.positions->swap.from_position_index->>'contactId'=requester.id::text
           AND event.positions->swap.to_position_index->>'contactId'=event.my_contact_id::text
-        ORDER BY event.event_date,event.start_time,event.id,swap.id LIMIT 21`,
-      [departmentId, userId],
-    ),
-  ]);
-  return { assignments: assignments.rows.slice(0, 20), swaps: swaps.rows.slice(0, 20),
-    hasMore: assignments.rows.length > 20 || swaps.rows.length > 20 };
+     )
+     SELECT item FROM (
+       SELECT date, time, "eventId", "positionIndex", NULL::text AS offer, to_jsonb(a) AS item FROM assignments a
+       UNION ALL
+       SELECT date, time, "eventId", NULL::integer, id::text, to_jsonb(s) FROM swaps s
+     ) pending
+     ORDER BY date, time, "eventId", "positionIndex" NULLS LAST, offer
+     LIMIT $4 OFFSET $5`,
+    [departmentId, userId, allowPrivateComments, size + 1, (page - 1) * size],
+  );
+  const assignments: Assignment[] = [];
+  const swaps: Swap[] = [];
+  for (const { item } of rows.slice(0, size)) {
+    if ("id" in item) swaps.push(item);
+    else assignments.push(item);
+  }
+  return { assignments, swaps, hasMore: rows.length > size };
 }

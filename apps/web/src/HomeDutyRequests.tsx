@@ -11,13 +11,22 @@ type Swap = { id: string; eventId: string; title: string; date: string; time: st
 type RecentResponse = Omit<Assignment, "canDecline"> & { undo: { id: string; expiresAt: string } };
 type DutyRequests = { assignments: Assignment[]; swaps: Swap[]; recentResponses?: RecentResponse[]; hasMore: boolean };
 
-export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenSchedule, onResponse }: {
+type HomeDutyProps = {
   departmentId: string;
   csrfToken: string;
   onOpenEvent: (id: string) => void;
   onOpenSchedule: () => void;
   onResponse?: () => void;
-}) {
+};
+
+export function HomeDutyRequests(props: HomeDutyProps) {
+  return <DutyInbox key={props.departmentId} {...props} />;
+}
+
+function DutyInbox({ departmentId, csrfToken, onOpenEvent, onOpenSchedule, onResponse }: HomeDutyProps) {
+  const [page, setPage] = useState(1);
+  const [loadedPage, setLoadedPage] = useState(1);
+  const [loading, setLoading] = useState(false);
   const [requests, setRequests] = useState<DutyRequests>();
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -26,17 +35,32 @@ export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenS
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetch("/api/modules/notifications/home-duty-requests", {
+    setLoading(true);
+    void fetch("/api/modules/notifications/home-duty-requests?page=" + page, {
       headers: { "x-department-id": departmentId }, signal: controller.signal,
     }).then(async (response) => {
       if (!response.ok) throw new Error(translate("overview.dutyRequestsUnavailable"));
       const result = await response.json() as DutyRequests;
-      if (!controller.signal.aborted) setRequests(result);
+      if (controller.signal.aborted) return;
+      if (page > 1 && !result.assignments.length && !result.swaps.length) {
+        setPage(page - 1);
+        return;
+      }
+      setRequests(result);
+      setLoadedPage(page);
     }).catch(() => {
       if (!controller.signal.aborted) setFeedback({ text: translate("overview.dutyRequestsUnavailable"), error: true });
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, [departmentId, refresh]);
+  }, [departmentId, refresh, page]);
+
+  function navigate(next: number) {
+    setFeedback(undefined);
+    setPage(next);
+    setRefresh(value => value + 1);
+  }
 
   async function respond(request: Assignment | Swap, decision: "accepted" | "declined", note?: string) {
     const swap = "id" in request;
@@ -139,7 +163,7 @@ export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenS
                 <small data-no-translate>{formatUserDate(item.sourceDate)} · {item.sourceTitle}</small>)}
           </div>
           <div className="home-duty-actions">
-            <button className="button button-primary" type="button" disabled={busy || Boolean(commentMode) || (swap && item.canAccept === false)}
+            <button className="button button-primary" type="button" disabled={loading || busy || Boolean(commentMode) || (swap && item.canAccept === false)}
               title={swap && item.canAccept === false ? translate("events.swapDisabledForRole") : undefined}
               onClick={() => {
                 if (!swap && item.canCommentOnConfirmation) setDraft({ item, decision: "accepted" });
@@ -150,7 +174,7 @@ export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenS
               : commentMode === "declined" ? <DutyDeclineForm disabled={busy} onCancel={() => setDraft(undefined)}
                 onConfirm={reason => respond(item, "declined", reason)} />
               : !swap && item.canDecline === false ? <small>{translate("events.contactManagerToDecline")}</small>
-              : <button className="button button-secondary" type="button" disabled={busy} onClick={() => {
+              : <button className="button button-secondary" type="button" disabled={loading || busy} onClick={() => {
                 if (swap) void respond(item, "declined");
                 else setDraft({ item, decision: "declined" });
               }}>{translate(swap ? "overview.declineSwap" : "overview.declineDuty")}</button>}
@@ -166,7 +190,13 @@ export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenS
         <UndoDutyResponseButton undo={item.undo} onUndo={id => undoResponse(item, id)} />
       </li>)}
     </ul>}
-    {requests?.hasMore && <p className="community-empty">{translate("overview.moreDutyRequests")}</p>}
+    {(loadedPage > 1 || requests?.hasMore) && <div className="home-duty-actions">
+      <button type="button" className="button button-secondary" disabled={loading || busy || !!draft || loadedPage === 1}
+        onClick={() => navigate(loadedPage - 1)}>{translate("overview.previousDutyRequests")}</button>
+      <span aria-live="polite">{loadedPage}</span>
+      <button type="button" className="button button-secondary" disabled={loading || busy || !!draft || !requests?.hasMore}
+        onClick={() => navigate(loadedPage + 1)}>{translate("overview.nextDutyRequests")}</button>
+    </div>}
     {feedback && <p className="community-empty" role={feedback.error ? "alert" : "status"}>{feedback.text}</p>}
   </section>;
 }
