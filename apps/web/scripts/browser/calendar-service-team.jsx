@@ -533,6 +533,14 @@ async function test() {
     persistedLinks[i].click();
     if (navigation.join() !== expected) throw Error("Wrong persisted link " + navigation);
   }
+  const review = seriesLinks.querySelector("select");
+  if (!review.textContent.includes("No visible signup group (1)") || seriesLinks.querySelectorAll("li").length!==3)
+    throw Error("Series gap review included restricted groups or skipped unlinked dates");
+  for (const [value, title] of [["missingService","Evening"],["missingGroup","Evening"],["both","Saved group"],["cancelled","Later service"]]) {
+    review.value=value;
+    review.dispatchEvent(new Event("change",{bubbles:true}));
+    await waitFor(()=>seriesLinks.querySelectorAll("li").length===1 && seriesLinks.querySelector("li").textContent.includes(title));
+  }
   await switchTo("Resources");
   const comparison = document.querySelector(".booking-time-comparison");
   if (!comparison?.textContent.includes("11:00") || !comparison.textContent.includes("12:00") ||

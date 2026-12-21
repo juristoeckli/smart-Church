@@ -419,6 +419,48 @@ function BookingWindow({ booking, target }: { booking: LinkedResourceBooking; ta
 
 type BookingActions = (item: Appointment, booking: LinkedResourceBooking) => import("react").ReactNode;
 
+function SeriesLinkReview({ dates, language, timeLabel, onNavigateEntity }: {
+  dates: Appointment[]; language: keyof typeof dutyLabels; timeLabel: (item: Appointment) => string;
+  onNavigateEntity: NonNullable<ModuleContext["onNavigateEntity"]>;
+}) {
+  const [filter, setFilter] = useState("all");
+  const labels = dutyLabels[language];
+  const [heading, all, missingService, missingGroup, cancelled, both] = {
+    en: ["Service and group links in the loaded calendar range", "All dates", "No visible service", "No visible signup group", "Cancelled service", "Active service and signup group"],
+    de: ["Dienste und Gruppen im geladenen Kalenderzeitraum", "Alle Termine", "Kein sichtbarer Dienst", "Keine sichtbare Anmeldegruppe", "Abgesagter Dienst", "Aktiver Dienst mit Anmeldegruppe"],
+    fr: ["Services et groupes sur la période chargée", "Toutes les dates", "Aucun service visible", "Aucun groupe d’inscription visible", "Service annulé", "Service actif avec groupe d’inscription"],
+    it: ["Servizi e gruppi nel periodo caricato", "Tutte le date", "Nessun servizio visibile", "Nessun gruppo di iscrizione visibile", "Servizio annullato", "Servizio attivo con gruppo di iscrizione"],
+  }[language];
+  const options = { all, missingService, missingGroup, cancelled, both };
+  const rows = dates.map(item => {
+    const service = item.linkedEventId;
+    const group = item.canManage && item.signupGroupName && item.signupGroupId;
+    const states = new Set(["all"]);
+    if (item.linkedEventCancelled) states.add("cancelled");
+    else if (!service) states.add("missingService");
+    else if (group) states.add("both");
+    if (item.canManage && !group) states.add("missingGroup");
+    return { item, service, group, states };
+  });
+  const visible = rows.filter(row => row.states.has(filter));
+  return <details className="wide calendar-series-links">
+    <summary>{heading} ({visible.length}/{rows.length})</summary>
+    <select aria-label={heading} value={filter} onChange={event => setFilter(event.target.value)}>
+      {Object.entries(options).map(([key, label]) => <option key={key} value={key}>{label} ({rows.filter(row => row.states.has(key)).length})</option>)}
+    </select>
+    <ul style={{ maxHeight: 260, overflowY: "auto" }}>{visible.map(({ item, service, group, states }) =>
+      <li key={item.originalOccurrenceStartAt ?? item.occurrenceStartAt}>
+        <span data-no-translate>{displayStart(item).slice(0,10)} · {timeLabel(item)} · {item.title}</span>
+        {service && <button type="button" className="church-calendar-event-link"
+          onClick={() => onNavigateEntity("event", service)}>{labels.openEvent}{item.linkedEventCancelled && " · " + labels.cancelled}</button>}
+        {!service && <span> · {item.linkedEventCancelled ? cancelled : missingService}</span>}
+        {group && <button type="button" className="church-calendar-event-link"
+          onClick={() => onNavigateEntity("group", group)}><bdi data-no-translate>{item.signupGroupName}</bdi></button>}
+        {states.has("missingGroup") && <span> · {missingGroup}</span>}
+      </li>)}</ul>
+  </details>;
+}
+
 function SeriesBookingReview({ dates, language, timeLabel, actions }: {
   actions: BookingActions;
   dates: Appointment[]; language: keyof typeof dutyLabels; timeLabel: (item: Appointment) => string;
@@ -1764,9 +1806,9 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     || ((canManageCalendarResources || canBookSavedPersonalOccurrence) && editing?.resourceWindow && editing.resourceWindow.endsAt > editing.resourceWindow.startsAt)) {
     sections.push("Resources");
   }
-  const linkedOccurrences = editing?.recurrence && onNavigateEntity ? appointments
+  const reviewOccurrences = editing?.recurrence && onNavigateEntity ? appointments
     .filter(item => item.appointmentId === editing.appointmentId && item.calendarId === editing.calendarId &&
-      (item.linkedEventId || (item.canManage && item.signupGroupId && item.signupGroupName)))
+      (item.canManage || item.linkedEventId))
     .sort((a, b) => displayStart(a).localeCompare(displayStart(b))) : [];
   const visibleSection = sections.includes(appointmentSection) ? appointmentSection : "All";
   function sectionStyle(section: AppointmentSection) {
@@ -2075,26 +2117,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         departmentId={departmentId} csrfToken={csrfToken} onOpen={(target) => setAttendance({ departmentId, target })}
       />}
       </div>
-      {linkedOccurrences.length > 0 && onNavigateEntity && (visibleSection === "All" || visibleSection === "Events" || visibleSection === "Registration") &&
-        <details className="wide calendar-series-links">
-          <summary>{{
-            en: "Linked services and groups in the loaded calendar range",
-            de: "Verknüpfte Dienste und Gruppen im geladenen Kalenderzeitraum",
-            fr: "Services et groupes liés sur la période chargée",
-            it: "Servizi e gruppi collegati nel periodo caricato",
-          }[language]} ({linkedOccurrences.length})</summary>
-          <ul style={{ maxHeight: 260, overflowY: "auto" }}>{linkedOccurrences.map(item => {
-            const group = item.canManage && item.signupGroupName && item.signupGroupId;
-            const service = item.linkedEventId;
-            return <li key={item.originalOccurrenceStartAt ?? item.occurrenceStartAt}>
-              <span data-no-translate>{displayStart(item).slice(0,10)} · {timeLabel(item)} · {item.title}</span>
-              {service && <button type="button" className="church-calendar-event-link"
-                onClick={() => onNavigateEntity("event", service)}>{labels.openEvent}{item.linkedEventCancelled && " · " + labels.cancelled}</button>}
-              {group && <button type="button" className="church-calendar-event-link"
-                onClick={() => onNavigateEntity("group", group)}><bdi data-no-translate>{item.signupGroupName}</bdi></button>}
-            </li>;
-          })}</ul>
-        </details>}
+      {reviewOccurrences.length > 0 && onNavigateEntity && (visibleSection === "All" || visibleSection === "Events" || visibleSection === "Registration") &&
+        <SeriesLinkReview key={editing?.appointmentId} dates={reviewOccurrences} language={language} timeLabel={timeLabel} onNavigateEntity={onNavigateEntity} />}
       <div data-appointment-section="Registration" style={sectionStyle("Registration")}>
         {editorLinks && (editorLinks.signupToken || editorLinks.signupGroupName || editorLinks.eventRegistration) &&
           <div className="church-calendar-list-links wide">{registrationLinks(editorLinks)}</div>}
