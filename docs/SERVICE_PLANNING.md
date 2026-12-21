@@ -90,6 +90,7 @@ In the event list and roster matrix, managers can mark several events and assign
 
 Open **Services & Events**, select **Roster**, then expand **Role coverage** and choose **Positions by event**. Counts cover visible positions in the current event list. Cancelled services are excluded.
 
+- If a roster update adds an assignment on another event already in the draft, the new date starts unchecked for that person. Review the dates before previewing. You can still add the date explicitly.
 - If a duty or response changes for a selected person on a retained date in a roster email, review the assignments before previewing again. New and moved positions start unchecked. Open **Review selected recipients** to choose them explicitly.
 - **Export selected duties (CSV)** in the event review lists each included duty with its position number, role, response and recipient eligibility. The event review filter applies to the file. Before preview, eligibility is unknown.
 - For duty emails, **Select matching duties only** selects visible people on matching dates and limits their duties to those matching the filters. If someone covers Audio and Band on Sunday, filter for Band to include just that assignment. Other recipients retain their selections.

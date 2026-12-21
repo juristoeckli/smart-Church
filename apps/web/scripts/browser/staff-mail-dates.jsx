@@ -282,12 +282,24 @@ async function check() {
       initialEventIds={["Second","First"]} departmentId="site" csrfToken="" />);
     await tick();
   }
-  await refreshDates(events);
+  await refreshDates([{...events[0], positions:[]},events[1]]);
   document.querySelector(".event-staff-email-recipients input").click();
   for (const field of document.querySelectorAll("input[required],textarea[required]")) input(field, "Keep draft");
   await tick();
   const firstDuty = () => document.querySelector('.event-staff-email-review input[aria-label*="First"]');
-  if (!firstDuty()?.checked) throw Error("Missing initial date for Lee");
+  await refreshDates(events);
+  if (firstDuty()?.checked !== false || !button("Selection reviewed") ||
+      !document.querySelector('button[type="submit"]').disabled) throw Error("Additional date silently joined the draft");
+  button("Selection reviewed").click();
+  await tick();
+  document.querySelector('button[type="submit"]').click();
+  await tick();
+  const retainedDates = requests.at(-1)?.eventStaff.recipientEvents;
+  if (retainedDates?.length !== 1 || retainedDates[0].eventIds.join() !== "Second")
+    throw Error("Additional date appeared in preview " + JSON.stringify(retainedDates));
+  firstDuty().click();
+  await tick();
+  if (!firstDuty()?.checked || button("Queue email")) throw Error("Could not add the new date explicitly");
   await refreshDates([{...events[0], positions:[]},events[1]]);
   if (!document.querySelector(".staff-email-removed") || !document.querySelector('button[type="submit"]').disabled)
     throw Error("Partial assignment loss skipped review");
