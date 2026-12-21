@@ -1543,6 +1543,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   }
   const editedOccurrence = editing && appointments.find((item) => item.appointmentId === editing.appointmentId
     && (item.originalOccurrenceStartAt ?? item.occurrenceStartAt) === (editing.originalOccurrenceStartAt ?? editing.occurrenceStartAt));
+  const editorLinks = editedOccurrence && editedOccurrence.linkedEventId === editing?.linkedEventId ? editedOccurrence : editing;
   const canScheduleReminder = editing && department.enabledModules?.includes("notifications") && (editing.allDay
     ? editing.occurrenceStartAt.slice(0, 10) >= dateInput(todayInZone(viewerZone))
     : editing.startsAtUtc && Date.parse(editing.startsAtUtc) > Date.now());
@@ -1568,10 +1569,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   function openCheckIn(item: Appointment) {
     if (canOpenCheckIn(item)) onOpenCheckInAppointment?.(checkInAppointmentTarget(item, departmentId, locationTimeZone));
   }
-  function appointmentLinks(item: Appointment, showBookingSummary = true) {
-    const bookings = item.resourceBookings ?? [];
+  function registrationLinks(item: Appointment) {
     const registration = item.eventRegistration;
-    const linkedEventId = item.linkedEventId;
     const signupGroupId = item.signupGroupId;
     const registrationState = registration?.registrationState ?? (registration?.open ? "open" : "closed");
     const hasWaitlist = registration && registration.waitlistMode !== "disabled" && (
@@ -1586,8 +1585,15 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
           : <span>{publicText(language, registrationState === "scheduled" ? "registrationScheduled" : registrationState === "full" ? "registrationFull" : "registrationClosed")}</span>}
         <span>{registration.registered}{registration.capacity == null ? "" : ` of ${registration.capacity}`} registered{registration.waitlisted ? ` · ${registration.waitlisted} waitlisted` : ""}</span>
       </div>}
-      {showBookingSummary && bookings.length > 0 && <BookingSummary bookings={bookings} />}
-      {showBookingSummary && canOpenCheckIn(item) && <button type="button" className="church-calendar-event-link"
+    </>;
+  }
+  function appointmentLinks(item: Appointment, summary = true) {
+    const bookings = item.resourceBookings ?? [];
+    const linkedEventId = item.linkedEventId;
+    return <>
+      {summary && registrationLinks(item)}
+      {summary && bookings.length > 0 && <BookingSummary bookings={bookings} />}
+      {summary && canOpenCheckIn(item) && <button type="button" className="church-calendar-event-link"
         aria-label={"Open Check-in for " + item.title} onClick={() => openCheckIn(item)}>Open Check-in</button>}
       {item.serviceTiming && !item.linkedEventCancelled && <div>
         {item.serviceTiming.mismatch && <strong>{labels[item.serviceTiming.mismatch]} {labels.warning} </strong>}
@@ -1860,8 +1866,14 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         appointmentId={editing.appointmentId} originalStart={editing.originalOccurrenceStartAt ?? editing.occurrenceStartAt}
         departmentId={departmentId} csrfToken={csrfToken} onOpen={(target) => setAttendance({ departmentId, target })}
       />}
-      </div><div data-appointment-section="Events" style={sectionStyle("Events")}>{showTimeGrid && editing && (editing.signupToken || editing.signupGroupName || editing.eventRegistration || editing.linkedEventId || editing.linkedEventCancelled) &&
-        <div className="church-calendar-list-links wide">{appointmentLinks(editing, false)}</div>}
+      </div>
+      <div data-appointment-section="Registration" style={sectionStyle("Registration")}>
+        {editorLinks && (editorLinks.signupToken || editorLinks.signupGroupName || editorLinks.eventRegistration) &&
+          <div className="church-calendar-list-links wide">{registrationLinks(editorLinks)}</div>}
+      </div>
+      <div data-appointment-section="Events" style={sectionStyle("Events")}>
+        {editorLinks && (editorLinks.linkedEventId || editorLinks.linkedEventCancelled) &&
+          <div className="church-calendar-list-links wide">{appointmentLinks(editorLinks, false)}</div>}
       </div><div data-appointment-section="Resources" style={sectionStyle("Resources")}>{linkedResourceBookings.length > 0 && <div className="church-calendar-extra-date wide">
         <strong>Resource bookings</strong>
         <ul className="church-calendar-extra-date-list">{linkedResourceBookings.map((booking) => <li key={booking.id}>

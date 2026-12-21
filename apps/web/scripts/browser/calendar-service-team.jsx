@@ -263,11 +263,18 @@ async function test() {
   let approve = false;
   window.confirm = message => { confirmations.push(message); return approve; };
   window.fetch = async (url, options) => {
+    if (url === "/api/events?eventId=new-service") return Response.json([{
+      id:"new-service", title:"Moved worship", kind:"service", eventDate:day, startTime:"11:00", endTime:"12:00",
+      assetIds:[], location:"Hall", timePlan:[], positions:[
+        {name:"Pastor",contactId:"minister",assigneeName:"Taylor Example",responseStatus:"accepted"},
+        {name:"Audio",contactId:"engineer",assigneeName:"Morgan Example",responseStatus:"pending"}
+      ]
+    }]);
     if (url.endsWith("/calendars")) return Response.json([{id:"public",name:"Community",scope:"community",color:"#112233",canManage:true,defaultServicePlanTemplateId:"plan"}]);
     if (url.endsWith("/choices")) return Response.json({groups:[],signupGroups:[],events:[],resourceBookings:[],canSelectPeople:false,
       servicePlanTemplates:[{id:"plan",name:"Sunday",positions:[{name:"Audio"}]}]});
     if (url.includes("/appointments?")) return Response.json([{appointmentId:"series",calendarId:"public",calendarScope:"community",
-      calendarName:"Community",calendarColor:"#112233",title:"Moved worship",originalOccurrenceStartAt:original,occurrenceStartAt:moved,
+      signupToken:"registration-example",signupGroupName:"Sunday signup",calendarName:"Community",calendarColor:"#112233",title:"Moved worship",originalOccurrenceStartAt:original,occurrenceStartAt:moved,
       occurrenceEndAt:end,seriesStartsAt:original,seriesEndsAt:end,startsAt:moved,endsAt:end,displayStartsAt:moved,displayEndsAt:end,
       recurrence:{frequency:"daily",interval:1},timeZone:"UTC",canManage:true,tags:[],resourceBookingIds:[],resourceBookings:[],description:"",place:"Hall",url:"",subtitle:""}]);
     if (url.endsWith("/appointments/series/service-events")) {
@@ -301,6 +308,8 @@ async function test() {
   scope.dispatchEvent(new Event("change",{bubbles:true}));
   await waitFor(()=>!section("Resources") && section("All").getAttribute("aria-pressed")==="true");
   await switchTo("Registration");
+  const signup = () => document.querySelector('[data-appointment-section="Registration"] a[href="/join-group/registration-example"]');
+  if (!signup()?.getClientRects().length) throw Error("Missing registration link");
   if (!document.querySelector('[data-appointment-section="Registration"] select').getClientRects().length) throw Error("Missing registration");
   await switchTo("Events");
   title.setCustomValidity("Check calendar title");
@@ -323,6 +332,14 @@ async function test() {
   await waitFor(()=>createdLink() && !createdLink().disabled);
   if (![...document.querySelectorAll("select")].some(field=>field.value==="new-service" && field.closest("label")?.textContent.includes("Link service/event")))
     throw Error("Generated event missing from the appointment draft");
+  const editorTeam = document.querySelector('[data-appointment-section="Events"] .church-calendar-list-links details');
+  if (!editorTeam?.getClientRects().length || signup().getClientRects().length) throw Error("Wrong links in event editor");
+  editorTeam.querySelector("summary").click();
+  await waitFor(()=>editorTeam.textContent.includes("Taylor Example") && editorTeam.textContent.includes("Morgan Example"));
+  await switchTo("Registration");
+  if (editorTeam.getClientRects().length || !signup().getClientRects().length) throw Error("Wrong registration view");
+  await switchTo("Events");
+  if (!editorTeam.open) throw Error("Staffing view lost on section switch");
   createdLink().click();
   if (navigation.join() !== "event,new-service") throw Error("Unexpected generated service link");
   root.unmount();
