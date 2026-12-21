@@ -1,15 +1,21 @@
+import { useState } from "react";
+import { updateServicePlanRoleReference } from "./StaffingRoleSlotCounts";
 import { serviceRoleSlotLimit, type ServicePlanItem, type ServicePosition } from "@smart-church/contracts";
 import { effectiveServicePlanRoles, roleKey } from "./service-plan-responsibility-ui";
 import type { ServiceStaffingRole } from "./StaffingRoleCatalog";
 import { getActiveLanguage, translate } from "./i18n";
 
-export function MissingRunSheetRoles({ plan, positions, catalog, onChange }: {
+export function MissingRunSheetRoles({ plan, positions, catalog, onChange, onRelink }: {
   plan: ServicePlanItem[];
   positions: ServicePosition[];
   catalog: { roles: ServiceStaffingRole[]; loading: boolean; error: string; retry: () => void };
+  onRelink?: (plan: ServicePlanItem[]) => void;
   onChange: (positions: ServicePosition[]) => void;
 }) {
-  const existing = new Set(positions.map(position => roleKey(position.name)));
+  const [undo, setUndo] = useState<{ before: ServicePlanItem[]; after: ServicePlanItem[]; roster: ServicePosition[]; name: string; target: string }>();
+  const [targets, setTargets] = useState(new Map<string, string>());
+  const canUndo = onRelink && undo && undo.after === plan && undo.roster === positions;
+  const existing = new Map(positions.filter(position => position.name.trim()).map(position => [roleKey(position.name), position.name.trim()]));
   const missing = new Map<string, { name: string; titles: string[] }>();
   for (const item of plan) {
     if (item.isSectionHeading || item.songRestricted || !item.title.trim()) continue;
@@ -21,7 +27,13 @@ export function MissingRunSheetRoles({ plan, positions, catalog, onChange }: {
       missing.set(key, entry);
     }
   }
-  if (!missing.size) return null;
+  if (!missing.size && !canUndo) return null;
+  const [choose, apply, restore] = {
+    en: ["Choose existing position", "Link all listed items", "Undo role link"],
+    de: ["Vorhandene Position wählen", "Alle aufgeführten Punkte verknüpfen", "Verknüpfung rückgängig machen"],
+    fr: ["Choisir un poste existant", "Associer tous les éléments listés", "Annuler l’association"],
+    it: ["Scegli posizione esistente", "Collega tutte le voci elencate", "Annulla collegamento"],
+  }[getActiveLanguage()];
   const [heading, local, full, failed] = {
     en: ["Run-sheet roles without positions", "Add vacant position", "Position limit reached", "Unable to check the role catalog."],
     de: ["Ablaufdienste ohne Position", "Freie Position hinzufügen", "Maximale Anzahl Positionen erreicht", "Dienstkatalog konnte nicht geprüft werden."],
@@ -30,13 +42,34 @@ export function MissingRunSheetRoles({ plan, positions, catalog, onChange }: {
   }[getActiveLanguage()];
   const atLimit = positions.length >= serviceRoleSlotLimit;
   return <section className="stack">
-    <strong>{heading} ({missing.size})</strong>
-    {atLimit && <p role="status">{full} ({serviceRoleSlotLimit})</p>}
-    {catalog.error && <p role="alert">{failed} <button type="button" className="button button-quiet" onClick={catalog.retry}>{translate("events.tryAgain")}</button></p>}
+    {canUndo && <button type="button" className="button button-secondary" onClick={() => {
+      onRelink(undo.before);
+      setUndo(undefined);
+    }}>{restore} · <span data-no-translate>{undo.name} → {undo.target}</span></button>}
+    {missing.size > 0 && <strong>{heading} ({missing.size})</strong>}
+    {missing.size > 0 && atLimit && <p role="status">{full} ({serviceRoleSlotLimit})</p>}
+    {missing.size > 0 && catalog.error && <p role="alert">{failed} <button type="button" className="button button-quiet" onClick={catalog.retry}>{translate("events.tryAgain")}</button></p>}
     {[...missing].map(([key, { name, titles }]) => {
+      const target = existing.get(targets.get(key) ?? "");
       const matches = catalog.roles.filter(role => !role.archivedAt && roleKey(role.name) === key);
       return <div key={key} className="form-actions">
         <span data-no-translate><strong>{name}</strong> · {titles.join(", ")}</span>
+        {onRelink && existing.size > 0 && <>
+          <select aria-label={choose + " · " + name} value={target ? roleKey(target) : ""} onChange={e => {
+            const selected = e.currentTarget.value;
+            setTargets(previous => new Map(previous).set(key, selected));
+          }}>
+            <option value="">{choose}</option>
+            {[...existing].map(([id, label]) => <option key={id} value={id} data-no-translate>{label}</option>)}
+          </select>
+          <button type="button" className="button button-secondary" disabled={!target} onClick={() => {
+            if (!target) return;
+            const after = updateServicePlanRoleReference(plan, positions, name, target).map((item, index) =>
+              item.isSectionHeading || item.songRestricted || !item.title.trim() ? plan[index] : item);
+            setUndo({ before: plan, after, roster: positions, name, target });
+            onRelink(after);
+          }}>{apply} ({titles.length})</button>
+        </>}
         {catalog.loading ? <small>{translate("events.loading")}</small> : !catalog.error &&
           (matches.length ? matches : [undefined]).map(role => <button type="button" key={role?.id ?? key}
             className="button button-secondary" disabled={atLimit || name.length > 80}

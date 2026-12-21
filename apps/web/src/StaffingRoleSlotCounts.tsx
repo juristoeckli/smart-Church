@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { applyServiceRoleSlotCounts, serviceRoleSlotLimit, type ServicePlanItem, type ServicePosition, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
-import { effectiveServicePlanRoles } from "./service-plan-responsibility-ui";
+import { effectiveServicePlanRoles, roleKey } from "./service-plan-responsibility-ui";
 import { translate } from "./i18n";
 
 function isOccupied(position: ServicePosition) {
@@ -13,13 +13,17 @@ export function updateStaffingSlotCount(positions: ServicePosition[], role: Staf
 }
 
 export function updateServicePlanRoleReference(items: ServicePlanItem[], positions: readonly ServicePosition[], previousName?: string, nextName?: string) {
-  const name = previousName?.trim().toLocaleLowerCase();
-  if (!name || positions.some(position => position.name.trim().toLocaleLowerCase() === name)) return items;
+  const name = roleKey(previousName ?? "");
+  if (!name || positions.some(position => roleKey(position.name) === name)) return items;
   return items.map(item => {
     const before = effectiveServicePlanRoles(item);
-    if (!before.some(role => role.trim().toLocaleLowerCase() === name)) return item;
-    const roles = before.flatMap(role => role.trim().toLocaleLowerCase() === name ? nextName ? [nextName] : [] : [role]);
-    return { ...item, position: roles.length === 1 ? roles[0] : undefined, responsiblePositions: roles.length ? roles : undefined };
+    if (!before.some(role => roleKey(role) === name)) return item;
+    const renamed = before.flatMap(role => roleKey(role) === name ? nextName ? [nextName] : [] : [role]);
+    const roles = effectiveServicePlanRoles({ responsiblePositions: renamed });
+    const responsibilityText = nextName && item.responsibilityText
+      ? item.responsibilityText.replace(/\[([^\[\]]+)\]/g, (token, role: string) => roleKey(role) === name ? "[" + nextName + "]" : token)
+      : item.responsibilityText;
+    return { ...item, responsibilityText, position: roles.length === 1 ? roles[0] : undefined, responsiblePositions: roles.length ? roles : undefined };
   });
 }
 

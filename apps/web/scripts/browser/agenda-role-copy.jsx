@@ -1,4 +1,5 @@
 import React from "react";
+import { updateServicePlanRoleReference } from "../../src/StaffingRoleSlotCounts";
 import { createRoot } from "react-dom/client";
 import { ServicesEvents } from "../../src/ServicesEvents";
 
@@ -7,7 +8,8 @@ const target = { id: "target", title: "Service", eventDate: "2099-05-10", kind: 
   positions: [{ name: "Video", guestAssigneeName: "Guest" }], timePlan: [] };
 const source = { ...target, id: "source", title: "Earlier", startTime: "08:00", endTime: "09:00",
   positions: [{ name: "Audio", contactId: "private" }],
-  timePlan: [{ title: "Opening", durationMinutes: 5, position: "Audio", notes: "private", responsibleContactIds: ["private"] }] };
+  timePlan: [{ title: "Opening", durationMinutes: 5, position: "Audio", notes: "private", responsibleContactIds: ["private"] },
+    { title: "Reading", position: "Bild" }, { title: "Closing", position: "BILD" }] };
 const writes = [];
 window.fetch = async (url, options) => {
   if (options?.method && options.method !== "GET") {
@@ -39,12 +41,21 @@ async function test() {
   (await waitFor(() => document.querySelector('button[aria-label="Edit Service"]'))).click();
   choose(await waitFor(() => document.querySelector(".service-agenda-copy select")), "source");
   choose(await waitFor(() => document.querySelector(".agenda-role-mapping select")), "Audio");
-  await waitFor(() => document.querySelector(".agenda-role-mapping summary").textContent.includes("1/1"));
+  await waitFor(() => document.querySelector(".agenda-role-mapping summary").textContent.includes("1/2"));
+  choose(document.querySelectorAll(".agenda-role-mapping select")[1], "BILD");
+  await waitFor(() => document.querySelector(".agenda-role-mapping summary").textContent.includes("2/2"));
   (await waitFor(() => button("Replace draft agenda"))).click();
   const add = await waitFor(() => button("Add vacant position"));
   const form = add.form;
   add.click();
   await waitFor(() => form.querySelectorAll(".service-position-row").length === 2);
+  const mapVideo = async () => {
+    choose(await waitFor(() => document.querySelector('select[aria-label="Choose existing position · BILD"]')), "video");
+    (await waitFor(() => button("Link all listed items (2)")?.disabled === false && button("Link all listed items (2)"))).click();
+    return waitFor(() => button("Undo role link"));
+  };
+  (await mapVideo()).click();
+  await mapVideo();
   if (writes.length) throw Error("Draft sent a request before save");
   form.requestSubmit();
   await waitFor(() => writes.length);
@@ -52,7 +63,12 @@ async function test() {
   if (writes.length !== 1 || url !== "/api/events/target" || payload.positions.length !== 2 ||
     payload.positions[0].guestAssigneeName !== "Guest" || payload.positions[1].staffingRoleId !== "sound" ||
     payload.positions[1].category !== "Tech" || payload.positions[1].contactId || payload.timePlan[0].position !== "Audio" ||
+    payload.timePlan.length !== 3 || payload.timePlan.slice(1).some(item => item.position !== "Video") ||
     JSON.stringify(payload).includes("private")) throw Error("Incorrect draft " + JSON.stringify(payload));
+  const [updated] = updateServicePlanRoleReference([{ title: "Read", responsiblePositions: ["Bild", "VIDEO", "Audio"],
+    responsibilityText: "Bild [BILD]? [Audio]", responsibleContactIds: ["person"] }], target.positions, "Bild", "Video");
+  if (updated.responsibilityText !== "Bild [Video]? [Audio]" || updated.responsiblePositions.join() !== "Video,Audio" ||
+      updated.responsibleContactIds.join() !== "person") throw Error("Incorrect responsibility references");
   root.unmount();
   document.body.textContent = "PASS agenda role copy";
 }
