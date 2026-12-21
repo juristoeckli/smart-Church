@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ServiceEvent } from "@smart-church/contracts";
 import { getActiveLanguage } from "../../i18n";
 import { formatUserDate } from "../../date-format";
-import { staffingGapCount, staffingGapKinds, compareStaffing, StaffingComparison, type Comparison, refreshEventStaffing, type StaffingRefreshReport } from "./EventStaffingRefresh";
+import { staffingGapCount, staffingGapKinds, compareStaffing, StaffingCsv, StaffingComparison, type Comparison, refreshEventStaffing, type StaffingRefreshReport } from "./EventStaffingRefresh";
 
 const resultLabels = {
   en: ["Staffing results", "All events", "Needs review", "Not checked", "Checked", "Recheck events needing review"],
@@ -97,6 +97,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   }
   const visible = gap ? groups[active].filter(event => gaps.get(gap)?.ids.has(event.id)) : groups[active];
   const ready = visible.filter(event => reports[event.id]?.comparison?.revision);
+  const eventLabel = (item: T) => [item.eventDate, item.startTime, item.title].join(" · ");
   const applyLabel = { en: "Apply compared rosters", de: "Verglichene Dienstpläne übernehmen",
     fr: "Appliquer les plannings comparés", it: "Applica i turni confrontati" }[getActiveLanguage()];
   async function run(batch: T[], restart = false, compare = reviewed) {
@@ -146,6 +147,11 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   }
   return <details className="stack">
     <summary>{title} ({targets.length})</summary>
+    {!progress && <StaffingCsv batch t={t} entries={ready.map(item => ({
+      event: eventLabel(item),
+      roles: reports[item.id].comparison!.roles.filter(row => !gap || staffingGapKinds.some(kind =>
+        JSON.stringify([kind, row.category, row.role]) === gap && staffingGapCount(row, kind) > 0))
+    }))} />}
     {events.length > targets.length && <small>{skipped} · {events.length - targets.length}</small>}
     {!progress && remaining.length < targets.length && <label>{results}
       <select value={active} onChange={e => { setGap(""); setFilter(e.currentTarget.value as keyof typeof groups); }}>
@@ -167,7 +173,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
       {formatUserDate(event.eventDate)} · {event.startTime} · <span data-no-translate>{event.title}</span>
       {reports[event.id]?.comparison?.positionsChanged !== undefined &&
         <strong> · {reports[event.id].comparison?.positionsChanged ? changed : unchanged}</strong>}
-      {reports[event.id]?.comparison && <StaffingComparison comparison={reports[event.id].comparison!} t={t} />}
+      {reports[event.id]?.comparison && <StaffingComparison eventLabel={eventLabel(event)} comparison={reports[event.id].comparison!} t={t} />}
       {onOpenPositions && reports[event.id] && !reports[event.id].comparison && <button type="button" className="button button-quiet"
         disabled={Boolean(progress)} onClick={e => onOpenPositions(event, e.currentTarget, report => {
           if (selected.current.has(event.id)) setReports(previous => ({ ...previous, [event.id]: { ...report, failed: false } }));

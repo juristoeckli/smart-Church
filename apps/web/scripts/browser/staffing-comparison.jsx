@@ -1,3 +1,4 @@
+import "./text-download.mjs";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { EventStaffingRefresh } from "../../src/modules/churchtools-sync/EventStaffingRefresh";
@@ -29,6 +30,20 @@ const render = id => root.render(
   <EventStaffingRefresh eventId={id} departmentId="site" csrfToken="demo" t={s => s} />
 );
 const tick = () => new Promise(resolve => setTimeout(resolve, 200));
+function exportRows(label) {
+  let csv;
+  const create = URL.createObjectURL;
+  const click = HTMLAnchorElement.prototype.click;
+  try {
+    URL.createObjectURL = blob => { csv = blob.content; return "blob:preview"; };
+    HTMLAnchorElement.prototype.click = () => {};
+    [...document.querySelectorAll("button")].find(b => b.textContent.includes(label)).click();
+    return csv.split("\r\n").slice(1);
+  } finally {
+    URL.createObjectURL = create;
+    HTMLAnchorElement.prototype.click = click;
+  }
+}
 async function check() {
   render("a");
   await tick();
@@ -61,6 +76,9 @@ async function check() {
         !document.body.innerText.includes("whole event") || document.querySelector("tfoot") || calls.length !== 1)
       throw Error("Wrong role gap or unexpected request " + gap);
   }
+  const audioCsv = exportRows("Export visible roles");
+  if (audioCsv.length !== 1 || !audioCsv[0].includes('"Tech","Audio","1","1","","","1","0","1",""'))
+    throw Error("Expected only audio with zero and missing coverage distinguished " + audioCsv);
   const refresh = () => [...document.querySelectorAll("button")].find(b => b.textContent.includes("Refresh ChurchTools"));
   refresh().click();
   await tick();
@@ -108,6 +126,10 @@ async function check() {
   gaps.value = pastor.value;
   gaps.dispatchEvent(new Event("change", { bubbles: true }));
   await tick();
+  const pastorCsv = exportRows("Export matching roles");
+  if (pastorCsv.length !== 2 || new Set(pastorCsv).size !== 2 ||
+      !pastorCsv.every(line => line.includes('"Programm","Predigt","2"') && !line.includes("Audio")))
+    throw Error("Wrong marked pastor export " + pastorCsv);
   if (!button("Apply compared rosters (2)") || rows().length !== 4 || calls.length !== 8)
     throw Error("Expected both compared services without the failed event");
   for (const [label, expected] of [

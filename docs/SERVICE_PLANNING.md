@@ -10,6 +10,8 @@ In an imported event, compare ChurchTools staffing to the saved roster. **Fewer 
 
 For marked events, use **Staffing gaps** to find services with the same shortage by category and role. The number beside each option counts positions or assignments across the compared events. The apply button counts events and updates the full roster of each matching event. Comparisons that failed are excluded from the filtered update.
 
+Use **Export visible roles (CSV)** for the filtered rows of one comparison. For marked events, **Export matching roles across events (CSV)** uses the group and staffing gap selected above the event list. It skips failed comparisons and ignores filters inside individual previews. Each row identifies the event and role and compares total, assigned, vacant and unverified slots before and after the proposed refresh. A blank count means the source did not supply it. The download contains no volunteer names and does not apply changes.
+
 ## Review assignments without a linked contact
 
 When an event’s availability check cannot verify an assignment, select its team, role and slot number under the warning to inspect the position. The links require a matching roster revision. Vacant and declined positions are excluded. In the marked-event scan, choose **Missing linked contact** to isolate these events. Filter by team and role, then choose **Recheck matching events** to update only the matching services while retaining the other scan results. The CSV lists each affected slot with blank absence and overlap fields because availability is unknown. When the server supplies only an event warning, the report leaves the position blank.

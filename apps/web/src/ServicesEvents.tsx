@@ -709,7 +709,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
   const [qualificationError, setQualificationError] = useState("");
   const staffingRefresh = props.mayRefreshChurchToolsStaffing && !event.cancelledAt
     && (event.importedFrom === "churchtools" || event.churchToolsAttachmentSource)
-    ? <EventStaffingRefresh eventId={event.id} departmentId={props.departmentId} csrfToken={props.csrfToken}
+    ? <EventStaffingRefresh eventId={event.id} eventLabel={[event.eventDate, event.startTime, event.title].join(" · ")} departmentId={props.departmentId} csrfToken={props.csrfToken}
         onRefreshed={props.onRefreshed} t={translateEventText} />
     : null;
   if (!positions.some(position => position.name)) return <>{props.openDuties && <MyDutyRequests warnings={props.dutyWarnings} event={event} roleItems={props.cueStaffing.items} dutyNumbers={props.dutyNumbers} onRespond={props.onRespondPosition} />}<section className="event-details-section">

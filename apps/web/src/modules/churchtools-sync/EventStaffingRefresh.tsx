@@ -1,3 +1,4 @@
+import { downloadServiceCsv } from "../../service-exports";
 import { getActiveLanguage } from "../../i18n";
 import { staffingPositionCounts, staffingReviewReasons } from "./staffing-review";
 import { useState, useEffect } from "react";
@@ -162,7 +163,7 @@ function ScopedStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, 
       {t(comparing ? "Comparing staffing…" : "Compare ChurchTools staffing")}
     </button>
     {comparison && !comparison.revision && <p role="alert">{t("Refresh unavailable. Compare again after updating the server.")}</p>}
-    {comparison && <StaffingComparison comparison={comparison} t={t} />}
+    {comparison && <StaffingComparison eventLabel={eventLabel ?? eventId} comparison={comparison} t={t} />}
     <button type="button" className="button button-secondary" disabled={busy || disabled || comparing || (reviewRequired && !comparison?.revision)} aria-label={eventLabel ? t("Refresh ChurchTools staffing") + " · " + eventLabel : undefined}
       onClick={() => void refresh()}>{t(busy ? "Refreshing staffing…" : "Refresh ChurchTools staffing")}</button>
     {messages.length > 0 && <ul role="status">{messages.map(message => <li key={message}>{message}</li>)}</ul>}
@@ -191,7 +192,36 @@ export function staffingGapCount(row: Comparison["roles"][number], kind: typeof 
   return row.coverage?.proposed?.[kind] ?? 0;
 }
 
-export function StaffingComparison({ comparison, t }: { comparison: Comparison; t: (key: string) => string }) {
+export function StaffingCsv({ entries, t, batch = false }: {
+  entries: { event: string; roles: Comparison["roles"] }[];
+  t: (key: string) => string;
+  batch?: boolean;
+}) {
+  const [single, multiple, assigned, vacant, unknown] = {
+    en: ["Export visible roles", "Export matching roles across events", "Assigned", "Vacant", "Unverified"],
+    de: ["Sichtbare Dienste exportieren", "Passende Dienste aller Termine exportieren", "Besetzt", "Offen", "Ungeprüft"],
+    fr: ["Exporter les rôles visibles", "Exporter les rôles correspondants des événements", "Attribués", "Vacants", "Non vérifiés"],
+    it: ["Esporta ruoli visibili", "Esporta ruoli corrispondenti degli eventi", "Assegnati", "Vacanti", "Non verificati"]
+  }[getActiveLanguage()];
+  if (!entries.some(entry => entry.roles.length)) return null;
+  const stages = ["source", "saved", "proposed"] as const;
+  function download() {
+    const labels = { source: "ChurchTools", saved: t("Saved"), proposed: t("After refresh") };
+    const columns = stages.flatMap(stage => [t("Positions"), assigned, vacant, unknown].map(label => labels[stage] + " · " + label));
+    const rows = entries.flatMap(entry => entry.roles.map(row => [
+      entry.event, row.category ?? "", row.role, ...stages.flatMap(stage => {
+        const counts = row.coverage?.[stage];
+        return [row[stage], counts?.assigned ?? "", counts?.vacant ?? "", counts?.unverified ?? ""];
+      }), staffingReviewReasons(row.reviewReasons).join(" · ")
+    ]));
+    downloadServiceCsv("churchtools-staffing.csv", [
+      [t("Event"), t("Category"), t("Role"), ...columns, t("Needs review")], ...rows
+    ]);
+  }
+  return <button type="button" className="button button-secondary" onClick={download}>{batch ? multiple : single} (CSV)</button>;
+}
+
+export function StaffingComparison({ comparison, t, eventLabel }: { eventLabel: string; comparison: Comparison; t: (key: string) => string }) {
   const [issuesOnly, setIssuesOnly] = useState(false);
   const [gap, setGap] = useState("");
   const [all, fewer, fewerAssigned, vacant, unknown, scope, empty] = {
@@ -219,6 +249,7 @@ export function StaffingComparison({ comparison, t }: { comparison: Comparison; 
       <label><input type="checkbox" checked={issuesOnly} onChange={e => setIssuesOnly(e.currentTarget.checked)} />
         {{ en: "Only roles needing review", de: "Nur zu prüfende Dienste", fr: "Rôles à vérifier uniquement", it: "Solo ruoli da verificare" }[getActiveLanguage()]}
       </label>}
+    <StaffingCsv entries={[{ event: eventLabel, roles: visible }]} t={t} />
     {(selected || review) && <p>{scope}</p>}
     {!visible.length && (selected || review) && <p role="status">{empty}</p>}
     {staffingReviewReasons(comparison.uncategorized).map(reason => <p key={reason}>{reason}</p>)}
