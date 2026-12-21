@@ -1254,7 +1254,9 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       if (signal?.aborted) return;
       setEvents(result);
       onLoaded?.(result);
-      setDetailsEvent(current => current ? result.find(event => event.id === current.id) ?? current : null);
+      // A successful refresh can remove an event or revoke access to its roster.
+      setDetailsEvent(current => current ? result.find(event => event.id === current.id) ?? null : null);
+      setAttachmentNavigation(current => current && result.some(event => event.id === current.eventId) ? current : null);
       setEventsDepartmentId(departmentId);
       const swapsResponse = await fetch("/api/event-position-swaps", { headers: { "x-department-id": departmentId }, signal });
       const swapsData = await swapsResponse.json() as EventPositionSwap[] | { error?: string };

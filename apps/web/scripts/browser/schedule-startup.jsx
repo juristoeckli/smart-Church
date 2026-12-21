@@ -204,6 +204,23 @@ async function checkSchedule() {
   if (!restrictedEvent?.textContent.includes("Imported service") || restrictedEvent.textContent.includes("Catalog song") ||
       restrictedEvent.querySelector("#event-detail-songs, .song-catalog-notice, .unavailable-song-cues"))
     throw Error("Catalog denial leaked previous department songs or offered a retry");
+  const importedIndex = events.findIndex(event => event.id === "imported");
+  const refreshSchedule = async canManage => {
+    const count = requests.filter(url => url === "/api/events").length;
+    flushSync(() => root.render(<ServicesEvents {...props} departmentId="restricted-site" canManage={canManage} />));
+    await new Promise(resolve => setTimeout(resolve, 100));
+    if (requests.filter(url => url === "/api/events").length <= count) throw Error("Schedule did not reload");
+  };
+  events[importedIndex] = {...events[importedIndex], pastorNames:["Updated Leader"],
+    positions:[{name:"Pastor", assigneeName:"Updated Leader"}, {name:"Video", assigneeName:"New Operator"}]};
+  await refreshSchedule(false);
+  const refreshed = document.querySelector(".event-details-modal");
+  if (!refreshed?.textContent.includes("Updated Leader") || !refreshed.textContent.includes("New Operator") ||
+      /Pastor Example|Guest Example|Second Example/.test(refreshed.textContent))
+    throw Error("Open event retained previous pastor after refresh");
+  events.splice(importedIndex, 1);
+  await refreshSchedule(true);
+  if (document.querySelector(".event-details-modal")) throw Error("Removed event retained stale staffing");
   const marked = ["a", "b", "c", "d", "outside", "imported"].map((id, i) => ({
     ...gathering(id, id, today), rosterRevision: "100." + i, importedFrom: i === 5 ? "churchtools" : undefined,
     positions: [{ name: "Audio", contactId: "lee", responseStatus: "accepted" },
