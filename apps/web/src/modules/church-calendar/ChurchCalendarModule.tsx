@@ -45,7 +45,7 @@ import { appointmentRecurrenceFromDraft, captureAppointmentTemplateTiming, match
 import { StaffingRoleSlotCounts } from "../../StaffingRoleSlotCounts";
 import { applyServiceRoleSlotCounts, eventDescriptionPlainText, type CalendarTemplateCreationSettings, type EventDescriptionReference, type PublicRegistrationEvent, type ServiceEvent, type ServicePosition, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
 import { restrictedStaffingRoleIds, useStaffingRoleCandidates } from "../../staffing-role-candidates";
-import { translate, translateFor } from "../../i18n";
+import { getActiveLanguage, translate, translateFor } from "../../i18n";
 import { scheduledRoleCues } from "../../RunSheetStaffing";
 import { eventSearchTerms, matchesTeamStaffing, staffingLabel } from "../../staffing-directory";
 import { staffingPlaceholder } from "../../StaffingPerson";
@@ -384,11 +384,15 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   </details>;
 }
 
-function BookingWindow({ booking }: { booking: LinkedResourceBooking }) {
+function BookingWindow({ booking, target }: { booking: LinkedResourceBooking; target?: Appointment["resourceWindow"] }) {
   const { startsAt, endsAt, locationZone, leadInMinutes, cleanupMinutes } = booking;
   if (!startsAt || !endsAt || !locationZone) return null;
   const start = Date.parse(startsAt), end = Date.parse(endsAt);
   if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  const nextStart = Date.parse(target?.startsAt ?? "");
+  const nextEnd = Date.parse(target?.endsAt ?? "");
+  const showTarget = booking.scope === "occurrence" && booking.timeMismatch && nextStart < nextEnd &&
+    (booking.status === "requested" || booking.status === "approved") && (nextStart !== start || nextEnd !== end);
   const formatter = new Intl.DateTimeFormat("en-GB", {
     timeZone: locationZone, day: "2-digit", month: "short", year: "numeric",
     hour: "2-digit", minute: "2-digit", timeZoneName: "shortOffset"
@@ -401,6 +405,15 @@ function BookingWindow({ booking }: { booking: LinkedResourceBooking }) {
     {(leadInMinutes > 0 || cleanupMinutes > 0) && <div><small>
       Including setup and cleanup {formatter.format(start - leadInMinutes * 60000)} – {formatter.format(end + cleanupMinutes * 60000)}
     </small></div>}
+    {showTarget && <div className="booking-time-comparison">
+      <strong>{{ en: "Appointment time · booking unchanged", de: "Terminzeit · Buchung unverändert",
+        fr: "Horaire du rendez-vous · réservation inchangée", it: "Orario appuntamento · prenotazione invariata" }[getActiveLanguage()]}</strong>
+      <div>{formatter.format(nextStart)} – {formatter.format(nextEnd)}</div>
+      {(leadInMinutes > 0 || cleanupMinutes > 0) && <small>
+        {{ en: "With the same setup and cleanup", de: "Mit gleicher Vor- und Nachbereitungszeit",
+          fr: "Avec les mêmes temps de préparation et de rangement", it: "Con gli stessi tempi di preparazione e riordino" }[getActiveLanguage()]} {formatter.format(nextStart - leadInMinutes * 60000)} – {formatter.format(nextEnd + cleanupMinutes * 60000)}
+      </small>}
+    </div>}
   </div>;
 }
 
@@ -439,12 +452,12 @@ function SeriesBookingReview({ dates, language, timeLabel, actions }: {
       <li key={item.originalOccurrenceStartAt ?? item.occurrenceStartAt}>
         <span data-no-translate>{displayStart(item).slice(0,10)} · {timeLabel(item)} · {item.title}</span>
         {item.linkedEventCancelled && <strong> · {dutyLabels[language].cancelled}</strong>}
-        <BookingSummary bookings={item.resourceBookings ?? []} actions={booking => actions(item, booking)} />
+        <BookingSummary bookings={item.resourceBookings ?? []} target={item.resourceWindow} actions={booking => actions(item, booking)} />
       </li>)}</ul>
   </details>;
 }
 
-function BookingSummary({ bookings, actions }: { bookings: LinkedResourceBooking[]; actions?: (booking: LinkedResourceBooking) => import("react").ReactNode }) {
+function BookingSummary({ bookings, actions, target }: { target?: Appointment["resourceWindow"]; bookings: LinkedResourceBooking[]; actions?: (booking: LinkedResourceBooking) => import("react").ReactNode }) {
   const [open, setOpen] = useState(false);
   const active = bookings.filter(row => row.status === "approved" || row.status === "requested");
   const covered = active.filter(row => row.coverage === "full");
@@ -458,7 +471,7 @@ function BookingSummary({ bookings, actions }: { bookings: LinkedResourceBooking
       : "Resource bookings declined or cancelled"}</summary>
     {open && bookings.map(row => <div key={row.scope + row.id}>
       <strong>{row.name}</strong> · {row.status === "requested" ? "Pending approval" : row.status} · {row.scope === "series" ? "Series link" : "This occurrence"}
-      <BookingWindow booking={row} />
+      <BookingWindow booking={row} target={target} />
       {row.timeMismatch && <small>Booking time differs from appointment</small>}
       {actions?.(row)}
     </div>)}
@@ -1709,10 +1722,20 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     && (department.role === "site_admin" || (department.permissions ?? []).includes("resources_manage") || (department.modulePermissions?.["resource-scheduler"] ?? []).includes("manage")));
   const bookingActions: BookingActions = (item, booking) => {
     const original = item.originalOccurrenceStartAt ?? item.occurrenceStartAt;
+    const target = item.resourceWindow;
+    const alignment = booking.timeMismatch && booking.locationZone && booking.startsAt && booking.endsAt && target
+      && Date.parse(booking.startsAt) > Date.now() && Date.parse(target.startsAt) > Date.now()
+      && Date.parse(target.endsAt) > Date.parse(target.startsAt)
+      ? { ...target, previousStart: booking.startsAt, previousEnd: booking.endsAt,
+          leadInMinutes: booking.leadInMinutes, cleanupMinutes: booking.cleanupMinutes } : undefined;
     return <>
       {canManageCalendarResources && item.canManage && item.calendarScope !== "personal" && booking.scope === "occurrence"
         && booking.canManageStatus && (booking.status === "requested" || booking.status === "approved") &&
-        <CalendarBookingDecision key={JSON.stringify([departmentId, accountId, item.appointmentId, original, booking.id, booking.status, booking.timeMismatch])}
+        <CalendarBookingDecision key={JSON.stringify([departmentId, accountId, item.appointmentId, original, booking.id, booking.status, booking.timeMismatch, alignment])}
+          alignment={alignment} onAligned={reopened => {
+            setNotice(reopened ? "Resource booking moved and submitted for approval again." : "Resource booking moved to the appointment time.");
+            void load();
+          }}
           appointmentId={item.appointmentId} originalStart={original} bookingId={booking.id} departmentId={departmentId}
           csrfToken={csrfToken} status={booking.status} timeMismatch={booking.timeMismatch} onChanged={status => {
             const update = (row: Appointment) => row.appointmentId === item.appointmentId &&
@@ -1776,7 +1799,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     const linkedEventId = item.linkedEventId;
     return <>
       {summary && registrationLinks(item)}
-      {summary && bookings.length > 0 && <BookingSummary bookings={bookings} />}
+      {summary && bookings.length > 0 && <BookingSummary bookings={bookings} target={item.resourceWindow} />}
       {summary && canOpenCheckIn(item) && <button type="button" className="church-calendar-event-link"
         aria-label={"Open Check-in for " + item.title} onClick={() => openCheckIn(item)}>Open Check-in</button>}
       {item.serviceTiming && !item.linkedEventCancelled && <div>
@@ -2084,7 +2107,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         <strong>Resource bookings</strong>
         <ul className="church-calendar-extra-date-list">{linkedResourceBookings.map((booking) => <li key={booking.id}>
           <div><strong>{booking.name}</strong><br /><small>{booking.scope === "occurrence" ? "This occurrence" : "Series link"} · {booking.status === "approved" ? "Confirmed" : booking.status === "requested" ? "Pending approval" : booking.status} · Setup {booking.leadInMinutes} min · Cleanup {booking.cleanupMinutes} min</small>
-            <BookingWindow booking={booking} />
+            <BookingWindow booking={booking} target={editedOccurrence?.resourceWindow ?? editing?.resourceWindow} />
             {booking.timeMismatch && <p role="status">The booking time differs from the appointment. Review it in Resources.</p>}</div>
           {canManageCalendarResources && editing && booking.scope === "occurrence" && (booking.status === "requested" || booking.status === "approved") &&
             <CalendarBookingDescription
@@ -2092,7 +2115,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
               appointmentId={editing.appointmentId} originalStart={editing.originalOccurrenceStartAt ?? editing.occurrenceStartAt}
               bookingId={booking.id} departmentId={departmentId} csrfToken={csrfToken}
             />}
-          {editing && bookingActions(editing, booking)}
+          {editing && bookingActions(editedOccurrence ?? editing, booking)}
         </li>)}</ul>
       </div>}
       {canBookWithDraft && <CalendarDraftResources key={JSON.stringify([departmentId, accountId, draft.calendarId])}

@@ -487,8 +487,13 @@ async function test() {
   pairedGroups[0].click();
   if (navigation.join() !== "group,draft-group") throw Error("Wrong registration from service");
   const beforeReopen = window.fetch;
-  const bookingDecisions = [];
+  const bookingDecisions = [], timeChanges = [];
+  const future = new Date(Date.now()+86400000).toISOString().slice(0,10);
   window.fetch = async (url, options) => {
+    if (url.endsWith("/resource-bookings/f/time")) {
+      timeChanges.push({ url:decodeURIComponent(url), ...JSON.parse(options.body) });
+      return Response.json({status:"approved"});
+    }
     if (url.endsWith("/resource-bookings/e/status")) {
       bookingDecisions.push({ url:decodeURIComponent(url), ...JSON.parse(options.body) });
       return Response.json({});
@@ -497,9 +502,11 @@ async function test() {
     if (!String(url).includes("/appointments?")) return response;
     const [saved] = await response.json();
     return Response.json([
-      { ...saved, linkedEventId:"new-service", signupGroupId:"draft-group", signupGroupName:"Saved group",
+      { ...saved, linkedEventId:"new-service", signupGroupId:"draft-group", signupGroupName:"Saved group", resourceWindow:{startsAt:future+"T11:00:00Z",endsAt:future+"T12:00:00Z"},
         resourceBookings:[{ id:"a", name:"Main hall", scope:"series", status:"approved", coverage:"full",timeMismatch:true },
-          { id:"b", name:"Stage", scope:"occurrence", status:"declined" }] },
+          { id:"b", name:"Stage", scope:"occurrence", status:"declined" },
+          { id:"f", name:"Piano", scope:"occurrence",status:"approved",canManageStatus:true,coverage:"full",timeMismatch:!timeChanges.length,
+            startsAt:future+(timeChanges.length ? "T11:00:00Z" : "T10:00:00Z"), endsAt:future+(timeChanges.length ? "T12:00:00Z" : "T13:00:00Z"),locationZone:"UTC",leadInMinutes:30,cleanupMinutes:15 }] },
       { ...saved, originalOccurrenceStartAt:day+"T15:00:00", occurrenceStartAt:day+"T15:00:00",
         title:"Later service", resourceBookings:[
           {id:"c", name:"Mixer", scope:"occurrence",status:"requested",coverage:"partial"},
@@ -526,6 +533,11 @@ async function test() {
     if (navigation.join() !== expected) throw Error("Wrong persisted link " + navigation);
   }
   await switchTo("Resources");
+  const comparison = document.querySelector(".booking-time-comparison");
+  if (!comparison?.textContent.includes("11:00") || !comparison.textContent.includes("12:00") ||
+      !comparison.textContent.includes("10:30") || !comparison.textContent.includes("12:15") ||
+      !comparison.parentElement.textContent.includes("09:30") || !comparison.parentElement.textContent.includes("13:15"))
+    throw Error("Missing buffered time comparison " + comparison?.textContent);
   const bookings = document.querySelector(".calendar-series-bookings");
   bookings.querySelector("summary").click();
   const filterBookings = bookings.querySelector("select");
@@ -559,6 +571,16 @@ async function test() {
   if (!bookingDecisions[0].url.endsWith("/series/occurrences/"+day+"T17:00:00/resource-bookings/e/status") ||
       bookingDecisions[0].expectedStatus!=="requested" || bookingDecisions[0].status!=="approved" || bookings.textContent.includes("Evening"))
     throw Error("Wrong series booking approval");
+  findButton("Match appointment time").click();
+  await waitFor(()=>findButton("Confirm time change"));
+  if (timeChanges.length || !document.body.innerText.includes("return to pending review")) throw Error("Missing approval warning or premature move");
+  findButton("Confirm time change").click();
+  await waitFor(()=>timeChanges.length===1 && !findButton("Match appointment time"));
+  const change = timeChanges[0];
+  if (!change.url.endsWith("/series/occurrences/"+original+"/resource-bookings/f/time") ||
+      change.startsAt!==future+"T11:00:00Z" || change.previousEnd!==future+"T13:00:00Z" ||
+      change.expectedStatus!=="approved" || change.leadInMinutes!==30 || change.cleanupMinutes!==15)
+    throw Error("Incorrect calendar time alignment");
   root.unmount();
   document.body.textContent = "PASS calendar service team";
 }

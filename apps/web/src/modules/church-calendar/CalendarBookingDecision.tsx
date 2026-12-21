@@ -2,40 +2,43 @@ import { useEffect, useRef, useState } from "react";
 
 type OpenStatus = "requested" | "approved";
 type Decision = "approved" | "declined" | "cancelled";
+type Alignment = { previousStart: string; previousEnd: string; startsAt: string; endsAt: string; leadInMinutes: number; cleanupMinutes: number };
 
-export function CalendarBookingDecision({ appointmentId, originalStart, bookingId, departmentId, csrfToken, status, timeMismatch, onChanged }: {
+export function CalendarBookingDecision({ appointmentId, originalStart, bookingId, departmentId, csrfToken, status, timeMismatch, alignment, onAligned, onChanged }: {
+  alignment?: Alignment; onAligned?: (reopened: boolean) => void;
   appointmentId: string; originalStart: string; bookingId: string; departmentId: string; csrfToken: string;
   status: OpenStatus; timeMismatch?: boolean; onChanged: (status: Decision) => void;
 }) {
-  const [selection, setSelection] = useState<{ status: Decision; expectedStatus: OpenStatus }>();
+  const [selection, setSelection] = useState<{ status: Decision | "align"; expectedStatus: OpenStatus }>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
 
-  function choose(decision: Decision) {
+  function choose(decision: Decision | "align") {
     setError("");
     setSelection({ status: decision, expectedStatus: status });
   }
 
   async function save() {
-    if (!selection || saving) return;
+    if (!selection || saving || (selection.status === "align" && !alignment)) return;
     const controller = new AbortController();
     request.current = controller;
     setSaving(true);
     setError("");
     try {
       const response = await fetch("/api/modules/church-calendar/appointments/" + appointmentId + "/occurrences/"
-        + encodeURIComponent(originalStart) + "/resource-bookings/" + bookingId + "/status", {
+        + encodeURIComponent(originalStart) + "/resource-bookings/" + bookingId + (selection.status === "align" ? "/time" : "/status"), {
         method: "PUT", signal: controller.signal,
         headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken, "content-type": "application/json" },
-        body: JSON.stringify(selection),
+        body: JSON.stringify(selection.status === "align" ? { ...alignment, expectedStatus: selection.expectedStatus } : selection),
       });
-      const body = await response.json().catch(() => ({})) as { error?: string };
+      const body = await response.json().catch(() => ({})) as { error?: string; status?: OpenStatus };
       if (!response.ok) throw new Error(body.error ?? "The reservation status could not be changed.");
       if (controller.signal.aborted) return;
       setSelection(undefined);
-      onChanged(selection.status);
+      if (selection.status === "align") onAligned?.(status === "approved" && body.status === "requested");
+      else onChanged(selection.status);
     } catch (reason) {
       if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "The reservation status could not be changed.");
     } finally {
@@ -45,15 +48,16 @@ export function CalendarBookingDecision({ appointmentId, originalStart, bookingI
 
   return <div className="church-calendar-booking-description">
     {selection ? <>
-      <p>{selection.status === "cancelled" ? "Release this resource reservation?" : selection.status === "approved"
+      <p>{selection.status === "align" ? "Move the booking to the appointment time shown above? Setup and cleanup stay unchanged. Resources requiring approval will return to pending review." : selection.status === "cancelled" ? "Release this resource reservation?" : selection.status === "approved"
         ? "Approve this resource reservation?" : "Decline this resource request?"}</p>
       <div className="form-actions">
         <button type="button" className="button button-secondary" disabled={saving} onClick={() => { setSelection(undefined); setError(""); }}>Back</button>
         <button type="button" className="button button-primary" disabled={saving} onClick={() => void save()}>
-          {saving ? "Saving…" : selection.status === "cancelled" ? "Confirm cancellation" : selection.status === "approved" ? "Confirm approval" : "Confirm decline"}
+          {saving ? "Saving…" : selection.status === "align" ? "Confirm time change" : selection.status === "cancelled" ? "Confirm cancellation" : selection.status === "approved" ? "Confirm approval" : "Confirm decline"}
         </button>
       </div>
     </> : <div className="form-actions">
+      {alignment && onAligned && <button type="button" className="button button-secondary" onClick={() => choose("align")}>Match appointment time</button>}
       {status === "requested" && <>
         <button type="button" className="button button-secondary" disabled={timeMismatch} onClick={() => choose("approved")}>Approve reservation</button>
         <button type="button" className="button button-secondary" onClick={() => choose("declined")}>Decline request</button>

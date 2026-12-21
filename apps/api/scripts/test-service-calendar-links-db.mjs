@@ -201,7 +201,7 @@ try {
   const commands = { BEGIN:"SAVEPOINT create_link", COMMIT:"RELEASE SAVEPOINT create_link", ROLLBACK:"ROLLBACK TO SAVEPOINT create_link" };
   const savedEvent=randomUUID();
   await db.query("INSERT INTO service_events(id,department_id,event_date,title,start_time,end_time,location) VALUES ($1,$2,'2026-12-13','Saved service','10:00','11:15','Hall')",[savedEvent,dept]);
-  let writable=false;
+  let writable=false, manageResources=false;
   let manageGroups = false;
   const calendarApp = Fastify();
   const published = [];
@@ -214,6 +214,7 @@ try {
     resolveDepartmentId:async req=>{
       req.authenticatedUser={id:viewer};
       req.activeDepartmentPermissions=manageGroups ? ["events_manage","groups_manage"] : ["events_manage"];
+      if (manageResources) req.activeDepartmentPermissions.push("resources_manage");
       return dept;
     },
   });
@@ -454,6 +455,60 @@ try {
     assert.equal(roleByEvent.get(nextCreated.json().generated[0].eventId),"Music");
     assert.equal((await generate()).json().planned,0);
     console.log("PASS selected service dates, distinct templates, stale times, extra date and repeat rejection");
+    const { setServerModuleEnabled } = await import("../src/modules/module-sdk.ts");
+    setServerModuleEnabled("resource-scheduler",true);
+    await db.query(`ALTER TABLE departments ADD enabled_modules text[] DEFAULT ARRAY['resource-scheduler'];
+      ALTER TABLE bookable_resources ADD active boolean DEFAULT true, ADD requires_approval boolean DEFAULT true;
+      ALTER TABLE resource_bookings ADD updated_at timestamptz DEFAULT now(), ADD source_system text,
+        ADD quantity integer DEFAULT 1, ADD is_intake_request boolean DEFAULT false, ADD lead_in_minutes int DEFAULT 30, ADD cleanup_minutes int DEFAULT 15;
+      CREATE TEMP TABLE resource_booking_series_occurrences(resource_booking_id uuid,department_id uuid,series_id uuid,occurrence_starts_at timestamptz);
+      CREATE TEMP TABLE resource_booking_series(id uuid,department_id uuid,recurrence jsonb,time_zone text,all_day_date date,starts_at timestamptz,ends_at timestamptz);
+      CREATE TEMP TABLE resource_booking_series_occurrence_overrides(series_id uuid,resource_booking_id uuid);
+      CREATE TEMP TABLE resource_scheduler_settings(resource_id uuid,department_id uuid,total_units int);
+      CREATE TEMP TABLE resource_scheduler_audit(id uuid,department_id uuid,actor_user_id uuid,action text,booking_id uuid,details jsonb,series_id uuid)`);
+    const meeting=randomUUID(), reservation=randomUUID(), day=new Date(Date.now()+7*86400000).toISOString().slice(0,10);
+    await db.query(`INSERT INTO church_calendar_appointments(id,calendar_id,department_id,title,starts_at,ends_at,all_day,time_zone)
+      VALUES($1,$2,$3,'Rehearsal',$4,$5,false,'UTC')`,[meeting,publicId,dept,day+"T11:00:00",day+"T12:00:00"]);
+    const timing={expectedStatus:"requested",previousStart:day+"T10:00:00Z",previousEnd:day+"T11:00:00Z",
+      startsAt:day+"T11:00:00Z",endsAt:day+"T12:00:00Z",leadInMinutes:30,cleanupMinutes:15};
+    await db.query(`INSERT INTO resource_bookings(id,resource_id,department_id,requested_by,status,purpose,starts_at,ends_at)
+      VALUES($1,$2,$3,$4,'requested','Rehearsal',$5,$6)`,[reservation,publicId,dept,viewer,timing.previousStart,timing.previousEnd]);
+    await db.query("INSERT INTO church_calendar_resource_links VALUES($1,$2,$3,$4)",[meeting,reservation,viewer,day+"T11:00:00"]);
+    const align = extra=>calendarApp.inject({method:"PUT",url:base+"appointments/"+meeting+"/occurrences/"+day+"T11:00:00/resource-bookings/"+reservation+"/time",payload:{...timing,...extra}});
+    assert.equal((await align()).statusCode,403);
+    manageResources=true;
+    for (const change of [{startsAt:timing.previousStart},{previousEnd:timing.endsAt},{cleanupMinutes:10},{expectedStatus:"approved"}]) {
+      const response=await align(change);
+      assert.equal(response.statusCode,409,response.body);
+    }
+    const bookingSeries=randomUUID();
+    await db.query("INSERT INTO resource_booking_series_occurrences VALUES($1,$2,$3,$4)",[reservation,dept,bookingSeries,timing.previousStart]);
+    await db.query(`INSERT INTO resource_booking_series VALUES($1,$2,'{"frequency":"weekly"}','UTC',null,$3,$4)`,
+      [bookingSeries,dept,timing.previousStart,timing.previousEnd]);
+    assert.equal((await align()).statusCode,409);
+    await db.query(`UPDATE resource_booking_series SET recurrence='{"frequency":"once"}'`);
+    const capacity = await (await import("node:fs/promises")).readFile(new URL("../src/modules/resource-scheduler/migrations/012_churchtools_capacity.sql",import.meta.url),"utf8");
+    await db.query(capacity.replace("FUNCTION enforce_resource_scheduler_capacity()", "FUNCTION pg_temp.enforce_resource_scheduler_capacity()"));
+    await db.query("CREATE TRIGGER capacity BEFORE UPDATE ON resource_bookings FOR EACH ROW EXECUTE FUNCTION pg_temp.enforce_resource_scheduler_capacity()");
+    const conflictId=randomUUID();
+    await db.query(`INSERT INTO resource_bookings(id,resource_id,department_id,status,starts_at,ends_at,lead_in_minutes,cleanup_minutes)
+      VALUES($1,$2,$3,'approved',$4,$5,0,0)`,[conflictId,publicId,dept,day+"T12:05:00Z",day+"T13:00:00Z"]);
+    const blocked=await align();
+    assert.equal(blocked.statusCode,409,blocked.body);
+    assert.match(blocked.body,/conflicts/);
+    await db.query("DELETE FROM resource_bookings WHERE id=$1",[conflictId]);
+    await db.query("UPDATE resource_bookings SET status='approved' WHERE id=$1",[reservation]);
+    const aligned=await align({expectedStatus:"approved"});
+    assert.equal(aligned.statusCode,200,aligned.body);
+    assert.equal(aligned.json().status,"requested");
+    assert.equal((await align()).statusCode,409);
+    assert.equal(+(await db.query("SELECT occurrence_starts_at FROM resource_booking_series_occurrences")).rows[0].occurrence_starts_at,Date.parse(timing.startsAt));
+    assert.equal(+(await db.query("SELECT ends_at FROM resource_booking_series")).rows[0].ends_at,Date.parse(timing.endsAt));
+    const after=(await db.query("SELECT * FROM resource_bookings WHERE id=$1",[reservation])).rows[0];
+    assert.deepEqual([+after.starts_at,+after.ends_at,after.lead_in_minutes,after.cleanup_minutes,after.status],
+      [Date.parse(timing.startsAt),Date.parse(timing.endsAt),30,15,"requested"]);
+    assert.equal((await db.query("SELECT * FROM resource_scheduler_audit WHERE booking_id=$1 AND action='booking_rescheduled'",[reservation])).rowCount,1);
+    console.log("PASS calendar booking time alignment, permissions, stale dates and buffers, capacity, renewed approval, series, audit and replay");
   } finally { await calendarApp.close(); }
 } finally {
   await db.query("ROLLBACK");
