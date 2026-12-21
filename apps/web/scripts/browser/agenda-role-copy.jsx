@@ -43,6 +43,7 @@ function choose(input, value) {
   input.dispatchEvent(new Event("change", { bubbles: true }));
 }
 async function test() {
+  (await waitFor(() => [...document.querySelectorAll("button")].find(el => el.textContent === "List"))).click();
   (await waitFor(() => document.querySelector('button[aria-label="Edit Service"]'))).click();
   choose(await waitFor(() => document.querySelector(".service-agenda-copy select")), "source");
   choose(await waitFor(() => document.querySelector(".agenda-role-mapping select")), "Audio");

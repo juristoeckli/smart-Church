@@ -1,9 +1,9 @@
 export type ScheduleView = "list" | "month" | "attendance" | "workload" | "roster";
 
 export function allowedScheduleView(value: string | null, canManage: boolean): ScheduleView {
-  if (value === "month" || value === "attendance") return value;
+  if (value === "list" || value === "month" || value === "attendance") return value;
   if (canManage && (value === "roster" || value === "workload")) return value;
-  return "list";
+  return "month";
 }
 
 function key(accountId: string, departmentId: string) {
@@ -11,11 +11,11 @@ function key(accountId: string, departmentId: string) {
 }
 
 export function readScheduleView(accountId: string | undefined, departmentId: string, canManage: boolean) {
-  if (!accountId || !departmentId) return "list";
+  if (!accountId || !departmentId) return "month";
   try {
     return allowedScheduleView(window.sessionStorage.getItem(key(accountId, departmentId)), canManage);
   } catch {
-    return "list";
+    return "month";
   }
 }
 

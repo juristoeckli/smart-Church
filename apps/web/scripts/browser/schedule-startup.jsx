@@ -19,14 +19,14 @@ const root = createRoot(document.getElementById("root"));
 const props = { accountId: "manager", departmentLocation: "Test", departmentTimeZone: "Europe/Zurich",
   contacts: [], canManage: true, csrfToken: "", onNotice() {} };
 const month = () => [...document.querySelectorAll("button")].find(button => button.textContent === "Month");
+const list = () => [...document.querySelectorAll("button")].find(button => button.textContent === "List");
 flushSync(() => root.render(<ServicesEvents {...props} departmentId="" />));
 if (month() || requests.length || !document.querySelector('[role="status"]')) throw Error("Schedule mounted before location");
 flushSync(() => root.render(<ServicesEvents {...props} departmentId="site" />));
-const button = month();
-if (!button) throw Error("No schedule for location");
-button.click();
+if (month()?.getAttribute("aria-pressed") !== "true") throw Error("Month is not the default schedule view");
+list().click();
 setTimeout(() => {
-  if (month()?.getAttribute("aria-pressed") !== "true") throw Error("Lost early Month selection");
+  if (list()?.getAttribute("aria-pressed") !== "true") throw Error("Lost early List selection");
   flushSync(() => document.querySelector(".event-heading-actions .button-primary").click());
   const repeat = document.querySelector('select[name="recurrence"]');
   const form = repeat.form;
