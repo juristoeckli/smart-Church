@@ -1080,7 +1080,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       agendaNavigator.current?.show(target.index, undefined);
   }, [detailsEvent]);
   const reminderComposer = useRef<(slots: Set<number>) => void>(null);
-  const cueStaffing = useRunSheetStaffing(detailsEvent, detailsItemTime, (index, trigger) => agendaNavigator.current?.show(index, trigger, "staffing"));
+  const cueStaffing = useRunSheetStaffing(detailsEvent, detailsItemTime, (index, trigger) => agendaNavigator.current?.show(index, trigger, "staffing"), staffNames);
   const openRosterCue: import("./StaffingCoverage").OpenRosterCue = (event, cue, teamFocus) => {
     if (teamFocus) noteView(event).setFocus(teamFocus);
     calendarCue.current = { eventId: event.id, cue };

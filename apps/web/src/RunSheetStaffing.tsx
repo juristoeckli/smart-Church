@@ -2,7 +2,7 @@ import { Fragment, useLayoutEffect, useState } from "react";
 import { scheduleServicePlan, type ServiceEvent, type ServicePlanItem } from "@smart-church/contracts";
 import { runSheetSections } from "./live-run-sheet-schedule";
 import { effectiveServicePlanRoles, roleKey } from "./service-plan-responsibility-ui";
-import { matchesTeamStaffing } from "./staffing-directory";
+import { matchesTeamStaffing, staffingAssignment } from "./staffing-directory";
 import { orderStaffingPositions } from "./staffing-role-display";
 import { getActiveLanguage } from "./i18n";
 
@@ -10,7 +10,7 @@ export type CueStaffingIssue = { kind: "missing" | "unfilled" | "declined" | "aw
 
 type Visit = {
   event: ServiceEvent;
-  trigger: HTMLButtonElement;
+  trigger: HTMLButtonElement | HTMLSelectElement;
   slots: number[];
   current: number;
 };
@@ -48,7 +48,7 @@ export function scheduledRoleCues(event: Pick<ServiceEvent, "timePlan" | "isAllD
 }
 
 export function useRunSheetStaffing(event: ServiceEvent | null, timeAt: (item: ServicePlanItem, index: number) => string,
-  showCue: (index: number, trigger: HTMLButtonElement) => void) {
+  showCue: (index: number, trigger: HTMLButtonElement) => void, directory: ReadonlyMap<string, string>) {
   const [visit, setVisit] = useState<Visit>();
   const active = visit?.event === event ? visit : undefined;
   const [show, previous, next, back] = {
@@ -114,6 +114,10 @@ export function useRunSheetStaffing(event: ServiceEvent | null, timeAt: (item: S
     return result;
   }
 
+  const [chooseSlot, vacant] = {
+    en: ["Choose position", "Unassigned"], de: ["Position wählen", "Unbesetzt"],
+    fr: ["Choisir un poste", "Non attribué"], it: ["Scegli posizione", "Non assegnato"],
+  }[getActiveLanguage()];
   function links(roles: string[]) {
     return roles.map((name, index) => {
       const key = roleKey(name);
@@ -122,7 +126,24 @@ export function useRunSheetStaffing(event: ServiceEvent | null, timeAt: (item: S
         ? <button type="button" className="staffing-person-link" data-no-translate
             aria-label={show + " · " + name + " (" + slots.length + ")"}
             onClick={e => setVisit({ event, slots, current: 0, trigger: e.currentTarget })}>{name}</button>
-        : name}</Fragment>;
+        : name}
+        {event && slots && slots.length > 1 && <select value="" aria-label={chooseSlot + " · " + name}
+          style={{ width: "auto", maxWidth: "100%" }} onChange={e => {
+            const trigger = e.currentTarget;
+            if (!trigger.value) return;
+            const current = slots.indexOf(Number(trigger.value));
+            if (current >= 0) setVisit({ event, slots, current, trigger });
+          }}>
+          <option value="" disabled>{chooseSlot}</option>
+          {slots.map(slot => {
+            const position = event.positions![slot];
+            const { assignee } = staffingAssignment(position, directory);
+            return <option key={slot} value={slot} data-no-translate>
+              {["#" + (slot + 1), position.category, assignee || vacant].filter(Boolean).join(" · ")}
+            </option>;
+          })}
+        </select>}
+      </Fragment>;
     });
   }
 

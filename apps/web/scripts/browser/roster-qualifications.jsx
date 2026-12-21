@@ -56,8 +56,8 @@ async function test() {
       endTime: "11:00", viewerAgendaContactId: "lee", assetIds: [], timePlan: [{ title: "Opening", isSectionHeading: true },
         { title: "Song", songId: "music", position: "Audio", responsiblePositions: ["Stage", "Band", "Video", "Guest"], responsibleContactIds: ["lee"], durationMinutes: 3 },
         { title: "Song", songId: "music", notes: "Quiet reprise", durationMinutes: 4, startTime: "10:03", responsiblePositions: ["AUDIO", "Audio"] },
-        { title: "Private song", songRestricted: true, position: "Audio" }], positions: [{ name: "Band", contactId: "pat", responseStatus: "declined" }, service.positions[1], { name: "audio", staffingRoleSortOrder: 1 },
-          { name: "Video", contactId: "jo", responseStatus: "pending" }, { name: "Guest", sourceAssigneeName: "Name hidden in ChurchTools" }, { name: "Lighting" }] }]);
+        { title: "Private song", songRestricted: true, position: "Audio" }], positions: [{ name: "Band", contactId: "pat", responseStatus: "declined" }, { ...service.positions[1], category: "Stream" }, { name: "audio", category: "Hall", staffingRoleSortOrder: 1 },
+          { name: "Video", contactId: "jo", responseStatus: "pending" }, { name: "Guest", sourceAssigneeName: "Name hidden in ChurchTools" }, { name: "Lighting", category: "Stream", staffingRoleSortOrder: 1 }] }]);
     if (url === "/api/events/volunteer-qualifications") { checks++; return Response.json(qualifications); }
     return Response.json([]);
   };
@@ -180,6 +180,18 @@ async function test() {
     if (document.activeElement.id !== id) throw Error("Expected focus on " + id);
   };
   const action = text => [...document.querySelectorAll('[id^="event-role-row-"] button')].find(button => button.textContent === text);
+  const chooser = document.querySelector('#event-detail-agenda select[aria-label="Choose position · Audio"]');
+  if (!chooser || chooser.options.length !== 3 || !chooser.textContent.includes("#2 · Stream · Lee Example") ||
+      !chooser.textContent.includes("#3 · Hall · Unassigned") || document.querySelector('select[aria-label="Choose position · Video"]'))
+    throw Error("Wrong run-sheet positions " + chooser?.textContent);
+  chooser.value = "1";
+  chooser.dispatchEvent(new Event("change", { bubbles: true }));
+  await tick();
+  if (document.activeElement.id !== "event-role-row-1" || !action("Next position").disabled)
+    throw Error("Chooser used display order instead of roster index");
+  action("Back to run sheet").click();
+  await tick();
+  if (document.activeElement !== chooser || chooser.value || personal.value !== "mine") throw Error("Lost position selector");
   await go(roleLink, "event-role-row-2");
   await go(action("Next position"), "event-role-row-1");
   await go(action("Previous position"), "event-role-row-2");
