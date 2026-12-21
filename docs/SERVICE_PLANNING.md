@@ -67,6 +67,20 @@ Enable duty conflicts in the team absence calendar. The summary starts with the 
 
 Select a day or team in the summary to narrow the conflict list. **Export conflicts** and **Print conflicts** include the date, team, duty time, person, role and response. They omit absence reasons. Select **Export and print totals without names** for counts by day, team and role. Two duties for one person in the same group count as one person and two duties. A person serving in several roles appears in each role’s count.
 
+### Check bulk coverage before assigning
+
+In the roster coverage report, expand **Needs cover** for a role that appears at two or more events. If an event has several matching positions, check the slot number. The planner prefers an open slot over a declined assignment. Only positions visible in that report are offered.
+
+In the detailed vacancy report, use **Add one vacancy per role and event** to prepare separate previews for multiple roles. This keeps manual choices and adds a maximum of one open slot per event for each active catalog role with vacancies at two or more editable events. Review the volunteer and dates separately for each role. Selecting vacancies does not send requests.
+
+If an included event changes after preview, check the affected events and follow the role links to inspect the current positions. Preview again before applying. A change to an excluded event leaves the preview in place.
+
+## Check the song list before rehearsal
+
+Open an event’s song list and choose **Any warning** to review missing keys, tempos, time signatures, unavailable arrangements and timing overruns together. Each run-sheet entry appears once, even if several checks flagged it. **No warnings** shows entries that passed these checks. Printing and CSV export follow the selection.
+
+Managers can use **Show in run sheet** beside an unavailable catalog link. The list shows the item number and scheduled time separately from the songs available for export. Restricted items are omitted. If the catalog request fails, choose **Retry song catalog**. The event stays open and a successful retry opens the song list if focus is still on the loading notice.
+
 ## Review weekly volunteer hours
 
 In the workload report, choose **Summarize by volunteer**. Sort by **Busiest week (h:mm)** and select a time to see every Monday–Sunday week tied for that person's highest scheduled hours. Expand a week and select an event to inspect the duty. The **Scheduled (h:mm)** column covers the entire selected period.

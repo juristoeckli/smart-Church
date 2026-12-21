@@ -40,7 +40,7 @@ window.fetch = async (url, options) => {
   const path = String(url).split("?")[0];
   if (path === "/api/events") return Response.json(events);
   if (path === "/api/service-plan-templates") throw Error("Template server unavailable");
-  if (path === "/api/worship/songs" && requests.filter(url => url === path).length === 1)
+  if (path === "/api/worship/songs" && requests.filter(url => url === path).length <= 2)
     return Response.json({ error: "Unavailable" }, { status: 503 });
   if (path === "/api/worship/songs") return Response.json([{ id: "known", title: "Catalog song", active: true, arrangements: [] }]);
   return ["/api/resources", "/api/service-plan-templates", "/api/worship/songs", "/api/event-position-swaps",
@@ -69,24 +69,30 @@ async function checkSchedule() {
     duty.closest("details").open = true;
     flushSync(() => duty.querySelector("button").click());
     await new Promise(resolve => setTimeout(resolve, 80));
+    const row = document.activeElement;
+    if (row.id !== "event-role-row-" + index || !row.textContent.includes(name))
+      throw Error("Imported duty focus " + role + " " + row.outerHTML.slice(0, 240));
     if (role === "Stream") {
       const retry = document.querySelector(".song-catalog-notice button");
       if (!retry || document.querySelector(".unavailable-song-cues")) throw Error("Catalog outage mistaken for missing songs");
       retry.click();
       await new Promise(resolve => setTimeout(resolve, 80));
-      if (document.querySelector(".song-catalog-notice") || requests.filter(url => url === "/api/worship/songs").length !== 2 ||
+      const repeatRetry = document.querySelector(".song-catalog-notice button");
+      if (!repeatRetry || document.activeElement !== repeatRetry) throw Error("Retry focus lost after another outage");
+      repeatRetry.click();
+      await new Promise(resolve => setTimeout(resolve, 80));
+      if (document.querySelector(".song-catalog-notice") || requests.filter(url => url === "/api/worship/songs").length !== 3 ||
           requests.filter(url => url === "/api/service-plan-templates").length !== 1) throw Error("Catalog retry scope");
     }
     const songs = document.querySelector("#event-detail-songs");
     if (!songs?.querySelector("summary").textContent.includes("Songs unavailable in this catalog (1)"))
       throw Error("Missing catalog warning or restricted item counted");
-    songs.open = true;
+    if (role !== "Stream") songs.open = true;
     await new Promise(resolve => setTimeout(resolve, 50));
     if (!songs.textContent.includes("Catalog song") || !songs.querySelector(".unavailable-song-cues")?.textContent.includes("#2") ||
         songs.textContent.includes("Private")) throw Error("Song catalog failed independently " + songs.textContent.slice(0,180));
-    const row = document.activeElement;
-    if (row.id !== "event-role-row-" + index || !row.textContent.includes(name))
-      throw Error("Imported duty focus " + role + " " + row.outerHTML.slice(0, 240));
+    if (role === "Stream" && (!songs.open || document.activeElement !== songs.querySelector("summary")))
+      throw Error("Catalog retry lost keyboard focus");
     flushSync(() => [...row.closest(".event-details-modal").querySelectorAll("button")].find(button => button.textContent === "Close").click());
     if (document.querySelector(".event-details-modal")) throw Error("Event did not close");
     if (document.activeElement !== duty.querySelector("button")) throw Error("Lost workload focus " + role);

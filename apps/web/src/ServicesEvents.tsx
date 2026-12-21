@@ -1268,6 +1268,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
 
   const libraryRequest = useRef<AbortController | null>(null);
   const catalogRequest = useRef<AbortController | null>(null);
+  const catalogRetry = useRef<HTMLElement | null>(null);
   const [catalogStatus, setCatalogStatus] = useState<"loading" | "ready" | "failed" | "denied">("loading");
   useEffect(() => {
     setServicePlanTemplates([]);
@@ -1308,6 +1309,20 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const hasSongSequence = hasSongCues && worshipSongsDepartment === departmentId &&
     (canManage || detailsEvent?.timePlan?.some(item => !item.songRestricted && !item.isSectionHeading &&
       sequenceSongs.some(song => song.id === item.songId)));
+  useEffect(() => {
+    const notice = catalogRetry.current;
+    if (!notice || catalogStatus === "loading") return;
+    catalogRetry.current = null;
+    if (catalogStatus === "failed" && document.activeElement === notice) {
+      notice.querySelector("button")?.focus();
+    } else if (catalogStatus === "ready" && document.activeElement === document.body) {
+      const songs = document.querySelector(".event-details-modal #event-detail-songs");
+      if (songs instanceof HTMLDetailsElement) {
+        songs.open = true;
+        songs.querySelector("summary")?.focus();
+      }
+    }
+  }, [catalogStatus]);
   const matchesMyCue = personalPlanMatcher(detailsEvent?.positions ?? [], detailsEvent?.viewerAgendaContactId);
   function detailsItemTime(item: ServicePlanItem, index: number) {
     if (!item.timing) return item.startTime ?? "";
@@ -1909,6 +1924,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       const songs = await response.json();
       if (controller.signal.aborted) return;
       if (!Array.isArray(songs)) throw new Error();
+      if (document.activeElement !== catalogRetry.current) catalogRetry.current = null;
       setWorshipSongs(songs);
       setWorshipSongsDepartment(departmentId);
       setCatalogStatus("ready");
@@ -3219,7 +3235,11 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           en: "The song catalog could not be updated.", de: "Der Liedkatalog konnte nicht aktualisiert werden.",
           fr: "Impossible de mettre à jour le catalogue de chants.", it: "Impossibile aggiornare il catalogo dei brani.",
         })[getActiveLanguage()]}</p>
-        {catalogStatus === "failed" && <button type="button" className="button button-secondary" onClick={() => void refreshSongCatalog()}>
+        {catalogStatus === "failed" && <button type="button" className="button button-secondary" onClick={e => {
+          catalogRetry.current = e.currentTarget.closest("section");
+          catalogRetry.current?.focus({ preventScroll: true });
+          void refreshSongCatalog();
+        }}>
           {({ en: "Retry song catalog", de: "Liedkatalog erneut laden", fr: "Recharger le catalogue", it: "Ricarica il catalogo" })[getActiveLanguage()]}
         </button>}
       </section>}
