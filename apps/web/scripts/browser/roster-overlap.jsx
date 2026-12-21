@@ -530,6 +530,22 @@ async function check() {
       !followUp.includes("ChurchTools") || !followUp.includes("Sermon") || !followUp.includes("Closing") ||
       !followUp.includes("Teaching · Pastor") || /Early|Hidden|Opening|Archived/.test(followUp) ||
       gaps.querySelector("li .button-secondary")) throw Error("Wrong source or role in export " + followUp);
+  const catalogFilter = gaps.querySelector('select[aria-label="Catalog matches"]');
+  if (!catalogFilter.textContent.includes("Multiple active matches (1)") || !catalogFilter.textContent.includes("No active match (0)"))
+    throw Error("Catalog counts ignored source or role");
+  gapRole.value = "";
+  gapRole.dispatchEvent(new Event("change", { bubbles:true }));
+  await pause();
+  catalogFilter.value = "none";
+  catalogFilter.dispatchEvent(new Event("change", { bubbles:true }));
+  await pause();
+  gaps.querySelector(".export-role-gaps").click();
+  const noMatchCsv = await csv.text();
+  if (!noMatchCsv.includes("Opening") || noMatchCsv.includes("Sermon") || noMatchCsv.includes("Early")) throw Error("Catalog filter export");
+  catalogFilter.value = "single";
+  catalogFilter.dispatchEvent(new Event("change", { bubbles:true }));
+  await pause();
+  if (!gaps.querySelector(".export-role-gaps").disabled || gaps.querySelector("li")) throw Error("Empty results broadened scope");
   const batchCatalog = { roles: [...roleCatalog.roles, { id:"sound", name:"Audio", category:"Tech" }] };
   const renderBatch = (revision, count) => root.render(<RunSheetRoleReview key="batch" catalog={batchCatalog}
     events={[{ ...early, rosterRevision:revision, positions:Array.from({length:count}, () => ({name:"Other"})), timePlan:plan },

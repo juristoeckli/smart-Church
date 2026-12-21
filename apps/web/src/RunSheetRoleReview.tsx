@@ -63,6 +63,13 @@ export function RunSheetRoleReview({ events, formatDate, onOpenCue, onEdit, cata
 }) {
   const [role, setRole] = useState("");
   const [source, setSource] = useState("");
+  const [match, setMatch] = useState("");
+  const [anyMatch, noMatch, singleMatch, ambiguous, catalogUnavailable] = {
+    en: ["All catalog results", "No active match", "One active match", "Multiple active matches", "Catalog unavailable"],
+    de: ["Alle Katalogergebnisse", "Kein aktiver Treffer", "Ein aktiver Treffer", "Mehrere aktive Treffer", "Katalog nicht verfügbar"],
+    fr: ["Tous les résultats", "Aucune correspondance active", "Une correspondance active", "Plusieurs correspondances actives", "Catalogue indisponible"],
+    it: ["Tutti i risultati", "Nessuna corrispondenza attiva", "Una corrispondenza attiva", "Più corrispondenze attive", "Catalogo non disponibile"],
+  }[getActiveLanguage()];
   const [allSources, download, ...columns] = {
     en: ["All sources", "Export missing roles", "Source", "Date", "Event", "Location", "Role", "Run-sheet item", "Catalog matches"],
     de: ["Alle Quellen", "Fehlende Dienste exportieren", "Quelle", "Datum", "Anlass", "Ort", "Dienst", "Ablaufpunkt", "Katalogtreffer"],
@@ -103,7 +110,13 @@ export function RunSheetRoleReview({ events, formatDate, onOpenCue, onEdit, cata
   const sourceName = (event: ServiceEvent) => event.importedFrom === "churchtools" ? "ChurchTools"
     : event.importedFrom === "elvanto" ? "Elvanto" : "Smart-Church";
   const sources = new Set(rows.map(row => sourceName(row.event)));
-  const visible = rows.filter(row => (!selected || row.key === selected) && (!source || sourceName(row.event) === source));
+  const candidates = rows.filter(row => (!selected || row.key === selected) && (!source || sourceName(row.event) === source));
+  const catalogReady = !catalog.loading && !catalog.error;
+  function matchType(key: string) {
+    const count = catalogByName.get(key)?.length ?? 0;
+    return count > 1 ? "multiple" : count === 1 ? "single" : "none";
+  }
+  const visible = match ? candidates.filter(row => catalogReady && matchType(row.key) === match) : candidates;
   function exportGaps() {
     downloadServiceCsv("missing-run-sheet-roles.csv", [columns, ...visible.flatMap(({ event, key, name, cues }) =>
       cues.map(cue => [sourceName(event), formatDate(event.eventDate), event.title, event.location ?? "", name, cue.label,
@@ -128,6 +141,13 @@ export function RunSheetRoleReview({ events, formatDate, onOpenCue, onEdit, cata
       <option value="">{allSources}</option>
       {[...new Set([...sources, ...(source ? [source] : [])])].map(name => <option key={name} value={name}>{name}</option>)}
     </select>
+    <select aria-label={columns[6]} value={match} onChange={event => setMatch(event.target.value)}>
+      <option value="">{anyMatch} ({candidates.length})</option>
+      {[["none", noMatch], ["single", singleMatch], ["multiple", ambiguous]].map(([value, label]) =>
+        <option key={value} value={value} disabled={!catalogReady}>{label} ({catalogReady
+          ? candidates.filter(row => matchType(row.key) === value).length : "—"})</option>)}
+    </select>
+    {!catalogReady && <span role="status">{catalogUnavailable}</span>}
     <button type="button" className="button button-secondary export-role-gaps" disabled={!visible.length}
       onClick={exportGaps}>{download}</button>
     {[...batches].map(([event, entries]) => entries.length > 1 && <VacancyBatch
@@ -135,6 +155,7 @@ export function RunSheetRoleReview({ events, formatDate, onOpenCue, onEdit, cata
       event={event} date={formatDate(event.eventDate)} roles={entries} onEdit={onEdit} />)}
     <ul>{visible.map(({ event, key, name, cues }) => <li key={JSON.stringify([event.id, key])}>
       <strong data-no-translate>{formatDate(event.eventDate)} · {event.title} · {name}</strong>
+      {catalogReady && <small> · {({ none: noMatch, single: singleMatch, multiple: ambiguous })[matchType(key)]}</small>}
       {cues.map(cue => <div key={cue.index}><button type="button" className="staffing-person-link" data-no-translate
         onClick={() => onOpenCue(event, { label: cue.label, agendaItemId: cue.agendaItemId, role: name })}>{cue.label}</button></div>)}
       {event.importedFrom ? <small>{imported}</small> :
