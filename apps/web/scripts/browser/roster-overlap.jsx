@@ -275,8 +275,10 @@ async function check() {
         printed.body.textContent.includes("Restricted")) throw Error("Incorrect printed lineup");
   }
   const acceptedDates = [early, late].map(event => ({ ...event, positions: [
-    { ...role, sourceResponseStatus: "accepted" }, role, { name: "Guest", sourceResponseStatus: "accepted", sourceAssigneeName: "Sam" }
+    { ...role, sourceResponseStatus: "accepted", lastUnansweredReminderEmailSentAt: "2025-10-01T12:00:00Z",
+      lastConfirmedReminderEmailSentAt: event.id === "a" ? "2026-11-26T10:00:00Z" : undefined }, role, { name: "Guest", sourceResponseStatus: "accepted", sourceAssigneeName: "Sam" }
   ] }));
+  acceptedDates.push({ ...imported, positions: [{ name: "Music", sourceAssigneeName: "Sam", sourceResponseStatus: "accepted" }] });
   let approvedDraft;
   render(buildStaffingMatrix(acceptedDates, [{ id: "person", firstName: "Lee", lastName: "Example" }],
     () => true, d => d, event => event.startTime), acceptedDates, (slots, response) => { approvedDraft = { slots, response }; });
@@ -289,6 +291,28 @@ async function check() {
   bulkButton("Review email for confirmed staff").click();
   if (approvedDraft?.response !== "accepted" || approvedDraft.slots.length !== 2 ||
       approvedDraft.slots.some(s => s.index !== 0 || s.contactId !== "person")) throw Error("Incorrect confirmed draft");
+  for (const [filter, count, title] of [["confirmedMissing", 3, "Late"], ["confirmedExternal", 1, "Imported"], ["confirmedSent", 1, "Early"]]) {
+    requestFilter.value = filter;
+    requestFilter.dispatchEvent(new Event("change", { bubbles: true }));
+    await pause();
+    const results = coveragePanel.querySelectorAll("tbody tr");
+    if (results.length !== count || ![...results].some(row => row.textContent.includes(title)) ||
+        coveragePanel.querySelector("tbody input:checked")) throw Error("Confirmed reminder filter " + filter);
+    if (filter === "confirmedExternal" && bulkButton("Review email")) throw Error("Unlinked guest selectable");
+  }
+  bulkButton("Select all linked confirmations").click();
+  await pause();
+  bulkButton("Review email for confirmed staff").click();
+  if (approvedDraft.response !== "accepted" || approvedDraft.slots.length !== 1 || approvedDraft.slots[0].event.id !== "a")
+    throw Error("Filtered draft included a hidden confirmation");
+  bulkButton("Export selected positions").click();
+  const confirmedCsv = await csv.text();
+  if (!confirmedCsv.includes("Last confirmed duty reminder") || !confirmedCsv.split(",").at(-1).includes("2026") ||
+      confirmedCsv.includes("2025") || confirmedCsv.includes("Late") || confirmedCsv.includes("Imported"))
+    throw Error("Wrong confirmed reminder export " + confirmedCsv);
+  bulkButton("Print selected positions").click();
+  if (!reportHtml.includes("Last confirmed duty reminder") || reportHtml.includes("Late") || reportHtml.includes("Imported"))
+    throw Error("Wrong confirmed reminder print");
   const opening = { name: "Audio", staffingRoleId: "sound", canEditAssignment: true, category: "Tech" };
   const declinedSlot = { ...opening, contactId: "person", responseStatus: "declined" };
   const vacancies = [{ ...early, positions: [declinedSlot, opening] }, { ...both[1], positions: [declinedSlot, opening] },

@@ -159,17 +159,27 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
     en: ["All visible positions", "Person"], de: ["Alle sichtbaren Dienste", "Person"],
     fr: ["Tous les postes visibles", "Personne"], it: ["Tutti i turni visibili", "Persona"],
   }[getActiveLanguage()];
-  const lineup = ["all", "Confirmed", "Assigned"].includes(filter);
+  const [confirmedHeading, confirmedSent, confirmedMissing, confirmedExternal] = {
+    en: ["Last confirmed duty reminder", "Confirmed · reminder sent", "Confirmed · no visible reminder", "Confirmed · imported event"],
+    de: ["Letzte Erinnerung an bestätigten Dienst", "Bestätigt · Erinnerung gesendet", "Bestätigt · keine Erinnerung sichtbar", "Bestätigt · importierter Anlass"],
+    fr: ["Dernier rappel du service confirmé", "Confirmé · rappel envoyé", "Confirmé · aucun rappel visible", "Confirmé · événement importé"],
+    it: ["Ultimo promemoria del turno confermato", "Confermato · promemoria inviato", "Confermato · nessun promemoria visibile", "Confermato · evento importato"],
+  }[getActiveLanguage()];
+  const confirmedReport = ["Confirmed", "confirmedSent", "confirmedMissing", "confirmedExternal"].includes(filter);
+  const lineup = confirmedReport || filter === "all" || filter === "Assigned";
   const statuses = new Map([["all", allPositions], ["Confirmed", columns[6]], ["Assigned", columns[7]], ["Unfilled", columns[3]], ["Declined", columns[4]], ["Requested", columns[5]],
+    ["confirmedSent", confirmedSent], ["confirmedMissing", confirmedMissing], ["confirmedExternal", confirmedExternal],
     ["sent", sent], ["missing", missing], ["external", external]]);
-  const confirmedReport = filter === "Confirmed";
   const pendingReport = ["Requested", "sent", "missing", "external"].includes(filter);
   const details = byEvent ? matrix.rows.flatMap(row => row.event.cancelledAt ? [] : matrix.categories.flatMap(category =>
     (row.roles.get(category.key) ?? []).flatMap(role => {
       const label = statuses.get(role.status);
       if (!label) return [];
       const reminder = row.event.importedFrom ? "external" : role.unansweredReminderAt ? "sent" : "missing";
-      if (pendingReport) {
+      const confirmation = row.event.importedFrom ? "confirmedExternal" : role.confirmedReminderAt ? "confirmedSent" : "confirmedMissing";
+      if (confirmedReport) {
+        if (role.status !== "Confirmed" || (filter !== "Confirmed" && filter !== confirmation)) return [];
+      } else if (pendingReport) {
         if (role.status !== "Requested" || (filter !== "Requested" && filter !== reminder)) return [];
       } else if (filter === "gaps") {
         if (role.status !== "Unfilled" && role.status !== "Declined") return [];
@@ -181,6 +191,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
         roleId: lineup || role.status === "Requested" ? undefined : editableRole(row.event, role.index),
         token: JSON.stringify([role.index, role.name, role.status, row.event.positions?.[role.index]?.contactId]),
         cells: [row.date, row.time, row.event.title, row.location, category.name, role.name, role.index + 1, label, ...(lineup ? [role.assignee] : []),
+          ...(confirmedReport ? [confirmation === "confirmedSent" ? formatUserDate(role.confirmedReminderAt!, true) : statuses.get(confirmation)!] : []),
           ...(pendingReport ? [reminder === "sent" ? formatUserDate(role.unansweredReminderAt!, true) : statuses.get(reminder)!] : [])],
       }];
     }))) : [];
@@ -227,7 +238,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
     it: ["Seleziona tutte le richieste collegate", "Persone", "Eventi", "Seleziona al massimo 10 eventi, 100 persone e 400 incarichi per email."],
   }[getActiveLanguage()];
   const selectable = renderPlanner && details.some(item => item.roleId);
-  const headings = byEvent ? [date, time, eventTitle, location, columns[0], columns[1], slot, status, ...(lineup ? [person] : []), ...(pendingReport ? [lastReminder] : [])]
+  const headings = byEvent ? [date, time, eventTitle, location, columns[0], columns[1], slot, status, ...(lineup ? [person] : []), ...(confirmedReport ? [confirmedHeading] : pendingReport ? [lastReminder] : [])]
     : eventTotals ? [date, time, eventTitle, location, ...columns.slice(2)] : categoryTotals ? [columns[0], rolesLabel, ...columns.slice(2)] : columns;
   const reportTitle = byEvent ? detailTitle + " · " + (statuses.get(filter) ?? columns[8]) : eventTotals ? totalsLabel : categoryTotals ? categoryLabel : title;
   const report = byEvent ? details : rows;
