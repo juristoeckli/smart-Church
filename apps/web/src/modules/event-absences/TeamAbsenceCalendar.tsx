@@ -15,7 +15,8 @@ type Calendar = {
   conflictsTruncated?: boolean;
   daily?: Record<string, number>; total?: number;
 };
-type Props = { initialDate?: string; eventId?: string; departmentId: string; timeZone: string; revision: number;
+type OpenRole = NonNullable<import("../../module-registry").ModuleContext["onOpenEventRole"]>;
+type Props = { onOpenEventRole?: OpenRole; initialDate?: string; eventId?: string; departmentId: string; timeZone: string; revision: number;
   onConflicts?: (from: string, to: string, category: string, person: string, eventOnly: boolean, dayKey?: string, role?: string, response?: string) => void };
 
 function calendarCell(data: Calendar, person: Calendar["people"][number], day: string, time: Intl.DateTimeFormat, away: string, showConflicts: boolean) {
@@ -33,7 +34,8 @@ function calendarCell(data: Calendar, person: Calendar["people"][number], day: s
 
 type ReviewConflict = (day: string, person: string, key: string, category: string, role: string, response: string) => void;
 
-function ConflictSummary({ data, dates, onReview, allLabel }: {
+function ConflictSummary({ data, dates, onReview, onPosition, allLabel }: {
+  onPosition?: (day: string, person: string, key: string, category: string, role: string, response: string, start: string | null) => void;
   data: Calendar; dates: string[]; allLabel?: string;
   onReview?: ReviewConflict;
 }) {
@@ -72,7 +74,11 @@ function ConflictSummary({ data, dates, onReview, allLabel }: {
           return <li key={index} data-no-translate>{onReview && duty.person && duty.person.length <= 120
             ? <button type="button" className="team-calendar-conflict"
                 onClick={() => onReview(day, duty.person, duty.key, name, duty.role, duty.accepted ? "accepted" : "pending")}>{label}</button>
-            : label}</li>;
+            : label}
+            {onPosition && duty.person && duty.person.length <= 120 && <button type="button" className="button button-quiet"
+              onClick={() => onPosition(day, duty.person, duty.key, duty.category?.trim() ?? "", duty.role, duty.accepted ? "accepted" : "pending", duty.start ?? null)}>
+              {{ en: "Open position", de: "Dienst öffnen", fr: "Ouvrir le poste", it: "Apri incarico" }[getActiveLanguage()]}
+            </button>}</li>;
         })}</ul>
       </details>;
     })}
@@ -117,12 +123,41 @@ function printCalendar(popup: Window, title: string, rows: string[][]) {
   popup.print();
 }
 
-function CalendarExport({ departmentId, parameters, dates, time, expected, showConflicts, current, onReview }: {
+function CalendarExport({ departmentId, parameters, dates, time, expected, showConflicts, current, onReview, onOpenEventRole }: {
+  onOpenEventRole?: OpenRole;
   current: Calendar; onReview?: ReviewConflict;
   departmentId: string; parameters: string; dates: string[]; time: Intl.DateTimeFormat; expected: number; showConflicts: boolean;
 }) {
   const language = getActiveLanguage();
   const t = calendarLabels[language];
+  const lookup = useRef<AbortController | null>(null);
+  useEffect(() => () => lookup.current?.abort(), [current, parameters]);
+  async function openPosition(day: string, person: string, key: string, category: string, role: string, response: string, start: string | null) {
+    lookup.current?.abort();
+    const controller = lookup.current = new AbortController();
+    const eventId = new URLSearchParams(parameters).get("eventId");
+    const query = new URLSearchParams({ from: day, to: day, calendar: "true", dayKey: key, role, response, page: "1",
+      ...(eventId ? { eventId } : {}), ...(category ? { category } : {}) });
+    try {
+      const result = await fetch(`/api/modules/event-absences/role-conflicts?${query}`, {
+        headers: { "x-department-id": departmentId }, cache: "no-store", signal: controller.signal,
+      });
+      if (result.ok && result.headers.get("x-smart-church-has-more") === "false") {
+        const rows = await result.json();
+        if (controller.signal.aborted) return;
+        const matches = Array.isArray(rows) ? rows.filter(row => row.role === role && (row.category?.trim() ?? "") === category
+          && (row.startTime ?? null) === start && (row.responseStatus === "accepted") === (response === "accepted")) : [];
+        const match = matches[0];
+        if (matches.length === 1 && match.eventId && match.contactId && Number.isInteger(match.roleNumber) && match.roleNumber > 0) {
+          onOpenEventRole?.(match.eventId, { roleNumber: match.roleNumber, role, contactId: match.contactId });
+          return;
+        }
+      }
+    } catch {
+      // The conflict panel handles errors and retries using the same filters.
+    }
+    if (!controller.signal.aborted) onReview?.(day, person, key, category, role, response);
+  }
   const [label, cancel, failed] = {
     en: ["Export all matching people", "Cancel export", "Export incomplete. Refresh the calendar and try again."],
     de: ["Alle Treffer exportieren", "Export abbrechen", "Export unvollständig. Kalender aktualisieren und erneut versuchen."],
@@ -137,6 +172,7 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
     fr: "Imprimer tous les résultats", it: "Stampa tutti i risultati" }[language];
   const [blocked, setBlocked] = useState(false);
   const [combined, setCombined] = useState<Calendar>();
+  useEffect(() => () => lookup.current?.abort(), [combined]);
   const [reviewing, setReviewing] = useState(false);
   const [allLabel, stopReview, reviewFailed, reset] = {
     en: ["Duty conflicts across all pages", "Cancel review", "Incomplete conflict data. Refresh or narrow the date range.", "Show current page only"],
@@ -231,7 +267,7 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
     {error && <span role="alert">{reviewing ? reviewFailed : failed}</span>}
   </div>
     {showConflicts && <ConflictSummary key={combined ? "all" : "page"} data={combined ?? current} dates={dates}
-      allLabel={combined ? allLabel : undefined} onReview={onReview} />}
+      allLabel={combined ? allLabel : undefined} onReview={onReview && ((...args) => { lookup.current?.abort(); onReview(...args); })} onPosition={onOpenEventRole && onReview ? openPosition : undefined} />}
   </>;
 }
 
@@ -254,7 +290,7 @@ export function TeamAbsenceCalendar(props: Props) {
   </details>;
 }
 
-function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, onConflicts }: Props) {
+function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, onConflicts, onOpenEventRole }: Props) {
   const language = getActiveLanguage();
   const t = calendarLabels[language];
   const summary = {
@@ -371,7 +407,7 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
       <strong>{t.away} · {formatUserDate(awayOn)}{data?.daily && " · " + (data.daily[awayOn] ?? 0)}</strong>
       <button type="button" className="button button-secondary" onClick={() => { setAwayOn(""); setPage(1); }}>{allDays}</button>
     </div>}
-    {data && data.people.length > 0 && <CalendarExport key={key} departmentId={departmentId} parameters={parameters}
+    {data && data.people.length > 0 && <CalendarExport onOpenEventRole={onOpenEventRole} key={key} departmentId={departmentId} parameters={parameters}
       dates={dates} time={time} expected={(awayOn ? data.daily?.[awayOn] : data.total) ?? 0} showConflicts={showConflicts} current={data}
       onReview={onConflicts && ((day, person, key, group, duty, response) =>
         onConflicts(day, day, group || category, person, eventOnly, key, duty, response))} />}

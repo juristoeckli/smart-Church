@@ -207,7 +207,7 @@ function EventAbsencesPanel({ onOpenEventRole, absenceEvent, department, departm
       onClick={() => onNavigateEntity("event", absenceEvent.id)}>
       ← <span data-no-translate>{absenceEvent.title} · {formatUserDate(absenceEvent.eventDate)}</span>
     </button>}
-    {canManage && <TeamAbsenceCalendar eventId={absenceEvent?.id} initialDate={absenceEvent?.eventDate} departmentId={departmentId} timeZone={department.timeZone} revision={conflictRevision}
+    {canManage && <TeamAbsenceCalendar onOpenEventRole={onOpenEventRole} eventId={absenceEvent?.id} initialDate={absenceEvent?.eventDate} departmentId={departmentId} timeZone={department.timeZone} revision={conflictRevision}
       onConflicts={(start, end, team, person, eventOnly, key, role, response) => {
         setCalendarResponse(response ?? "");
         setCalendarRole(role ?? "");
