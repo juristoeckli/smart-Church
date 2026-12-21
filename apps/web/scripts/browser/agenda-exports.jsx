@@ -126,6 +126,25 @@ async function check() {
   filterSongs("");
   chooseRole("");
   await waitFor(() => document.querySelectorAll("ol li").length === 2);
+  button("Over scheduled time (1)").click();
+  await waitFor(()=>document.querySelectorAll("ol li").length===1);
+  root.render(<EventSongSequence key="review" title="Sunday" context="Church" departmentId="demo"
+    timeAt={()=>"10:00"} openSong={()=>{}} songs={[timedSong,{id:"new",title:"New song",active:true,arrangements:[]}]}
+    plan={[cue,{...cue,arrangementUnavailable:true},{title:"New",songId:"new"},{title:"Hidden",songId:"new",songRestricted:true}]} />);
+  await waitFor(()=>!button("Export songs") && document.querySelector("summary"));
+  document.querySelector("summary").click();
+  await waitFor(()=>button("Missing key (1)"));
+  if (!button("Missing tempo (1)") || !button("Missing time signature (1)") || !button("Unavailable arrangement (1)"))
+    throw Error("Wrong arrangement and default field counts");
+  button("Missing key (1)").click();
+  await waitFor(()=>document.querySelectorAll("ol li").length===1);
+  button("Export songs").click();
+  const filteredSongs = await blob.text();
+  if (!filteredSongs.includes("New song") || /Hymn|Hidden/.test(filteredSongs)) throw Error("Wrong filtered song export");
+  button("Unavailable arrangement (1)").click();
+  await waitFor(()=>document.querySelector("ol").textContent.includes("Selected arrangement unavailable"));
+  button("Unavailable arrangement (1)").click();
+  await waitFor(()=>document.querySelectorAll("ol li").length===3);
   const openedPeople = [];
   const direct = viewerContactId => <EventSongSequence key={viewerContactId} viewerContactId={viewerContactId}
     plan={[{ ...cue, title: "Other", responsibleContactIds: ["other"] },

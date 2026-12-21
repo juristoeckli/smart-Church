@@ -64,6 +64,15 @@ export function RehearsalMaterials({ song, arrangement, departmentId, localFiles
   </>;
 }
 
+const reviewLabels = {
+  en: ["Song checks", "Missing key", "Missing tempo", "Missing time signature", "Unavailable arrangement", "Over scheduled time"],
+  de: ["Liedprüfung", "Tonart fehlt", "Tempo fehlt", "Taktart fehlt", "Arrangement nicht verfügbar", "Zeitüberschreitung"],
+  fr: ["Vérification des chants", "Tonalité manquante", "Tempo manquant", "Mesure manquante", "Arrangement indisponible", "Dépassement de durée"],
+  it: ["Controllo brani", "Tonalità mancante", "Tempo mancante", "Metro mancante", "Arrangiamento non disponibile", "Durata superata"],
+};
+const checks = ["key", "tempo", "meter", "unavailable", "overrun"] as const;
+type SongCheck = typeof checks[number];
+
 export function EventSongSequence({ onShowCue, plan, viewerContactId, positions = [], songs, timeAt, openSong, title, context, contacts = [], openPerson, departmentId, localFiles, importedFiles }: {
   departmentId: string;
   localFiles: boolean;
@@ -83,6 +92,8 @@ export function EventSongSequence({ onShowCue, plan, viewerContactId, positions 
   const [personFilter, setPersonFilter] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
   const [roleLabel, allRoles, myRoles] = roleLabels[getActiveLanguage()];
+  const [review, setReview] = useState<SongCheck>();
+  const [reviewTitle, ...checkLabels] = reviewLabels[getActiveLanguage()];
   const [search, setSearch] = useState("");
   const [placeholder, noResults] = searchLabels[getActiveLanguage()];
   const [expanded, setExpanded] = useState(false);
@@ -128,7 +139,7 @@ export function EventSongSequence({ onShowCue, plan, viewerContactId, positions 
   const isMine = personalPlanMatcher(positions, viewerContactId);
   const hasMine = selections.some(({ item }) => isMine(item));
   const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const entries = selections.map((entry, order) => ({
+  const matches = selections.map((entry, order) => ({
     ...entry, order, overrun: formatArrangementDuration(excess.get(entry.index)),
   })).filter(({ item, song, arrangement, people, assignees }) => {
     if (selectedPerson && !assignees.some(person => person.id === selectedPerson)) return false;
@@ -139,8 +150,19 @@ export function EventSongSequence({ onShowCue, plan, viewerContactId, positions 
     const text = [sections.get(item), item.title, details, people].join(" ").toLowerCase();
     return terms.every(term => text.includes(term));
   });
+  const reviewed = matches.map(entry => {
+    const { item, song, arrangement, overrun } = entry;
+    const fields = planSongFields(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId);
+    const unavailable = !!item.arrangementUnavailable || !!item.arrangementId && !arrangement?.active;
+    return { ...entry, checks: {
+      key: !unavailable && !fields.key?.trim(), tempo: !unavailable && !fields.bpm,
+      meter: !unavailable && !fields.meter?.trim(), unavailable, overrun: Boolean(overrun),
+    } };
+  });
+  const entries = review ? reviewed.filter(entry => entry.checks[review]) : reviewed;
   const subset = entries.length < selections.length;
-  const scope = subset ? [translate("events.agendaSongs"), entries.length + " / " + selections.length].join(" ") : "";
+  const scope = subset || review ? [translate("events.agendaSongs"), entries.length + " / " + selections.length,
+    review && checkLabels[checks.indexOf(review)]].filter(Boolean).join(" ") : "";
   const fileLabel = subset ? translate("events.agendaSongs") + "-" + entries.length + "-of-" + selections.length : translate("events.agendaSongs");
   function songTable() {
     const rows = entries.map(({ item, index, song, arrangement, overrun, people, length, order }) => ({
@@ -211,7 +233,7 @@ export function EventSongSequence({ onShowCue, plan, viewerContactId, positions 
     return table;
   }
   return <details id="event-detail-songs" className="event-details-section" onToggle={e => setExpanded(e.currentTarget.open)}>
-    <summary>{translate("events.agendaSongs")} ({terms.length || roleFilter || selectedPerson ? entries.length + " / " : ""}{selections.length})</summary>
+    <summary>{translate("events.agendaSongs")} ({terms.length || roleFilter || selectedPerson || review ? entries.length + " / " : ""}{selections.length})</summary>
     {expanded && (roles.size > 0 || hasMine || roleFilter) && <label>{roleLabel}
       <select value={roleFilter} onChange={event => setRoleFilter(event.currentTarget.value)}>
         <option value="">{allRoles}</option>
@@ -231,6 +253,16 @@ export function EventSongSequence({ onShowCue, plan, viewerContactId, positions 
     </label>}
     {expanded && <input type="search" aria-label={placeholder} placeholder={placeholder}
       value={search} onChange={event => setSearch(event.currentTarget.value)} />}
+    {expanded && (review || reviewed.some(entry => checks.some(check => entry.checks[check]))) &&
+      <div className="form-actions" role="group" aria-label={reviewTitle}>
+        {checks.map((check, index) => {
+          const count = reviewed.filter(entry => entry.checks[check]).length;
+          if (!count && check !== review) return null;
+          return <button key={check} type="button" aria-pressed={review === check}
+            className={review === check ? "button button-primary" : "button button-secondary"}
+            onClick={() => setReview(review === check ? undefined : check)}>{checkLabels[index]} ({count})</button>;
+        })}
+      </div>}
     {expanded && !entries.length && <p role="status">{noResults}</p>}
     {expanded && entries.length > 0 && <div className="form-actions">
       <button className="button button-secondary" type="button" onClick={() => setBlocked(!printAgendaView(printTable(), title, [context, scope].filter(Boolean).join(" · ")))}>{print}</button>
