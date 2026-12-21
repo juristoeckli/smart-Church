@@ -145,7 +145,19 @@ async function check() {
   };
   await pickSlots("First declined slot per date (2)", "cover", [["0", 3], ["1", 0]]);
   await pickSlots("First vacant slot per date (1)", "skip", [["0", 1]]);
-  for (const index of [1, 2]) {
+  const picker = bulk.querySelector(".event-staffing-dates select");
+  if (picker.value !== "1" || !picker.querySelector('[value="0"]').disabled || !picker.querySelector('[value="3"]').disabled)
+    throw Error("Vacancy picker offered an occupied slot");
+  picker.value = "2";
+  picker.dispatchEvent(new Event("change", { bubbles: true }));
+  await until(() => bulk.textContent.includes("Service 0") && bulk.querySelector("button.button-primary")?.disabled);
+  const volunteer = bulk.querySelector('option[value="lee"]').closest("select");
+  for (const value of ["", "lee"]) {
+    volunteer.value = value;
+    volunteer.dispatchEvent(new Event("change", { bubbles: true }));
+    await delay(10);
+  }
+  for (const index of [1, 2, 0, 0]) {
     bulk.querySelectorAll(".event-staffing-dates input")[index].click();
     await delay(10);
   }
@@ -162,7 +174,18 @@ async function check() {
   await until(() => !bulk.querySelector("tbody"));
   bulk.querySelector("form").requestSubmit();
   await until(() => bulk.querySelectorAll("tbody tr").length === 2);
+  if (inputs[2].slotChoices.length !== 1 || inputs[2].slotChoices[0].positionIndex !== 2 ||
+      inputs[2].slotChoices[0].eventId !== "0" || inputs[3].slotChoices.length) throw Error("Incorrect retained slot choices");
   if (previews.join("|") !== "0,1|0|0,1,2|1,2") throw Error("Excluded unrelated dates");
+  const role = bulk.querySelector('option[value="audio"]').closest("select");
+  for (const value of ["", "audio"]) {
+    role.value = value;
+    role.dispatchEvent(new Event("change", { bubbles: true }));
+    await delay(10);
+  }
+  bulk.querySelector(".event-staffing-dates input").click();
+  const resetPicker = await until(() => bulk.querySelector(".event-staffing-dates select"));
+  if (resetPicker.value !== "" || volunteer.value !== "" || bulk.querySelector("tbody")) throw Error("Role change retained a stale choice");
   document.body.textContent = "PASS marked availability";
 }
 check().catch(error => { document.body.textContent = String(error); });

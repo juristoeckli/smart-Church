@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Contact, ServiceEvent } from "@smart-church/contracts";
-import { conflictingVolunteerSlots, reviewedStaffingSlot } from "./staffing-directory";
+import { conflictingVolunteerSlots, reviewedStaffingSlot, staffingAssignment, staffingDirectory } from "./staffing-directory";
 import { editableRole } from "./StaffingCoverage";
 import { printAgendaView } from "./print-agenda-view";
 import { csvCell } from "./service-exports";
@@ -111,6 +111,7 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
 
   const availablePeople = useMemo(() => contacts.filter(person => !person.archivedAt)
     .sort((a, b) => personName(a).localeCompare(personName(b)) || a.id.localeCompare(b.id)), [contacts]);
+  const directory = useMemo(() => staffingDirectory(contacts), [contacts]);
   const dates = useMemo(() => [...markedEvents].sort((a,b) => a.eventDate.localeCompare(b.eventDate)
     || a.startTime.localeCompare(b.startTime) || a.title.localeCompare(b.title)), [markedEvents]);
   const rolesByEvent = new Map(dates.map(event => [event.id, new Set((event.positions ?? [])
@@ -268,8 +269,36 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
   }
   const canApply = !filteredReview && canReview && review?.key === key && review.result.readyCount > 0;
 
+  function chooseSlot(id: string, value: string) {
+    setSlots(current => {
+      const next = { ...current };
+      if (value === "") delete next[id];
+      else next[id] = Number(value);
+      return next;
+    });
+  }
+
+  function slotPicker(event: ServiceEvent) {
+    if (fixedSlots || !staffingRoleId || !included.includes(event.id)) return null;
+    const options = (event.positions ?? []).flatMap((slot, index) => {
+      if (editableRole(event, index) !== staffingRoleId.toLowerCase()) return [];
+      const { assignee } = staffingAssignment(slot, directory);
+      const label = assignmentLabel({ positionIndex: index, name: slot.name, occupied: Boolean(assignee),
+        contactName: assignee, response: slot.responseStatus });
+      const disabled = Boolean(assignee && occupied !== "replace" && !(occupied === "cover" && slot.responseStatus === "declined"));
+      return [<option key={index} value={index} disabled={disabled} data-no-translate>
+        {slot.name} · #{index + 1}{label && " · " + label}
+      </option>];
+    });
+    if (options.length < 2 && slots[event.id] === undefined) return null;
+    return <select aria-label={[translate("events.multiStaffPosition"), event.title, formatUserDate(event.eventDate)].join(" · ")}
+      value={slots[event.id] ?? ""} onChange={e => chooseSlot(event.id, e.currentTarget.value)}>
+      <option value="">{translate("events.multiStaffChooseSlot")}</option>
+      {options}
+    </select>;
+  }
+
   function clearReview() {
-    setSlots({});
     setReview(undefined);
     setError("");
   }
@@ -352,7 +381,7 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
         {included.length > maxEvents && <p role="status">{translate("events.multiStaffLimit").replace("{count}", String(maxEvents))}</p>}
         <fieldset disabled={Boolean(busy)} className="event-multi-staffing-fields">
           <label>{translate("events.multiStaffRole")}<select required disabled={Boolean(coverageRoleId)} value={staffingRoleId} onChange={event => {
-            setStaffingRoleId(event.currentTarget.value); setContactId(""); clearReview();
+            setStaffingRoleId(event.currentTarget.value); setContactId(""); setSlots({}); clearReview();
           }}>
             <option value="">{translate("events.multiStaffChooseRole")}</option>
             {roleOptions.map(role => <option value={role.id} key={role.id}>{role.name}{role.category ? " · " + role.category : ""} ({dates.filter(item => hasRole(item.id, role.id)).length}/{dates.length})</option>)}
@@ -401,13 +430,13 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
                 {({ en: "First declined slot per date", de: "Erste abgelehnte Position pro Termin", fr: "Premier poste refusé par date", it: "Primo posto rifiutato per data" })[getActiveLanguage()]} ({declinedSlots.length})
               </button>
             </>}
-            {dates.map(item => <label key={item.id}>
+            {dates.map(item => <Fragment key={item.id}><label>
               <input type="checkbox" checked={included.includes(item.id)}
                 onChange={e => chooseDates(e.target.checked ? [...included, item.id] : included.filter(id => id !== item.id))} />
               <span data-no-translate>{item.title} · {eventDetails({ ...item, allDay: item.isAllDay })}{included.includes(item.id) && slots[item.id] !== undefined && " · #" + (slots[item.id] + 1)}</span>
               {(item.cancelledAt || item.importedFrom) ? <small>{translate("events.multiStaffUnavailable")}</small>
                 : staffingRoleId && !hasRole(item.id, staffingRoleId) && <small>{translate("events.multiStaffMissing")}</small>}
-            </label>)}
+            </label>{slotPicker(item)}</Fragment>)}
           </fieldset>
         </details>
         <button className="button button-secondary" type="submit" disabled={!canReview || Boolean(busy)}>{translate("events.multiStaffPreview")}</button>
@@ -469,15 +498,7 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
             <td>{row.positions && (row.positions.length > 1 || row.status === "choose-slot")
               ? <select aria-label={translate("events.multiStaffPosition") + " · " + (row.title ?? "")}
                   value={slots[row.eventId] ?? (review.key === key ? row.positionIndex : undefined) ?? ""}
-                  disabled={Boolean(fixedSlots) || Boolean(busy) || row.status === "already-assigned"} onChange={event => {
-                    const value = event.currentTarget.value;
-                    setSlots(current => {
-                      const next = { ...current };
-                      if (value === "") delete next[row.eventId];
-                      else next[row.eventId] = Number(value);
-                      return next;
-                    });
-                  }}>
+                  disabled={Boolean(fixedSlots) || Boolean(busy) || row.status === "already-assigned"} onChange={event => chooseSlot(row.eventId, event.currentTarget.value)}>
                   <option value="">{row.status === "occupied" ? translate("events.multiStaffOccupied") : translate("events.multiStaffChooseSlot")}</option>
                   {row.positions.map(position => <option value={position.positionIndex} key={position.positionIndex}>
                     {position.name} · #{position.positionIndex + 1}{position.occupied ? " · " + assignmentLabel(position) : ""}
