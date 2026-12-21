@@ -2,6 +2,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { ownDutyCalendar, buildOwnDutyRows, ownDutyCsv, ownDutyPrintHtml } from "../../src/OwnDutyExports";
 import { WorshipPlanning } from "../../src/WorshipPlanning";
+import { useTeamPreference } from "../../src/AgendaTeamPreference";
 import { MarkedServiceSongs } from "../../src/MarkedServiceSongs";
 import { ServicesEvents } from "../../src/ServicesEvents";
 
@@ -787,11 +788,16 @@ async function test() {
     return Response.json({notes:[{itemId:"lead",category:"Audio",note:"Local mix"}],
       importedNotes:[{itemId:"lead",category:"Audio",note:"Imported mix"},{itemId:"secret",category:"Audio",note:"Hidden mix"}]});
   };
-  root.render(<MarkedServiceSongs key="notes" departmentId="site" contacts={[]}
+  function NoteRehearsal({account}) {
+    const preference = useTeamPreference(account, "site");
+    const [focus,setFocus] = React.useState(preference.preferred);
+    return <MarkedServiceSongs departmentId="site" contacts={[]} noteView={()=>({...preference,focus,setFocus})}
     events={[{...event,timePlan:[{...event.timePlan[0],agendaItemId:"lead"},{...event.timePlan[1],agendaItemId:"secret"},
       {...event.timePlan[2],agendaItemId:"repeat"}, {...event.timePlan[2],title:"No stable ID"}]}]}
     catalog={new Map([["hymn",{id:"hymn",title:"Song",arrangements:[{id:"live",active:true,name:"Live"}]}]])}
-    eventLabel={item=>item.title} openCue={(item,index)=>{target=[item,index];}} />);
+    eventLabel={item=>item.title} openCue={(item,index)=>{target=[item,index];}} />;
+  }
+  root.render(<NoteRehearsal account="planner" />);
   await waitFor(()=>!roleFilter.isConnected);
   document.querySelector(".marked-service-songs").open = true;
   const notePanel = await waitFor(()=>document.querySelector(".rehearsal-team-notes"));
@@ -805,16 +811,34 @@ async function test() {
     await waitFor(()=>notePanel.querySelector("p")?.textContent === expected);
     if (notePanel.querySelectorAll("p").length !== 1) throw Error("Wrong team notes");
   }
+  const addLocal = notePanel.querySelector('input[type="checkbox"]:not(:checked)');
+  addLocal.click();
+  await waitFor(()=>notePanel.querySelectorAll(".rehearsal-note-cue p").length === 2);
+  if (!notePanel.textContent.includes("Audio · Local mix") ||
+      !notePanel.textContent.includes("Audio · ChurchTools · Imported mix") || notePanel.textContent.includes("Hidden mix"))
+    throw Error("Mixed team source labels or restricted note");
   notePanel.querySelector(".rehearsal-note-cue button").click();
   if (target[1] !== 0) throw Error("Incorrect note target");
   document.querySelector(".rehearsal-export").click();
   if (blob.content.includes("mix")) throw Error("Team notes leaked into CSV");
+  [...notePanel.querySelectorAll("button")].find(b => b.textContent.includes("Use this team")).click();
+  await waitFor(()=>notePanel.textContent.includes("Clear default team"));
   const missingNotes = [...notePanel.querySelectorAll("button")].find(b => b.textContent === "Without team notes (1)");
   missingNotes.click();
   await waitFor(() => notePanel.querySelector(".rehearsal-note-cue")?.textContent.includes("Reprise"));
   if (/mix|Hidden|No stable ID/.test(notePanel.textContent)) throw Error("Wrong team note gaps");
   notePanel.querySelector(".rehearsal-note-cue button").click();
   if (target[1] !== 2) throw Error("Incorrect missing note target");
+  for (const account of ["other","planner"]) {
+    root.render(<NoteRehearsal key={account} account={account} />);
+    await waitFor(()=>!document.querySelector(".marked-service-songs").open);
+    document.querySelector(".marked-service-songs").open = true;
+    const restored = await waitFor(()=>document.querySelector(".rehearsal-team-notes"));
+    restored.open = true;
+    await waitFor(()=>restored.querySelector("select"));
+    if (restored.querySelectorAll(".rehearsal-note-cue p").length !== (account === "planner" ? 2 : 0))
+      throw Error("Team preference crossed accounts or failed to restore");
+  }
   root.unmount();
   document.body.textContent = "PASS personal duty month";
 }

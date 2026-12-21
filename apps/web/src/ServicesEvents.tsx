@@ -1615,7 +1615,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     ? buildOwnDutyRows(scheduleView === "month" ? calendarEvents : dutyRosterEvents, dutyPositionMatches, showMyRequests, eventTimeLabel)
     : [];
   const songScope = showMyRequests || activeRole || roleCategoryFilter ? dutyRosterEvents : matchingResponsibleEvents;
-  const personalSongs = showMyDuties && !isLoading && !loadError && eventsDepartmentId === departmentId && <MarkedServiceSongs contacts={contacts} openPerson={onOpenStaffProfile} departmentId={departmentId}
+  const personalSongs = showMyDuties && !isLoading && !loadError && eventsDepartmentId === departmentId && <MarkedServiceSongs noteView={noteView} contacts={contacts} openPerson={onOpenStaffProfile} departmentId={departmentId}
     personal={{ matches: dutyPositionMatches, pending: showMyRequests }}
     events={songScope.filter(event => !event.cancelledAt && (scheduleView !== "month" || event.eventDate.startsWith(calendarMonth)))}
     localFiles={Boolean(worshipFileAccess)} importedFiles={canViewChurchToolsArrangementFiles}
@@ -2880,7 +2880,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                 {canManage && !isLoading && !loadError && markedScheduleEvents.length > 0 &&
                   <MarkedFactsDownload key={departmentId + markedStaffingEventIds.join(",")} departmentId={departmentId} events={markedScheduleEvents} />}
                 {markedRunSheets.length > 0 && <>
-                  <MarkedServiceSongs contacts={contacts} openPerson={onOpenStaffProfile} departmentId={departmentId} localFiles={Boolean(worshipFileAccess)} importedFiles={canViewChurchToolsArrangementFiles}
+                  <MarkedServiceSongs noteView={noteView} contacts={contacts} openPerson={onOpenStaffProfile} departmentId={departmentId} localFiles={Boolean(worshipFileAccess)} importedFiles={canViewChurchToolsArrangementFiles}
                     events={markedRunSheets} onPendingDraft={canEmailStaff ? preparePendingDraft : undefined} openSlot={openRosterSlot} catalog={searchSongs} openEvent={openScheduleEvent} openCue={openSongCue}
                     eventLabel={event => [formatEventDate(event.eventDate), eventTimeLabel(event), event.title].join(" · ")}
                     openSong={(eventId, songId, arrangementId, trigger) => openServiceSong(eventId, songId, arrangementId, false, trigger)} />

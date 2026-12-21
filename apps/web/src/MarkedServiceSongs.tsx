@@ -1,6 +1,8 @@
 import { songSegmentOverruns, songsWithoutScheduledMinutes, missingSlotLabels } from "./live-run-sheet-schedule";
 import { formatArrangementDuration } from "./WorshipArrangementDuration";
 import { pendingStaffIndexes } from "./ServiceStaffEmail";
+import { AgendaTeamPicker, AgendaTeamPreference, unavailableTeam } from "./AgendaTeamPreference";
+import { teamIds, type NoteView } from "./agenda-note-view";
 import { useLiveTeamNotes } from "./use-live-team-notes";
 import { useState } from "react";
 import { csvCell, printHtml } from "./service-exports";
@@ -12,13 +14,17 @@ import { matchesTeamStaffing } from "./staffing-directory";
 import { getActiveLanguage, translate } from "./i18n";
 import { rehearsalLinks, missingDurationLabels, rehearsalSeconds, planArrangement, planSongFields, servicePlanSongDetails } from "./service-plan-song-details";
 
-function RehearsalTeamNotes({ event, departmentId, cues, openCue }: {
+function RehearsalTeamNotes({ event, departmentId, cues, openCue, noteView }: {
+  noteView?: NoteView;
   event: ServiceEvent; departmentId: string;
   cues: { index: number; label: string; songId: string }[];
   openCue: (event: ServiceEvent, index: number, songId: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [focus, setFocus] = useState("");
+  const [localFocus, setLocalFocus] = useState("");
+  const view = noteView ?? { focus: localFocus, setFocus: setLocalFocus };
+  const { focus, setFocus } = view;
+  const multiple = teamIds(focus).length > 1;
   const notes = useLiveTeamNotes(event, departmentId, expanded, focus);
   const [heading, choose, empty, retry] = {
     en: ["Song team notes", "Choose a team", "No matching notes.", "Reload team notes"],
@@ -44,20 +50,26 @@ function RehearsalTeamNotes({ event, departmentId, cues, openCue }: {
     {notes.unavailable && <button type="button" disabled={notes.refreshing} onClick={notes.refresh}>{retry}</button>}
     {notes.loaded && notes.choices.length > 0 && <select aria-label={choose} value={notes.missing ? "" : focus}
       onChange={e => setFocus(e.currentTarget.value)}>
-      <option value="">{choose}</option>
+      <option value="" disabled>{choose}</option>
+      {multiple && !notes.missing && <option value={focus} data-no-translate>{notes.label}</option>}
       {notes.choices.map(team => <option key={team.id} value={team.id} data-no-translate>{team.label}</option>)}
     </select>}
+    {notes.loaded && focus && <>
+      {notes.missing && <p role="status">{unavailableTeam()}</p>}
+      <AgendaTeamPicker view={view} choices={notes.choices} />
+      <AgendaTeamPreference view={view} missing={notes.missing} />
+    </>}
     {checked.length > 0 && <div className="form-actions">
       <button type="button" className="button button-secondary" aria-pressed={!missingOnly}
         onClick={() => setMissingOnly(false)}>{withNotes} ({written.length})</button>
       <button type="button" className="button button-secondary" aria-pressed={missingOnly}
         onClick={() => setMissingOnly(true)}>{withoutNotes} ({checked.length - written.length})</button>
     </div>}
-    {notes.loaded && (!notes.choices.length || (focus && !annotated.length)) && <p role="status">{empty}</p>}
+    {notes.loaded && !notes.missing && (!notes.choices.length || (focus && !annotated.length)) && <p role="status">{empty}</p>}
     {annotated.map(({cue, entries}) => <div className="rehearsal-note-cue" key={cue.index}>
       <button type="button" className="button button-quiet" data-no-translate
         onClick={() => openCue(event, cue.index, cue.songId)}>{cue.label}</button>
-      {entries.map((entry, i) => <p key={i} data-no-translate style={{whiteSpace:"pre-wrap", overflowWrap:"anywhere"}}>{entry.note}</p>)}
+      {entries.map((entry, i) => <p key={i} data-no-translate style={{whiteSpace:"pre-wrap", overflowWrap:"anywhere"}}>{multiple && <strong>{entry.category} · </strong>}{entry.note}</p>)}
     </div>)}
   </details>;
 }
@@ -78,7 +90,8 @@ function songStaffing(event: ServiceEvent, roles: string[]) {
   return issues;
 }
 
-export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, openCue, openSong, departmentId, localFiles, importedFiles, personal, contacts, openPerson, openSlot, onPendingDraft }: {
+export function MarkedServiceSongs({ noteView, events, catalog, eventLabel, openEvent, openCue, openSong, departmentId, localFiles, importedFiles, personal, contacts, openPerson, openSlot, onPendingDraft }: {
+  noteView?: (event: ServiceEvent) => NoteView;
   onPendingDraft?: (slots: { event: ServiceEvent; index: number }[]) => void;
   openSlot?: (event: ServiceEvent, index: number) => void;
   contacts: Contact[]; openPerson?: (id: string) => void;
@@ -403,7 +416,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
     <p className="rehearsal-timing" role="status">{timing}</p>
     {expanded && notesEvent && !notesEvent.cancelledAt && occurrences.some(({cue}) => notesEvent.timePlan?.[cue.index]?.agendaItemId) &&
       <RehearsalTeamNotes key={JSON.stringify([departmentId, notesEvent.id, notesEvent.sharedAgendaSourceId])}
-        event={notesEvent} departmentId={departmentId} openCue={openCue}
+        event={notesEvent} noteView={noteView?.(notesEvent)} departmentId={departmentId} openCue={openCue}
         cues={occurrences.map(({cue,group}) => ({index:cue.index, label:cue.label, songId:group.song.id}))} />}
     <button type="button" className="button button-secondary rehearsal-export" disabled={!visible.length}
       onClick={() => exportRehearsal(false)}>{exportLabel}</button>
