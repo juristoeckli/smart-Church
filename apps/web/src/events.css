@@ -163,6 +163,10 @@
 .event-toolbar-navigation .schedule-view-toggle button{height:34px;font-size:12px;padding:0 13px}
 .event-toolbar-main .search-field{flex:1 1 240px;max-width:none;min-width:0;height:38px}
 .event-duty-quick-filters{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.song-service-cues{display:grid;gap:4px;min-width:0;max-width:100%}
+.song-service-cues .button.button-secondary{height:auto;min-height:36px;overflow-wrap:anywhere}
+.song-run-sheet-cue{min-width:0;min-height:32px;padding:4px 8px;border:0;background:transparent;color:var(--green);text-align:start;overflow-wrap:anywhere;cursor:pointer}
+.song-run-sheet-cue:hover,.song-run-sheet-cue:focus-visible{text-decoration:underline;background:var(--green-soft)}
 .event-duty-quick-filters .button{height:36px;white-space:normal;font-size:11px}
 .event-schedule-card .event-duty-quick-filters .button[aria-pressed="true"]{background:var(--green-soft);color:var(--ink);border-color:var(--green);font-weight:650}
 .event-toolbar-dates .filter-tabs{flex:1 1 auto;flex-wrap:wrap;justify-content:flex-end;gap:12px;min-width:0}

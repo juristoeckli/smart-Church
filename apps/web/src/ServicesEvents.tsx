@@ -1516,7 +1516,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     personal={{ matches: dutyPositionMatches, pending: showMyRequests }}
     events={songScope.filter(event => !event.cancelledAt && (scheduleView !== "month" || event.eventDate.startsWith(calendarMonth)))}
     localFiles={Boolean(worshipFileAccess)} importedFiles={canViewChurchToolsArrangementFiles}
-    catalog={searchSongs} openEvent={openScheduleEvent}
+    catalog={searchSongs} openEvent={openScheduleEvent} openCue={openSongCue}
     eventLabel={event => [formatEventDate(event.eventDate), eventTimeLabel(event), event.title].join(" · ")}
     openSong={(eventId, songId, arrangementId, trigger) => openServiceSong(eventId, songId, arrangementId, false, trigger)} />;
   const staffingMatrix = canManage && scheduleView === "roster" && eventsDepartmentId === departmentId
@@ -1643,6 +1643,11 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       </div>)}
     </div>}
   </>;
+  function openSongCue(event: ServiceEvent, index: number, songId: string) {
+    usageCue.current = { eventId: event.id, index, songId };
+    setDutyLink(null);
+    setDetailsEvent(event);
+  }
   function openScheduleEvent(event: ServiceEvent) {
     const pending = (showMyDuties || hasPersonalConflict(event) || overlapIds.has(event.id)) && !event.cancelledAt && !event.importedFrom && event.positions?.some(position =>
       position.canRespond && (!showMyDuties || dutyPositionMatches(position)) && !position.churchToolsManaged && position.responseStatus === "pending");
@@ -2648,7 +2653,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                   <MarkedFactsDownload key={departmentId + markedStaffingEventIds.join(",")} departmentId={departmentId} events={markedScheduleEvents} />}
                 {markedRunSheets.length > 0 && <>
                   <MarkedServiceSongs departmentId={departmentId} localFiles={Boolean(worshipFileAccess)} importedFiles={canViewChurchToolsArrangementFiles}
-                    events={markedRunSheets} catalog={searchSongs} openEvent={openScheduleEvent}
+                    events={markedRunSheets} catalog={searchSongs} openEvent={openScheduleEvent} openCue={openSongCue}
                     eventLabel={event => [formatEventDate(event.eventDate), eventTimeLabel(event), event.title].join(" · ")}
                     openSong={(eventId, songId, arrangementId, trigger) => openServiceSong(eventId, songId, arrangementId, false, trigger)} />
                   <button type="button" className="button button-secondary marked-run-sheets-pdf" disabled={buildingRunSheets} onClick={downloadMarkedRunSheets}>

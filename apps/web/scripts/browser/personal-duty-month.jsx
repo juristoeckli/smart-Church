@@ -128,6 +128,14 @@ async function test() {
   await waitFor(() => mySongs()?.textContent.includes("Acoustic"));
   if (!mySongs().textContent.includes("Gathering × 2") || !mySongs().textContent.includes("Rehearsal × 1") ||
       mySongs().textContent.includes("Next gathering") || mySongs().querySelector(".worship-files")) throw Error("Incorrect personal songs " + mySongs().textContent);
+  mySongs().open = true;
+  const personalCues = mySongs().querySelectorAll(".song-run-sheet-cue");
+  if (personalCues.length !== 3 || mySongs().textContent.includes("Hidden") ||
+      !personalCues[0].textContent.includes("09:45") || !personalCues[1].textContent.includes("#3")) throw Error("Wrong personal cue labels " + mySongs().textContent);
+  personalCues[1].click();
+  await waitFor(() => document.activeElement?.dataset.cueIndex === "2");
+  document.activeElement.closest(".modal-backdrop").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  await waitFor(() => !document.querySelector(".event-my-duty-requests"));
   const badge = selector => calendar().querySelector(".schedule-calendar-event .schedule-calendar-own-duty " + selector)?.textContent;
   if (!badge(".is-requested")?.includes("Audio") || !badge(".is-confirmed")?.includes("Band") ||
       badge(".is-requested").includes("Band")) throw Error("Roles did not match their replies");
@@ -301,6 +309,7 @@ async function test() {
       rehearsal.querySelectorAll(".button").length !== 2 || rehearsal.textContent.includes("Rehearsal") ||
       !rehearsal.textContent.includes("90 BPM") || !rehearsal.textContent.includes("6/8") ||
       ![...rehearsal.querySelectorAll(".button")].every(b => b.textContent.includes("× 2"))) throw Error("Wrong rehearsal list " + rehearsal.textContent);
+  if (rehearsal.querySelectorAll(".song-run-sheet-cue").length !== 4 || rehearsal.textContent.includes("Hidden")) throw Error("Incorrect marked cues");
   document.querySelector(".marked-run-sheets-pdf").click();
   await waitFor(() => blob?.type === "application/pdf");
   const pdf = await blob.text();

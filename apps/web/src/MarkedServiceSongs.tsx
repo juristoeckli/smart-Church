@@ -1,27 +1,29 @@
 import { personalPlanMatcher } from "./service-plan-responsibility-ui";
 import { RehearsalMaterials } from "./EventSongSequence";
-import type { ServiceEvent, WorshipSong } from "@smart-church/contracts";
+import { scheduleServicePlan, type ServiceEvent, type WorshipSong } from "@smart-church/contracts";
 import { getActiveLanguage } from "./i18n";
 import { planArrangement, servicePlanSongDetails } from "./service-plan-song-details";
 
-export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, openSong, departmentId, localFiles, importedFiles, personal }: {
+export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, openCue, openSong, departmentId, localFiles, importedFiles, personal }: {
   personal?: { matches: (position: NonNullable<ServiceEvent["positions"]>[number]) => boolean; pending: boolean };
   departmentId: string; localFiles: boolean; importedFiles: boolean;
   events: ServiceEvent[];
   catalog: ReadonlyMap<string, WorshipSong>;
   eventLabel: (event: ServiceEvent) => string;
   openEvent: (event: ServiceEvent) => void;
+  openCue: (event: ServiceEvent, index: number, songId: string) => void;
   openSong: (eventId: string, songId: string, arrangementId: string | undefined, trigger: HTMLButtonElement) => void;
 }) {
   const language = getActiveLanguage();
   const groups = new Map<string, {
     label: string; song: WorshipSong; arrangement?: WorshipSong["arrangements"][number]; unavailable: boolean;
-    services: Map<ServiceEvent, number>;
+    services: Map<ServiceEvent, { index: number; label: string }[]>;
   }>();
   for (const event of events) {
     const mine = personal && personalPlanMatcher((event.positions ?? []).filter(personal.matches),
       personal.pending ? undefined : event.viewerAgendaContactId);
-    event.timePlan?.forEach(item => {
+    const schedule = event.isAllDay ? null : scheduleServicePlan(event.timePlan ?? [], event.startTime);
+    event.timePlan?.forEach((item, index) => {
       if (mine && !mine(item)) return;
       if (!item.songId || item.songRestricted || item.isSectionHeading) return;
       const song = catalog.get(item.songId);
@@ -38,7 +40,12 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
         };
         groups.set(key, group);
       }
-      group.services.set(event, (group.services.get(event) ?? 0) + 1);
+      const cues = group.services.get(event) ?? [];
+      const timing = schedule?.[index];
+      const offset = timing?.dayOffset ? (timing.dayOffset > 0 ? "+" : "") + timing.dayOffset + "d " : "";
+      const time = timing ? offset + timing.startTime : item.startTime;
+      cues.push({ index, label: ["#" + (index + 1), time, item.title].filter(Boolean).join(" · ") });
+      group.services.set(event, cues);
     });
   }
   if (!groups.size) return null;
@@ -55,10 +62,15 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
           onClick={e => openSong(services[0][0].id, group.song.id, group.arrangement?.id, e.currentTarget)}>
           <bdi data-no-translate>{group.label}</bdi>
         </button>
-        {services.map(([event, cues]) => <button key={event.id} type="button" className="button button-secondary"
-          onClick={() => openEvent(event)}>
-          <bdi data-no-translate>{eventLabel(event)}</bdi> × {cues}
-        </button>)}
+        {services.map(([event, cues]) => <div key={event.id} className="song-service-cues">
+          <button type="button" className="button button-secondary" onClick={() => openEvent(event)}>
+            <bdi data-no-translate>{eventLabel(event)}</bdi> × {cues.length}
+          </button>
+          {cues.map(cue => <button key={cue.index} type="button" className="song-run-sheet-cue"
+            aria-label={eventLabel(event) + " · " + cue.label} onClick={() => openCue(event, cue.index, group.song.id)}>
+            <bdi data-no-translate>{cue.label}</bdi>
+          </button>)}
+        </div>)}
         {!group.unavailable && <RehearsalMaterials song={group.song} arrangement={group.arrangement}
           departmentId={departmentId} localFiles={localFiles} importedFiles={importedFiles} />}
       </div>;
