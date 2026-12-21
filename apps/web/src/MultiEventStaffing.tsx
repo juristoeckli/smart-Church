@@ -144,6 +144,15 @@ function RotationPicker({ matches, verified, matching, selectLabel, checkFirst, 
   const [manual, setManual] = useState<Set<string>>();
   const { selected, blocked } = rotationSelection(matches, manual);
   const byId = new Map(matches.map(item => [item.event.id, item]));
+  const checked = matches.filter(item => selected.has(item.event.id));
+  const time = scheduledDutyTime(checked.map(item => item.event));
+  const hours = (minutes: number) => Math.floor(minutes / 60) + ":" + String(minutes % 60).padStart(2, "0") + " h";
+  const [duration, unknown, week] = {
+    en: ["Selected services", "Duration unknown", "Week"],
+    de: ["Ausgewählte Dienste", "Dauer unbekannt", "Woche"],
+    fr: ["Services sélectionnés", "Durée inconnue", "Semaine"],
+    it: ["Servizi selezionati", "Durata sconosciuta", "Settimana"]
+  }[getActiveLanguage()];
   const [overlap, reset, replace] = {
     en: ["Overlaps", "Restore suggested dates", "Select this service and uncheck"],
     de: ["Überschneidung", "Vorschlag wiederherstellen", "Diesen Termin wählen und folgende abwählen"],
@@ -151,7 +160,16 @@ function RotationPicker({ matches, verified, matching, selectLabel, checkFirst, 
     it: ["Sovrapposizione", "Ripristina le date suggerite", "Seleziona questo servizio e deseleziona"],
   }[getActiveLanguage()];
   return <details className="rotation-matches">
-    <summary>{matching} ({selected.size === matches.length ? matches.length : selected.size + "/" + matches.length})</summary>
+    <summary>{matching} ({selected.size === matches.length ? matches.length : selected.size + "/" + matches.length})
+      {selected.size > 0 && <small className="rotation-duration"> · {duration} · {time.known.size ? hours(time.minutes) : "—"}
+        {time.unknown.size > 0 && " · " + unknown + " (" + time.unknown.size + ")"}</small>}
+    </summary>
+    {time.allWeeks.length > 1 && <ul className="rotation-weeks">
+      {time.allWeeks.map(row => <li key={row.monday}>
+        {week} {formatUserDate(row.monday)} – {formatUserDate(row.sunday)} · {row.events.size ? hours(row.minutes) : "—"}
+        {row.untimed.size > 0 && " · " + unknown + " (" + row.untimed.size + ")"}
+      </li>)}
+    </ul>}
     {matches.map(({ event, name, declined, index }) => {
       const conflicts = blocked.get(event.id) ?? [];
       const summary = conflicts.map(id => {
@@ -189,7 +207,7 @@ function RotationPicker({ matches, verified, matching, selectLabel, checkFirst, 
     {manual && <button className="button button-quiet" type="button" onClick={() => setManual(undefined)}>{reset}</button>}
     {matches.length > 0 && (verified
       ? <button className="button button-secondary" type="button" disabled={!selected.size || selected.size > maxEvents}
-          onClick={() => select(matches.filter(item => selected.has(item.event.id)))}>{selectLabel} ({selected.size})</button>
+          onClick={() => select(checked)}>{selectLabel} ({selected.size})</button>
       : <small>{checkFirst}</small>)}
   </details>;
 }

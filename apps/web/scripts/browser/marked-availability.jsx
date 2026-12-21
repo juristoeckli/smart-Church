@@ -469,7 +469,7 @@ async function check() {
   const expiryDates = dates.slice(0, 2).map(event => ({ ...event, positions: [audio, declined] }));
   expiryDates.push({ ...expiryDates[0], id: "long", title: "Long service", endTime: "11:00" },
     { ...expiryDates[0], id: "middle", title: "Second service", startTime: "10:00", endTime: "11:00" },
-    { ...expiryDates[0], id: "after", title: "Later service", startTime: "11:00", endTime: "12:00" });
+    { ...expiryDates[0], id: "after", title: "Overnight service", eventDate: "2026-11-29", startTime: "23:30", endTime: "00:15" });
   root.render(<MultiEventStaffing key="expiry" onOpenSlot={(event, index) => { openedConflict = [event.id, index]; }} coverageRoleId="audio" fixedSlots={{ 0: 1, 1: 1, long: 1, middle: 1, after: 1 }}
     qualifications={[{ id: "dated", active: true, name: "Sound", contactIds: ["lee"], expirations: { lee: dates[0].eventDate } }]}
     schedule={expiryDates} markedEvents={expiryDates} eventIds={expiryDates.map(event => event.id)} roles={[{ id: "audio", name: "Audio" }]}
@@ -494,12 +494,19 @@ async function check() {
   const option = title => [...fixed.querySelectorAll("label")].find(label => label.textContent.includes(title)).querySelector("input");
   const short = option("Service 0"), long = option("Long service");
   if (!short.checked || !long.disabled || !fixed.textContent.includes("(3/4)")) throw Error("Suggested overlapping services");
-  const middle = option("Second service"), later = option("Later service");
+  const middle = option("Second service"), later = option("Overnight service");
+  const selectedTime = () => fixed.querySelector(".rotation-duration")?.textContent ?? "";
+  if (!selectedTime().includes("1:45 h") || !selectedTime().includes("Duration unknown (1)"))
+    throw Error("Missing overnight or unknown time " + selectedTime());
+  const weeks = () => [...fixed.querySelectorAll(".rotation-weeks li")].map(row => row.textContent);
+  if (weeks().length !== 2 || !weeks()[0].includes("0:30 h") || !weeks()[1].includes("1:15 h") ||
+      !weeks()[1].includes("Duration unknown (1)")) throw Error("Incorrect split across Sunday " + weeks());
   const replaceShort = fixed.querySelector(".rotation-replace");
-  if (!replaceShort?.textContent.includes("Service 0") || !replaceShort.textContent.includes("Second service") || replaceShort.textContent.includes("Later service") || !replaceShort.textContent.includes("Audio #2") ||
+  if (!replaceShort?.textContent.includes("Service 0") || !replaceShort.textContent.includes("Second service") || replaceShort.textContent.includes("Overnight service") || !replaceShort.textContent.includes("Audio #2") ||
       !replaceShort.getAttribute("aria-label").includes("Long service")) throw Error("Missing overlap details");
   replaceShort.click();
   await until(() => long.checked && short.disabled);
+  if (!selectedTime().includes("2:45 h") || selectedTime().includes("unknown") || !weeks()[1]?.includes("2:15 h")) throw Error("Stale selected hours");
   if (middle.checked || !later.checked || previews.length !== previewCount) throw Error("Switch affected unrelated dates or started a preview");
   fixed.querySelector(".button-quiet").click();
   await until(() => short.checked && long.disabled);
