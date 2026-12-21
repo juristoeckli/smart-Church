@@ -176,7 +176,18 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
     it: ["Seleziona", "Seleziona una posizione per evento per lo stesso ruolo in almeno due eventi per vedere l’anteprima.", "Cancella selezione"],
   }[getActiveLanguage()];
   const selectionKey = (item: typeof details[number]) => JSON.stringify([item.roleId ?? item.index, item.event.id]);
+  const roleChoices = new Map<string, Map<string, typeof details[number]>>();
+  for (const row of details) {
+    if (!row.roleId) continue;
+    const group = roleChoices.get(row.roleId) ?? new Map<string, typeof row>();
+    const previous = group.get(row.event.id);
+    // Prefer a vacancy over a declined slot. Preserve explicit choices when adding dates.
+    if (!previous || (previous.event.positions?.[previous.index]?.contactId && !row.event.positions?.[row.index]?.contactId))
+      group.set(row.event.id, row);
+    roleChoices.set(row.roleId, group);
+  }
   const selected = details.filter(item => (item.roleId || item.mailable) && choices.get(selectionKey(item)) === item.token);
+  const selectedKeys = new Set(selected.map(selectionKey));
   const mailable = details.filter(row => row.mailable);
   const canDraft = mailable.length > 0;
   const batches = pendingBatches(mailable);
@@ -195,26 +206,34 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
     : eventTotals ? [date, time, eventTitle, location, ...columns.slice(2)] : columns;
   const reportTitle = byEvent ? detailTitle + " · " + (statuses.get(filter) ?? columns[8]) : eventTotals ? totalsLabel : title;
   const report = byEvent ? details : rows;
-  const table = [headings, ...report.map(row => row.cells)];
-  function exportCsv() {
+  const [exportSelected, printSelected] = {
+    en: ["Export selected positions", "Print selected positions"],
+    de: ["Ausgewählte Positionen exportieren", "Ausgewählte Positionen drucken"],
+    fr: ["Exporter les postes sélectionnés", "Imprimer les postes sélectionnés"],
+    it: ["Esporta posizioni selezionate", "Stampa posizioni selezionate"],
+  }[getActiveLanguage()];
+  function exportCsv(onlySelected = false) {
+    const table = [headings, ...(onlySelected ? selected : report).map(row => row.cells)];
     const text = "\uFEFF" + table.map(row => row.map(csvCell).join(",")).join("\r\n");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
-    link.download = byEvent ? "staffing-positions.csv" : eventTotals ? "event-coverage.csv" : "staffing-coverage.csv";
+    link.download = onlySelected ? "selected-staffing-positions.csv" : byEvent ? "staffing-positions.csv" : eventTotals ? "event-coverage.csv" : "staffing-coverage.csv";
     document.body.append(link);
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(link.href), 0);
   }
-  function printReport() {
+  function printReport(onlySelected = false) {
+    const printedRows = onlySelected ? selected : report;
+    const printedTitle = onlySelected ? reportTitle + " · " + selected.length + "/" + report.length : reportTitle;
     const popup = window.open("", "_blank", "width=1100,height=760");
     if (!popup) return onNotice("Allow pop-ups to print the staffing roster matrix.");
     popup.opener = null;
     popup.document.open();
-    popup.document.write(`<!doctype html><html lang="${getActiveLanguage()}"><meta charset="utf-8"><title>${printHtml(reportTitle)}</title>
+    popup.document.write(`<!doctype html><html lang="${getActiveLanguage()}"><meta charset="utf-8"><title>${printHtml(printedTitle)}</title>
       <style>@page{size:landscape}body{font:14px system-ui}table{border-collapse:collapse}th,td{border:1px solid #888;padding:6px;overflow-wrap:anywhere}tr{break-inside:avoid}</style>
-      <h1>${printHtml(reportTitle)}</h1><p>${printHtml(help)}</p><table><thead><tr>${headings.map(c => "<th>" + printHtml(c) + "</th>").join("")}</tr></thead>
-      <tbody>${report.map(row => "<tr>" + row.cells.map(value => "<td>" + printHtml(value) + "</td>").join("") + "</tr>").join("")}</tbody></table></html>`);
+      <h1>${printHtml(printedTitle)}</h1><p>${printHtml(help)}</p><table><thead><tr>${headings.map(c => "<th>" + printHtml(c) + "</th>").join("")}</tr></thead>
+      <tbody>${printedRows.map(row => "<tr>" + row.cells.map(value => "<td>" + printHtml(value) + "</td>").join("") + "</tr>").join("")}</tbody></table></html>`);
     popup.document.close();
     popup.print();
   }
@@ -230,9 +249,13 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
         <option value="gaps">{columns[8]}</option>
         {[...statuses].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>}
-      <button type="button" className="button button-secondary" disabled={!report.length} onClick={exportCsv}>{byEvent ? exportDetails : download}</button>
-      <button type="button" className="button button-secondary" disabled={!report.length} onClick={printReport}>{byEvent ? printDetails : print}</button>
+      <button type="button" className="button button-secondary" disabled={!report.length} onClick={() => exportCsv()}>{byEvent ? exportDetails : download}</button>
+      <button type="button" className="button button-secondary" disabled={!report.length} onClick={() => printReport()}>{byEvent ? printDetails : print}</button>
     </div>
+    {byEvent && (selectable || canDraft) && selected.length > 0 && <div className="staffing-roster-tools">
+      <button type="button" className="button button-secondary" onClick={() => exportCsv(true)}>{exportSelected} ({selected.length})</button>
+      <button type="button" className="button button-secondary" onClick={() => printReport(true)}>{printSelected} ({selected.length})</button>
+    </div>}
     {canDraft && <div className="staffing-roster-tools">
       <button type="button" className="button button-secondary" disabled={selected.length === mailable.length}
         onClick={() => setChoices(new Map(mailable.map(row => [selectionKey(row), row.token])))}>
@@ -261,6 +284,20 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
     </div>}
     {selectable && <>
       <p>{hint}</p>
+      <div className="staffing-roster-tools">{[...roleChoices].map(([roleId, group]) => {
+        const candidates = [...group.values()];
+        const first = candidates[0];
+        const missing = candidates.filter(item => !selectedKeys.has(selectionKey(item)));
+        return candidates.length < 2 ? null : <button type="button" key={roleId} className="button button-secondary coverage-add-role"
+          disabled={!missing.length} onClick={() => {
+            const next = new Map(choices);
+            for (const item of missing) next.set(selectionKey(item), item.token);
+            setChoices(next);
+          }}>
+          {({ en: "Add one per event", de: "Eine Position pro Termin hinzufügen", fr: "Ajouter un poste par événement", it: "Aggiungi un ruolo per evento" })[getActiveLanguage()]}
+          {" · "}<bdi data-no-translate>{first.cells[4]} · {first.cells[5]}</bdi> ({missing.length})
+        </button>;
+      })}</div>
       {!!selected.length && <button className="button button-secondary" type="button" onClick={() => setChoices(new Map())}>{clear} ({selected.length})</button>}
       {coverageGroups(selected).map(([roleId, events]) => {
         const fixed = Object.fromEntries(selected.filter(item => item.roleId === roleId).map(item => [item.event.id, item.index]));

@@ -25,8 +25,8 @@ window.fetch = async (path, options) => {
   return Response.json({ ...base, conflicts: [conflict, conflict, { ...conflict, positionIndex: 1, name: "Declined" }] });
 };
 const root = createRoot(document.getElementById("root"));
-function render(matrix, schedule, onPendingDraft) {
-  root.render(<StaffingRosterMatrix onPendingDraft={onPendingDraft} departmentId="dept" onReviewAbsences={origin => { reviewed = origin; }} matrix={matrix} schedule={schedule}
+function render(matrix, schedule, onPendingDraft, renderPlanner) {
+  root.render(<StaffingRosterMatrix renderPlanner={renderPlanner} onPendingDraft={onPendingDraft} departmentId="dept" onReviewAbsences={origin => { reviewed = origin; }} matrix={matrix} schedule={schedule}
   markedEvents={new Set()} today="2026-11-20" onOpenSlot={(event, index) => { opened = [event.id, index]; }} />);
  }
 render(matrix, schedule);
@@ -212,6 +212,30 @@ async function check() {
   const remainder = await chooseBatch(1);
   if (large.length !== 399 || remainder.length !== 2 || remainder.some(row => row.contactId !== "id-39" || row.event.id !== "dense-9"))
     throw Error("Split duties for one person on the same date");
+  const opening = { name: "Audio", staffingRoleId: "sound", canEditAssignment: true, category: "Tech" };
+  const declinedSlot = { ...opening, contactId: "person", responseStatus: "declined" };
+  const vacancies = [{ ...early, positions: [declinedSlot, opening] }, { ...both[1], positions: [declinedSlot, opening] },
+    { ...imported, positions: [opening] }];
+  let fixed;
+  render(buildStaffingMatrix(vacancies, [], () => true, d => d, event => event.startTime), vacancies, undefined,
+    (role, events, slots) => { fixed = slots; return null; });
+  await pause();
+  requestFilter.value = "gaps";
+  requestFilter.dispatchEvent(new Event("change", { bubbles: true }));
+  await pause();
+  coveragePanel.querySelector("tbody input").click();
+  await pause();
+  coveragePanel.querySelector(".coverage-add-role").click();
+  await pause();
+  if (fixed?.a !== 0 || fixed?.b !== 1 || Object.keys(fixed).length !== 2) throw Error("Wrong fixed choices " + JSON.stringify(fixed));
+  bulkButton("Export selected positions").click();
+  const chosen = await csv.text();
+  if (filename !== "selected-staffing-positions.csv" || chosen.split("\r\n").length !== 3 || chosen.includes("Imported") ||
+      !chosen.includes("'=Late") || !chosen.includes("Declined") || !chosen.includes("Unfilled")) throw Error("Selection export " + chosen);
+  bulkButton("Print selected positions").click();
+  const subset = new DOMParser().parseFromString(reportHtml, "text/html");
+  if (subset.querySelectorAll("tbody tr").length !== 2 || reportHtml.includes("Imported") || !subset.title.includes("2/5"))
+    throw Error("Selection print " + subset.title);
   document.body.textContent = "PASS roster overlaps";
 }
 check().catch(error => { document.body.textContent = String(error); });
