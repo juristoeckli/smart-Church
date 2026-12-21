@@ -88,6 +88,14 @@ export function scheduledDutyTime(events: readonly ServiceEvent[]) {
   const known = new Set<string>();
   const unknown = new Set<string>();
   const intervals: [number, number, string][] = [];
+  const weeks = new Map<number, { monday: string; sunday: string; minutes: number; events: Set<string>; untimed: Set<string> }>();
+  const date = (day: number) => new Date(day * 86400000).toISOString().slice(0, 10);
+  const mondayOf = (day: number) => Math.floor((day + 3) / 7) * 7 - 3;
+  function weekFor(monday: number) {
+    const week = weeks.get(monday) ?? { monday: date(monday), sunday: date(monday + 6), minutes: 0, events: new Set<string>(), untimed: new Set<string>() };
+    weeks.set(monday, week);
+    return week;
+  }
   function minute(time?: string) {
     if (!time || !/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time)) return NaN;
     return Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
@@ -99,6 +107,7 @@ export function scheduledDutyTime(events: readonly ServiceEvent[]) {
     const end = minute(event.endTime);
     if (event.isAllDay || !Number.isFinite(day + start + end) || start === end) {
       unknown.add(event.id);
+      if (Number.isFinite(day)) weekFor(mondayOf(day / 1440)).untimed.add(event.id);
       continue;
     }
     known.add(event.id);
@@ -106,24 +115,22 @@ export function scheduledDutyTime(events: readonly ServiceEvent[]) {
   }
   let minutes = 0;
   let through = -Infinity;
-  const weeks = new Map<number, { monday: string; sunday: string; minutes: number; events: Set<string> }>();
-  const date = (day: number) => new Date(day * 86400000).toISOString().slice(0, 10);
   for (const [start, end, id] of intervals.sort(([a], [b]) => a - b)) {
     // Retain overlapping assignments for review, charging each minute only once.
     for (let cursor = start; cursor < end;) {
-      const monday = Math.floor((cursor / 1440 + 3) / 7) * 7 - 3;
+      const monday = mondayOf(cursor / 1440);
       const stop = Math.min(end, (monday + 7) * 1440);
-      const week = weeks.get(monday) ?? { monday: date(monday), sunday: date(monday + 6), minutes: 0, events: new Set<string>() };
+      const week = weekFor(monday);
       const added = Math.max(0, stop - Math.max(cursor, through));
       week.events.add(id);
       week.minutes += added;
-      weeks.set(monday, week);
       minutes += added;
       cursor = stop;
     }
     through = Math.max(through, end);
   }
-  return { minutes, known, unknown, weeks: [...weeks.values()] };
+  const allWeeks = [...weeks.keys()].sort((a, b) => a - b).map(key => weeks.get(key)!);
+  return { minutes, known, unknown, weeks: allWeeks.filter(week => week.minutes > 0), allWeeks };
 }
 
 export function workloadEvents(events: readonly ServiceEvent[], from: string, to: string,

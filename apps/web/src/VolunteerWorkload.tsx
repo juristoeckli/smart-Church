@@ -262,6 +262,21 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
         [name, last.event.eventDate, last.event.title, last.category, last.role, String(daysSince)]),
     ]);
   }
+  const [weeklyTitle, weeklyCsv, weeklyPrint, mondayLabel, sundayLabel, timedLabel] = {
+    en: ["Weekly workload", "Export weekly workload", "Print weekly workload", "Monday", "Sunday", "Timed events"],
+    de: ["Wöchentliche Auslastung", "Wochenauslastung exportieren", "Wochenauslastung drucken", "Montag", "Sonntag", "Termine mit Zeitangabe"],
+    fr: ["Charge hebdomadaire", "Exporter la charge hebdomadaire", "Imprimer la charge hebdomadaire", "Lundi", "Dimanche", "Événements avec horaire"],
+    it: ["Carico settimanale", "Esporta carico settimanale", "Stampa carico settimanale", "Lunedì", "Domenica", "Eventi con orario"],
+  }[getActiveLanguage()];
+  const weeklyColumns = [t.columns[0], mondayLabel, sundayLabel, hoursLabel, timedLabel, unknownLabel, linkTitle];
+  const hasWeeks = ranked.some(person => person.time.known.size || person.time.unknown.size);
+  function weeklyRows(print: boolean) {
+    const date = (value: string) => print ? formatUserDate(value) : value;
+    return ranked.flatMap(person => person.time.allWeeks.map(week => [
+      person.name, date(week.monday), date(week.sunday), hours(week.minutes),
+      String(week.events.size), String(week.untimed.size), links[person.link],
+    ]));
+  }
   function exportWorkload() {
     downloadCsv("volunteer-workload.csv", [columns, ...reportRows(false)]);
   }
@@ -277,20 +292,23 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
-  function printWorkload() {
+  function printWorkload(weekly = false) {
+    const title = weekly ? weeklyTitle : t.title;
+    const headings = weekly ? weeklyColumns : columns;
+    const rows = weekly ? weeklyRows(true) : reportRows(true);
     const popup = window.open("", "_blank", "width=1000,height=750");
     if (!popup) return onNotice(t.blocked);
     popup.opener = null;
     popup.document.open();
     popup.document.write(`<!doctype html><html lang="${getActiveLanguage()}"><head><meta charset="utf-8">
-      <title>${printHtml(t.title)}</title><style>
+      <title>${printHtml(title)}</title><style>
       body{font:12px/1.5 Arial,sans-serif;margin:1.5rem}table{width:100%;border-collapse:collapse}
       th,td{text-align:left;vertical-align:top;padding:6px;border-bottom:1px solid #ccc;overflow-wrap:anywhere}
       tr{break-inside:avoid}th{border-bottom:2px solid #333}
-      </style></head><body><h1>${printHtml(t.title)}</h1><p>${printHtml(t.count)} · ${total}</p>
-      ${summary ? "<p>" + printHtml([explanation, shareHelp, peakHelp, weeksHelp, hoursHelp].join(" ")) + "</p>" : ""}
-      <table><thead><tr>${columns.map(label => "<th>" + printHtml(label) + "</th>").join("")}</tr></thead>
-      <tbody>${reportRows(true).map(row => "<tr>" + row.map(value => "<td>" + printHtml(value) + "</td>").join("") + "</tr>").join("")}</tbody></table>
+      </style></head><body><h1>${printHtml(title)}</h1>${weekly ? "" : "<p>" + printHtml(t.count) + " · " + total + "</p>"}
+      ${weekly ? "<p>" + printHtml(hoursHelp) + "</p>" : summary ? "<p>" + printHtml([explanation, shareHelp, peakHelp, weeksHelp, hoursHelp].join(" ")) + "</p>" : ""}
+      <table><thead><tr>${headings.map(label => "<th>" + printHtml(label) + "</th>").join("")}</tr></thead>
+      <tbody>${rows.map(row => "<tr>" + row.map(value => "<td>" + printHtml(value) + "</td>").join("") + "</tr>").join("")}</tbody></table>
       </body></html>`);
     popup.document.close();
     popup.focus();
@@ -342,7 +360,13 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
     <div className="form-actions">
       <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setMinimumDaily(""); setMinHours(""); setMaxHours(""); setUnknownOnly(false); setMinimumDays(""); setHideOverlaps(false); setHideAbsences(false); setQualifiedOnly(false); setRoleBasis(false); setSort({ column: 2, descending: true }); setExpanded(undefined); }}>{t.reset}</button>
       <button className="button button-secondary" type="button" onClick={exportWorkload} disabled={!total}><Download size={15} />{t.export}</button>
-      <button className="button button-secondary" type="button" onClick={printWorkload} disabled={!total}><Printer size={15} />{t.print}</button>
+      <button className="button button-secondary" type="button" onClick={() => printWorkload()} disabled={!total}><Printer size={15} />{t.print}</button>
+      {summary && <>
+        <button className="button button-secondary" type="button" disabled={!hasWeeks}
+          onClick={() => downloadCsv("weekly-workload.csv", [weeklyColumns, ...weeklyRows(false)])}><Download size={15} />{weeklyCsv}</button>
+        <button className="button button-secondary" type="button" disabled={!hasWeeks}
+          onClick={() => printWorkload(true)}><Printer size={15} />{weeklyPrint}</button>
+      </>}
     </div>
     {invalidRange && <p role="alert">{t.invalid}</p>}
     <details hidden={!includeLinked} onToggle={event => setShowConflicts(event.currentTarget.open)}>

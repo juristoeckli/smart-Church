@@ -78,6 +78,12 @@ const click = text => [...document.querySelectorAll("button")].find(el => el.tex
 click("Export workload");
 const csv = await blob.text();
 if (!csv.includes("Busiest day") || !csv.includes("Lee Example") || csv.includes("Pat Example")) throw Error("Incorrect export");
+click("Export weekly workload");
+const weekly = await blob.text();
+if (!weekly.includes("2026-12-28") || !weekly.includes("2027-01-03") || !weekly.includes("3:00") || weekly.includes("Pat Example")) throw Error("Weekly CSV");
+click("Print weekly workload");
+const weeklyPrint = new DOMParser().parseFromString(report, "text/html");
+if (weeklyPrint.querySelectorAll("tbody tr").length !== 1 || weeklyPrint.querySelector("tbody tr").cells[4].textContent !== "5") throw Error("Weekly event count");
 click("Print workload");
 const print = new DOMParser().parseFromString(report, "text/html");
 if (print.querySelectorAll("thead th")[3].textContent !== "Busiest day" ||
@@ -132,7 +138,7 @@ window.fetch = async (url, options) => {
   checks.push([url, options.headers["x-department-id"]]);
   return Response.json({ absent: true, overlap: true });
 };
-root.render(<VolunteerWorkload key="untimed" events={[...events, { ...events[0], id: "all-day", isAllDay: true,
+root.render(<VolunteerWorkload key="untimed" events={[...events, { ...events[0], id: "all-day", eventDate: "2027-01-04", isAllDay: true,
   positions: [{name:"Video",contactId:"Pat"}] }]} history={events} today="2027-01-01" contacts={contacts}
   matchesCategory={() => true} onOpenEvent={() => {}} onNotice={() => {}} />);
 await tick();
@@ -142,6 +148,10 @@ await hours("Maximum", "1");
 label("Only volunteers with untimed events").querySelector("input").click();
 await tick();
 if (!listed("Pat") || listed("Lee")) throw Error("All-day duty not flagged");
+click("Print weekly workload");
+const weeks = new DOMParser().parseFromString(report, "text/html").querySelectorAll("tbody tr");
+if (weeks.length !== 2 || weeks[1].cells[3].textContent !== "0:00" || weeks[1].cells[5].textContent !== "1" ||
+    report.includes("Lee Example")) throw Error("Untimed week dropped");
 click("Reset filters");
 await tick();
 if (!listed("Pat") || !listed("Lee")) throw Error("Hours filters did not reset");
