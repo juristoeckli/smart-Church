@@ -4,6 +4,7 @@ import { teamSelection, noteChoices, viewLabels, type NoteView } from "./agenda-
 import { downloadAgendaView, downloadAgendaViewPdf, printAgendaView } from "./print-agenda-view";
 import type { CueStaffingIssue } from "./RunSheetStaffing";
 import { roleKey } from "./service-plan-responsibility-ui";
+import { subscribeAgendaNotes } from "./realtime";
 import { Fragment, useImperativeHandle, useLayoutEffect, type Ref, useRef, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { getActiveLanguage, translate } from "./i18n";
 import { eventSearchTerms } from "./staffing-directory";
@@ -100,17 +101,23 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
   const [addColumn, setAddColumn] = useState("");
   const [edit, setEdit] = useState<Edit>();
   const path = "/api/events/" + encodeURIComponent(eventId) + "/agenda-group-notes";
+  const [pendingNotes, setPendingNotes] = useState(false);
+  const [revision, setRevision] = useState(0);
+  useEffect(() => subscribeAgendaNotes(departmentId, [eventId, payload?.ownerId], () => {
+    setPendingNotes(true);
+  }), [departmentId, eventId, payload?.ownerId]);
   const load = useCallback(async (signal?: AbortSignal) => {
+    setPendingNotes(false);
     setLoading(true);
     setError("");
     try {
       const response = await fetch(path, { headers: { "x-department-id": departmentId }, cache: "no-store", signal });
+      if (!signal?.aborted && (response.status === 403 || response.status === 401)) {
+        setPayload(undefined);
+        setEdit(undefined);
+      }
       const result = await response.json() as NotesPayload;
       if (!response.ok || !Array.isArray(result.notes)) {
-        if (!signal?.aborted && (response.status === 403 || response.status === 401)) {
-          setPayload(undefined);
-          setEdit(undefined);
-        }
         throw new Error(result.error ?? "Could not load run-sheet notes.");
       }
       if (signal?.aborted) return;
@@ -134,7 +141,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
-  }, [load]);
+  }, [load, revision]);
 
   const notes = new Map((payload?.notes ?? []).map(note => [noteKey(note.itemId, note.categoryKey ?? note.category.toLowerCase()), note.note]));
   const importedColumns = [...new Set((payload?.importedNotes ?? []).map(note => note.category))].sort((left, right) => left.localeCompare(right));
@@ -158,6 +165,12 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
       setError("This run-sheet item is unavailable.");
     }
   }, [edit, rows]);
+  useEffect(() => {
+    if (pendingNotes && !working && !edit && !draftChanged) {
+      setPendingNotes(false);
+      setRevision(value => value + 1);
+    }
+  }, [pendingNotes, working, edit, draftChanged]);
   const managingColumns = working || Boolean(edit);
   const canManage = payload?.canManage === true;
   const choicesForView = noteChoices(columns, importedColumns);
@@ -408,6 +421,12 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
   }));
   return <>
     {loading && <p role="status">{t("Loading run-sheet notes…")}</p>}
+    {pendingNotes && !working && (edit || draftChanged) && <p role="status" className="agenda-update-pending">{{
+      en: "Team notes changed. Save or discard your draft to see the latest version.",
+      de: "Teamnotizen wurden geändert. Speichere oder verwirf deinen Entwurf, um die aktuelle Version zu sehen.",
+      fr: "Les notes d’équipe ont changé. Enregistrez ou abandonnez votre brouillon pour voir la dernière version.",
+      it: "Le note del team sono cambiate. Salva o scarta la bozza per vedere la versione aggiornata."
+    }[getActiveLanguage()]}</p>}
     {error && !edit && <p role="alert" className="event-agenda-notes-error">{t(error)} <button className="button button-secondary"
       type="button" disabled={working} onClick={() => { setEdit(undefined); void load(); }}>{t("Reload run sheet")}</button></p>}
     {canManage && options.length > 0 && <details className="event-agenda-column-settings">

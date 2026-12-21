@@ -265,7 +265,8 @@ async function check() {
   const previousFetch = window.fetch;
   const nativeSocket = window.WebSocket;
   let socket, reads = 0, denied = false;
-  window.WebSocket = class { constructor() { socket = this; } close() {} };
+  const TestSocket = class { constructor() { socket = this; } close() {} };
+  window.WebSocket = TestSocket;
   configureRealtime("demo", true);
   const notifyNotes = path => socket.onmessage({ data: JSON.stringify({
     topic: "core:data:changed", departmentId: "demo", payload: { path, method: "PUT" }
@@ -816,8 +817,22 @@ async function check() {
       writes[0][1].note !== "Check levels" || writes[0][1].category !== "audio")
     throw Error("Wrong next note or write scope");
   if (document.querySelector(".agenda-note-source")) throw Error("Filtered-out notes offered for reuse");
+  window.WebSocket = TestSocket;
+  configureRealtime("demo", true);
+  const notesFetch = window.fetch;
+  let plannerReads = 0;
+  window.fetch = (...args) => { plannerReads++; return notesFetch(...args); };
+  notifyNotes("/api/events/service/agenda-group-notes/item1");
+  notifyNotes("/api/events/service/agenda-group-notes/columns");
+  await waitFor(() => document.querySelector(".agenda-update-pending"));
+  if (plannerReads || !nextEditor.isConnected) throw Error("Remote update interrupted note editing");
   button("Cancel").click();
-  await waitFor(() => !nextEditor.isConnected);
+  await waitFor(() => !nextEditor.isConnected && plannerReads && !document.querySelector(".agenda-update-pending"));
+  notifyNotes("/api/events/service/agenda-group-notes/item0");
+  await waitFor(() => plannerReads === 2);
+  configureRealtime("demo", false);
+  window.WebSocket = nativeSocket;
+  window.fetch = notesFetch;
   without.click();
   const emptyCell = await waitFor(() => document.querySelector('tr[data-cue-index="2"] .event-agenda-note-edit'));
   emptyCell.click();

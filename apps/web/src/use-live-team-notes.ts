@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { subscribeRealtime } from "./realtime";
+import { subscribeAgendaNotes } from "./realtime";
 import { indexTeamCues, noteChoices, teamSelection } from "./agenda-note-view";
 import type { ServiceEvent } from "@smart-church/contracts";
 
@@ -60,14 +60,8 @@ export function useLiveTeamNotes(event: ServiceEvent, departmentId: string, visi
   const ownerId = data?.ownerId ?? event.sharedAgendaSourceId;
   useEffect(() => {
     if (!scope) return;
-    return subscribeRealtime("core:data:changed", change => {
-      if (document.hidden || (change.departmentId !== departmentId && change.departmentId !== "*")) return;
-      const path = (change.payload as { path?: unknown } | undefined)?.path;
-      if (typeof path !== "string") return;
-      const match = /^\/api\/events\/([^/]+)\/agenda-group-notes(?:\/|$)/u.exec(path);
-      if (match && (match[1] === event.id || match[1] === ownerId || match[1] === event.sharedAgendaSourceId)) {
-        setRevision(value => value + 1);
-      }
+    return subscribeAgendaNotes(departmentId, [event.id, ownerId, event.sharedAgendaSourceId], () => {
+      if (!document.hidden) setRevision(value => value + 1);
     });
   }, [scope, departmentId, event.id, event.sharedAgendaSourceId, ownerId]);
   const { choices, selection, items } = useMemo(() => {

@@ -118,6 +118,16 @@ export function subscribeRealtime(topic: string, listener: RealtimeListener) {
   };
 }
 
+export function subscribeAgendaNotes(department: string, ids: (string | null | undefined)[], refresh: () => void) {
+  return subscribeRealtime("core:data:changed", change => {
+    if (change.departmentId !== department && change.departmentId !== "*") return;
+    const path = (change.payload as { path?: unknown } | undefined)?.path;
+    if (typeof path !== "string") return;
+    const match = /^\/api\/events\/([^/]+)\/agenda-group-notes(?:\/|$)/u.exec(path);
+    if (match && ids.includes(match[1])) refresh();
+  });
+}
+
 export function sendRealtime(topic: string, payload?: unknown) {
   if (socket?.readyState !== WebSocket.OPEN) return false;
   socket.send(JSON.stringify({ topic, payload }));
