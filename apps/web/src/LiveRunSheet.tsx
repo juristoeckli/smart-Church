@@ -75,7 +75,9 @@ function slotMap(rows: ReturnType<typeof timedRunSheet>, groups: ReturnType<type
   return schedule;
 }
 
-export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone, matchesPosition, pendingOnly }: {
+export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone, matchesPosition, pendingOnly, catalog, openSong }: {
+  catalog?: ReadonlyMap<string, WorshipSong>;
+  openSong?: (eventId: string, songId: string, version: string | null | undefined, trigger: HTMLButtonElement) => void;
   matchesPosition?: (position: ServicePosition) => boolean;
   pendingOnly?: boolean;
   events: readonly ServiceEvent[];
@@ -131,7 +133,12 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone,
       }
       if (scope && !labels.has(scope)) return [];
       const slot = times.get(item);
+      const song = item.songId ? catalog?.get(item.songId) : undefined;
+      const version = item.arrangementUnavailable ? null : item.arrangementId;
+      const arrangement = planArrangement(song, version);
+      const songDetails = song && servicePlanSongDetails(song, arrangement, version, getActiveLanguage());
       return {
+        song, songDetails, version: arrangement?.id ?? version,
         index, date, event: name, time: slot ? scheduledLabel(slot) : untimed,
         title: [sections.get(item), item.title].filter(Boolean).join(" · "),
         roles: scope ? labels.get(scope)! : [...labels.values()].join(", "),
@@ -148,7 +155,7 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone,
         {[...options].map(([key, option]) => <option key={key} value={key} data-no-translate>{option.label} ({option.count})</option>)}
       </select>
     </label>}
-    {groups.length > 0 && <PersonalDutyExports title={title} context={timeZone} schedule={groups.flatMap(group => group.rows)} />}
+    {groups.length > 0 && <PersonalDutyExports title={title} context={timeZone} schedule={groups.flatMap(group => group.rows.map(row => ({ ...row, title: [row.title, row.songDetails].filter(Boolean).join("\n") })))} />}
     {groups.map(({ event, date, name, rows }) => {
       return <section key={event.id}>
         <button type="button" className="staffing-person-link" onClick={() => onOpen(event)}>
@@ -158,7 +165,12 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone,
           const label = <>{row.time} · <span data-no-translate>{[row.title, row.roles].filter(Boolean).join(" · ")}</span></>;
           return <li key={row.index}>{onCue
             ? <button type="button" className="staffing-person-link" onClick={e => onCue(event, row.index, e.currentTarget)}>#{row.index + 1} · {label}</button>
-            : label}</li>;
+            : label}
+            {row.song && row.songDetails && <div className="event-song-links" data-no-translate>
+              {openSong ? <button type="button" className="staffing-person-link"
+                onClick={e => openSong(event.id, row.song!.id, row.version, e.currentTarget)}>{row.songDetails}</button> : row.songDetails}
+            </div>}
+          </li>;
         })}</ul>
       </section>;
     })}

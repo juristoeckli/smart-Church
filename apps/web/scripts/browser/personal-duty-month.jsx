@@ -252,6 +252,13 @@ async function test() {
   const assignments = document.querySelector(".personal-run-sheets");
   assignments.open = true;
   await waitFor(() => assignments.innerText.includes("Line check"));
+  const personalSongLink = await waitFor(() => [...assignments.querySelectorAll(".event-song-links button")]
+    .find(button => button.textContent.includes("Hymn · Acoustic · Key: D · 90 BPM · 6/8")));
+  personalSongLink.focus();
+  personalSongLink.click();
+  await waitFor(() => document.getElementById("worship-song-hymn"));
+  document.querySelector(".worship-footer button").click();
+  await waitFor(() => document.activeElement === personalSongLink);
   if (/Reprise|Band|Hidden/.test(assignments.innerText)) throw Error("Non-pending assignment in requests");
   filters[1].click();
   const assignmentLink = await waitFor(() => [...assignments.querySelectorAll("li button")].find(b => b.textContent.includes("Reprise")));
