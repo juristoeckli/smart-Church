@@ -193,6 +193,20 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   const shownIds = new Set(shown.map(person => person.id));
   const canCompose = canEmailAssignedStaff(availableEvents, contacts);
   const personIds = recipients.filter((person) => selected.includes(person.id)).map((person) => person.id);
+  const [removedRecipients, setRemovedRecipients] = useState<Set<string>>(() => new Set());
+  const lostRecipients = selected.filter(id => !recipientIds.has(id));
+  const reviewRoster = removedRecipients.size > 0 || lostRecipients.length > 0;
+  useEffect(() => {
+    if (!lostRecipients.length) return;
+    setRemovedRecipients(previous => new Set([...previous, ...lostRecipients]));
+    setSelected(current => current.filter(id => !lostRecipients.includes(id)));
+    setDateChoices(current => {
+      const next = new Map(current);
+      for (const id of lostRecipients) next.delete(id);
+      return next;
+    });
+    setPreview(undefined);
+  }, [lostRecipients]);
   const hiddenCount = personIds.filter(id => !shownIds.has(id)).length;
   const allShownSelected = [...shownIds].every(id => selected.includes(id));
   const selectionWouldExceedLimit = new Set([...personIds, ...shownIds]).size > maxStaffRecipients;
@@ -509,7 +523,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   }
 
   async function submit(send: boolean, sampleContactId?: string) {
-    if (busy || needsDate || needsDuty || !personIds.length || !title.trim() || !body.trim() ||
+    if (busy || reviewRoster || needsDate || needsDuty || !personIds.length || !title.trim() || !body.trim() ||
       (send && (!confirmedPreview?.emailConfigured || !confirmedPreview.emailEligibleCount || !confirmedPreview.previewToken))) return;
     setBusy(true);
     setError("");
@@ -844,6 +858,18 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
           setIncludeSongList(change.currentTarget.checked); setPreview(undefined);
         }} /> {translate("events.staffMailIncludeSongList")}</label>
       </fieldset>
+      {removedRecipients.size > 0 && <div className="staff-email-removed" role="alert">
+        <p>{({
+          en: "Staffing changed. Recipients no longer assigned were removed. Review the remaining selection.",
+          de: "Die Einteilung wurde geändert. Nicht mehr eingeteilte Empfänger wurden entfernt. Prüfe die Auswahl.",
+          fr: "Les affectations ont changé. Les personnes sans affectation ont été retirées. Vérifiez la sélection.",
+          it: "Gli incarichi sono cambiati. I destinatari senza incarico sono stati rimossi. Verifica la selezione."
+        })[getActiveLanguage()]} ({removedRecipients.size})</p>
+        <button type="button" className="button button-secondary" disabled={busy}
+          onClick={() => setRemovedRecipients(new Set())}>
+          {{en:"Selection reviewed", de:"Auswahl geprüft", fr:"Sélection vérifiée", it:"Selezione verificata"}[getActiveLanguage()]}
+        </button>
+      </div>}
       {needsDate && <p role="alert">{datePrompt}</p>}
       {needsDuty && <p role="alert">{mixed ? ({ en: "Select a duty for each date.", de: "Pro Termin einen Dienst auswählen.", fr: "Sélectionnez un service par date.", it: "Seleziona un turno per data." })[getActiveLanguage()] : confirmedOnly ? ({ en: "Select a confirmed duty for each date.", de: "Für jeden Termin einen bestätigten Dienst auswählen.", fr: "Sélectionnez un service confirmé par date.", it: "Seleziona un turno confermato per data." })[getActiveLanguage()] : ({
         en: "Choose at least one pending duty for each selected date in the recipient review.",
@@ -851,7 +877,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
         fr: "Choisissez au moins un service en attente pour chaque date sélectionnée dans la liste des destinataires.",
         it: "Scegli almeno un servizio in attesa per ogni data selezionata nell’elenco dei destinatari.",
       })[getActiveLanguage()]}</p>}
-      <button className="button button-secondary" type="submit" disabled={busy || needsDate || needsDuty || !personIds.length || !title.trim() || !body.trim()}>Preview email</button>
+      <button className="button button-secondary" type="submit" disabled={busy || reviewRoster || needsDate || needsDuty || !personIds.length || !title.trim() || !body.trim()}>Preview email</button>
       {confirmedPreview && <section aria-label="Email preview">
         <p>{confirmedPreview.emailConfigured
           ? (deliveries ? personIds.length - missing.length : confirmedPreview.emailEligibleCount) + " of " + personIds.length + " selected staff can receive email."

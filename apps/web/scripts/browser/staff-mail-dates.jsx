@@ -250,7 +250,22 @@ async function check() {
   if (!button("Queue email")) throw Error("Could not retry failed sample preview");
   await refreshComposer(twins,{...events[1],room:"Auditorium",endTime:"12:00"});
   requireNewPreview();
+  const remainingStaff = {...events[1], positions:events[1].positions.filter(slot => slot.contactId !== "Pat")};
+  await refreshComposer(twins,remainingStaff);
+  requireNewPreview();
+  const removedWarning = document.querySelector(".staff-email-removed");
+  if (!removedWarning?.textContent.includes("(1)") || !document.querySelector('button[type="submit"]').disabled)
+    throw Error("Roster removal silently reduced email audience");
+  await refreshComposer(twins,events[1]);
+  if (recipientList.querySelector("input").checked) throw Error("Restored duty automatically selected a removed recipient");
+  removedWarning.querySelector("button").click();
+  await tick();
+  if (document.querySelector('button[type="submit"]').disabled) throw Error("Cannot preview remaining staff");
   reviewContents=false;
+  document.querySelector('button[type="submit"]').click();
+  await tick();
+  if (requests.at(-1).personIds.join() !== "Lee" || !button("Queue email"))
+    throw Error("Review did not preserve the remaining hidden recipient");
   const team = Array.from({ length: 101 }, (_, i) => ({ id: String(i), firstName: "Person" + i, lastName: "Example" }));
   const series = [[0, 40], [40, 80], [80, 100], [100, 101], [0, 1]].map(([from, to], index) => ({
     ...events[0], id: "event" + index, eventDate: "2027-02-0" + (index + 1),
