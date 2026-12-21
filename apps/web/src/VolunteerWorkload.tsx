@@ -124,6 +124,14 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
     fr: ["Heures planifiées minimum", "Heures planifiées maximum", "Uniquement les bénévoles avec des événements sans horaire", "Le maximum doit être supérieur ou égal au minimum."],
     it: ["Ore pianificate minime", "Ore pianificate massime", "Solo volontari con eventi senza orario", "Il massimo deve essere maggiore o uguale al minimo."],
   }[getActiveLanguage()];
+  const [minWeekly, setMinWeekly] = useState("");
+  const weeklyMinimumLabel = {
+    en: "Minimum scheduled hours in a single week",
+    de: "Mindestens geplante Stunden in einer einzelnen Woche",
+    fr: "Minimum d’heures planifiées sur une même semaine",
+    it: "Ore minime pianificate in una singola settimana",
+  }[getActiveLanguage()];
+  const weeklyMinimum = Math.max(0, Number(minWeekly));
   const lower = Math.max(0, Number(minHours));
   const upper = maxHours === "" ? Infinity : Math.max(0, Number(maxHours));
   const [minimumDaily, setMinimumDaily] = useState("");
@@ -143,6 +151,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
   const people = buildWorkload(events, contacts, matchesCategory, filters)
     .filter(person => !summary || (person.stretch.count >= Number(minimumWeeks) && person.peak >= Number(minimumDaily)
       && person.time.minutes / 60 >= lower && person.time.minutes / 60 <= upper
+      && (!weeklyMinimum || person.time.allWeeks.some(week => week.minutes / 60 >= weeklyMinimum))
       && (!unknownOnly || person.time.unknown.size > 0)));
   const [showConflicts, setShowConflicts] = useState(false);
   const [conflictTitle, conflictHelp, noConflicts] = {
@@ -272,7 +281,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
   const hasWeeks = ranked.some(person => person.time.known.size || person.time.unknown.size);
   function weeklyRows(print: boolean) {
     const date = (value: string) => print ? formatUserDate(value) : value;
-    return ranked.flatMap(person => person.time.allWeeks.map(week => [
+    return ranked.flatMap(person => person.time.allWeeks.filter(week => week.minutes / 60 >= weeklyMinimum).map(week => [
       person.name, date(week.monday), date(week.sunday), hours(week.minutes),
       String(week.events.size), String(week.untimed.size), links[person.link],
     ]));
@@ -306,7 +315,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
       th,td{text-align:left;vertical-align:top;padding:6px;border-bottom:1px solid #ccc;overflow-wrap:anywhere}
       tr{break-inside:avoid}th{border-bottom:2px solid #333}
       </style></head><body><h1>${printHtml(title)}</h1>${weekly ? "" : "<p>" + printHtml(t.count) + " · " + total + "</p>"}
-      ${weekly ? "<p>" + printHtml(hoursHelp) + "</p>" : summary ? "<p>" + printHtml([explanation, shareHelp, peakHelp, weeksHelp, hoursHelp].join(" ")) + "</p>" : ""}
+      ${weekly ? "<p>" + printHtml(hoursHelp + (weeklyMinimum ? " · " + weeklyMinimumLabel + " " + weeklyMinimum : "")) + "</p>" : summary ? "<p>" + printHtml([explanation, shareHelp, peakHelp, weeksHelp, hoursHelp].join(" ")) + "</p>" : ""}
       <table><thead><tr>${headings.map(label => "<th>" + printHtml(label) + "</th>").join("")}</tr></thead>
       <tbody>${rows.map(row => "<tr>" + row.map(value => "<td>" + printHtml(value) + "</td>").join("") + "</tr>").join("")}</tbody></table>
       </body></html>`);
@@ -350,6 +359,8 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
         onChange={e => { setMinimumDaily(e.target.value); setExpanded(undefined); }} /></label>
       <label>{minLabel}<input type="number" min={0} step="any" value={minHours}
         onChange={e => { setMinHours(e.target.value); setExpanded(undefined); }} /></label>
+      <label>{weeklyMinimumLabel}<input type="number" min={0} step="any" value={minWeekly}
+        onChange={e => { setMinWeekly(e.target.value); setExpanded(undefined); }} /></label>
       <label>{maxLabel}<input type="number" min={0} step="any" value={maxHours}
         onChange={e => { setMaxHours(e.target.value); setExpanded(undefined); }} /></label>
       {lower > upper && <p role="alert">{invalidHours}</p>}
@@ -358,7 +369,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
       <p>{explanation} {shareHelp} {peakHelp} {weeksHelp} {hoursHelp}</p>
     </>}
     <div className="form-actions">
-      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setMinimumDaily(""); setMinHours(""); setMaxHours(""); setUnknownOnly(false); setMinimumDays(""); setHideOverlaps(false); setHideAbsences(false); setQualifiedOnly(false); setRoleBasis(false); setSort({ column: 2, descending: true }); setExpanded(undefined); }}>{t.reset}</button>
+      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setMinimumDaily(""); setMinHours(""); setMinWeekly(""); setMaxHours(""); setUnknownOnly(false); setMinimumDays(""); setHideOverlaps(false); setHideAbsences(false); setQualifiedOnly(false); setRoleBasis(false); setSort({ column: 2, descending: true }); setExpanded(undefined); }}>{t.reset}</button>
       <button className="button button-secondary" type="button" onClick={exportWorkload} disabled={!total}><Download size={15} />{t.export}</button>
       <button className="button button-secondary" type="button" onClick={() => printWorkload()} disabled={!total}><Printer size={15} />{t.print}</button>
       {summary && <>

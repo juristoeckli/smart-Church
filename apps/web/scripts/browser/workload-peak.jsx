@@ -221,5 +221,30 @@ if (checks.length !== 7 || !checks.at(-1).includes("/slot-5/") || more.parentEle
 click("Reset filters");
 await tick();
 if (visible() !== 6 || checks.length !== 7) throw Error("Reset availability filters");
+const splitWeeks = [...events, { ...events[0], id: "next", eventDate: "2027-01-04" }];
+root.render(<VolunteerWorkload key="weekly" events={splitWeeks} history={splitWeeks} contacts={contacts}
+  today="2027-01-01" matchesCategory={() => true} onOpenEvent={() => {}} onNotice={() => {}} />);
+await tick();
+label("Summarize by volunteer").querySelector("input").click();
+await tick();
+const weeklyInput = label("in a single week").querySelector("input");
+async function weeklyLimit(value) {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(weeklyInput, value);
+  weeklyInput.dispatchEvent(new Event("input", { bubbles: true }));
+  await tick();
+}
+await weeklyLimit("3.5");
+if (listed("Lee")) throw Error("Combined hours from separate weeks");
+await weeklyLimit("3");
+if (!listed("Lee") || listed("Pat")) throw Error("Weekly threshold");
+click("Export weekly workload");
+const filteredWeeks = await blob.text();
+if (!filteredWeeks.includes("2026-12-28") || filteredWeeks.includes("2027-01-04") || filteredWeeks.includes("Pat Example"))
+  throw Error("Weekly threshold export");
+click("Print weekly workload");
+if (!report.includes("in a single week 3") || report.includes("Pat Example")) throw Error("Weekly threshold print");
+click("Reset filters");
+await tick();
+if (weeklyInput.value || !listed("Pat")) throw Error("Weekly reset");
 root.unmount();
 document.body.textContent = "PASS workload peak";
