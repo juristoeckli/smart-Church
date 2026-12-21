@@ -264,6 +264,21 @@ async function test() {
       markedDoc.querySelectorAll("tbody tr").length !== 5 ||
       !markedDoc.querySelector("tbody").textContent.includes("Next gathering") ||
       markedDoc.querySelector("tbody").textContent.includes("Lighting")) throw Error("Incorrect marked print");
+  document.querySelector(".marked-workload").click();
+  const workloadFilter = await waitFor(() => document.querySelector(".marked-workload-filter input"));
+  if (!workloadFilter.checked || !workloadFilter.parentElement.textContent.includes("2/2")) throw Error("Wrong workload scope");
+  const summarize = [...document.querySelectorAll(".event-workload label")].find(label => label.textContent.includes("Summarize by volunteer"));
+  summarize.querySelector("input").click();
+  const counted = () => document.querySelector(".workload-counted-events")?.textContent || "";
+  await waitFor(() => counted().includes("Next gathering"));
+  if (counted().includes("Rehearsal") || !counted().includes("Gathering")) throw Error("Workload includes unmarked event");
+  const overlaps = [...document.querySelectorAll(".event-workload summary")].find(item => item.textContent.includes("Overlapping duties"));
+  overlaps.click();
+  await waitFor(() => overlaps.parentElement.querySelector("li")?.textContent.includes("Rehearsal"));
+  workloadFilter.click();
+  await waitFor(() => counted().includes("Rehearsal"));
+  document.querySelectorAll(".schedule-view-toggle button")[1].click();
+  await waitFor(() => calendar() && marks()[0]?.checked && outside());
   markAction("Unmark events outside this view").click();
   await waitFor(() => !outside() && marks()[0].checked);
   marks()[0].click();

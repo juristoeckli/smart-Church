@@ -951,7 +951,9 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const scheduleView = allowedScheduleView(chosenView, canManage);
   const filter = scheduleView === "month" ? monthDateFilter : listDateFilter;
   const setFilter = scheduleView === "month" ? setMonthDateFilter : setListDateFilter;
-  function setScheduleView(view: ScheduleView) {
+  const [markedWorkload, setMarkedWorkload] = useState(false);
+  function setScheduleView(view: ScheduleView, markedOnly = false) {
+    setMarkedWorkload(view === "workload" && markedOnly);
     const allowed = allowedScheduleView(view, canManage);
     setChosenView(allowed);
     rememberScheduleView(accountId, departmentId, allowed);
@@ -1511,6 +1513,13 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const visibleRosterIds = comparisonAvailable && !isLoading && !loadError && eventsDepartmentId === departmentId
     ? (staffingMatrix ? staffingMatrix.rows.map(row => row.event.id) : (scheduleView === "month" ? calendarEvents : dutyRosterEvents).map(event => event.id)) : [];
   const visibleMarked = visibleRosterIds.filter(id => staffingComparison.marked.has(id)).length;
+  const workloadSelection = canManage && scheduleView === "workload" && eventsDepartmentId === departmentId && staffingComparison.marked.size > 0
+    ? matchingResponsibleEvents.filter(event => !event.cancelledAt && staffingComparison.marked.has(event.id)) : [];
+  const useWorkloadSelection = markedWorkload && staffingComparison.marked.size > 0;
+  const selectedWorkloadLabel = {
+    en: "Workload for marked events", de: "Auslastung für markierte Anlässe",
+    fr: "Charge des événements sélectionnés", it: "Carico degli eventi selezionati",
+  }[getActiveLanguage()];
   const visibleEventIds = new Set(visibleRosterIds);
   const outsideEvents = markedScheduleEvents.filter(event => !visibleEventIds.has(event.id));
   const unmarkOutside = {
@@ -2491,6 +2500,11 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
               {canManage && <button className={scheduleView === "roster" ? "is-active" : ""} type="button" aria-pressed={scheduleView === "roster"} onClick={() => setScheduleView("roster")}>Roster matrix</button>}
               {canManage && <button className={scheduleView === "workload" ? "is-active" : ""} type="button" aria-pressed={scheduleView === "workload"} onClick={() => setScheduleView("workload")}>Workload</button>}
             </div>
+            {canManage && scheduleView === "workload" && eventsDepartmentId === departmentId && !isLoading && !loadError && staffingComparison.marked.size > 0 &&
+              <label className="event-comparison-toggle marked-workload-filter">
+                <input type="checkbox" checked={markedWorkload} onChange={e => setMarkedWorkload(e.target.checked)} />
+                {selectedWorkloadLabel} ({workloadSelection.length}/{staffingComparison.marked.size})
+              </label>}
             <div className="event-toolbar-dates">
               {scheduleView !== "attendance" && <div className="filter-tabs" role="tablist" aria-label={translate("events.filterSchedule")}>
                 <button className={filter === "upcoming" ? "filter-tab filter-tab-active" : "filter-tab"} type="button" role="tab" aria-selected={filter === "upcoming"} onClick={() => setFilter("upcoming")}>{translate("events.upcomingTab")} <span>{upcomingEvents.length}</span></button>
@@ -2584,6 +2598,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                       return { marked, onlyMarked: marked.size > 0 && current.onlyMarked };
                     })}>{unmarkOutside} ({outsideEvents.length})</button>
                   </details>}
+                {canManage && markedScheduleEvents.length > 0 && !isLoading && !loadError &&
+                  <button type="button" className="button button-secondary marked-workload" onClick={() => setScheduleView("workload", true)}>
+                    {selectedWorkloadLabel}
+                  </button>}
                 {canManage && markedReportEvents.length > 0 && <div className="event-duty-quick-filters marked-roster-report">
                   <span>{markedReportLabel}</span>
                   <button type="button" className="button button-secondary" onClick={() => downloadStaffingReport("marked")}>
@@ -2695,7 +2713,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
               if (!snapshot) return;
               setRoleJump({ id: event.id, suggestedContactId, target: { roleNumber: index + 1, snapshot } });
               setDetailsEvent(event);
-            }} history={events} today={today} scheduleRange={filter === "range"} openPerson={onOpenStaffProfile} onNotice={onNotice} events={matchingResponsibleEvents} contacts={contacts} matchesCategory={matchesRole} onOpenEvent={(event, target) => {
+            }} history={events} today={today} scheduleRange={filter === "range"} openPerson={onOpenStaffProfile} onNotice={onNotice} events={useWorkloadSelection ? workloadSelection : matchingResponsibleEvents} contacts={contacts} matchesCategory={matchesRole} onOpenEvent={(event, target) => {
               if (target) setRoleJump({ id: event.id, target });
               setDetailsEvent(event);
             }} />) : scheduleView === "attendance" ? <div className="attendance-report">
