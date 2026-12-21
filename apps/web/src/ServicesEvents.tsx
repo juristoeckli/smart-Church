@@ -310,13 +310,13 @@ function focusStaffingItem(id: string) {
   target?.scrollIntoView({ block: "center" });
 }
 
-function teamPositionLink(slot: ServicePosition, index: number, name: string) {
+function teamPositionLink(slot: ServicePosition, index: number, name: string, showPosition: boolean) {
   const response = slot.responseStatus ?? slot.sourceResponseStatus;
   const pending = response === "pending" || (!response && slot.contactId);
   return <button className="event-name-trigger" type="button" key={index} data-no-translate
     title={slot.name + " #" + (index + 1)} onClick={() => focusStaffingItem("event-role-row-" + index)}>
     {name}{pending && <small> · {translate("events.awaitingResponse")}</small>}
-    <span className="sr-only"> · {slot.name} #{index + 1}</span>
+    <small className={showPosition ? undefined : "sr-only"}> · {[slot.category?.trim(), slot.name].filter(Boolean).join(" · ")} #{index + 1}</small>
   </button>;
 }
 
@@ -331,10 +331,13 @@ function EventSpeakers({ event, directory, preachingLabel }: {
         const label = staffingLabel(slot);
         if (isStaffingPlaceholder(label)) return [];
         const resolved = slot.contactId && directory.get(slot.contactId);
-        if (resolved?.trim() !== name.trim() && label !== name.trim()) return [];
-        return [teamPositionLink(slot, index, name)];
+        const preferred = resolved?.trim() && names.some(value => value.trim() === resolved.trim()) ? resolved.trim() : label;
+        if (preferred !== name.trim()) return [];
+        return [{slot, index}];
       });
-      return <div key={name}>{links.length ? links : name}</div>;
+      return links.length ? links.map(({slot, index}) => <div key={index}>
+        {teamPositionLink(slot, index, name, links.length > 1)}
+      </div>) : <div key={name}>{name}</div>;
     })}</dd></div>;
   }
   const pastors = event.pastorNames ?? [];
@@ -358,10 +361,12 @@ function EventTeamHighlights({ event, directory }: { event: ServiceEvent; direct
       if (isStaffingPlaceholder(label)) return [];
       const name = (slot.contactId && directory.get(slot.contactId)?.trim()) || label;
       if (!name || isStaffingPlaceholder(name)) return [];
-      return [teamPositionLink(slot, index, name)];
+      return [{slot, index, name}];
     });
     return entries.length ? <div className="event-team-highlight" key={team}><dt>{labels[familyIndex]}</dt>
-      <dd>{entries.map(entry => <div key={entry.key}>{entry}</div>)}</dd></div> : null;
+      <dd>{entries.map(({slot, index, name}) => <div key={index}>
+        {teamPositionLink(slot, index, name, entries.length > 1)}
+      </div>)}</dd></div> : null;
   })}</>;
 }
 

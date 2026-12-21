@@ -93,6 +93,13 @@ async function checkSchedule() {
         !speakers[1].textContent.startsWith("Second Example") || speakers[0].title !== "Pastor #2" ||
         speakers[1].title !== "Pfarrer #4") throw Error("Incomplete pastor summary in event details");
     if (role === "Stream") {
+      const audioLinks = row.closest(".event-details-modal").querySelectorAll(".event-team-highlight button");
+      if (audioLinks.length !== 2 || !audioLinks[0].innerText.includes("Sound · Audio #1") ||
+          !audioLinks[1].innerText.includes("Stream · Audio #3")) throw Error("Indistinguishable audio assignments");
+      for (const [i, link] of [...audioLinks].entries()) {
+        link.click();
+        if (document.activeElement.id !== "event-role-row-" + (i * 2)) throw Error("Wrong duplicate audio shortcut");
+      }
       const retry = document.querySelector(".song-catalog-notice button");
       if (!retry || document.querySelector(".unavailable-song-cues")) throw Error("Catalog outage mistaken for missing songs");
       retry.click();

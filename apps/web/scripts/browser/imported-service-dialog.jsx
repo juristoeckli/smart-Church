@@ -39,7 +39,8 @@ window.fetch = async (url, options) => {
         { name: "Audio", responseStatus: "declined", sourceAssigneeName: "Declined Example" },
         { name: "Band", sourceAssigneeName: "Name hidden in ChurchTools", contactId: "private" },
         { name: "Video", sourceAssigneeName: "Assigned in ChurchTools (name unavailable)" },
-        { name: "Pastor", sourcePastorName: "Dana Pastor", sourceResponseStatus: "pending" }
+        { name: "Pastor", sourcePastorName: "Dana Pastor", sourceResponseStatus: "pending" },
+        { name: "Pfarrer", sourcePastorName: "Dana Pastor", category: "Music" }
       ] };
       return Response.json({ imported: 5, sourcePositions: 5, savedPositions: 5 });
     }
@@ -109,8 +110,12 @@ async function check() {
   if (!header.innerText.includes("Alex Example") || header.querySelectorAll(".event-team-highlight").length !== 4)
     throw Error("Missing service header assignments " + header.innerText);
   const speakers = [...header.querySelectorAll(".event-speakers button")];
-  if (!header.innerText.includes("Summary Only") || speakers.length !== 2 ||
+  if (!header.innerText.includes("Summary Only") || speakers.length !== 3 ||
       speakers.some(el => el.textContent.includes("Summary Only"))) throw Error("Wrong speaker summary");
+  const secondPastor = speakers.find(el => el.innerText.includes("Music · Pfarrer #10"));
+  if (!secondPastor || !secondPastor.innerText.includes("Dana Pastor")) throw Error("Missing second pastor assignment");
+  secondPastor.click();
+  if (document.activeElement.id !== "event-role-row-9") throw Error("Wrong second pastor target");
   for (const [name, index] of [["Alex Example", 0], ["Dana Pastor", 8]]) {
     const shortcut = speakers.find(el => el.innerText.includes(name));
     if (!shortcut) throw Error("Missing speaker link " + name);
