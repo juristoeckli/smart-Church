@@ -133,6 +133,16 @@ export function matchesEventSearch(event: ServiceEvent, directory: ReadonlyMap<s
   if (!terms.length) return true;
   const fields = [...linkedLabels, event.title, event.description, event.cancelledAt ? event.cancellationReason : undefined, kind, event.location, event.room, event.eventDate, displayDate,
     ...(event.pastorNames ?? []).filter(name => !isStaffingPlaceholder(name.trim())), ...responsiblePeople(event, directory).map(person => person.name)];
+  for (const item of event.timePlan ?? []) {
+    if (item.songRestricted) continue;
+    fields.push(item.title);
+    if (item.isSectionHeading) continue;
+    fields.push(item.position, ...(item.responsiblePositions ?? []));
+    for (const id of item.responsibleContactIds ?? []) {
+      const name = directory.get(id) ?? directory.get(id.toLowerCase());
+      if (name && !isStaffingPlaceholder(name)) fields.push(name);
+    }
+  }
   for (const position of event.positions ?? []) {
     fields.push(position.name, position.category);
     // Use the displayed identity only. A concealed assignment can still carry a linked contact ID.

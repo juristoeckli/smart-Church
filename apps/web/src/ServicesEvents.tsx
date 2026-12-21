@@ -1394,9 +1394,9 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         ...(event.timePlan ?? []).flatMap(item => {
           if (item.songRestricted) return [];
           const song = item.songId && searchSongs.get(item.songId);
-          if (!song || item.isSectionHeading) return [item.title];
+          if (!song || item.isSectionHeading) return [];
           const version = item.arrangementUnavailable ? null : item.arrangementId;
-          return [item.title, servicePlanSongDetails(song, planArrangement(song, version), version, getActiveLanguage())];
+          return [servicePlanSongDetails(song, planArrangement(song, version), version, getActiveLanguage())];
         }),
       ]);
       return matchesFilter && matchesQuery && (!scheduleIssue || !!issueMatches.get(scheduleIssue)?.has(event.id)) && eventMatchesCalendar(calendarIndex, calendarFilter, event.id)

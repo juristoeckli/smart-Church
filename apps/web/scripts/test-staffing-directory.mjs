@@ -149,6 +149,14 @@ for (const query of ["MULLER rene", "sam technik", "Elodie weiss band", "29.11.2
   "2026-11-29", "audio Zurich", "Worship Advent", "  "]) assert.ok(search(query), query);
 for (const query of ["Pat Example", "Archived", "ChurchTools", "Advent missing"]) assert.ok(!search(query), query);
 assert.ok(search("Pat Example", { ...service, positions: [{ name: "Audio", contactId: "1" }] }));
+const agendaSearch = { ...service, positions: [], responsibleContactIds: [], timePlan: [
+  { title: "Welcome", position: "Host", responsiblePositions: ["Moderation"], responsibleContactIds: ["2", "missing-id"] },
+  { title: "Secret hymn", songRestricted: true, position: "Choir", responsibleContactIds: ["1"] },
+  { title: "Announcements", isSectionHeading: true, responsiblePositions: ["Stage"] },
+] };
+assert.ok(search("Welcome host moderation sam Zurich", agendaSearch));
+assert.ok(search("Announcements", agendaSearch));
+for (const term of ["Secret", "Choir", "Pat Example", "missing-id", "Stage"]) assert.ok(!search(term, agendaSearch), term);
 const incomplete = { pastorNames: [], positions: [
   { name:"Pastor", sourcePastorName:"Sam" }, { name:"Pastor", guestAssigneeName:"Sam" },
   { name:"Pfarrer", contactId:"p" }, { name:"Pastor", responseStatus:"declined", sourceAssigneeName:"Declined" },

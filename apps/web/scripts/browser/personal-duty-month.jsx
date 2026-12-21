@@ -320,6 +320,18 @@ async function test() {
   document.querySelectorAll(".schedule-view-toggle button")[0].click();
   const listExport = await waitFor(() => [...document.querySelectorAll("button")].find(button =>
     button.textContent.trim() === "Export staffing" && !button.disabled));
+  const searchAgenda = value => {
+    const plannerSearch = document.querySelector('input[aria-label="Search services and events"]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(plannerSearch, value);
+    plannerSearch.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  searchAgenda("Hidden");
+  await waitFor(() => !document.querySelector(".event-clickable-row"));
+  searchAgenda("Kim Moderation acoustic next gathering");
+  await waitFor(() => document.querySelectorAll(".event-clickable-row").length === 1 &&
+    document.querySelector(".event-clickable-row").textContent.includes("Next gathering"));
+  searchAgenda("");
+  await waitFor(() => document.querySelectorAll(".event-clickable-row").length > 1);
   const plannerPreview = [...document.querySelectorAll(".event-row-agenda > small")].find(el =>
     el.textContent.includes("Line check") && el.querySelector(".event-preview-cue button"));
   const previewCues = plannerPreview?.querySelectorAll(".event-preview-cue");
