@@ -749,8 +749,10 @@ async function check() {
   const first = await waitFor(()=>document.querySelector(".event-agenda-cell-editor textarea"));
   if (!first.getAttribute("aria-label").includes("Intro")) throw Error("Wrong first missing note");
   const writes = [];
+  let offline = true;
   window.fetch = async (url, options) => {
     if (options.method === "PUT") {
+      if (offline) return new Response("Unavailable", {status:503});
       writes.push([url, JSON.parse(options.body)]);
       if (writes.length === 1) return Response.json({currentNote:"Open inputs"}, {status:409});
       return Response.json({});
@@ -762,6 +764,11 @@ async function check() {
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(first,"Check levels");
   first.dispatchEvent(new Event("input",{bubbles:true}));
   await waitFor(()=>button("Save and open next gap") && !button("Save and open next gap").disabled);
+  button("Save and open next gap").click();
+  await waitFor(()=>document.querySelector(".event-agenda-cell-editor [role=alert]"));
+  if (!first.isConnected || first.value !== "Check levels" || button("Reload run sheet") ||
+      button("Save and open next gap").disabled) throw Error("Failed save lost draft or prevented retry");
+  offline = false;
   button("Save and open next gap").click();
   await waitFor(()=>button("Combine both in draft"));
   if (!first.isConnected || first.value !== "Check levels" || !button("Save note").disabled ||

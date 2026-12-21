@@ -331,7 +331,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
         headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken, "content-type": "application/json" },
         body: JSON.stringify(body) });
       if (!response.ok) {
-        const failure = await response.json() as { error?: string; currentNote?: unknown };
+        const failure = await response.json().catch(() => ({})) as { error?: string; currentNote?: unknown };
         const latest = failure.currentNote;
         if (response.status === 409 && edit && (latest === null || typeof latest === "string")) {
           setEdit({ ...edit, baseNote: latest, review: true });
@@ -386,7 +386,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
   }));
   return <>
     {loading && <p role="status">{t("Loading run-sheet notes…")}</p>}
-    {error && <p role="alert" className="event-agenda-notes-error">{t(error)} <button className="button button-secondary"
+    {error && !edit && <p role="alert" className="event-agenda-notes-error">{t(error)} <button className="button button-secondary"
       type="button" disabled={working} onClick={() => { setEdit(undefined); void load(); }}>{t("Reload run sheet")}</button></p>}
     {canManage && options.length > 0 && <details className="event-agenda-column-settings">
       <summary>{t("Set run-sheet columns")}</summary>
@@ -569,6 +569,12 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
                 ? [active.baseNote, active.value].join("\n\n") : "";
               return <td key={key} className="event-agenda-category-cell">
                 {active ? <form className="event-agenda-cell-editor" onSubmit={saveNote}>
+                  {error && <p role="alert" className="event-agenda-notes-error">{t(error)} {{
+                    en: "Your draft is still here. Try saving again or cancel to discard it.",
+                    de: "Dein Entwurf ist noch da. Versuche erneut zu speichern oder verwirf ihn mit Abbrechen.",
+                    fr: "Votre brouillon est conservé. Réessayez d’enregistrer ou annulez pour l’abandonner.",
+                    it: "La bozza è ancora qui. Riprova a salvare o annulla per scartarla."
+                  }[getActiveLanguage()]}</p>}
                   {active.review && <section role="alert">
                     <strong>{t("Another planner changed this note. Your draft is below.")}</strong>
                     <p style={{ whiteSpace: "pre-wrap" }}>{active.baseNote ?? t("The saved note was removed.")}</p>
@@ -592,7 +598,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
                     </button>}
                     {!active.review && active.baseNote !== null && <button className="button button-secondary" type="button" disabled={working}
                       onClick={() => writeNote("")}>{t("Remove note")}</button>}
-                    <button className="button button-secondary" type="button" disabled={working} onClick={() => { setEdit(undefined); if (active.review !== undefined) void load(); }}>{t("Cancel")}</button></div>
+                    <button className="button button-secondary" type="button" disabled={working} onClick={() => { setEdit(undefined); setError(""); if (active.review !== undefined) void load(); }}>{t("Cancel")}</button></div>
                 </form> : <>
                   {note && <p>{note}</p>}
                   {canManage && itemId && <button className="icon-button event-agenda-note-edit" type="button" disabled={working || Boolean(edit) || draftChanged}
