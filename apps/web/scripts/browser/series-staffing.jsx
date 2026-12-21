@@ -123,5 +123,39 @@ await waitFor(() => roles().length === 1 && roles()[0].textContent.includes("Aud
 (await waitFor(() => matches.parentElement.querySelector("button"))).click();
 await waitFor(() => [...document.querySelectorAll("#event-role-row-1 .event-role-editor select")].some(el => el.value === "lee"));
 if (mutations.some(url => url.includes("assign"))) throw Error("Assignment sent without review");
+const renderLocation = (departmentId, canManage = true) => root.render(<ServicesEvents key="qualification-scope"
+  accountId="manager" departmentId={departmentId} departmentLocation={departmentId} departmentTimeZone="Europe/Zurich"
+  contacts={[]} canManage={canManage} csrfToken="test" onNotice={() => {}} />);
+const savedFetch = window.fetch;
+let finishLate;
+const qualificationCalls = [];
+const record = id => Response.json([{ id, name: id, active: true, category: "Training", contactIds: [] }]);
+window.fetch = async (url, options) => {
+  if (url !== "/api/events/volunteer-qualifications") return savedFetch(url, options);
+  const site = options.headers["x-department-id"];
+  qualificationCalls.push(site);
+  if (site === "slow") return new Promise(resolve => { finishLate = () => resolve(record("late")); });
+  if (site === "second" && qualificationCalls.filter(id => id === site).length === 1) return Response.json({}, {status: 503});
+  return record(site);
+};
+renderLocation("first");
+await waitFor(() => qualificationCalls.includes("first"));
+(await waitFor(() => [...document.querySelectorAll("button")].find(button => button.textContent.includes("Volunteer qualifications")))).click();
+await waitFor(() => document.querySelector("#qualification-settings-first"));
+renderLocation("slow");
+await waitFor(() => finishLate);
+if (document.querySelector("#qualification-settings-first")) throw Error("Previous qualifications still visible");
+renderLocation("second");
+const retry = await waitFor(() => document.querySelector(".qualification-manager-modal [role=alert] button"));
+retry.click();
+await waitFor(() => document.querySelector("#qualification-settings-second"));
+finishLate();
+await tick();
+if (document.querySelector("#qualification-settings-late") || !document.querySelector("#qualification-settings-second"))
+  throw Error("Stale qualification response replaced retry");
+renderLocation("second", false);
+await tick();
+if (document.querySelector(".qualification-manager-modal") || qualificationCalls.join() !== "first,slow,second,second")
+  throw Error("Unexpected qualification access after permission change");
 root.unmount();
 document.body.textContent = "PASS series staffing";

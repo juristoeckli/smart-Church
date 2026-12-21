@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Contact } from "@smart-church/contracts";
 import { getActiveLanguage } from "./i18n";
 
@@ -12,6 +12,40 @@ export type VolunteerQualification = {
   requiresVerification?: boolean;
   verifiedContactIds?: string[];
 };
+
+export function useVolunteerQualifications(departmentId: string, accountId: string | undefined, canManage: boolean, revision: number) {
+  const scope = useMemo(() => ({ departmentId, accountId, canManage, revision }), [departmentId, accountId, canManage, revision]);
+  const active = useRef<typeof scope | null>(null);
+  const pending = useRef<AbortController | null>(null);
+  const [state, setState] = useState<{ scope: typeof scope; items: VolunteerQualification[]; failed: boolean }>();
+  const reload = useCallback(async () => {
+    if (!scope.canManage || active.current !== scope) return;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    setState(undefined);
+    try {
+      const response = await fetch("/api/events/volunteer-qualifications", {
+        headers: { "x-department-id": scope.departmentId }, signal: controller.signal,
+      });
+      const items = await response.json();
+      if (!response.ok || !Array.isArray(items)) throw new Error("Qualification list unavailable");
+      if (!controller.signal.aborted) setState({ scope, items, failed: false });
+    } catch {
+      if (!controller.signal.aborted) setState({ scope, items: [], failed: true });
+    }
+  }, [scope]);
+  useEffect(() => {
+    active.current = scope;
+    void reload();
+    return () => {
+      active.current = null;
+      pending.current?.abort();
+    };
+  }, [scope, reload]);
+  const current = state?.scope === scope ? state : undefined;
+  return { items: current?.items ?? [], failed: current?.failed, reload };
+}
 
 export function hasQualifications(contactId: string, requiredIds: string[], qualifications: VolunteerQualification[], eventDate: string) {
   return requiredIds.every((id) => {
