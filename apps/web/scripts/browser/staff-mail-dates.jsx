@@ -91,6 +91,22 @@ async function check() {
   actions()[1][1].click();
   await tick();
   if (button("Queue email") || requests.length !== 2) throw Error("Event edits require fresh preview");
+  input(search, "");
+  await tick();
+  const pickOne = (row, label) => [...rows[row].querySelectorAll("button")].find(el=>el.getAttribute("aria-label")?.includes(label));
+  const addLee = "Add for this event · Lee";
+  const removeLee = "Remove for this event · Lee";
+  rows[1].querySelector(".event-staff-email-unselected").open = true;
+  if (rows[1].querySelectorAll(".event-staff-email-unselected button").length !== 1) throw Error("Repeated volunteer in matching list");
+  pickOne(1,addLee).click();
+  await tick();
+  if (pickOne(0,removeLee) || !pickOne(1,removeLee)) throw Error("Individual addition leaked across dates");
+  pickOne(0,addLee).click();
+  await tick();
+  pickOne(1,removeLee).click();
+  await tick();
+  if (!pickOne(0,removeLee) || pickOne(1,removeLee) || !pickOne(1,"Remove for this event · Pat") || requests.length!==2)
+    throw Error("Individual removal changed a different date or recipient");
   const team = Array.from({ length: 101 }, (_, i) => ({ id: String(i), firstName: "Person" + i, lastName: "Example" }));
   const series = [[0, 40], [40, 80], [80, 100], [100, 101], [0, 1]].map(([from, to], index) => ({
     ...events[0], id: "event" + index, eventDate: "2027-02-0" + (index + 1),
@@ -104,6 +120,7 @@ async function check() {
     actions()[index][0].click();
     await tick();
   }
+  if (!actions()[3][2].disabled) throw Error("Individual selection exceeded recipient limit");
   if (!actions()[3][0].disabled || actions()[4][1].disabled) throw Error("100-person limit failed");
   actions()[2][1].click();
   await tick();

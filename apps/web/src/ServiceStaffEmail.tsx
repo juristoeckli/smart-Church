@@ -277,6 +277,12 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     const removals = matched.filter(id => ids.includes(id));
     return { item, ids, eligible, additions, removals };
   });
+  const [notSelected, addOne, removeOne] = {
+    en: ["Matching staff not selected", "Add for this event", "Remove for this event"],
+    de: ["Passende, nicht ausgewählte Mitarbeitende", "Für diesen Anlass hinzufügen", "Für diesen Anlass entfernen"],
+    fr: ["Personnes correspondantes non sélectionnées", "Ajouter pour cet événement", "Retirer pour cet événement"],
+    it: ["Collaboratori corrispondenti non selezionati", "Aggiungi per questo evento", "Rimuovi per questo evento"],
+  }[getActiveLanguage()];
   const [addForDate, removeForDate, dateHelp] = {
     en: ["Add matching staff", "Remove matching staff", "Changes apply only to this event and staff matching the current filters."],
     de: ["Passende Mitarbeitende hinzufügen", "Passende Mitarbeitende entfernen", "Änderungen gelten nur für diesen Anlass und Mitarbeitende, die den aktuellen Filtern entsprechen."],
@@ -623,6 +629,16 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
               <button type="button" className="button button-quiet" disabled={busy || !removals.length}
                 onClick={() => changeEventRecipients(item.id, removals, false)}>{removeForDate} ({removals.length})</button>
             </div>
+            {additions.length > 0 && <details className="event-staff-email-unselected">
+              <summary>{notSelected} ({additions.length})</summary>
+              <ul>{additions.map(id => <li key={id}>
+                <span data-no-translate>{recipientName(id)} · {duties.get(id)?.get(item.id)?.join(", ")}</span>{" "}
+                <button type="button" className="button button-secondary"
+                  disabled={busy || (!eventChoices.has(id) && personIds.length >= maxStaffRecipients)}
+                  aria-label={[addOne, recipientName(id), eventLabel(item)].join(" · ")}
+                  onClick={() => changeEventRecipients(item.id, [id], true)}>{addOne}</button>
+              </li>)}</ul>
+            </details>}
             {!ids.length ? <p>{noSelection}</p> : <>
               <p>{chosenLabel} ({ids.length}) · {eligible ? eligible.length
                 ? eligibleLabel + " (" + eligible.length + ")" : noDelivery : pendingCheck}</p>
@@ -631,6 +647,9 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
                   ? pendingByDate.get(dateKey(id, item.id))?.filter(included).map(slot =>
                     [slot.category, slot.name, "#" + (slot.index + 1)].filter(Boolean).join(" · ")).join(", ") || "—"
                   : duties.get(id)?.get(item.id)?.join(", ")}</span>
+                {removals.includes(id) && <button type="button" className="button button-quiet" disabled={busy}
+                  aria-label={[removeOne, recipientName(id), eventLabel(item)].join(" · ")}
+                  onClick={() => changeEventRecipients(item.id, [id], false)}>{removeOne}</button>}
                 {eligible?.includes(id) && linkSummary(deliveries?.find(row => row.contactId === id), item.id)}
                 {eligible && !eligible.includes(id) && <strong> · {{ en: "Cannot receive this email", de: "E-Mail nicht zustellbar", fr: "Envoi impossible", it: "Invio non disponibile" }[getActiveLanguage()]}</strong>}
               </li>)}</ul>
