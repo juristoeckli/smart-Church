@@ -1,6 +1,6 @@
 import { downloadServiceCsv } from "../../service-exports";
 import { getActiveLanguage } from "../../i18n";
-import { staffingPositionCounts, staffingReviewReasons } from "./staffing-review";
+import { staffingPositionCounts, staffingReviewReasons, staffingReasonKeys, staffingReasonLabels } from "./staffing-review";
 import { useState, useEffect } from "react";
 
 type StaffingRefreshResult = {
@@ -180,7 +180,7 @@ export async function compareStaffing(eventId: string, departmentId: string, sig
   return result;
 }
 
-export const staffingGapKinds = ["positions", "assignments", "vacant", "unverified"] as const;
+export const staffingGapKinds = ["positions", "assignments", "vacant", "unverified", ...staffingReasonKeys] as const;
 
 export function staffingGapCount(row: Comparison["roles"][number], kind: typeof staffingGapKinds[number]) {
   if (kind === "positions") return Math.max(0, row.source - row.saved);
@@ -189,7 +189,9 @@ export function staffingGapCount(row: Comparison["roles"][number], kind: typeof 
     const saved = row.coverage?.saved?.assigned;
     return source == null || saved == null ? 0 : Math.max(0, source - saved);
   }
-  return row.coverage?.proposed?.[kind] ?? 0;
+  if (kind === "vacant" || kind === "unverified") return row.coverage?.proposed?.[kind] ?? 0;
+  const count = row.reviewReasons?.[kind];
+  return count && Number.isInteger(count) && count > 0 ? count : 0;
 }
 
 export function StaffingCsv({ entries, t, batch = false }: {
@@ -230,7 +232,7 @@ export function StaffingComparison({ comparison, t, eventLabel }: { eventLabel: 
     fr: ["Tous les rôles", "Moins de postes enregistrés", "Moins d’affectations enregistrées", "Vacants après actualisation", "Non vérifiés après actualisation", "L’actualisation concerne tout l’événement.", "Aucun rôle correspondant."],
     it: ["Tutti i ruoli", "Meno posti salvati", "Meno incarichi salvati", "Vacanti dopo l’aggiornamento", "Non verificati dopo l’aggiornamento", "L’aggiornamento riguarda l’intero evento.", "Nessun ruolo corrispondente."],
   }[getActiveLanguage()];
-  const labels = { positions: fewer, assignments: fewerAssigned, vacant, unverified: unknown };
+  const labels = { ...staffingReasonLabels(), positions: fewer, assignments: fewerAssigned, vacant, unverified: unknown };
   const filters = staffingGapKinds.map(id => ({
     id, label: labels[id], rows: comparison.roles.filter(row => staffingGapCount(row, id) > 0),
   })).filter(filter => filter.rows.length);

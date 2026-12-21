@@ -19,7 +19,8 @@ window.fetch = async (url, options = {}) => {
     roles: [
       { role: "Predigt", category: "Programm", source: 2, saved: 1, proposed: 2, reviewReasons: { assigneeChanged: 1 } },
       { role: "Audio", category: url.includes("/c/staffing/") ? "Band" : "Tech", source: 1, saved: 1, proposed: 1,
-        coverage: { source: { assigned: 1 }, saved: { vacant: 1, assigned: 0 }, proposed: url.includes("/c/staffing/") ? { unverified: 1 } : { vacant: 1 } } },
+        reviewReasons: url.includes("/c/staffing/") ? { assigneeChanged: 1 } : undefined,
+        coverage: { source: { assigned: 1 }, saved: url.includes("/c/staffing/") ? { assigned: 1 } : { vacant: 1, assigned: 0 }, proposed: url.includes("/c/staffing/") ? { unverified: 1 } : { vacant: 1 } } },
     ],
     sourcePositions: 3, savedPositions: 2, proposedPositions: 3,
     imported: 1, filled: 0, contactsLinked: 0, responsesUpdated: 0, redacted: 0, reviewRequired: 1,
@@ -64,6 +65,9 @@ async function check() {
     roleGap.dispatchEvent(new Event("change", {bubbles:true}));
     await tick();
   }
+  await chooseGap("assigneeChanged");
+  if (roleGap.value !== "assigneeChanged" || rows().length !== 1 || !rows()[0].textContent.includes("Predigt"))
+    throw Error("Missing assignee review filter");
   await chooseGap("positions");
   if (rows().length !== 1 || !rows()[0].textContent.includes("Predigt")) throw Error("Missing pastor position");
   await chooseGap("assignments");
@@ -134,13 +138,18 @@ async function check() {
     throw Error("Expected both compared services without the failed event");
   for (const [label, expected] of [
     ["Fewer saved assignments · Tech · Audio (1)", false],
-    ["Fewer saved assignments · Band · Audio (1)", true],
+    ["Different assignees · Band · Audio (1)", true],
     ["Unverified after refresh · Band · Audio (1)", true],
     ["Vacant after refresh · Tech · Audio (1)", false],
   ]) {
     gaps.value = [...gaps.options].find(option => option.textContent === label).value;
     gaps.dispatchEvent(new Event("change", { bubbles: true }));
     await tick();
+    if (label.startsWith("Different assignees")) {
+      const changedRows = exportRows("Export matching roles");
+      if (changedRows.length !== 1 || !changedRows[0].includes('"Band","Audio","1","1","","","1","1"') ||
+          !changedRows[0].includes("Different assignees (1)")) throw Error("Equal coverage hid a replacement");
+    }
     if (document.body.innerText.includes("Unchanged event") !== expected || rows().length !== 2 ||
         !button("Apply compared rosters (1)") || button("Retry failed events") || calls.length !== 8)
       throw Error("Coverage must distinguish vacant and unverified duties without including hidden events");

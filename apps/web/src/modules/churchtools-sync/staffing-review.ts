@@ -44,9 +44,15 @@ export function mixedRosterNotice(positions: number, events: number) {
   return messages[getActiveLanguage()].mixed.replace("{positions}", String(positions)).replace("{events}", String(events));
 }
 
-export function staffingReviewReasons(counts?: Record<string, number>) {
+export function staffingReasonLabels() {
   const { mixed: _mixed, ...labels } = messages[getActiveLanguage()];
-  return Object.entries(labels).flatMap(([key, label]) => {
+  return labels;
+}
+
+export const staffingReasonKeys = Object.keys(messages.en).filter(key => key !== "mixed") as (keyof ReturnType<typeof staffingReasonLabels>)[];
+
+export function staffingReviewReasons(counts?: Record<string, number>) {
+  return Object.entries(staffingReasonLabels()).flatMap(([key, label]) => {
     const count = counts?.[key];
     return count && Number.isInteger(count) && count > 0 ? [label + " (" + count + ")"] : [];
   });
