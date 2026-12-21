@@ -107,13 +107,13 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
   const responseTotal = responseCounts.accepted + responseCounts.pending;
   const count = visible.reduce((sum, group) => sum + group.duties.length, 0);
   const [totalsLabel, peopleLabel, totalLabel] = {
-    en: ["Export and print totals without names", "People", "Duties"],
-    de: ["Summen ohne Namen exportieren und drucken", "Personen", "Dienste"],
-    fr: ["Exporter et imprimer les totaux sans noms", "Personnes", "Services"],
-    it: ["Esporta e stampa i totali senza nomi", "Persone", "Turni"],
+    en: ["Show and export totals without names", "People", "Duties"],
+    de: ["Summen ohne Namen anzeigen und exportieren", "Personen", "Dienste"],
+    fr: ["Afficher et exporter les totaux sans noms", "Personnes", "Services"],
+    it: ["Mostra ed esporta i totali senza nomi", "Persone", "Turni"],
   }[getActiveLanguage()];
-  function report(printing: boolean) {
-    const rows = totals ? [
+  function reportRows(printing: boolean) {
+    return totals ? [
       [columns[0], columns[1], columns[4], peopleLabel, translate("events.accepted"), translate("events.awaitingResponse"), totalLabel],
       ...visible.flatMap(group => {
         const roles = new Map<string, { label: string; people: Set<string>; confirmed: number; total: number }>();
@@ -134,6 +134,9 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
       printing ? formatUserDate(group.day) : group.day, group.name || noCategory, duty.start ?? translate("events.allDay"),
       duty.person, duty.role, translate(duty.accepted ? "events.accepted" : "events.awaitingResponse"),
     ]))];
+  }
+  function report(printing: boolean) {
+    const rows = reportRows(printing);
     if (!printing) return downloadServiceCsv("duty-conflicts-" + (totals ? "totals-" : "") + (allLabel ? "all" : "page") + "-" + (reportDate || dates[0]) + ".csv", rows);
     const popup = window.open("", "_blank", "width=1100,height=760");
     setBlocked(!popup);
@@ -141,6 +144,7 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
     popup.opener = null;
     printCalendar(popup, allLabel ?? heading, rows);
   }
+  const [headings, ...summaryRows] = totals && count ? reportRows(true) : [];
   return <details className="team-calendar-summary" open={allLabel ? true : undefined}>
     <summary>{allLabel ?? heading} ({groups.reduce((total, group) => total + group.duties.length, 0)})</summary>
     <div className="form-actions">
@@ -165,12 +169,20 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
         <option value="accepted" disabled={!responseCounts.accepted}>{translate("events.accepted")} ({responseCounts.accepted})</option>
         <option value="pending" disabled={!responseCounts.pending}>{translate("events.awaitingResponse")} ({responseCounts.pending})</option>
       </select>
-      <label><input type="checkbox" checked={totals} onChange={e => setTotals(e.target.checked)} /> {totalsLabel}</label>
+      <label><input type="checkbox" checked={totals} onChange={e => { closePicker(); setTotals(e.target.checked); }} /> {totalsLabel}</label>
       <button type="button" className="button button-secondary conflict-csv" disabled={!count} onClick={() => report(false)}>{download} ({count})</button>
       <button type="button" className="button button-secondary conflict-print" disabled={!count} onClick={() => report(true)}>{print} ({count})</button>
     </div>
     {blocked && <span role="alert">{allowPopup}</span>}
-    {visible.map(({day, name, duties}) => {
+    {headings && <div className="table-scroll">
+      <table className="conflict-totals" aria-label={allLabel ?? heading}>
+        <thead><tr>{headings.map((title, i) => <th scope="col" key={i}>{title}</th>)}</tr></thead>
+        <tbody data-no-translate>{summaryRows.map((row, index) => <tr key={index}>
+          {row.map((value, i) => <td key={i}>{value}</td>)}
+        </tr>)}</tbody>
+      </table>
+    </div>}
+    {!totals && visible.map(({day, name, duties}) => {
       const accepted = duties.filter(duty => duty.accepted).length;
       return <details key={JSON.stringify([day,name])}>
         <summary>{formatUserDate(day)} · <span data-no-translate>{name || noCategory}</span> · {translate("events.accepted")} ({accepted}) · {translate("events.awaitingResponse")} ({duties.length - accepted})</summary>

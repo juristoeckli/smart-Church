@@ -203,9 +203,11 @@ async function test(){
   for (const status of ["pending", "accepted"]) {
     response.value = status;
     response.dispatchEvent(new Event("change",{bubbles:true}));
-    const expected = status === "pending" ? "19:00" : "18:00";
-    await waitFor(()=>panel().querySelector("details li")?.textContent.includes(expected) &&
-      panel().querySelectorAll("details li").length === 1);
+    const expected = status === "pending" ? "1011" : "1101";
+    await waitFor(()=>Array.from(panel().querySelectorAll(".conflict-totals tbody td"))
+      .slice(3).map(cell=>cell.textContent).join("") === expected);
+    if (panel().querySelector("details li") || /Alex|18:00|19:00/.test(panel().textContent))
+      throw Error("Named duties visible in totals mode");
     if (dateFilter.value !== "2027-02-03" || reportRole.value !== "keys" ||
         !panel().querySelector(".conflict-csv").textContent.includes("(1)")) throw Error("Lost report scope");
     panel().querySelector(".conflict-csv").click();
@@ -214,6 +216,9 @@ async function test(){
         !scoped.includes(status === "pending" ? '"1","0","1","1"' : '"1","1","0","1"'))
       throw Error("Wrong response totals " + scoped);
   }
+  panel().querySelector('input[type="checkbox"]').click();
+  await waitFor(()=>panel().querySelector("details li")?.textContent.includes("18:00") &&
+    panel().querySelectorAll("details li").length === 1 && !panel().querySelector(".conflict-totals"));
   const otherTeam = panel().querySelector('select[aria-label="All teams"]');
   otherTeam.value = "team:tech";
   otherTeam.dispatchEvent(new Event("change",{bubbles:true}));
