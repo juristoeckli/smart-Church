@@ -1,3 +1,4 @@
+import "./text-download.mjs";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { MissingRunSheetRoles } from "../../src/MissingRunSheetRoles";
