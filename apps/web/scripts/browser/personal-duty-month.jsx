@@ -229,7 +229,7 @@ async function test() {
   if (!mySongs()?.textContent.includes("Next gathering × 1")) throw Error("List did not include next month's pending song");
   if (calendarReads || !linked.textContent.includes("Community") || linked.textContent.includes("Not linked"))
     throw Error("Wrong linked calendar or eager appointment fetch");
-  if (preview.querySelector("button") || preview.textContent.includes("singer")) throw Error("Unavailable profile exposed");
+  if (preview.querySelector("button:not(.event-preview-jump)") || preview.textContent.includes("singer")) throw Error("Unavailable profile exposed");
   const issuePicker = document.querySelector('option[value="changed"]').closest("select");
   issuePicker.value = "time";
   issuePicker.dispatchEvent(new Event("change", { bubbles: true }));
@@ -330,10 +330,22 @@ async function test() {
   searchAgenda("Kim Moderation acoustic next gathering");
   await waitFor(() => document.querySelectorAll(".event-clickable-row").length === 1 &&
     document.querySelector(".event-clickable-row").textContent.includes("Next gathering"));
+  const filteredAgenda = document.querySelector(".event-clickable-row .event-row-agenda");
+  filteredAgenda.closest("details").open = true;
+  const resultCue = [...filteredAgenda.querySelectorAll(".event-preview-jump")].find(button => button.textContent.includes("Reprise"));
+  resultCue.focus();
+  resultCue.click();
+  await waitFor(() => document.activeElement?.matches('tr[data-cue-index="2"]'));
+  if (!document.activeElement.textContent.includes("Reprise")) throw Error("Wrong filtered result cue");
+  document.activeElement.closest(".modal-backdrop").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  await waitFor(() => document.activeElement === resultCue);
+  if (!filteredAgenda.closest("details").open || document.querySelectorAll(".event-clickable-row").length !== 1 ||
+      !document.querySelector('input[aria-label="Search services and events"]').value.includes("Moderation"))
+    throw Error("Lost filtered agenda context");
   searchAgenda("");
   await waitFor(() => document.querySelectorAll(".event-clickable-row").length > 1);
   const plannerPreview = [...document.querySelectorAll(".event-row-agenda > small")].find(el =>
-    el.textContent.includes("Line check") && el.querySelector(".event-preview-cue button"));
+    el.textContent.includes("Line check") && el.querySelector(".event-preview-cue button:not(.event-preview-jump)"));
   const previewCues = plannerPreview?.querySelectorAll(".event-preview-cue");
   if (!previewCues?.[0].textContent.includes("Jo Lee") || previewCues[1].querySelector("button") ||
       !previewCues[2]?.textContent.includes("Jo Lee, Kim Song")) throw Error("Missing cue assignments " + plannerPreview?.textContent);

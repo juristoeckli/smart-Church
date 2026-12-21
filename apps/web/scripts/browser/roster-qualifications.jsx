@@ -53,10 +53,10 @@ async function test() {
     if (url === "/api/worship/songs") return Response.json([{ id: "music", title: "Hymn", defaultKey: "F", bpm: 117, timeSignature: "6/8", arrangements: [], active: true }]);
     if (url.includes("agenda-group-notes")) return Response.json({ ownerId: "service", canManage: false, columns: [], columnOptions: [], notes: [], importedNotes: [] });
     if (url === "/api/events") return Response.json([{ ...service, eventDate: "2099-06-01", kind: "service", isAllDay: false,
-      endTime: "11:00", viewerAgendaContactId: "lee", assetIds: [], timePlan: [{ title: "Opening", isSectionHeading: true },
-        { title: "Song", songId: "music", position: "Audio", responsiblePositions: ["Stage", "Band", "Video", "Guest"], responsibleContactIds: ["lee"], durationMinutes: 3 },
-        { title: "Song", songId: "music", notes: "Quiet reprise", durationMinutes: 4, startTime: "10:03", responsiblePositions: ["AUDIO", "Audio"] },
-        { title: "Private song", songRestricted: true, position: "Audio" }], positions: [{ name: "Band", contactId: "pat", responseStatus: "declined" }, { ...service.positions[1], category: "Stream" }, { name: "audio", category: "Hall", staffingRoleSortOrder: 1 },
+      endTime: "11:00", viewerAgendaContactId: "lee", assetIds: [], timePlan: [{ title: "Opening", isSectionHeading: true, timing: "service" },
+        { title: "Song", timing: "service", songId: "music", position: "Audio", responsiblePositions: ["Stage", "Band", "Video", "Guest"], responsibleContactIds: ["lee"], durationMinutes: 3 },
+        { title: "Song", songId: "music", notes: "Quiet reprise", durationMinutes: 4, timing: "service", responsiblePositions: ["AUDIO", "Audio"] },
+        { title: "Private song", timing: "service", songRestricted: true, position: "Audio" }], positions: [{ name: "Band", contactId: "pat", responseStatus: "declined" }, { ...service.positions[1], category: "Stream" }, { name: "audio", category: "Hall", staffingRoleSortOrder: 1 },
           { name: "Video", category: "Stream", contactId: "jo", responseStatus: "pending" }, { name: "Guest", sourceAssigneeName: "Name hidden in ChurchTools" }, { name: "Lighting", category: "Stream", staffingRoleSortOrder: 1 }, { name: "Video", category: "Hall", contactId: "sam", responseStatus: "pending" }] }]);
     if (url === "/api/events/volunteer-qualifications") { checks++; return Response.json(qualifications); }
     return Response.json([]);
@@ -70,7 +70,9 @@ async function test() {
   document.querySelector(".schedule-view-toggle button").click();
   await tick();
   const cuePreview = [...document.querySelectorAll(".event-preview-cue")].find(row => row.textContent.includes("Stage"));
-  const profileLabels = [...cuePreview.querySelectorAll("button")].map(button => button.textContent);
+  if (!cuePreview.textContent.includes("#2 · 10:00 Song") ||
+      !cuePreview.parentElement.textContent.includes("#3 · 10:03 Song")) throw Error("Missing computed preview times");
+  const profileLabels = [...cuePreview.querySelectorAll("button:not(.event-preview-jump)")].map(button => button.textContent);
   if (profileLabels.length !== 3 || !["Lee Example", "Jo Example", "Sam Example"].every(name => profileLabels.includes(name)) ||
       cuePreview.textContent.includes("pat") || !cuePreview.textContent.includes("Name hidden in ChurchTools"))
     throw Error("Wrong preview assignments " + cuePreview.textContent);

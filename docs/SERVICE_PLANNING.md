@@ -62,7 +62,7 @@ Open **Services & Events**, select **Roster**, then expand **Role coverage** and
 
 ### Check run-sheet assignments
 
-In the event list, expand the agenda to see numbered items with their roles and assigned people. A person assigned both directly and through a role appears once per item. Declined role assignments are omitted. Select a linked name to open the profile. Hidden ChurchTools names remain placeholders. Search services and events by combining words from the event, agenda titles, roles, visible direct assignments and song arrangements. Terms can match different items in the same event.
+In the event list, expand the agenda to see numbered items with their scheduled times, roles and assigned people. Select an active, unrestricted item to open its run-sheet row. Close the event to return to the same item with your search intact. A person assigned both directly and through a role appears once per item. Declined role assignments are omitted. Select a linked name to open the profile. Hidden ChurchTools names remain placeholders. Search services and events by combining words from the event, agenda titles, roles, visible direct assignments and song arrangements. Terms can match different items in the same event.
 
 In **Run sheet cues by role**, choose **With visible cues**. Open a timed item to see it in the run sheet. Expand **Team notes** for local and imported notes matching that team and item. Selecting a note opens its column without changing your saved preference. Notes stay out of roster CSV and printouts.
 

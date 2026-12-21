@@ -1070,11 +1070,11 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     if (!detailsEvent.cancelledAt && matches.length === 1) agendaNavigator.current?.show(matches[0].index, undefined);
     else document.getElementById("event-detail-agenda")?.focus();
   }, [detailsEvent]);
-  const personalCueTrigger = useRef<HTMLButtonElement | null>(null);
+  const listCueTrigger = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
-    if (detailsEvent || !personalCueTrigger.current) return;
-    const trigger = personalCueTrigger.current;
-    personalCueTrigger.current = null;
+    if (detailsEvent || !listCueTrigger.current) return;
+    const trigger = listCueTrigger.current;
+    listCueTrigger.current = null;
     if (trigger.isConnected && document.activeElement === document.body && !document.querySelector(".modal-backdrop")) trigger.focus();
   }, [detailsEvent]);
   const usageCue = useRef<{ eventId: string; index: number; songId: string } | { eventId: string; index: number; assignment: ServiceEvent } | null>(null);
@@ -1334,8 +1334,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   }, [catalogStatus]);
   const matchesMyCue = personalPlanMatcher(detailsEvent?.positions ?? [], detailsEvent?.viewerAgendaContactId);
   function detailsItemTime(item: ServicePlanItem, index: number) {
+    return agendaItemTime(item, detailsPlanSchedule?.[index]);
+  }
+  function agendaItemTime(item: ServicePlanItem, timing?: { dayOffset: number; startTime: string }) {
     if (!item.timing) return item.startTime ?? "";
-    const timing = detailsPlanSchedule?.[index];
     return timing
       ? `${timing.dayOffset ? `${timing.dayOffset > 0 ? "+" : ""}${timing.dayOffset}d ` : ""}${timing.startTime}`
       : translateEventText(item.timing === "before-service" ? "Before service" : "Service");
@@ -1755,6 +1757,14 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       matches: (position, item, index) => selected.has(key(position, item, index))
         && (response === "mixed" || (position.responseStatus ?? position.sourceResponseStatus ?? "pending") === response) });
     setDetailsEvent(dates[0]);
+  }
+  function openListCue(event: ServiceEvent, index: number, trigger: HTMLButtonElement) {
+    const item = event.timePlan?.[index];
+    if (!item || item.songRestricted || item.isSectionHeading || event.cancelledAt) return;
+    listCueTrigger.current = trigger;
+    usageCue.current = { eventId: event.id, index, assignment: event };
+    setDutyLink(null);
+    setDetailsEvent(event);
   }
   function openSongCue(event: ServiceEvent, index: number, songId: string) {
     usageCue.current = { eventId: event.id, index, songId };
@@ -2962,12 +2972,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             openSong={(eventId, songId, arrangementId, trigger) => openServiceSong(eventId, songId, arrangementId, false, trigger)}
             matchesPosition={dutyPositionMatches} pendingOnly={showMyRequests} events={staffingFilter === "mine" && !activeRole && !roleCategoryFilter
             ? matchingResponsibleEvents : dutyRosterEvents} formatDate={formatEventDate} timeZone={departmentTimeZone}
-            onCue={(event, index, trigger) => {
-              personalCueTrigger.current = trigger;
-              usageCue.current = { eventId: event.id, index, assignment: event };
-              setDutyLink(null);
-              setDetailsEvent(event);
-            }}
+            onCue={openListCue}
             onOpen={event => hasLiveRunSheet(event) ? openLiveRunSheet(event) : setDetailsEvent(event)} />}
         {scheduleView === "roster" && canManage ? (!staffingMatrix || isLoading || loadError ? <p className="empty-state">{loadError ? translate("events.scheduleLoadFailed") : translate("events.loading")}</p> : <>
           {qualificationsFailed === false && <RosterQualificationReview key={departmentId} matrix={staffingMatrix}
@@ -3098,6 +3103,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           {calendarEventCount === 0 && <p className="empty-state schedule-calendar-empty">{translate("events.emptyMonth")}</p>}
         </div> : <div className="table-scroll"><table className="people-table event-table event-schedule-list"><thead><tr><th>{translate("events.date")}</th><th>{translate("events.gathering")}</th><th>{translate("events.time")}</th><th>{translate("events.location")}</th><th>{translate("events.type")}</th><th><span className="sr-only">{translate("events.actions")}</span></th></tr></thead><tbody>
           {dutyRosterEvents.map((event) => {
+            const previewSchedule = event.isAllDay ? null : scheduleServicePlan(event.timePlan ?? [], event.startTime);
             const date = formatShortDate(event.eventDate);
             const responsible = responsiblePeople(event, staffNames, unavailableLabel);
             const visiblePositions = orderStaffingPositions(event.positions ?? []).filter(({ position }) => dutyPositionMatches(position));
@@ -3116,11 +3122,16 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                 onChange={(status, reason) => respondToPosition(event, index, status, position.name, reason)} />}</div>; })}</div>{!teamFilter && <EventPositionSwapControls savingSwap={savingSwap} today={today} matchesDuty={dutyPositionMatches} event={event} rosterEvents={events} contacts={contacts} swaps={positionSwaps} onRequest={(positionIndex, targets) => requestPositionSwap(event, positionIndex, targets)} onRespond={(swap, decision) => void respondToPositionSwap(swap, decision)} categoryFilter={roleCategoryFilter} />}{(!teamFilter || teamFilter === "cover" || showUnfilledRoles) && !showMyDuties && <EventBulkRoleAssignment key={JSON.stringify([activeRole, roleCategoryFilter, teamFilter])} matchesDuty={dutyPositionMatches} event={event} rosterEvents={events} contacts={contacts} qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} categoryFilter={roleCategoryFilter} onAssigned={() => void loadEvents()} />}</details>}{Boolean(event.timePlan?.length || event.assetIds?.length) && <details className="event-row-disclosure"><summary>{scheduleUi.agenda}<ChevronDown size={14} /></summary><div className="event-row-agenda">{Boolean(event.timePlan?.length) && <small>{translate("events.timePlan")}: {event.timePlan!.map((item, index) => {
                   const roles = effectiveServicePlanRoles(item);
                   const people = item.isSectionHeading || item.songRestricted ? [] : servicePlanPeople(item, event.positions ?? [], contacts);
-                  const description = (item.startTime ? item.startTime + " " : "") + visiblePlanTitle(item)
+                  const time = agendaItemTime(item, previewSchedule?.[index]);
+                  const description = (time ? time + " " : "") + visiblePlanTitle(item)
                     + (roles.length ? ` · ${translate("events.responsiblePosition")}: ${roles.join(", ")}` : "")
                     + (item.durationMinutes !== undefined ? ` (${item.durationMinutes} ${translate("events.minuteSuffix")})` : "");
                   return <span key={item.agendaItemId ?? index} className="event-preview-cue">
-                    {index > 0 && <br />}#{index + 1} · <span data-no-translate>{description}</span>
+                    {index > 0 && <br />}
+                    {item.isSectionHeading || item.songRestricted || event.cancelledAt
+                      ? <span data-no-translate>#{index + 1} · {description}</span>
+                      : <button type="button" className="staffing-person-link event-preview-jump" data-no-translate
+                          onClick={click => openListCue(event, index, click.currentTarget)}>#{index + 1} · {description}</button>}
                     {people.length > 0 && <> · <ServicePlanPeople people={people} openPerson={onOpenStaffProfile} /></>}
                   </span>;
                 })}</small>}{event.timePlan?.map((item, index) => { if (item.songRestricted || worshipSongsDepartment !== departmentId || eventsDepartmentId !== departmentId) return null; const song = worshipSongs.find((candidate) => candidate.id === item.songId); if (!song) return null; const arrangement = planArrangement(song, item.arrangementUnavailable ? null : item.arrangementId); const { chart, audio } = rehearsalLinks(song, arrangement); return <small className="event-song-links" key={`${event.id}-${item.songId}-${index}`}>
