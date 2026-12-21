@@ -21,6 +21,7 @@ type OwnDuty = {
   status: string;
   cancelled: boolean;
   cues: string[];
+  direct?: string[];
 };
 
 export function personalRoleLabel(event: ServiceEvent, position: ServicePosition, index: number) {
@@ -35,7 +36,7 @@ export function buildOwnDutyRows(events: readonly ServiceEvent[], matchesPositio
     if (pendingOnly && event.cancelledAt) return [];
     const plan = event.timePlan ?? [];
     let roleCues: ReturnType<typeof scheduledRoleCues> | undefined;
-    return (event.positions ?? []).flatMap((position, index) => {
+    const duties: OwnDuty[] = (event.positions ?? []).flatMap((position, index) => {
       if (!position.canRespond || !position.contactId || !matchesPosition(position)) return [];
       const status = position.responseStatus ?? position.sourceResponseStatus ?? "pending";
       if (pendingOnly && status !== "pending") return [];
@@ -54,26 +55,34 @@ export function buildOwnDutyRows(events: readonly ServiceEvent[], matchesPositio
         cancelled: Boolean(event.cancelledAt),
       }];
     });
+    const first = duties.find(activeDuty);
+    if (first && roleCues && event.viewerAgendaContactId) {
+      const linked = new Set(duties.flatMap(duty => duty.cues));
+      first.direct = roleCues().map(cue => cue.label).filter(label => !linked.has(label));
+    }
+    return duties;
   });
 }
 
 const headings = ["Date", "Event", "Time", "Location", "My role", "Response", "Event status"];
-const columns = (include: boolean) => include ? [...headings, "Run-sheet items"] : headings;
-const values = (duty: OwnDuty, include: boolean) => [duty.date, duty.event, duty.time, duty.location, duty.role, duty.status, duty.cancelled ? "Cancelled" : "", ...(include ? [duty.cues.join("\n")] : [])];
+const columns = (include: boolean, direct: boolean) => include ? [...headings, "Run-sheet items", ...(direct ? ["Assigned directly to me"] : [])] : headings;
+const values = (duty: OwnDuty, include: boolean, direct: boolean) => [duty.date, duty.event, duty.time, duty.location, duty.role, duty.status, duty.cancelled ? "Cancelled" : "", ...(include ? [duty.cues.join("\n"), ...(direct ? [duty.direct?.join("\n") ?? ""] : [])] : [])];
 
 export function ownDutyCsv(rows: readonly OwnDuty[], include = false) {
-  return `\uFEFF${[columns(include), ...rows.map(row => values(row, include))].map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
+  const direct = include && rows.some(row => row.direct?.length);
+  return `\uFEFF${[columns(include, direct), ...rows.map(row => values(row, include, direct))].map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
 }
 
 export function ownDutyPrintHtml(rows: readonly OwnDuty[], departmentLocation: string, pendingOnly: boolean, include = false) {
+  const direct = include && rows.some(row => row.direct?.length);
   const title = pendingOnly ? "My pending duties" : "My service schedule";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title>
     <style>@page{margin:12mm}body{font:12px/1.4 Arial,sans-serif;color:#17211a}h1{font-size:22px}table{width:100%;border-collapse:collapse}
     caption{text-align:left;padding:6px 0}thead{display:table-header-group}tr{break-inside:avoid}
     td{white-space:pre-line}th,td{text-align:left;overflow-wrap:anywhere;vertical-align:top;border:1px solid #cfd6d0;padding:6px}th{background:#f1f5f1}
     @media print{button{display:none}}</style></head><body><button id="print-own-duty" type="button">Print schedule</button>
-    <h1>${title}</h1><p>${printHtml(departmentLocation)}</p><table><caption>Your selected assignments</caption><thead><tr>${columns(include).map((heading) => `<th scope="col">${heading}</th>`).join("")}</tr></thead>
-    <tbody>${rows.map((duty) => `<tr>${values(duty, include).map((value) => `<td>${printHtml(value)}</td>`).join("")}</tr>`).join("")}</tbody></table></body></html>`;
+    <h1>${title}</h1><p>${printHtml(departmentLocation)}</p><table><caption>Your selected assignments</caption><thead><tr>${columns(include, direct).map((heading) => `<th scope="col">${heading}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map((duty) => `<tr>${values(duty, include, direct).map((value) => `<td>${printHtml(value)}</td>`).join("")}</tr>`).join("")}</tbody></table></body></html>`;
 }
 
 function activeDuty(row: OwnDuty) {
@@ -103,7 +112,7 @@ export function ownDutyCalendar(rows: readonly OwnDuty[], timeZone: string, incl
       occurrenceStartAt: date, occurrenceEndAt: date, allDay, resourceWindow,
       title: first.event, place: first.location, calendarName: "", subtitle: "",
       roles: group.map(row => row.role + " · " + row.status).join("\n"),
-      linkedSchedule: include ? [...new Set(group.flatMap(row => row.cues))].join("\n") : "",
+      linkedSchedule: include ? [...new Set(group.flatMap(row => [...row.cues, ...(row.direct ?? [])]))].sort((a, b) => a.localeCompare(b, "en", { numeric: true })).join("\n") : "",
     };
   }));
 }
@@ -117,7 +126,7 @@ export function OwnDutyExports({ timeZone, rows, departmentLocation, pendingOnly
   onNotice: (message: string) => void;
 }) {
   const [withCues, setWithCues] = useState(false);
-  const available = rows.some(row => row.cues.length);
+  const available = rows.some(row => row.cues.length || row.direct?.length);
   const include = available && withCues;
   function download(calendar = false) {
     let content: string;
@@ -157,8 +166,8 @@ export function OwnDutyExports({ timeZone, rows, departmentLocation, pendingOnly
       en: "Awaiting response", de: "Antwort ausstehend", fr: "En attente", it: "In attesa"
     })[getActiveLanguage()]} ({rows.filter(row => !row.cancelled && row.status === "Requested").length})</span>}
     {available && <label><input type="checkbox" checked={include} onChange={e => setWithCues(e.currentTarget.checked)} />
-      {({ en: "Include run-sheet items for my roles", de: "Ablaufpunkte für meine Dienste einschließen",
-        fr: "Inclure les éléments du déroulé pour mes rôles", it: "Includi le voci della scaletta per i miei ruoli" })[getActiveLanguage()]}
+      {({ en: "Include run-sheet items for my roles and direct assignments", de: "Ablaufpunkte für meine Dienste und direkten Zuweisungen einschließen",
+        fr: "Inclure les éléments du déroulé pour mes rôles et mes affectations directes", it: "Includi le voci della scaletta per i miei ruoli e incarichi diretti" })[getActiveLanguage()]}
     </label>}
     <button className="button button-secondary" type="button" disabled={!rows.length} onClick={() => download()}><Download size={15} />Export my duties</button>
     <button className="button button-secondary" type="button" disabled={!rows.some(activeDuty)} onClick={() => download(true)}>

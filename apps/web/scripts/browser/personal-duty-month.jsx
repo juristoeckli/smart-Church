@@ -1,6 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { ownDutyCalendar, buildOwnDutyRows } from "../../src/OwnDutyExports";
+import { ownDutyCalendar, buildOwnDutyRows, ownDutyCsv, ownDutyPrintHtml } from "../../src/OwnDutyExports";
 import { WorshipPlanning } from "../../src/WorshipPlanning";
 import { MarkedServiceSongs } from "../../src/MarkedServiceSongs";
 import { ServicesEvents } from "../../src/ServicesEvents";
@@ -73,6 +73,24 @@ async function waitFor(find) {
 }
 async function test() {
   const night = { ...event, eventDate: "2026-03-28", startTime: "23:30", endTime: "03:30" };
+  const directEvent = { ...event, timePlan: [
+    { title: "Welcome", responsibleContactIds: ["me"] },
+    { title: "Both ways", position: "Audio", responsibleContactIds: ["me"] },
+    { title: "Other person", responsibleContactIds: ["other"] },
+    { title: "Secret", responsibleContactIds: ["me"], songRestricted: true },
+  ] };
+  const rowsFor = value => buildOwnDutyRows([value], () => true, false, () => "");
+  const directRows = rowsFor(directEvent);
+  for (const output of [ownDutyCsv(directRows, true), ownDutyPrintHtml(directRows, "Hall", false, true),
+    ownDutyCalendar(directRows, "UTC", true).replaceAll("\r\n ", "")]) {
+    if (output.split("Welcome").length !== 2 || output.split("Both ways").length !== 2 || /Other person|Secret/.test(output))
+      throw Error("Incorrect direct cue scope " + output);
+  }
+  if (ownDutyCsv(directRows).includes("Welcome") ||
+      ownDutyCsv(rowsFor({ ...directEvent, viewerAgendaContactId: undefined }), true).includes("Welcome") ||
+      ownDutyCsv(rowsFor({ ...directEvent, cancelledAt: today }), true).includes("Welcome") ||
+      ownDutyCsv(rowsFor({ ...directEvent, positions: [{ ...audio, responseStatus: "declined" }] }), true).includes("Welcome"))
+    throw Error("Direct assignment exported outside active scope");
   const sample = ownDutyCalendar(buildOwnDutyRows([
     night, { ...event, id: "all", eventDate: "2026-12-31", isAllDay: true },
     { ...night, id: "cancelled", cancelledAt: today }, { ...night, id: "declined", positions: [{ ...audio, responseStatus: "declined" }] },
@@ -159,7 +177,7 @@ async function test() {
   await waitFor(() => calendar().querySelector('input[type="checkbox"]:checked'));
   exportButton().click();
   const csv = blob.content;
-  if (!csv.includes("Line check") || !csv.includes("Band") || /Private|Next gathering/.test(csv) ||
+  if (!csv.includes("Reprise") || !csv.includes("Line check") || !csv.includes("Band") || /Private|Next gathering/.test(csv) ||
       !filename.includes(today.slice(0, 7))) throw Error("Wrong month " + csv);
   const downloadCalendar = async () => {
     [...calendar().querySelectorAll("button")].find(button => button.textContent.includes("(.ics)")).click();

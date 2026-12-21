@@ -16,6 +16,10 @@ A site administrator can open **ChurchTools Sync → ChurchTools staffing role m
 
 The first import establishes a baseline. Later verified changes to the same visible source assignment can trigger the normal immediate email or digest. Concealed assignments and ambiguous source matches are excluded. The connection, mapping, current event, and recipient permissions are checked again before delivery.
 
+## Export personal run-sheet items
+
+In the list or month view, filter to your duties or pending requests. Enable **Include run-sheet items for my roles and direct assignments** before exporting. CSV and print show additional direct assignments once per service in a separate column. The calendar download combines them with role assignments in run-sheet order. Only services with a matching active duty include these items.
+
 ## Volunteer duty swaps
 
 An assigned volunteer can request a swap with someone on the same upcoming event or someone serving in the same role on a different upcoming event. Select one or more eligible volunteers and send swap requests together. Smart-Church verifies the whole selection before sending requests. If one volunteer accepts, the assignments are exchanged and the other pending offers for those assignments close. A volunteer can decline their own offer while the others stay open. The requester can cancel pending offers individually. Swaps within one event return both assignments to pending. Swaps across events confirm both assignments. Requests appear in Services & Events and on Home, and opted-in recipients can also receive email notifications.
