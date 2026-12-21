@@ -44,6 +44,7 @@ assert.deepEqual(staffingPersonIdentity({personId:12,person:{domainType:"group",
 assert.deepEqual(staffingPersonIdentity({personId:Number.MAX_SAFE_INTEGER+1}),{conflict:true});
 assert.ok(process.env.STAFFING_TEST_DATABASE_URL);
 const db = new pg.Client({ connectionString: process.env.STAFFING_TEST_DATABASE_URL });
+const updates = [];
 const app = Fastify();
 const [dept, event] = [randomUUID(), randomUUID()];
 const instance = "https://staffing.example.test";
@@ -61,7 +62,11 @@ await db.connect();
 try {
   await db.query(`
     SET search_path TO pg_temp;
-    CREATE TEMP TABLE bookable_resources(department_id uuid, source_system text);
+    CREATE TEMP TABLE bookable_resources(id uuid PRIMARY KEY, department_id uuid, name text, source_system text, source_id text);
+    CREATE TEMP TABLE resource_bookings(id uuid PRIMARY KEY, department_id uuid, resource_id uuid, requested_by uuid,
+      requester_actor_name text, purpose text, subtitle text, description text, starts_at timestamptz, ends_at timestamptz,
+      status text, quantity integer, source_system text, source_instance_url text, source_id text, updated_at timestamptz);
+    CREATE UNIQUE INDEX ON resource_bookings(department_id,source_instance_url,source_id) WHERE source_system='churchtools';
     CREATE TEMP TABLE churchtools_migration_snapshots(department_id uuid, include_person_statuses bool, include_person_locations bool, page int, total int, created_count int, updated_count int, skipped_count int, failed_count int, failed_records jsonb, complete bool, preview_at timestamptz, start_date date, end_date date);
     CREATE TEMP TABLE departments(id uuid,time_zone text);
     CREATE TEMP TABLE churchtools_migration_group_visibility(department_id uuid, instance_url text, group_id uuid, source_group_id text, source_group_guid text, source_visibility text, source_lifecycle text, public_name text);
@@ -114,6 +119,7 @@ try {
   globalThis.setInterval = callback => { tick = callback; return { unref() {} }; };
   try {
     registerModuleRoutes(app, {
+      realtime: { publish: (...args) => updates.push(args) },
       pool: { query, connect: async () => ({ query, release() {} }) },
       isDatabaseReady: () => true,
       resolveDepartmentId: async (request, reply, manage) => {
@@ -136,6 +142,8 @@ try {
   } finally { globalThis.setInterval = originalInterval; }
   const response = await app.inject({ method: "POST", url: "/api/modules/sync/churchtools/run", headers: { admin: "yes", csrf: "yes" } });
   assert.equal(response.statusCode, 200, response.body);
+  assert.ok(updates.some(([topic, site, detail]) => topic === "module:resource-scheduler:changed"
+    && site === dept && detail.action === "churchtools-sync"));
   const { staffing } = response.json();
   assert.deepEqual(pages, [1, 2]);
   assert.equal(staffing.eventsChecked, 2);
