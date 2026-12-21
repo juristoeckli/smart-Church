@@ -2901,7 +2901,11 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             qualifications={volunteerQualifications} today={today} onOpenSlot={openRosterSlot} onReview={setQualificationManagerOpen} />}
           {!detailsEvent && <EventStaffingSubscriptions positionRoles={dutyRosterEvents.flatMap(event => (event.positions ?? []).filter(dutyPositionMatches))}
             watch={staffingRoleWatches} />}
-          <StaffingRosterMatrix onPendingDraft={canEmailStaff ? preparePendingDraft : undefined} renderPlanner={(roleId, dates, fixedSlots) => {
+          <StaffingRosterMatrix onOpenCue={(event, cue) => {
+            calendarCue.current = { eventId: event.id, cue };
+            setDutyLink(null);
+            setDetailsEvent(event);
+          }} onPendingDraft={canEmailStaff ? preparePendingDraft : undefined} renderPlanner={(roleId, dates, fixedSlots) => {
             const role = staffingRoleCatalog.roles.find(item => !item.archivedAt && item.id.toLowerCase() === roleId);
             if (!role) return null;
             const ids = dates.map(item => item.id).sort();

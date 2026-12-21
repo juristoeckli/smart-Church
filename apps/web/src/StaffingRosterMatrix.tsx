@@ -181,7 +181,7 @@ function rosterOverlaps(matrix: StaffingMatrix, schedule: ServiceEvent[]) {
   return { links, pairs };
 }
 
-export function StaffingRosterMatrix({ onPendingDraft, departmentId, onReviewAbsences, schedule, renderPlanner, onOpenSlot, openPerson, matrix, location, today, onOpenEvent, onOpenLiveRunSheet, onNotice, markedEvents, onToggleMarked }: {
+export function StaffingRosterMatrix({ onOpenCue, onPendingDraft, departmentId, onReviewAbsences, schedule, renderPlanner, onOpenSlot, openPerson, matrix, location, today, onOpenEvent, onOpenLiveRunSheet, onNotice, markedEvents, onToggleMarked }: {
   openPerson?: (id: string) => void;
   matrix: StaffingMatrix;
   departmentId: string;
@@ -189,6 +189,7 @@ export function StaffingRosterMatrix({ onPendingDraft, departmentId, onReviewAbs
   schedule: ServiceEvent[];
   location: string;
   today: string;
+  onOpenCue?: import("./StaffingCoverage").OpenRosterCue;
   onPendingDraft?: import("./StaffingCoverage").PendingDraft;
   renderPlanner?: import("./StaffingCoverage").CoveragePlanner;
   onOpenSlot: (event: ServiceEvent, index: number) => void;
@@ -310,6 +311,6 @@ export function StaffingRosterMatrix({ onPendingDraft, departmentId, onReviewAbs
         })}
       </tr>)}</tbody>
     </table></div>
-    <StaffingCoverage onPendingDraft={onPendingDraft} renderPlanner={renderPlanner} matrix={matrix} onOpenSlot={onOpenSlot} onNotice={onNotice} />
+    <StaffingCoverage onOpenCue={onOpenCue} onPendingDraft={onPendingDraft} renderPlanner={renderPlanner} matrix={matrix} onOpenSlot={onOpenSlot} onNotice={onNotice} />
   </section>;
 }

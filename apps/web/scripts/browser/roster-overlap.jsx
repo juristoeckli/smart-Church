@@ -25,9 +25,10 @@ window.fetch = async (path, options) => {
   if (calls === 7) return Response.json({ ...base, conflicts: [{ ...conflict, absent: false, overlap: true }] });
   return Response.json({ ...base, conflicts: [conflict, conflict, { ...conflict, positionIndex: 1, name: "Declined" }] });
 };
+let openedCue;
 const root = createRoot(document.getElementById("root"));
 function render(matrix, schedule, onPendingDraft, renderPlanner) {
-  root.render(<StaffingRosterMatrix renderPlanner={renderPlanner} onPendingDraft={onPendingDraft} departmentId="dept" onReviewAbsences={origin => { reviewed = origin; }} matrix={matrix} schedule={schedule}
+  root.render(<StaffingRosterMatrix onOpenCue={(event, cue) => { openedCue = [event.id, cue]; }} renderPlanner={renderPlanner} onPendingDraft={onPendingDraft} departmentId="dept" onReviewAbsences={origin => { reviewed = origin; }} matrix={matrix} schedule={schedule}
   markedEvents={new Set()} today="2026-11-20" onOpenSlot={(event, index) => { opened = [event.id, index]; }} />);
  }
 render(matrix, schedule);
@@ -326,7 +327,11 @@ async function check() {
   if (filename !== "staffing-without-contacts.csv" || missingContacts.split("\r\n").length !== 4 ||
       !missingContacts.includes("Sam") || missingContacts.includes("Lee Example") ||
       coveragePanel.querySelectorAll("tbody input:checked").length !== 4) throw Error("Wrong follow-up CSV or lost draft selection");
-  const teams = [early, late].map(event => ({ ...event, positions: [
+  const teams = [early, late].map(event => ({ ...event, timePlan: [
+    { title: "Welcome", durationMinutes: 5, position: "Video", responsiblePositions: ["video"] },
+    { title: "Hidden cue", songRestricted: true, position: "Audio", durationMinutes: 2 },
+    { title: "Camera <2>", agendaItemId: "camera-cue", responsiblePositions: ["Video"], durationMinutes: 3 }
+  ], positions: [
     role, { ...role, category: "Stage" }, { ...role, name: "Video", responseStatus: "accepted" }
   ] }));
   render(buildStaffingMatrix(teams, [{ id: "person", firstName: "Lee", lastName: "Example" }],
@@ -357,6 +362,34 @@ async function check() {
   bulkButton("Show all roles").click();
   await pause();
   if (coveragePanel.querySelectorAll("tbody tr").length !== 6) throw Error("Did not reset team filter");
+  const cues = coveragePanel.querySelector(".coverage-cues");
+  async function filterCues(value) {
+    cues.value = value;
+    cues.dispatchEvent(new Event("change", { bubbles: true }));
+    await pause();
+  }
+  await filterCues("with");
+  const cueRows = coveragePanel.querySelectorAll("tbody tr");
+  if (cueRows.length !== 2 || !cueRows[0].textContent.includes("Camera <2>") ||
+      !cueRows[0].textContent.includes("09:00") || !cueRows[1].textContent.includes("10:00"))
+    throw Error("Wrong cue list " + coveragePanel.querySelector("tbody").textContent);
+  bulkButton("Select all linked duties").click();
+  await pause();
+  bulkButton("Review email for selected duties").click();
+  if (approvedDraft.slots.map(s => s.index).join() !== "2,2") throw Error("Wrong cues in draft");
+  bulkButton("Export selected positions").click();
+  const cueCsv = await csv.text();
+  cueRows[1].querySelectorAll("td:last-child button")[1].click();
+  if (openedCue?.[0] !== "b" || openedCue[1].role !== "Video" || openedCue[1].agendaItemId !== "camera-cue" ||
+      !openedCue[1].label.includes("Camera <2>")) throw Error("Incorrect roster cue link");
+  if ((cueCsv.match(/Welcome/g) ?? []).length !== 2 || cueCsv.includes("Hidden cue") ||
+      !cueCsv.includes("Run sheet cues by role")) throw Error("Cue CSV " + cueCsv);
+  bulkButton("Print positions").click();
+  if (!reportHtml.includes("Camera &lt;2&gt;") || reportHtml.includes("Hidden cue")) throw Error("Cue print");
+  await filterCues("without");
+  if (coveragePanel.querySelectorAll("tbody tr").length !== 4 || coveragePanel.querySelector("tbody input:checked") ||
+      coveragePanel.querySelector("tbody").textContent.includes("Hidden cue")) throw Error("Restricted cue or stale selection");
+  await filterCues("off");
   const reviewEvents = [{ ...imported, positions: [
     { name: "Band", sourceAssigneeName: "Sam" }, { name: "Video", sourceAssigneeName: "Alias", sourceResponseStatus: "pending" },
     { ...role, sourceAssigneeName: "Name hidden in ChurchTools", sourceResponseStatus: "accepted" },

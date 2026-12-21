@@ -1,4 +1,5 @@
 import { Fragment, useState, type ReactNode } from "react";
+import { scheduledRoleCues } from "./RunSheetStaffing";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage } from "./i18n";
 import { csvCell, printHtml } from "./service-exports";
@@ -129,7 +130,10 @@ function pendingBatches<T extends { event: ServiceEvent; contactId?: string }>(r
 
 export type PendingDraft = (slots: { event: ServiceEvent; index: number }[], response?: "pending" | "accepted" | "mixed") => void;
 
-export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, onPendingDraft }: {
+export type OpenRosterCue = (event: ServiceEvent, cue: import("./module-registry").EventCueTarget) => void;
+
+export function StaffingCoverage({ onOpenCue, matrix, onOpenSlot, onNotice, renderPlanner, onPendingDraft }: {
+  onOpenCue?: OpenRosterCue;
   onPendingDraft?: PendingDraft;
   renderPlanner?: CoveragePlanner;
   matrix: StaffingMatrix; onOpenSlot: (event: ServiceEvent, index: number) => void; onNotice: (message: string) => void;
@@ -138,6 +142,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
   const [choices, setChoices] = useState(new Map<string, string>());
   const [byEvent, setByEvent] = useState(false);
   const [filter, setFilter] = useState("gaps");
+  const [cueFilter, setCueFilter] = useState("off");
   const [roleFilter, setRoleFilter] = useState<Set<string> | null>(null);
   const [eventTotals, setEventTotals] = useState(false);
   const totalsLabel = { en: "Coverage by event", de: "Besetzung pro Anlass", fr: "Couverture par événement", it: "Copertura per evento" }[getActiveLanguage()];
@@ -185,6 +190,14 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
     ["confirmedSent", confirmedSent], ["confirmedMissing", confirmedMissing], ["confirmedExternal", confirmedExternal],
     ["sent", sent], ["missing", missing], ["external", external]]);
   const pendingReport = ["Requested", "sent", "missing", "external"].includes(filter);
+  const [cueHeading, hideCues, showCues, withCues, withoutCues] = {
+    en: ["Run sheet cues by role", "Hide cues", "Show all positions", "With visible cues", "Without visible cues"],
+    de: ["Ablaufpunkte pro Dienst", "Ausblenden", "Alle Dienste anzeigen", "Mit sichtbaren Punkten", "Ohne sichtbare Punkte"],
+    fr: ["Éléments du déroulé par rôle", "Masquer", "Afficher tous les postes", "Avec éléments visibles", "Sans élément visible"],
+    it: ["Voci della scaletta per ruolo", "Nascondi", "Mostra tutti i turni", "Con voci visibili", "Senza voci visibili"],
+  }[getActiveLanguage()];
+  const showPlan = cueFilter !== "off";
+  const schedules = new Map<ServiceEvent, ReturnType<typeof scheduledRoleCues>>();
   const matching = byEvent ? matrix.rows.flatMap(row => row.event.cancelledAt ? [] : matrix.categories.flatMap(category =>
     (row.roles.get(category.key) ?? []).flatMap(role => {
       const label = statuses.get(role.status);
@@ -203,17 +216,27 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
       } else if (filter === "gaps") {
         if (role.status !== "Unfilled" && role.status !== "Declined") return [];
       } else if (filter !== "all" && role.status !== filter) return [];
+      let cues: ReturnType<ReturnType<typeof scheduledRoleCues>> = [];
+      if (showPlan) {
+        let schedule = schedules.get(row.event);
+        if (!schedule) {
+          schedule = scheduledRoleCues(row.event);
+          schedules.set(row.event, schedule);
+        }
+        cues = schedule(role.name);
+        if ((cueFilter === "with" && !cues.length) || (cueFilter === "without" && cues.length)) return [];
+      }
       return [{
         event: row.event, index: role.index, status: role.status,
         roleKey: JSON.stringify([category.key, role.name.trim().normalize("NFC").toLowerCase()]),
-        categoryKey: category.key, roleName: role.name,
+        categoryKey: category.key, roleName: role.name, cues,
         withoutContact, mailable: (mixed || pendingReport || confirmedReport) && Boolean(onPendingDraft && role.contactId),
         assignee: role.assignee, contactId: role.contactId,
         roleId: lineup || role.status === "Requested" ? undefined : editableRole(row.event, role.index),
         token: JSON.stringify([role.index, role.name, role.status, row.event.positions?.[role.index]?.contactId]),
         cells: [row.date, row.time, row.event.title, row.location, category.name, role.name, role.index + 1, label, ...(lineup ? [role.assignee] : []),
           ...(confirmedReport ? [confirmation === "confirmedSent" ? formatUserDate(role.confirmedReminderAt!, true) : statuses.get(confirmation)!] : []),
-          ...(pendingReport ? [reminder === "sent" ? formatUserDate(role.unansweredReminderAt!, true) : statuses.get(reminder)!] : [])],
+          ...(pendingReport ? [reminder === "sent" ? formatUserDate(role.unansweredReminderAt!, true) : statuses.get(reminder)!] : []), ...(showPlan ? [cues.map(cue => cue.label).join(" | ")] : [])],
       }];
     }))) : [];
   const [filterLabel, resetRoles, allInTeam] = {
@@ -279,7 +302,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
     it: ["Seleziona tutte le richieste collegate", "Persone", "Eventi", "Seleziona al massimo 10 eventi, 100 persone e 400 incarichi per email."],
   }[getActiveLanguage()];
   const selectable = renderPlanner && details.some(item => item.roleId);
-  const headings = byEvent ? [date, time, eventTitle, location, columns[0], columns[1], slot, status, ...(lineup ? [person] : []), ...(confirmedReport ? [confirmedHeading] : pendingReport ? [lastReminder] : [])]
+  const headings = byEvent ? [date, time, eventTitle, location, columns[0], columns[1], slot, status, ...(lineup ? [person] : []), ...(confirmedReport ? [confirmedHeading] : pendingReport ? [lastReminder] : []), ...(showPlan ? [cueHeading] : [])]
     : eventTotals ? [date, time, eventTitle, location, ...columns.slice(2)] : categoryTotals ? [columns[0], rolesLabel, ...columns.slice(2)] : columns;
   const reportTitle = byEvent ? detailTitle + " · " + (statuses.get(filter) ?? columns[8]) : eventTotals ? totalsLabel : categoryTotals ? categoryLabel : title;
   const report = byEvent ? details : rows;
@@ -333,6 +356,17 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
         <option value="gaps">{columns[8]}</option>
         {[...statuses].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>}
+      {byEvent && <label>{cueHeading}
+        <select className="coverage-cues" value={cueFilter} onChange={event => {
+          setCueFilter(event.target.value);
+          setChoices(new Map());
+        }}>
+          <option value="off">{hideCues}</option>
+          <option value="all">{showCues}</option>
+          <option value="with">{withCues}</option>
+          <option value="without">{withoutCues}</option>
+        </select>
+      </label>}
       {byEvent && (teams.size > 0 || roleFilter !== null) && <details className="coverage-role-filter">
         <summary>{filterLabel} ({details.length}/{matching.length})</summary>
         <button type="button" className="button button-secondary" disabled={!roleFilter}
@@ -451,7 +485,13 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
           {row.cells.map((value, i) => <td key={i} data-no-translate>{i === 2
             ? <button type="button" className="staffing-person-link" aria-label={[value, row.cells[0], row.cells[5], "#" + (row.index + 1)].join(" · ")}
                 onClick={() => onOpenSlot(row.event, row.index)}>{value}</button>
-            : value}</td>)}
+            : showPlan && onOpenCue && i === row.cells.length - 1
+              ? row.cues.map(cue => <div key={cue.index}>
+                <button type="button" className="staffing-person-link"
+                  onClick={() => onOpenCue(row.event, { role: row.roleName, label: cue.label, agendaItemId: cue.agendaItemId })}>
+                  {cue.label}
+                </button>
+              </div>) : value}</td>)}
         </tr>)}</tbody>
       </table>
     </div> : <div className="table-scroll"><table className="people-table">
