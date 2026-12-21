@@ -8,8 +8,10 @@ let language = "de";
 let dateTimeFormat = "DD.MM.YYYY HH:MM";
 let rejectPreference = false;
 const eventId = "00000000-0000-4000-8000-000000000002";
+const audioId = "00000000-0000-4000-8000-000000000003";
 let fileRequests = 0;
 let allowFiles = true;
+let hiddenRole = false;
 const department = { id: "00000000-0000-4000-8000-000000000001", location: "Test location", timeZone: "Europe/Zurich", role: "site_admin", enabledModules: [], permissions: [] };
 const menuPreferences = { order: [], hidden: [], hiddenSections: [], sections: [{ id: "custom", name: "Custom shortcuts", itemIds: ["duplicate-resource"] }], duplicates: [{ id: "duplicate-resource", targetId: "core:Resources" }] };
 window.fetch = async (input, options) => {
@@ -29,7 +31,7 @@ window.fetch = async (input, options) => {
   if (path === "/api/events" && location.hash.includes("/" + eventId)) return Response.json([{
     id: eventId, rosterRevision: allowFiles ? "1234567.123456" : undefined, canViewAttachments: allowFiles, title: "Linked service", eventDate: "2027-01-03", startTime: "10:00", endTime: "11:00",
     kind: "service", location: "Hall", assetIds: [], timePlan: [],
-    positions: [{ name: "Audio", contactId: "me", canRespond: true, responseStatus: "pending" }],
+    positions: [hiddenRole ? { name: "" } : { name: "Audio", staffingRoleId: audioId, contactId: "me", canRespond: true, responseStatus: "pending" }],
   }]);
   if (path === "/api/departments") return Response.json([department]);
   if (path === "/api/branding") return Response.json({ logoDataUrl: null });
@@ -110,21 +112,28 @@ try {
   for (const invalid of ["0/123", "41/123", "1/abc", "1/12.1234567", "1/1/2", "2/"]) {
     if (servicePlanLinkFromHash(position.replace("1/1234567.123456", invalid))) throw Error("Invalid position link accepted");
   }
+  const memberLink = position.replace("1234567.123456", "role-" + audioId);
+  const changedRole = memberLink.replace(audioId, eventId);
   const stale = position.replace("1234567.", "1234566.");
   const attachments = duty.replace("/duties/1", "/attachments");
-  for (const [hash, target, key, denied] of [
+  for (const [hash, target, key, denied, hidden] of [
     [duty, duty, "nav.events"],
     [duty.replace("/duties/1", ""), duty.replace("/duties/1", ""), "nav.events"],
     [position, position, "nav.events"],
     [stale, stale, "nav.events"],
     [position, position, "nav.events", true],
+    [memberLink, memberLink, "nav.events", true],
+    [changedRole, changedRole, "nav.events", true],
+    [memberLink, memberLink, "nav.events", true, true],
     [attachments, attachments, "nav.events"],
     [attachments, attachments, "nav.events", true],
     ["#services-events", "#services-events", "nav.events"],
     ["", "#resources", "nav.resources"],
   ]) {
     window.history.replaceState(null, "", window.location.pathname + (hash === duty ? "?source=mail" : "") + hash);
+    department.role = denied ? "member" : "site_admin";
     allowFiles = !denied;
+    hiddenRole = Boolean(hidden);
     root.render(<App key={"start-" + hash + denied} />);
     await waitFor(() => document.querySelector(".brand-location")?.textContent.includes(department.location));
     await waitFor(() => location.hash === target && navButtons(key).some(button => button.getAttribute("aria-current") === "page"))
@@ -151,15 +160,16 @@ try {
       const positionButton = [...document.querySelectorAll("#event-role-row-0 button")].find(el => el.textContent === "Copy position link");
       positionButton.click();
       await waitFor(() => copied !== original);
-      if (new URL(copied).hash !== position || new URL(copied).search) throw Error("Incorrect position link");
+      if (new URL(copied).hash !== memberLink || new URL(copied).search) throw Error("Incorrect position link");
       copied = original;
       fileButton().click();
       await waitFor(() => copied !== original);
       if (new URL(copied).hash !== attachments || new URL(copied).search || fileRequests) throw Error("Incorrect attachment link");
       copied = original;
     }
-    if (hash === position && !denied) await waitFor(() => document.activeElement.id === "event-role-row-0");
-    if (hash === stale || (hash === position && denied)) await waitFor(() => document.activeElement.id === "event-detail-roles" &&
+    if ((hash === memberLink && !hidden) || (hash === position && !denied)) await waitFor(() => document.activeElement.id === "event-role-row-0");
+    if (hidden && document.querySelector("#event-role-row-0")) throw Error("Hidden role exposed");
+    if (hidden || hash === stale || hash === changedRole || (hash === position && denied)) await waitFor(() => document.activeElement.id === "event-detail-roles" &&
       document.body.textContent.includes("The linked position could not be verified"));
     if (hash === attachments && !denied) {
       await waitFor(() => fileRequests === 1);

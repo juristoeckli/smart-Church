@@ -1,5 +1,6 @@
 const uuid = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
-const planHash = new RegExp("^#services-events/(" + uuid + ")/(" + uuid + ")(/positions(?:/[1-9][0-9]?/[0-9]{1,16}(?:[.][0-9]{1,6})?)?|/attachments|/duties(?:/[1-9][0-9]?(?:,[1-9][0-9]?){0,39})?)?$", "i");
+const roleIdPattern = new RegExp("^" + uuid + "$", "i");
+const planHash = new RegExp("^#services-events/(" + uuid + ")/(" + uuid + ")(/positions(?:/[1-9][0-9]?/(?:[0-9]{1,16}(?:[.][0-9]{1,6})?|role-" + uuid + "))?|/attachments|/duties(?:/[1-9][0-9]?(?:,[1-9][0-9]?){0,39})?)?$", "i");
 
 export function servicePlanLinkFromHash(hash: string) {
   const match = planHash.exec(hash);
@@ -11,7 +12,7 @@ export function servicePlanLinkFromHash(hash: string) {
   if (dutyNumbers && (dutyNumbers.some(number => number > 40) || new Set(dutyNumbers).size !== dutyNumbers.length)) return null;
   return { departmentId: match[1].toLowerCase(), eventId: match[2].toLowerCase(),
     ...(destination === "/positions" || position ? { openPositions: true } : {}),
-    ...(position ? { positionLink: { number: Number(position[2]), revision: position[3] } } : {}),
+    ...(position ? { positionLink: { number: Number(position[2]), ...(position[3].startsWith("role-") ? { roleId: position[3].slice(5) } : { revision: position[3] }) } } : {}),
     ...(destination === "/attachments" ? { openAttachments: true } : {}),
     ...(destination === "/duties" || dutyNumbers ? { openDuties: true } : {}),
     ...(dutyNumbers ? { dutyNumbers } : {}),
@@ -29,9 +30,17 @@ export function servicePlanLinkUrl(currentUrl: string, departmentId: string, eve
   return serviceEventUrl(currentUrl, departmentId, eventId, openAttachments ? "/attachments" : "");
 }
 
-export function servicePositionLinkUrl(currentUrl: string, departmentId: string, eventId: string, number: number, revision?: string) {
-  const valid = Number.isInteger(number) && number >= 1 && number <= 40 && revision && /^[0-9]{1,16}(?:[.][0-9]{1,6})?$/.test(revision);
-  return serviceEventUrl(currentUrl, departmentId, eventId, valid ? `/positions/${number}/${revision}` : "/positions");
+export function visiblePositionRoleId(position?: { name: string; staffingRoleId?: string | null }) {
+  return position?.name && position.staffingRoleId && roleIdPattern.test(position.staffingRoleId)
+    ? position.staffingRoleId.toLowerCase() : undefined;
+}
+
+export function servicePositionLinkUrl(currentUrl: string, departmentId: string, eventId: string, number: number, revision?: string, roleId?: string) {
+  const reference = roleId && roleIdPattern.test(roleId)
+    ? "role-" + roleId.toLowerCase()
+    : revision && /^[0-9]{1,16}(?:[.][0-9]{1,6})?$/.test(revision) ? revision : undefined;
+  const valid = Number.isInteger(number) && number >= 1 && number <= 40 && reference;
+  return serviceEventUrl(currentUrl, departmentId, eventId, valid ? `/positions/${number}/${reference}` : "/positions");
 }
 
 export function serviceDutyLinkUrl(currentUrl: string, departmentId: string, eventId: string, target?: number | number[]) {
