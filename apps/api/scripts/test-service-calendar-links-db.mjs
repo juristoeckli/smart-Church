@@ -259,14 +259,14 @@ try {
       VALUES (gen_random_uuid(),$1,$2,'Private mismatch','2026-12-15 09:30','2026-12-15 10:00',$3)`,[dept,privateId,savedEvent]);
     assert.deepEqual(await issues(), []);
     await db.query("UPDATE church_calendar_appointments SET ends_at=ends_at+interval '10 minutes' WHERE id=$1",[appointment]);
-    assert.deepEqual(await issues(), [{eventId:savedEvent,issues:["time"]}]);
+    assert.deepEqual(await issues(), [{eventId:savedEvent,calendarId:publicId,kind:"time",tags:[]}]);
     await db.query("UPDATE church_calendar_appointments SET ends_at=ends_at-interval '10 minutes' WHERE id=$1",[appointment]);
     const extra=await create({requireUnlinkedCalendar:false,title:"Separate rehearsal"});
     assert.equal(extra.statusCode,201,extra.body);
     await db.query("UPDATE service_events SET event_date=event_date+1 WHERE id=$1",[savedEvent]);
-    assert.deepEqual(await issues(), [{eventId:savedEvent,issues:["date"]}]);
+    assert.deepEqual(await issues(), [{eventId:savedEvent,calendarId:publicId,kind:"date",tags:[]}]);
     await db.query("UPDATE service_events SET cancelled_at=now() WHERE id=$1",[savedEvent]);
-    assert.deepEqual(await issues(), [{eventId:savedEvent,issues:["cancelled"]}]);
+    assert.deepEqual(await issues(), [{eventId:savedEvent,calendarId:publicId,kind:"cancelled",tags:[]}]);
     await db.query("UPDATE service_events SET event_date=event_date-1,cancelled_at=NULL WHERE id=$1",[savedEvent]);
     await db.query("UPDATE church_calendar_appointments SET archived_at=now() WHERE linked_event_id=$1",[savedEvent]);
     const replacement=await create({});

@@ -136,14 +136,13 @@ function scheduleIssue(row: ServiceEventCalendarLink) {
 export function buildServiceEventCalendarIndex(occurrences: readonly ServiceEventCalendarLink[]) {
   const calendarNames = new Map<string, string>();
   const links = new Map<string, { eventId: string; calendarId: string; tags: Map<string, string> }>();
-  const scheduleIssues = new Map<string, Set<string>>();
+  const scheduleIssues = new Map<string, { eventId: string; calendarId: string; kind: string; tags: string[] }>();
   for (const row of occurrences) {
     const { eventId, calendarId, calendarName, tags } = row;
     const issue = scheduleIssue(row);
     if (issue) {
-      const issues = scheduleIssues.get(eventId) ?? new Set<string>();
-      issues.add(issue);
-      scheduleIssues.set(eventId, issues);
+      const labels = Array.isArray(tags) ? tags.filter((tag): tag is string => typeof tag === "string").sort() : [];
+      scheduleIssues.set(JSON.stringify([eventId, calendarId, issue, labels]), { eventId, calendarId, kind: issue, tags: labels });
     }
     calendarNames.set(calendarId, calendarName);
     const key = eventId + ":" + calendarId;
@@ -159,7 +158,7 @@ export function buildServiceEventCalendarIndex(occurrences: readonly ServiceEven
     links.set(key, link);
   }
   return {
-    scheduleIssues: Array.from(scheduleIssues, ([eventId, issues]) => ({ eventId, issues: [...issues] })),
+    scheduleIssues: [...scheduleIssues.values()],
     calendars: Array.from(calendarNames, ([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
     links: Array.from(links.values(), ({ eventId, calendarId, tags }) => ({
       eventId, calendarId, tags: [...tags.values()].sort((a, b) => a.localeCompare(b)),

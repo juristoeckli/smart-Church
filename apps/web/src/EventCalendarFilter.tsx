@@ -5,12 +5,13 @@ import { dutyLabels } from "./modules/church-calendar/duty-labels";
 
 type Calendar = { id: string; name: string };
 type CalendarLink = { eventId: string; calendarId: string; tags?: string[] };
+type ScheduleIssue = { eventId: string; calendarId: string; kind: string; tags: string[] };
 type TagIndex = { label: string; calendarEvents: Map<string, Set<string>> };
 export type EventCalendarIndex = {
   calendars: Calendar[];
   eventsByCalendar: ReadonlyMap<string, ReadonlySet<string>>;
   linkedEvents: ReadonlySet<string>;
-  issues?: Map<string, Set<string>>;
+  issues?: ScheduleIssue[];
   tags: ReadonlyMap<string, TagIndex>;
 };
 
@@ -28,7 +29,7 @@ export function useEventCalendarIndex(departmentId: string, enabled: boolean, re
         });
         if (!response.ok) throw new Error();
         const { calendars, links, scheduleIssues } = await response.json() as {
-          calendars: Calendar[]; links: CalendarLink[]; scheduleIssues?: { eventId: string; issues: string[] }[];
+          calendars: Calendar[]; links: CalendarLink[]; scheduleIssues?: ScheduleIssue[];
         };
         const eventsByCalendar = new Map(calendars.map(calendar => [calendar.id, new Set<string>()]));
         const linkedEvents = new Set<string>();
@@ -48,16 +49,7 @@ export function useEventCalendarIndex(departmentId: string, enabled: boolean, re
             tags.set(key, tag);
           }
         }
-        const issues = new Map<string, Set<string>>();
-        for (const entry of scheduleIssues ?? []) {
-          if (!linkedEvents.has(entry.eventId)) continue;
-          for (const kind of entry.issues) {
-            if (!["date", "time", "cancelled"].includes(kind)) continue;
-            const key = "schedule:" + kind;
-            if (!issues.has(key)) issues.set(key, new Set());
-            issues.get(key)!.add(entry.eventId);
-          }
-        }
+        const issues = (scheduleIssues ?? []).filter(entry => eventsByCalendar.get(entry.calendarId)?.has(entry.eventId));
         if (!controller.signal.aborted) setResult({ departmentId, index: { calendars, eventsByCalendar, linkedEvents, tags, issues } });
       } catch {
         if (!controller.signal.aborted) setResult({ departmentId });
@@ -72,7 +64,6 @@ export function useEventCalendarIndex(departmentId: string, enabled: boolean, re
 
 export function eventMatchesCalendar(index: EventCalendarIndex | undefined, filter: string, eventId: string) {
   if (!index || !filter) return true;
-  if (filter.startsWith("schedule:")) return index.issues?.get(filter)?.has(eventId) ?? false;
   if (filter === noVisibleCalendar) return !index.linkedEvents.has(eventId);
   return index.eventsByCalendar.get(filter)?.has(eventId) ?? true;
 }
@@ -140,6 +131,36 @@ export function AppointmentTagFilter({ index, calendar, value, onChange, require
   </details>;
 }
 
+export function scopedScheduleIssues(index: EventCalendarIndex | undefined, calendar: string, tags: ReadonlySet<string>, requireAll: boolean) {
+  const matches = new Map<string, Set<string>>();
+  const selected = [...tags].filter(tag => index?.tags.has(tag));
+  for (const issue of index?.issues ?? []) {
+    if (calendar && issue.calendarId !== calendar) continue;
+    if (selected.length) {
+      const labels = new Set(issue.tags.map(tag => tag.trim().normalize("NFC").toLowerCase()));
+      if (requireAll ? !selected.every(tag => labels.has(tag)) : !selected.some(tag => labels.has(tag))) continue;
+    }
+    for (const key of issue.kind === "cancelled" ? [issue.kind] : [issue.kind, "changed"]) {
+      if (!matches.has(key)) matches.set(key, new Set());
+      matches.get(key)!.add(issue.eventId);
+    }
+  }
+  return matches;
+}
+
+export function ServiceScheduleFilter({ matches, value, onChange }: {
+  matches: Map<string, Set<string>>; value: string; onChange: (value: string) => void;
+}) {
+  const labels = dutyLabels[getActiveLanguage()];
+  return <label className="event-role-category-filter">{labels.scheduleLabel}
+    <select value={value} onChange={event => onChange(event.currentTarget.value)}>
+      <option value="">{labels.scheduleOptions.all}</option>
+      {(["changed", "date", "time", "cancelled"] as const).map(kind =>
+        <option key={kind} value={kind}>{labels.scheduleOptions[kind]} ({matches.get(kind)?.size ?? 0})</option>)}
+    </select>
+  </label>;
+}
+
 export function EventCalendarFilter({ index, value, onChange, songUsage = false }: {
   index?: EventCalendarIndex;
   value: string;
@@ -147,19 +168,12 @@ export function EventCalendarFilter({ index, value, onChange, songUsage = false 
   songUsage?: boolean;
 }) {
   if (!index?.calendars.length) return null;
-  const labels = dutyLabels[getActiveLanguage()];
-  const selected = value === noVisibleCalendar || index.eventsByCalendar.has(value) || value.startsWith("schedule:") ? value : "";
+  const selected = value === noVisibleCalendar || index.eventsByCalendar.has(value) ? value : "";
   return <label className={songUsage ? undefined : "event-role-category-filter"}>
     {translate(songUsage ? "events.songUsageCalendar" : "events.eventCalendarFilter")}
     <select value={selected} onChange={event => onChange(event.currentTarget.value)}>
       <option value="">{translate("events.calendarFilterAll")}</option>
       {index.calendars.map(calendar => <option key={calendar.id} value={calendar.id}>{calendar.name}</option>)}
-      {!songUsage && (index.issues?.size || selected.startsWith("schedule:")) ? <optgroup label={labels.scheduleLabel}>
-        {(["date", "time", "cancelled"] as const).map(kind => {
-          const key = "schedule:" + kind;
-          return <option key={key} value={key}>{labels.scheduleOptions[kind]} ({index.issues?.get(key)?.size ?? 0})</option>;
-        })}
-      </optgroup> : null}
       <option value={noVisibleCalendar}>{translate("events.calendarFilterUnlinked")}</option>
     </select>
   </label>;

@@ -47,7 +47,7 @@ import { EventSongSequence } from "./EventSongSequence";
 import { EventAgendaGroupNotes, type AgendaNavigator } from "./EventAgendaGroupNotes";
 import { EventCalendarCreate } from "./EventCalendarCreate";
 import { EventListCalendarLinks, ServiceEventCalendarLinks } from "./ServiceEventCalendarLinks";
-import { scopedTags, AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, useEventCalendarIndex } from "./EventCalendarFilter";
+import { scopedScheduleIssues, ServiceScheduleFilter, scopedTags, AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, useEventCalendarIndex } from "./EventCalendarFilter";
 import { canEmailAssignedStaff, pendingStaffIndexes, ServiceStaffEmail } from "./ServiceStaffEmail";
 import { EventFactSelectionFields, useEventFactDefinitions } from "./EventFactSelectionFields";
 import { applyServiceEventDefaults } from "./ServiceEventDefaultsFields";
@@ -1280,6 +1280,9 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const range = useMemo(() => customRange ?? schedulePeriod(today, "month"), [customRange, today]);
   const { ids: reviewIds, control: reviewControl, refresh: refreshReviews, active: reviewActive, clear: clearReview } = useSongReviewFilter(
     canManage && scheduleView === "list" && eventsDepartmentId === departmentId ? departmentId : "", events, () => setFilter("all"));
+  const [scheduleIssue, setScheduleIssue] = useState("");
+  const issueMatches = useMemo(() => scopedScheduleIssues(calendarIndex, calendarFilter, appointmentTags, requireAllTags),
+    [calendarIndex, calendarFilter, appointmentTags, requireAllTags]);
   const linkedCalendarLabels = useMemo(() => {
     const labels = new Map<string, string[]>();
     if (!calendarIndex || eventsDepartmentId !== departmentId) return labels;
@@ -1317,11 +1320,11 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           return [item.title, servicePlanSongDetails(song, planArrangement(song, version), version, getActiveLanguage())];
         }),
       ]);
-      return matchesFilter && matchesQuery && eventMatchesCalendar(calendarIndex, calendarFilter, event.id)
+      return matchesFilter && matchesQuery && (!scheduleIssue || !!issueMatches.get(scheduleIssue)?.has(event.id)) && eventMatchesCalendar(calendarIndex, calendarFilter, event.id)
         && eventMatchesAppointmentTags(calendarIndex, calendarFilter, appointmentTags, event.id, requireAllTags);
     });
     return scheduleView !== "attendance" && filter === "past" ? filtered.reverse() : filtered;
-  }, [activeStatus, reviewIds, events, staffNames, filter, range, query, scheduleView, today, calendarIndex, calendarFilter, appointmentTags, requireAllTags, linkedCalendarLabels, searchSongs]);
+  }, [activeStatus, reviewIds, events, staffNames, filter, range, query, scheduleView, today, calendarIndex, calendarFilter, appointmentTags, requireAllTags, linkedCalendarLabels, searchSongs, scheduleIssue, issueMatches]);
   const staffingCategories = new Map(staffingCategoryDirectory.categories.map(category => [category.key, category]));
   const assignedCategoryNames = useMemo(() => {
     const names = new Map<string, string>();
@@ -1469,7 +1472,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   useEffect(() => setResponsibleFilter(""), [departmentId]);
   const comparisonAvailable = scheduleView === "list" || scheduleView === "roster" || (canManage && scheduleView === "month");
   const comparingStaffing = comparisonAvailable && staffingComparison.onlyMarked;
-  const hasScheduleFilters = Boolean(query || calendarFilter || appointmentTags.size || reviewActive || eventStatus ||
+  const hasScheduleFilters = Boolean(query || calendarFilter || scheduleIssue || appointmentTags.size || reviewActive || eventStatus ||
     roleCategoryFilter || exactRole || responsibleFilter || staffingFilter !== "all" || staffingComparison.onlyMarked);
   const scheduleUi = {
     en: { personal: "My duties & availability", manage: "Manage events & staffing", filters: "More filters", active: "Filters active", tools: "Staffing tools", details: "Details", edit: "Edit event", remove: "Delete event", staffing: "Staffing", agenda: "Agenda & resources", mine: "My assignments", requested: "My pending requests", all: "All events", assigned: "assigned" },
@@ -1480,6 +1483,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   function clearScheduleFilters() {
     setQuery("");
     setCalendarFilter("");
+    setScheduleIssue("");
     setAppointmentTags(new Set()); setRequireAllTags(false);
     clearReview();
     setEventStatus("");
@@ -2638,6 +2642,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
               setCalendarFilter(next);
               setAppointmentTags(current => scopedTags(calendarIndex, next, current));
             }} />
+                {(calendarIndex?.issues?.length || scheduleIssue) ? <ServiceScheduleFilter matches={issueMatches} value={scheduleIssue} onChange={setScheduleIssue} /> : null}
                 <AppointmentTagFilter index={calendarIndex} calendar={calendarFilter} value={appointmentTags} onChange={setAppointmentTags} requireAll={requireAllTags} setRequireAll={setRequireAllTags} />
                 {calendarIndexFailed && <span role="status">{translate("events.calendarFilterUnavailable")}</span>}
                 {roleView && roleOptions.size > 0 && <label className="event-role-category-filter">

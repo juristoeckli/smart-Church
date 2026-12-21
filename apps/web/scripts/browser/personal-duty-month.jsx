@@ -25,7 +25,11 @@ window.fetch = async (url, options) => {
   }
   if (url === "/api/events/staffing-roles") return Response.json({ roles: [{ id: "audio", category: "Tech", name: "Audio" }] });
   if (url.endsWith("/service-events/calendar-index")) return Response.json({
-    scheduleIssues: [{ eventId: "current", issues: ["time","time"] }, { eventId: "hidden", issues: ["time"] }],
+    scheduleIssues: [
+      { eventId: "current", calendarId: "church", kind: "time", tags: ["Choir"] },
+      { eventId: "current", calendarId: "church", kind: "time", tags: ["Célébration"] },
+      { eventId: "parallel", calendarId: "other", kind: "date", tags: ["Célébration"] },
+      { eventId: "hidden", calendarId: "church", kind: "time", tags: [] }],
     calendars: [{ id: "church", name: "Community" }, { id: "other", name: "Not linked" }],
     links: [{ eventId: "current", calendarId: "church", tags: ["Célébration", "Choir"] },
       { eventId: "parallel", calendarId: "church", tags: ["Choir"] },
@@ -98,13 +102,16 @@ async function test() {
     search.dispatchEvent(new Event("input", { bubbles: true }));
   }
   const calendars = (await waitFor(() => document.querySelector('option[value="church"]'))).closest("select");
-  calendars.value = "schedule:time";
-  calendars.dispatchEvent(new Event("change", { bubbles: true }));
+  const schedule = document.querySelector('option[value="changed"]').closest("select");
+  const review = value => {
+    schedule.value = value;
+    schedule.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  review("time");
   await waitFor(() => document.querySelectorAll(".schedule-calendar-event").length === 1);
-  if (!calendars.selectedOptions[0].textContent.endsWith("(1)") || !document.querySelector(".schedule-calendar-event").textContent.includes("Gathering"))
+  if (!schedule.selectedOptions[0].textContent.endsWith("(1)") || !document.querySelector(".schedule-calendar-event").textContent.includes("Gathering"))
     throw Error("Wrong service schedule review");
-  calendars.value = "";
-  calendars.dispatchEvent(new Event("change", { bubbles: true }));
+  review("");
   await waitFor(() => document.querySelectorAll(".schedule-calendar-event").length > 1);
   const tagFilter = document.querySelector(".event-tag-filter");
   const tag = name => [...tagFilter.querySelectorAll("label")].find(el => el.textContent.includes(name))?.querySelector("input");
@@ -114,6 +121,11 @@ async function test() {
   const allTags = await waitFor(() => tagFilter.querySelector(".appointment-tags-all"));
   if (document.querySelectorAll(".schedule-calendar-event").length !== 2) throw Error("Any tag lost events");
   allTags.click();
+  await waitFor(() => document.querySelectorAll(".schedule-calendar-event").length === 1);
+  review("changed");
+  await waitFor(() => !document.querySelector(".schedule-calendar-event"));
+  if (!schedule.selectedOptions[0].textContent.endsWith("(0)")) throw Error("Combined tags from different appointments");
+  review("");
   await waitFor(() => document.querySelectorAll(".schedule-calendar-event").length === 1);
   tagFilter.querySelector("button").click();
   await waitFor(() => !tag("Choir").checked);
