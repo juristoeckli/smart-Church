@@ -57,7 +57,7 @@ export function responsiblePeople(event: ServiceEvent, directory: ReadonlyMap<st
   return people;
 }
 
-function isStaffingPlaceholder(value?: string) {
+export function isStaffingPlaceholder(value?: string) {
   return value === "Name hidden in ChurchTools" || value === "Assigned in ChurchTools (name unavailable)";
 }
 

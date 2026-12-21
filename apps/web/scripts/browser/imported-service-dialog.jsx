@@ -35,7 +35,11 @@ window.fetch = async (url, options) => {
     writes++;
     if (url.endsWith("/service/staffing/reviewed") && options.method === "POST" &&
         options.headers["x-staffing-revision"] === "a".repeat(64) && options.headers["x-department-id"] === "site") {
-      saved = event;
+      saved = { ...event, positions: [...event.positions,
+        { name: "Audio", responseStatus: "declined", sourceAssigneeName: "Declined Example" },
+        { name: "Band", sourceAssigneeName: "Name hidden in ChurchTools", contactId: "private" },
+        { name: "Video", sourceAssigneeName: "Assigned in ChurchTools (name unavailable)" }
+      ] };
       return Response.json({ imported: 5, sourcePositions: 5, savedPositions: 5 });
     }
     return Response.json({}, { status: 400 });
@@ -98,6 +102,18 @@ async function check() {
       throw Error("Missing imported assignment " + slot.name + " " + row?.innerText);
     return row;
   });
+  const header = document.querySelector(".event-details-grid");
+  if (header.querySelectorAll(".event-team-highlight button").length !== 4 || /Declined Example|Name hidden|unavailable|private/.test(header.innerText))
+    throw Error("Unavailable or declined duty in header");
+  if (!header.innerText.includes("Alex Example") || header.querySelectorAll(".event-team-highlight").length !== 4)
+    throw Error("Missing service header assignments " + header.innerText);
+  for (const [index, slot] of event.positions.entries()) {
+    if (!index) continue;
+    const shortcut = [...header.querySelectorAll(".event-team-highlight button")].find(el => el.innerText.includes(slot.sourceAssigneeName));
+    if (!shortcut) throw Error("Missing header assignment " + slot.name);
+    shortcut.click();
+    if (document.activeElement !== roster[index]) throw Error("Wrong role target " + slot.name);
+  }
   compare.click();
   const jump = await waitFor(() => button("Open position #1"));
   jump.focus();

@@ -10,6 +10,8 @@ Notes follow a saved role when the roster is reordered. Smart-Church matches the
 
 ## Find missing teams in imported services
 
+The service details header shows visible audio, video, music and hosting assignments alongside the pastor or preacher. Select a team member’s name to jump to the exact roster position. Pending requests are labelled. Declined and concealed assignments stay out of the highlights.
+
 Choose **ChurchTools teams awaiting confirmation** to find a visible pending request with no visible acceptance in the same team. A named assignment without a response status does not count as a confirmation. Hidden names are excluded. Check teams to narrow the list, mark matching services or export a CSV without volunteer names.
 
 Select **ChurchTools services missing any team** and open **Teams without visible assignments** to see a count per team and one line per matching service. Open a service from its date and title or download the summary as a CSV without volunteer names. The summary distinguishes an absent role from a vacancy, a declined assignment, a hidden name or an unavailable name. Several reasons can appear for the same team. A hidden name does not mean the role is vacant. Choose a reason to narrow the summary and its CSV. Check multiple teams to find services missing every selected team. For example, check **Pastor or preacher** and **Audio** to find services missing both. A selected reason must apply to each checked team. **Clear team filters** keeps the reason filter. **Mark matching services** adds the matching events to the current selection without clearing earlier marks. The schedule outside the summary keeps its own filters. The review checks five common teams. It does not assume every service needs them all.
