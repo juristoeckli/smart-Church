@@ -1596,7 +1596,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         context.realtime.publish("module:church-calendar:changed", departmentId, { action: "registration-groups-generated" });
         context.realtime.publish("core:groups:changed", departmentId, { action: "registration-group-created" });
       }
-      return { created, alreadyLinked, skippedCancelled, skippedInternal, throughDate };
+      return { created, alreadyLinked, skippedCancelled, skippedInternal, throughDate,
+        generated: eligible.map(({ original, startsAt }, index) => ({ original, startsAt, groupId: createdGroupIds[index] })) };
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
   });

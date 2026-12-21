@@ -634,7 +634,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const appointmentForm = useRef({ scope: visibilityScope });
   if (appointmentForm.current.scope !== visibilityScope) appointmentForm.current = { scope: visibilityScope };
   const saveIssue = appointmentSaveIssue?.form === appointmentForm.current ? appointmentSaveIssue : undefined;
-  const [signupGenerationFeedback, setSignupGenerationFeedback] = useState<{ form: { scope: string }; message: string; error?: boolean }>();
+  type GeneratedSignup = { original: string; startsAt: string; groupId: string };
+  const [signupGenerationFeedback, setSignupGenerationFeedback] = useState<{ form: { scope: string }; message: string; error?: boolean; generated?: GeneratedSignup[] }>();
   const signupFeedback = signupGenerationFeedback?.form === appointmentForm.current ? signupGenerationFeedback : undefined;
   function resetAppointmentSaveIssue() {
     appointmentForm.current = { scope: visibilityScope };
@@ -1251,10 +1252,16 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     setSignupGenerationFeedback(undefined);
     setBusy(true); setError(""); setNotice("");
     try {
-      const result = await api<{ created: number; alreadyLinked: number; skippedCancelled: number; skippedInternal?: number }>(`/api/modules/church-calendar/appointments/${editing.appointmentId}/registration-groups`, { method: "POST", headers: mutationHeaders, body: JSON.stringify({ throughDate: registrationThrough, templateGroupId: registrationTemplateId || undefined }) });
+      const result = await api<{ created: number; alreadyLinked: number; skippedCancelled: number; skippedInternal?: number; generated?: GeneratedSignup[] }>(`/api/modules/church-calendar/appointments/${editing.appointmentId}/registration-groups`, { method: "POST", headers: mutationHeaders, body: JSON.stringify({ throughDate: registrationThrough, templateGroupId: registrationTemplateId || undefined }) });
       if (appointmentForm.current === form) {
         const message = signupGenerationNotice(language, result);
-        setSignupGenerationFeedback({ form, message });
+        setSignupGenerationFeedback({ form, message, generated: result.generated });
+        const selected = editing.originalOccurrenceStartAt ?? editing.occurrenceStartAt;
+        const group = result.generated?.find(item => item.original === (selected.length === 16 ? selected + ":00" : selected));
+        if (group) {
+          setEditing(current => current && ({ ...current, signupGroupId: group.groupId, signupGroupName: "Draft registration group", signupToken: undefined }));
+          setDraft(current => current.signupGroupId ? current : { ...current, signupGroupId: group.groupId });
+        }
         setNotice(message);
       }
       if (appointmentForm.current.scope === form.scope) await load();
@@ -2049,6 +2056,14 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         language={language} disabled={busy} onChange={setRegistrationTemplateId} />
       <div><label>Generate through<input type="date" min={editing.seriesStartsAt.slice(0,10)} max={(() => { const date = new Date(`${editing.seriesStartsAt.slice(0,10)}T00:00:00`); date.setFullYear(date.getFullYear() + 5); return dateInput(date); })()} value={registrationThrough} onChange={(event) => setRegistrationThrough(event.target.value)} /></label><button type="button" className="button button-secondary" onClick={() => void generateRegistrationGroups()} disabled={!registrationThrough || busy}><Plus size={14} /> Generate groups</button></div><small>Creates an unpublished group for each occurrence through this date. Signup starts disabled. Up to 500 occurrences are processed.</small>
       {signupFeedback && <small role={signupFeedback.error ? "alert" : "status"}>{signupFeedback.message}</small>}
+      {signupFeedback?.generated?.length ? <details open={signupFeedback.generated.length === 1}>
+        <summary>Draft registration groups ({signupFeedback.generated.length})</summary>
+        <ul>{signupFeedback.generated.map(group => <li key={group.groupId}>
+          {group.startsAt.replace("T"," ").slice(0,16)}{" "}
+          {onNavigateEntity && <button type="button" className="church-calendar-event-link"
+            onClick={() => onNavigateEntity("group", group.groupId)}>Open registration group</button>}
+        </li>)}</ul>
+      </details> : null}
       </div>}</div><div data-appointment-section="Events" style={sectionStyle("Events")}>{editing?.recurrence && canManageEvents && <div className="church-calendar-extra-date wide"><strong>Generate service events from a template</strong>
       {generatedServices.length > 0 && <details open={generatedServices.length === 1}>
         <summary>Created services ({generatedServices.length})</summary>

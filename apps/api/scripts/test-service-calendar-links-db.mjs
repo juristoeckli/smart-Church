@@ -202,17 +202,18 @@ try {
   const savedEvent=randomUUID();
   await db.query("INSERT INTO service_events(id,department_id,event_date,title,start_time,end_time,location) VALUES ($1,$2,'2026-12-13','Saved service','10:00','11:15','Hall')",[savedEvent,dept]);
   let writable=false;
+  let manageGroups = false;
   const calendarApp = Fastify();
   const published = [];
   registerModuleRoutes(calendarApp,{
     pool:{ query:db.query.bind(db), connect:async()=>({
-      query:(sql,args)=>db.query(commands[sql] ?? sql,args), release() {},
+      query:(sql,args)=>db.query(commands[sql] ?? (sql.includes("to_regclass('public.group_join_requests')") ? sql.replaceAll("to_regclass('public.","to_regclass('pg_temp.") : sql),args), release() {},
     }) },
     isDatabaseReady:()=>true, validateMutation:()=>true, lockDepartmentForWrite:async()=>writable, replication:{ register() {} },
     realtime:{ publish:(...args)=>published.push(args) },
     resolveDepartmentId:async req=>{
       req.authenticatedUser={id:viewer};
-      req.activeDepartmentPermissions=["events_manage"];
+      req.activeDepartmentPermissions=manageGroups ? ["events_manage","groups_manage"] : ["events_manage"];
       return dept;
     },
   });
@@ -381,6 +382,24 @@ try {
     assert.deepEqual((await db.query("SELECT event_date::text,positions->0->>'name' AS role FROM service_events WHERE recurrence_id=$1",[seriesId])).rows,
       [{event_date:"2026-12-04",role:"Audio"}]);
     console.log("PASS single occurrence generation, moved dates, extra dates, cancellations, repeat and bulk preview");
+    await db.query(`ALTER TABLE church_groups ADD description text, ADD starts_on date, ADD ends_on date;
+      CREATE TEMP TABLE group_join_requests(id uuid)`);
+    const signupGroups=()=>calendarApp.inject({method:"POST",url:base+"appointments/"+seriesId+"/registration-groups",payload:{throughDate:"2026-12-03"}});
+    assert.equal((await signupGroups()).statusCode,403);
+    manageGroups=true;
+    const groupsResult=await signupGroups();
+    assert.equal(groupsResult.statusCode,200,groupsResult.body);
+    const drafts=groupsResult.json().generated;
+    assert.equal(drafts.length,3);
+    assert.equal(groupsResult.json().skippedCancelled,1);
+    const movedGroup=drafts.find(group=>group.original===selected);
+    assert.equal(movedGroup.startsAt,"2026-12-04T12:00:00");
+    const savedGroups=await db.query(`SELECT g.status,g.public_signup_enabled,g.starts_on::text,e.overrides->>'linkedEventId' AS service
+      FROM church_groups g JOIN church_calendar_appointment_exceptions e ON e.overrides->>'signupGroupId'=g.id::text
+      WHERE e.appointment_id=$1 AND g.id=$2`,[seriesId,movedGroup.groupId]);
+    assert.deepEqual(savedGroups.rows,[{status:"draft",public_signup_enabled:false,starts_on:"2026-12-04",service:storedId}]);
+    assert.deepEqual((await signupGroups()).json().generated,[]);
+    console.log("PASS registration draft links, permission, moved date, disabled signup and existing service preservation");
   } finally { await calendarApp.close(); }
 } finally {
   await db.query("ROLLBACK");

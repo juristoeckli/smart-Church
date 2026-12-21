@@ -271,12 +271,15 @@ async function test() {
       ]
     }]);
     if (url.endsWith("/calendars")) return Response.json([{id:"public",name:"Community",scope:"community",color:"#112233",canManage:true,defaultServicePlanTemplateId:"plan"}]);
-    if (url.endsWith("/choices")) return Response.json({groups:[],signupGroups:[],events:[],resourceBookings:[],canSelectPeople:false,
+    if (url.endsWith("/choices")) return Response.json({groups:[],signupGroupsAvailable:true,signupGroups:[],events:[],resourceBookings:[],canSelectPeople:false,
       servicePlanTemplates:[{id:"plan",name:"Sunday",positions:[{name:"Audio"}]}]});
     if (url.includes("/appointments?")) return Response.json([{appointmentId:"series",calendarId:"public",calendarScope:"community",
       signupToken:"registration-example",signupGroupName:"Sunday signup",calendarName:"Community",calendarColor:"#112233",title:"Moved worship",originalOccurrenceStartAt:original,occurrenceStartAt:moved,
       occurrenceEndAt:end,seriesStartsAt:original,seriesEndsAt:end,startsAt:moved,endsAt:end,displayStartsAt:moved,displayEndsAt:end,
       recurrence:{frequency:"daily",interval:1},timeZone:"UTC",canManage:true,tags:[],resourceBookingIds:[],resourceBookings:[],description:"",place:"Hall",url:"",subtitle:""}]);
+    if (url.endsWith("/appointments/series/registration-groups")) return Response.json({
+      created:1,alreadyLinked:0,skippedCancelled:1,skippedInternal:0,generated:[{original,startsAt:moved,groupId:"draft-group"}]
+    });
     if (url.endsWith("/appointments/series/service-events")) {
       const body = JSON.parse(options.body);
       generation.push(body);
@@ -342,6 +345,16 @@ async function test() {
   if (!editorTeam.open) throw Error("Staffing view lost on section switch");
   createdLink().click();
   if (navigation.join() !== "event,new-service") throw Error("Unexpected generated service link");
+  await switchTo("Registration");
+  const generateGroups = () => findButton("Generate groups");
+  await waitFor(()=>generateGroups() && !generateGroups().disabled);
+  generateGroups().click();
+  const draftLink = () => [...document.querySelectorAll("summary")].find(s=>s.textContent.includes("Draft registration groups (1)"))?.parentElement;
+  await waitFor(()=>draftLink()?.textContent.includes(day + " 11:00"));
+  if (![...document.querySelectorAll("select")].some(field=>field.value==="draft-group") || signup())
+    throw Error("Draft signup group missing or published");
+  draftLink().querySelector("button").click();
+  if (navigation.join() !== "group,draft-group") throw Error("Wrong draft group link");
   root.unmount();
   document.body.textContent = "PASS calendar service team";
 }
