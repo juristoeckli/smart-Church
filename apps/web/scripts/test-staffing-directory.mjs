@@ -28,6 +28,23 @@ assert.deepEqual(rotationSelection(rotationChoices, new Set(["long"])), {
   selected: new Set(["long"]), blocked: new Set(["eve", "declined", "target"]),
 });
 assert.equal(rotationSelection(rotationChoices, new Set()).blocked.size, 0);
+const choice = (id, startTime, endTime, declined = false) => ({
+  event: {...midnightTarget, id, startTime, endTime}, declined
+});
+const equivalentCoverage = [
+  choice("short-decline", "09:00", "09:30", true),
+  choice("open", "09:00", "10:00"),
+  choice("next", "10:00", "11:00"),
+];
+assert.deepEqual(rotationSelection(equivalentCoverage).selected, new Set(["open","next"]));
+assert.deepEqual(rotationSelection(equivalentCoverage, new Set(["short-decline","next"])).selected,
+  new Set(["short-decline","next"]));
+assert.deepEqual(rotationSelection([...equivalentCoverage, choice("extra", "09:30", "10:00")]).selected,
+  new Set(["short-decline","extra","next"]));
+assert.deepEqual(rotationSelection([
+  choice("vacancy-first", "09:00", "09:10"), choice("decline-second", "09:10", "09:30", true),
+  choice("vacancy-second", "09:15", "09:45"), choice("last", "09:45", "10:00")
+]).selected, new Set(["vacancy-first","vacancy-second","last"]));
 
 const acceptedSlot = { name: "Ton", sourceResponseStatus: "accepted", sourceAssigneeName: "Test" };
 const pendingSlot = { name: "Bild", contactId: "pending", responseStatus: "pending" };

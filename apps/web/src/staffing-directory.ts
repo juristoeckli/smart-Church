@@ -330,14 +330,27 @@ export function rotationSelection(items: readonly { event: ServiceEvent; decline
     const [start, end] = eventWindow(event);
     return { id: event.id, start, end, declined };
   }).sort((a, b) => a.end - b.end || Number(a.declined) - Number(b.declined) || a.start - b.start);
-  // Earliest finish leaves the most room for subsequent services.
-  const selected = new Set<string>();
-  let until = -Infinity;
-  for (const item of windows) {
-    if ((chosen && !chosen.has(item.id)) || item.start < until || !(item.end > item.start)) continue;
-    selected.add(item.id);
-    until = item.end;
+  // Maximize compatible services first, then minimize replacements across the whole rotation.
+  const candidates = windows.filter(item => item.end > item.start && (!chosen || chosen.has(item.id)));
+  type Plan = { count: number; replacements: number; last?: { id: string; previous: Plan } };
+  const best: Plan[] = [{count: 0, replacements: 0}];
+  for (const [index, item] of candidates.entries()) {
+    // Find the largest prefix ending before or at this service's start.
+    let low = 0, high = index;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (candidates[mid].end <= item.start) low = mid + 1;
+      else high = mid;
+    }
+    const previous = best[low];
+    const count = previous.count + 1;
+    const replacements = previous.replacements + Number(item.declined);
+    const skip = best[index];
+    best.push(count > skip.count || (count === skip.count && replacements < skip.replacements)
+      ? { count, replacements, last: { id: item.id, previous } } : skip);
   }
+  const selected = new Set<string>();
+  for (let plan = best[candidates.length]; plan.last; plan = plan.last.previous) selected.add(plan.last.id);
   const active = windows.filter(item => selected.has(item.id));
   const blocked = new Set(windows.filter(item => !selected.has(item.id) &&
     (!(item.end > item.start) || active.some(other => item.start < other.end && other.start < item.end))).map(item => item.id));
