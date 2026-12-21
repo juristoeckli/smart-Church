@@ -541,6 +541,15 @@ async function test() {
   draftMusic.dispatchEvent(new Event("change", { bubbles: true }));
   await waitFor(() => draftButtons().length === 2);
   document.querySelector(".marked-service-songs .rehearsal-export").click();
+  let rehearsalHtml, printedSongs = false;
+  const beforePrint = window.open;
+  window.open = () => ({ document: { open() {}, write(html) { rehearsalHtml = html; }, close() {} }, print() { printedSongs = true; } });
+  document.querySelector(".marked-service-songs .rehearsal-print").click();
+  window.open = beforePrint;
+  const printedList = new DOMParser().parseFromString(rehearsalHtml, "text/html");
+  if (!printedSongs || printedList.querySelectorAll("tbody tr").length !== 22 ||
+      printedList.querySelectorAll("tr.service").length !== 11 || !printedList.body.textContent.includes("Missing tempo"))
+    throw Error("Incorrect printed rehearsal list");
   const rehearsalRows = blob.content.split("\r\n");
   if (rehearsalRows.length !== 23 || !rehearsalRows[1].includes("#1") || !rehearsalRows[2].includes("#2") ||
       !rehearsalRows[1].includes("Missing time signature")) throw Error("Missing rehearsal reprise or fields");

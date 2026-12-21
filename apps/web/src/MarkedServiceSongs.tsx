@@ -1,6 +1,6 @@
 import { pendingStaffIndexes } from "./ServiceStaffEmail";
 import { useState } from "react";
-import { csvCell } from "./service-exports";
+import { csvCell, printHtml } from "./service-exports";
 import { ServicePlanPeople } from "./ServicePlanPeople";
 import { effectiveServicePlanRoles, personalPlanMatcher, roleKey, servicePlanPeople } from "./service-plan-responsibility-ui";
 import { RehearsalMaterials } from "./EventSongSequence";
@@ -121,7 +121,13 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
     fr: ["Exporter la liste de répétition (CSV)", "Événement", "Élément", "Chant", "Arrangement", "Tonalité", "BPM", "Mesure", "Rôles", "Détails manquants"],
     it: ["Esporta elenco prove (CSV)", "Evento", "Voce", "Canto", "Arrangiamento", "Tonalità", "BPM", "Metro", "Ruoli", "Dati mancanti"],
   }[language];
-  function exportRehearsal() {
+  const [printLabel, popupMessage] = {
+    en: ["Print rehearsal list", "Allow pop-ups to print the rehearsal list."],
+    de: ["Probenliste drucken", "Erlaube Pop-ups zum Drucken der Probenliste."],
+    fr: ["Imprimer la liste de répétition", "Autorisez les fenêtres contextuelles pour imprimer la liste."],
+    it: ["Stampa elenco prove", "Consenti le finestre a comparsa per stampare l’elenco."],
+  }[language];
+  function exportRehearsal(print: boolean) {
     const occurrences = visible.flatMap(({ group, services }) => services.flatMap(([event, cues]) =>
       cues.map(cue => ({ event, cue, group }))));
     occurrences.sort((a, b) => a.event.eventDate.localeCompare(b.event.eventDate)
@@ -131,6 +137,24 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
       group.fields.bpm ?? "", group.fields.meter ?? "", cue.roles,
       musicOptions.filter(([id]) => group.gaps.includes(id)).map(([, label]) => label).join(", "),
     ]);
+    if (print) {
+      const popup = window.open("", "_blank", "width=1100,height=760");
+      if (!popup) return window.alert(popupMessage);
+      popup.opener = null;
+      popup.document.open();
+      popup.document.write(`<!doctype html><html lang="${language}"><meta charset="utf-8"><title>${printHtml(title)}</title>
+        <style>@page{size:landscape;margin:12mm}body{font:10pt system-ui;color:#182331}h1{font-size:16pt}
+        table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:5px;vertical-align:top;overflow-wrap:anywhere}
+        th{border-bottom:2px solid}td{border-bottom:1px solid #ccc}tr{break-inside:avoid}
+        tr.service td{border-top:2px solid #555}td:first-child{font-weight:600}</style>
+        <h1>${printHtml(title)} (${rows.length})</h1>
+        <table><thead><tr>${headings.map(label => "<th>" + printHtml(label) + "</th>").join("")}</tr></thead>
+        <tbody>${rows.map((row, i) => '<tr class="' + (occurrences[i - 1]?.event.id !== occurrences[i].event.id ? "service" : "") + '">' +
+          row.map(value => "<td>" + printHtml(value) + "</td>").join("") + "</tr>").join("")}</tbody></table></html>`);
+      popup.document.close();
+      popup.print();
+      return;
+    }
     const csv = "\uFEFF" + [headings, ...rows].map(row => row.map(csvCell).join(",")).join("\r\n");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
@@ -192,7 +216,9 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
       </select>
     </label>
     <button type="button" className="button button-secondary rehearsal-export" disabled={!visible.length}
-      onClick={exportRehearsal}>{exportLabel}</button>
+      onClick={() => exportRehearsal(false)}>{exportLabel}</button>
+    <button type="button" className="button button-secondary rehearsal-print" disabled={!visible.length}
+      onClick={() => exportRehearsal(true)}>{printLabel}</button>
     {onPendingDraft && drafts.map((draft, index) => <button key={draft[0].event.id} type="button" className="button button-secondary song-reminder-draft"
       onClick={() => onPendingDraft(draft)}>
       {({ en: "Prepare song duty reminders", de: "Erinnerungen für Lieddienste vorbereiten",
