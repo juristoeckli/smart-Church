@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Contact, ServiceEvent } from "@smart-church/contracts";
-import { conflictingVolunteerSlots, reviewedStaffingSlot, staffingAssignment, staffingDirectory } from "./staffing-directory";
+import { rotationWorkloads, conflictingVolunteerSlots, reviewedStaffingSlot, staffingAssignment, staffingDirectory } from "./staffing-directory";
 import { hasQualifications, type VolunteerQualification } from "./VolunteerQualificationReview";
 import { editableRole } from "./StaffingCoverage";
 import { printAgendaView } from "./print-agenda-view";
@@ -77,6 +77,40 @@ const reasonKey = {
   "batch-overlap": "events.multiStaffBatchOverlap", "invalid-choice": "events.multiStaffInvalidSlot",
 } as const;
 const personName = (person: Contact) => [person.firstName, person.lastName].filter(Boolean).join(" ");
+
+function RotationComparison({ people, targets, schedule, selected, choose }: {
+  people: Contact[]; targets: ServiceEvent[]; schedule: ServiceEvent[]; selected: string; choose: (id: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [limit, setLimit] = useState(10);
+  const [title, hint, confirmed, pending, assigned, conflicts, more] = {
+    en: ["Compare workloads", "Visible duties in the selected months. Preview to check absences and qualifications.", "Confirmed", "Requested", "Already on team", "Overlapping events", "Show more"],
+    de: ["Auslastung vergleichen", "Sichtbare Dienste in den gewählten Monaten. Vorschau prüft Abwesenheiten und Qualifikationen.", "Bestätigt", "Angefragt", "Bereits im Team", "Überschneidungen", "Mehr anzeigen"],
+    fr: ["Comparer les charges", "Services visibles des mois sélectionnés. Vérifiez les absences et qualifications dans l’aperçu.", "Confirmés", "Demandés", "Déjà dans l’équipe", "Conflits horaires", "Voir plus"],
+    it: ["Confronta i carichi", "Servizi visibili nei mesi selezionati. Verifica assenze e qualifiche in anteprima.", "Confermati", "Richiesti", "Già in squadra", "Sovrapposizioni", "Mostra altri"],
+  }[getActiveLanguage()];
+  const counts = useMemo(() => expanded ? rotationWorkloads(schedule, targets) : undefined, [expanded, schedule, targets]);
+  const rows = counts ? people.map(person => {
+    const workload = counts.get(person.id);
+    return { person, workload, total: (workload?.confirmed ?? 0) + (workload?.requested ?? 0) };
+  }).sort((a, b) => (a.workload?.conflicts.size ?? 0) - (b.workload?.conflicts.size ?? 0) || a.total - b.total) : [];
+  return <details className="rotation-comparison" onToggle={event => { if (event.target === event.currentTarget) setExpanded(event.currentTarget.open); }}>
+    <summary>{title} ({people.length})</summary>
+    {expanded && <>
+      <p>{hint}</p>
+      <ul>{rows.slice(0, limit).map(({ person, workload }) => <li key={person.id}>
+        <button type="button" className="button button-secondary" aria-pressed={person.id === selected}
+          onClick={() => choose(person.id)}><bdi data-no-translate>{personName(person)}</bdi></button>
+        <small> {confirmed} {workload?.confirmed ?? 0} · {pending} {workload?.requested ?? 0} · {assigned} {workload?.assigned.size ?? 0}</small>
+        {!!workload?.conflicts.size && <details><summary>{conflicts} ({workload.conflicts.size})</summary>
+          {targets.filter(item => workload.conflicts.has(item.id)).map(item =>
+            <div key={item.id} data-no-translate>{formatUserDate(item.eventDate)} {item.startTime} · {item.title}</div>)}
+        </details>}
+      </li>)}</ul>
+      {limit < rows.length && <button type="button" className="button button-quiet" onClick={() => setLimit(limit + 10)}>{more}</button>}
+    </>}
+  </details>;
+}
 
 function StaffingRotation({ dates, choose }: {
   dates: { id: string; eventDate: string }[];
@@ -175,6 +209,10 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
   const included = loadedIds.filter(id => !excluded.some(row => row.eventId === id));
   const [selectedOnly, setSelectedOnly] = useState(false);
   const selectedIds = new Set(included);
+  const comparisonDates = useMemo(() => {
+    const excludedIds = new Set(excluded.map(row => row.eventId));
+    return dates.filter(item => !excludedIds.has(item.id) && eventIds.includes(item.id) && !item.cancelledAt && !item.importedFrom);
+  }, [dates, excluded, eventIds]);
   const shortcutDates = selectedOnly ? dates.filter(item => selectedIds.has(item.id)) : dates;
   const [qualifiedOnly, setQualifiedOnly] = useState(false);
   const unverified = new Map<string, Map<number, string[]>>();
@@ -466,6 +504,9 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
             <option value="">{translate("events.multiStaffChoosePerson")}</option>
             <ServiceVolunteerOptions contacts={filteredPeople} positions={[{ staffingRoleId }]} roles={roleOptions} groups={groups} t={t} />
           </select></label>
+          {staffingRoleId && comparisonDates.length > 0 && !groupCandidates.incomplete && <RotationComparison
+            people={filteredPeople} schedule={schedule} targets={comparisonDates} selected={contactId}
+            choose={id => { setContactId(id); clearReview(); }} />}
           <label>{translate("events.multiStaffOccupied")}<select value={occupied} onChange={event => {
             setOccupied(event.currentTarget.value as OccupiedMode);
             setReview(undefined);

@@ -300,6 +300,38 @@ export function matchesRosterReadiness(positions: readonly ServicePosition[], fi
   });
 }
 
+export function rotationWorkloads(schedule: readonly ServiceEvent[], targets: readonly ServiceEvent[]) {
+  const months = new Set(targets.map(item => item.eventDate.slice(0, 7)));
+  const windows = targets.filter(item => !item.cancelledAt).map(item => {
+    const [start, end] = eventWindow(item);
+    return { id: item.id, start, end };
+  }).sort((a, b) => a.start - b.start);
+  const result = new Map<string, { confirmed: number; requested: number; assigned: Set<string>; conflicts: Set<string> }>();
+  for (const event of schedule) {
+    if (event.cancelledAt) continue;
+    const slots = visibleDutySlots(event).filter(slot => slot.role);
+    if (!slots.length) continue;
+    const [start, end] = eventWindow(event);
+    const inMonth = months.has(event.eventDate.slice(0, 7));
+    const concurrent = [];
+    for (const target of windows) {
+      if (target.start >= end) break;
+      if (start < target.end) concurrent.push(target.id);
+    }
+    if (!inMonth && !concurrent.length) continue;
+    for (const slot of slots) {
+      const counts = result.get(slot.contactId) ?? { confirmed: 0, requested: 0, assigned: new Set<string>(), conflicts: new Set<string>() };
+      if (inMonth) {
+        if (staffingStatus(event.positions![slot.roleNumber - 1]) === "Confirmed") counts.confirmed++;
+        else counts.requested++;
+      }
+      for (const id of concurrent) (id === event.id ? counts.assigned : counts.conflicts).add(id);
+      result.set(slot.contactId, counts);
+    }
+  }
+  return result;
+}
+
 export function buildDutyCandidateContext(events: ServiceEvent[], contactId: string, targetDate: string, language: string) {
   const assignments = events
     .filter((event) => !event.cancelledAt)

@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { isPastorServiceRole } from "../../../packages/contracts/src/pastor-service-role.ts";
-import { matchesRosterReadiness, serviceRoleFamilies, reviewedStaffingSlot, nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, archivedRemovalScope, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+import { rotationWorkloads, matchesRosterReadiness, serviceRoleFamilies, reviewedStaffingSlot, nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, archivedRemovalScope, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+
+const midnightTarget = { id: "target", eventDate: "2027-01-01", startTime: "00:00", endTime: "01:00",
+  positions: [{ name: "Band", contactId: "lee", sourceResponseStatus: "accepted" }] };
+const late = { ...midnightTarget, id: "eve", eventDate: "2026-12-31", startTime: "23:30", endTime: "00:30" };
+const loads = rotationWorkloads([midnightTarget, late, { ...late, id: "touch", endTime: "00:00", positions: [{ name: "Audio", contactId: "sam" }] },
+  { ...midnightTarget, id: "extra", positions: [{ name: "Video", contactId: "lee" }, { name: "Sound", contactId: "other", responseStatus: "declined" }] },
+  { ...midnightTarget, id: "cancel", cancelledAt: "2026-12-20" }], [midnightTarget]);
+assert.deepEqual([...loads.keys()], ["lee"]);
+assert.deepEqual(loads.get("lee"), { confirmed: 1, requested: 1, assigned: new Set(["target"]), conflicts: new Set(["target"]) });
 
 const acceptedSlot = { name: "Ton", sourceResponseStatus: "accepted", sourceAssigneeName: "Test" };
 const pendingSlot = { name: "Bild", contactId: "pending", responseStatus: "pending" };

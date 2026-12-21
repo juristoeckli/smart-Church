@@ -128,7 +128,7 @@ async function check() {
     { id: "dated", active: true, name: "Sound", contactIds: ["lee"], expirations: { lee: dates[0].eventDate } },
     { id: "pending", active: true, name: "Safety", contactIds: ["lee"], requiresVerification: true },
   ]} schedule={dates} markedEvents={dates} eventIds={[...dates.map(e => e.id), "missing"]}
-    roles={[{ id: "audio", name: "Audio" }]} groups={[]} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example" }]}
+    roles={[{ id: "audio", name: "Audio" }]} groups={[]} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example" }, { id: "zoe", firstName: "Zoe", lastName: "Example" }, { id: "old", firstName: "Archived", archivedAt: "2026-01-01" }]}
     departmentId="site" csrfToken="test" t={key => key} onApplied={(_, keep) => { kept = keep; }} />);
   async function until(find) {
     for (let i = 0; i < 100; i++) { const result = find(); if (result) return result; await delay(10); }
@@ -142,6 +142,16 @@ async function check() {
     select.dispatchEvent(new Event("change", { bubbles: true }));
     await delay(10);
   }
+  const comparison = bulk.querySelector(".rotation-comparison");
+  comparison.querySelector("summary").click();
+  const compareButtons = await until(() => comparison.querySelectorAll("li button").length === 2 && comparison.querySelectorAll("li button"));
+  if (!compareButtons[0].textContent.includes("Zoe") || comparison.textContent.includes("Archived") ||
+      !compareButtons[1].closest("li").textContent.includes("Already on team 1")) throw Error("Incorrect workload ranking " + comparison.textContent);
+  const volunteerPicker = bulk.querySelector('option[value="lee"]').closest("select");
+  compareButtons[0].click();
+  await until(() => volunteerPicker.value === "zoe");
+  compareButtons[1].click();
+  await until(() => volunteerPicker.value === "lee");
   if (!bulk.textContent.includes("Events missing from the schedule are excluded (1)")) throw Error("Missing date not reported");
   bulk.querySelector(".event-staffing-dates summary").click();
   const rotation = bulk.querySelector(".staffing-rotation");
