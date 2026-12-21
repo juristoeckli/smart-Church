@@ -183,7 +183,12 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
   matrix: StaffingMatrix; onOpenSlot: (event: ServiceEvent, index: number) => void; onNotice: (message: string) => void;
 }) {
   const [expanded, setExpanded] = useState(new Set<string>());
-  const [choices, setChoices] = useState(new Map<string, string>());
+  const [choices, updateChoices] = useState(new Map<string, string>());
+  const [batchSelection, setBatchSelection] = useState<Map<string, string>>();
+  function setChoices(next: Map<string, string>) {
+    setBatchSelection(undefined);
+    updateChoices(next);
+  }
   const [byEvent, setByEvent] = useState(false);
   const [filter, setFilter] = useState("gaps");
   const [cueFilter, setCueFilter] = useState("off");
@@ -285,7 +290,9 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
         withoutContact, mailable: (mixed || pendingReport || confirmedReport) && Boolean(onPendingDraft && role.contactId),
         assignee: role.assignee, contactId: role.contactId,
         roleId: roleId && activeRoleIds && !activeRoleIds.has(roleId) ? undefined : roleId,
-        token: JSON.stringify([role.index, role.name, role.status, category.key, row.event.positions?.[role.index]?.staffingRoleId, row.event.positions?.[role.index]?.contactId]),
+        token: JSON.stringify([role.index, role.name, role.status, category.key, row.event.positions?.[role.index]?.staffingRoleId, row.event.positions?.[role.index]?.contactId,
+          ...(mixed || pendingReport || confirmedReport ? [row.event.eventDate, row.event.startTime, row.event.endTime,
+            row.event.title, row.location, row.event.importedFrom, role.status === "Confirmed" ? role.confirmedReminderAt : role.unansweredReminderAt] : [])]),
         cells: [row.date, row.time, row.event.title, row.location, category.name, role.name, role.index + 1, label, ...(lineup ? [role.assignee] : []),
           ...(confirmedReport || (mixed && role.status === "Confirmed") ? [confirmation === "confirmedSent" ? formatUserDate(role.confirmedReminderAt!, true) : statuses.get(confirmation)!] : []),
           ...(pendingReport || (mixed && role.status === "Requested") ? [reminder === "sent" ? formatUserDate(role.unansweredReminderAt!, true) : statuses.get(reminder)!] : []), ...(showPlan ? [cues.map(cue => cue.label).join(" | ")] : [])],
@@ -346,7 +353,22 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
   const unlinked = details.filter(row => row.withoutContact);
   const mailable = details.filter(row => row.mailable);
   const canDraft = mailable.length > 0;
-  const batches = pendingBatches(mailable);
+  // Keep batch boundaries stable if the roster is sorted again during review.
+  const currentDuties = new Map(mailable.map(row => [selectionKey(row), row]));
+  const batchRows = batchSelection
+    ? Array.from(batchSelection).flatMap(([key, token]) => {
+      const row = currentDuties.get(key);
+      return row?.token === token ? [row] : [];
+    })
+    : mailable;
+  const staleBatch = batchSelection && batchRows.length !== batchSelection.size;
+  const batches = pendingBatches(batchRows);
+  const [splitSelection, restoreSelection, changedSelection] = {
+    en: ["Split selected duties into batches", "Restore selected duties", "Duties changed. Review the remaining selection."],
+    de: ["Ausgewählte Dienste aufteilen", "Ausgewählte Dienste wiederherstellen", "Dienste geändert. Bitte die verbleibende Auswahl prüfen."],
+    fr: ["Répartir les services sélectionnés en lots", "Rétablir les services sélectionnés", "Services modifiés. Vérifiez la sélection restante."],
+    it: ["Suddividi i turni selezionati in gruppi", "Ripristina i turni selezionati", "Turni modificati. Verifica la selezione rimanente."],
+  }[getActiveLanguage()];
   const batchLabel = { en: "Select batch", de: "Teilmenge auswählen", fr: "Sélectionner le lot", it: "Seleziona gruppo" }[getActiveLanguage()];
   const selectedDates = new Set(selected.map(row => row.event.id));
   const selectedPeople = new Set(selected.map(row => row.contactId));
@@ -456,12 +478,24 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
         onClick={() => setChoices(new Map(mailable.map(row => [selectionKey(row), row.token])))}>
         {mixed ? selectCombined : confirmedReport ? ({ en: "Select all linked confirmations", de: "Alle verknüpften Zusagen auswählen", fr: "Sélectionner toutes les confirmations liées", it: "Seleziona tutte le conferme collegate" })[getActiveLanguage()] : selectRequests} ({mailable.length})
       </button>
-      {batches.length > 1 && <label>{batchLabel}
+      {draftLimit && !batchSelection && <button type="button" className="button button-secondary"
+        onClick={() => {
+          const first = pendingBatches(selected)[0];
+          if (!first) return;
+          setBatchSelection(new Map(selected.map(row => [selectionKey(row), row.token])));
+          updateChoices(new Map(first.rows.map(row => [selectionKey(row), row.token])));
+        }}>{splitSelection} ({selected.length})</button>}
+      {batchSelection && <button type="button" className="button button-secondary"
+        onClick={() => setChoices(new Map(batchRows.map(row => [selectionKey(row), row.token])))}>
+        {restoreSelection} ({batchRows.length})
+      </button>}
+      {staleBatch && <span role="alert">{changedSelection}</span>}
+      {!staleBatch && batches.length > 1 && !(draftLimit && selected.length < mailable.length) && <label>{batchLabel}
         <select value={batches.findIndex(batch => batch.rows.length === selected.length &&
           batch.rows.every(row => choices.get(selectionKey(row)) === row.token))}
           onChange={event => {
             const batch = batches[Number(event.currentTarget.value)];
-            if (batch) setChoices(new Map(batch.rows.map(row => [selectionKey(row), row.token])));
+            if (batch) updateChoices(new Map(batch.rows.map(row => [selectionKey(row), row.token])));
           }}>
           <option value={-1} disabled>—</option>
           {batches.map((batch, index) => <option key={index} value={index}>
@@ -473,7 +507,7 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
         onClick={() => setChoices(new Map())}>{clear}</button>
       <span role="status">{peopleLabel} · {selectedPeople.size} · {eventLabel} · {selectedDates.size}{draftLimit && " · " + limitLabel}</span>
       <button type="button" className="button button-secondary"
-        disabled={!selected.length || draftLimit} onClick={() => onPendingDraft?.(selected, mixed ? "mixed" : confirmedReport ? "accepted" : "pending")}>
+        disabled={!selected.length || draftLimit || Boolean(staleBatch)} onClick={() => onPendingDraft?.(selected, mixed ? "mixed" : confirmedReport ? "accepted" : "pending")}>
       {mixed ? reviewCombined : confirmedReport ? ({ en: "Review email for confirmed staff", de: "E-Mail für bestätigte Mitarbeitende prüfen", fr: "Vérifier le courriel aux équipiers confirmés", it: "Verifica email per i collaboratori confermati" })[getActiveLanguage()] : ({ en: "Review email for selected requests", de: "E-Mail für ausgewählte Anfragen prüfen", fr: "Vérifier le courriel pour les demandes sélectionnées", it: "Verifica email per le richieste selezionate" })[getActiveLanguage()]} ({selected.length})
       </button>
     </div>}
@@ -534,7 +568,7 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
         <tbody>{details.map(row => <tr key={row.event.id + ":" + row.index}>
           {(selectable || canDraft) && <td>{(row.roleId || row.mailable) && <label><input type="checkbox"
             aria-label={[choose, row.mailable && row.assignee, row.cells[2], row.cells[0], row.cells[5], "#" + (row.index + 1)].filter(Boolean).join(" · ")}
-            checked={choices.get(selectionKey(row)) === row.token}
+            disabled={Boolean(batchSelection)} checked={choices.get(selectionKey(row)) === row.token}
             onChange={e => {
               const next = new Map(choices);
               if (e.target.checked) next.set(selectionKey(row), row.token);

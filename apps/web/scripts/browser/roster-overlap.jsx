@@ -233,6 +233,37 @@ async function check() {
   };
   const dates = [...await chooseBatch(0), ...await chooseBatch(1)];
   if (dates.length !== 11 || new Set(dates.map(row => row.event.id)).size !== 11) throw Error("Missing or duplicated event");
+  const dozen = [...many, { ...early, id: "excluded" }];
+  const renderDozen = events => render(buildStaffingMatrix(events, [{ id: "person", firstName: "Lee", lastName: "Example" }],
+    () => true, d => d, event => event.startTime), events, slots => { draft = slots; });
+  renderDozen(dozen);
+  await pause();
+  bulkButton("Select all linked").click();
+  await pause();
+  [...coveragePanel.querySelectorAll("tbody input:checked")].at(-1).click();
+  await pause();
+  bulkButton("Split selected duties").click();
+  await pause();
+  if (reviewDraft().disabled || coveragePanel.querySelectorAll("tbody input:checked").length !== 10) throw Error("First selected batch");
+  reviewDraft().click();
+  const selectedBatches = [...draft, ...await chooseBatch(1)];
+  if (selectedBatches.length !== 11 || selectedBatches.some(row => row.event.id === "excluded") ||
+      new Set(selectedBatches.map(row => row.event.id)).size !== 11) throw Error("Excluded duty returned in split selection");
+  bulkButton("Restore selected duties").click();
+  await pause();
+  if (!reviewDraft().disabled || coveragePanel.querySelectorAll("tbody input:checked").length !== 11) throw Error("Lost original selection");
+  bulkButton("Split selected duties").click();
+  await pause();
+  renderDozen([...dozen].reverse());
+  await pause();
+  const finalBatch = await chooseBatch(1);
+  if (finalBatch.length !== 1 || finalBatch[0].event.id !== selectedBatches.at(-1).event.id) throw Error("Sorting shuffled batches");
+  renderDozen(dozen.map((event, index) => index ? event : { ...event, startTime: "09:30" }));
+  await pause();
+  if (!reviewDraft().disabled || !coveragePanel.innerText.includes("Duties changed")) throw Error("Stale batch allowed");
+  bulkButton("Restore selected duties").click();
+  await pause();
+  if (reviewDraft().disabled || coveragePanel.querySelectorAll("tbody input:checked").length !== 10) throw Error("Stale duty restored");
   const people = Array.from({ length: 101 }, (_, i) => ({ id: "id-" + i, firstName: "Person", lastName: String(i) }));
   const groups = [0, 1, 2].map(i => ({ ...early, id: "group-" + i,
     positions: people.slice(i * 40, (i + 1) * 40).map(person => ({ ...role, contactId: person.id })) }));

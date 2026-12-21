@@ -52,7 +52,7 @@ Open **Services & Events**, select **Roster**, then expand **Role coverage** and
 - Under **Filter by team and role**, select whole teams or individual roles. Audio in two different teams can be selected separately. Changing the filter clears the prior selection. If you remove the last role, choose **Show all roles** to restore the list.
 - Use **Confirmed** to see the last visible confirmed-duty reminder. An absent timestamp can also mean you lack permission to see it. Imported events have a separate filter.
 - Use **Duties without a visible contact** to check name-only assignments. The follow-up CSV is separate from the email eligibility report. A linked contact may still be ineligible for email.
-- Select linked duties, choose **Review email for selected duties**, then check the recipients and their dates in the composer. Review the preview before sending. Each email batch allows up to 10 events, 100 people and 400 duties. If a selected role changes teams or the response changes, refresh the roster and prepare a new preview.
+- Select linked duties, choose **Review email for selected duties**, then check the recipients and their dates in the composer. Review the preview before sending. Each email batch allows up to 10 events, 100 people and 400 duties. For larger selections choose **Split selected duties into batches**. The first batch opens for review. Use **Select batch** to switch between batches without adding unchecked duties. Choose **Restore selected duties** to edit the original selection. If a duty changes, review the remaining selection before continuing. If a selected role changes teams or the response changes, refresh the roster and prepare a new preview.
 
 ### Check run-sheet assignments
 
