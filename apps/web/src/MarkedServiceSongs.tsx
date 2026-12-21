@@ -185,9 +185,27 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
     fr: ["Imprimer la liste de répétition", "Autorisez les fenêtres contextuelles pour imprimer la liste."],
     it: ["Stampa elenco prove", "Consenti le finestre a comparsa per stampare l’elenco."],
   }[language];
+  const occurrences = visible.flatMap(({ group, services }) => services.flatMap(([event, cues]) =>
+    cues.map(cue => ({ event, cue, group }))));
+  const [cueCount, playingTime, unknownTime] = {
+    en: ["Song cues", "Known playing time", "Duration unknown"],
+    de: ["Liedeinsätze", "Bekannte Spielzeit", "Dauer unbekannt"],
+    fr: ["Passages musicaux", "Durée musicale connue", "Durée inconnue"],
+    it: ["Brani in scaletta", "Durata musicale nota", "Durata sconosciuta"],
+  }[language];
+  let seconds = 0;
+  let unknown = 0;
+  for (const { group } of occurrences) {
+    const duration = rehearsalSeconds(group.arrangement);
+    if (duration) seconds += duration;
+    else unknown++;
+  }
+  const timing = [
+    cueCount + " (" + occurrences.length + ")",
+    seconds > 0 && playingTime + " " + formatArrangementDuration(seconds),
+    unknown > 0 && unknownTime + " (" + unknown + ")",
+  ].filter(Boolean).join(" · ");
   function exportRehearsal(print: boolean) {
-    const occurrences = visible.flatMap(({ group, services }) => services.flatMap(([event, cues]) =>
-      cues.map(cue => ({ event, cue, group }))));
     occurrences.sort((a, b) => a.event.eventDate.localeCompare(b.event.eventDate)
       || a.event.startTime.localeCompare(b.event.startTime) || a.event.id.localeCompare(b.event.id) || a.cue.index - b.cue.index);
     const rows = occurrences.map(({ event, cue, group }) => [
@@ -207,6 +225,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
         th{border-bottom:2px solid}td{border-bottom:1px solid #ccc}tr{break-inside:avoid}
         tr.service td{border-top:2px solid #555}td:first-child{font-weight:600}</style>
         <h1>${printHtml(title)} (${rows.length})</h1>
+        <p class="rehearsal-timing">${printHtml(timing)}</p>
         <table><thead><tr>${headings.map(label => "<th>" + printHtml(label) + "</th>").join("")}</tr></thead>
         <tbody>${rows.map((row, i) => '<tr class="' + (occurrences[i - 1]?.event.id !== occurrences[i].event.id ? "service" : "") + '">' +
           row.map(value => "<td>" + printHtml(value) + "</td>").join("") + "</tr>").join("")}</tbody></table></html>`);
@@ -288,6 +307,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
         </option>)}
       </select>
     </label>
+    <p className="rehearsal-timing" role="status">{timing}</p>
     <button type="button" className="button button-secondary rehearsal-export" disabled={!visible.length}
       onClick={() => exportRehearsal(false)}>{exportLabel}</button>
     <button type="button" className="button button-secondary rehearsal-print" disabled={!visible.length}

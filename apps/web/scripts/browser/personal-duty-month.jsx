@@ -578,6 +578,9 @@ async function test() {
   };
   chooseLinks("both");
   await waitFor(() => versions.querySelectorAll(".staffing-person-link").length === 1);
+  const unknownTiming = versions.querySelector(".rehearsal-timing").textContent;
+  if (!unknownTiming.includes("Duration unknown") || unknownTiming.includes("Known playing time"))
+    throw Error("Unknown playing time treated as zero");
   if (!versions.querySelector('a[href="https://example.org/chart"]') || !versions.querySelector('a[href="https://example.org/audio"]'))
     throw Error("Missing selected rehearsal links");
   versions.querySelector(".rehearsal-export").click();
@@ -681,6 +684,8 @@ async function test() {
   document.querySelector(".marked-service-songs .rehearsal-print").click();
   window.open = beforePrint;
   const printedList = new DOMParser().parseFromString(rehearsalHtml, "text/html");
+  if (printedList.querySelector(".rehearsal-timing")?.textContent !== document.querySelector(".marked-service-songs .rehearsal-timing").textContent)
+    throw Error("Printed timing differs from rehearsal list");
   if (!printedSongs || printedList.querySelectorAll("tbody tr").length !== 22 ||
       printedList.querySelectorAll("tr.service").length !== 11 || !printedList.body.textContent.includes("Missing tempo") ||
       !printedList.body.textContent.includes("2:30") || !printedList.body.textContent.includes("0:30"))
@@ -724,12 +729,15 @@ async function test() {
     ] }]])} />);
   await waitFor(() => !draftMusic.isConnected);
   const medleyFilter = document.querySelector(".marked-service-songs .song-details-filter");
+  const playingTime = () => document.querySelector(".marked-service-songs .rehearsal-timing").textContent;
+  if (playingTime() !== "Song cues (3) · Known playing time 7:30") throw Error("Incorrect reprise time " + playingTime());
   medleyFilter.value = "overrun";
   medleyFilter.dispatchEvent(new Event("change", { bubbles: true }));
   await waitFor(() => document.querySelectorAll(".song-run-sheet-cue").length === 1);
   document.querySelector(".song-run-sheet-cue").click();
   if (target?.[0] !== medley || target[1] !== 2 || !document.querySelector(".song-service-cues").textContent.includes("1:00"))
     throw Error("Shared timing included a restricted song, another phase or the wrong reprise");
+  if (playingTime() !== "Song cues (1) · Known playing time 2:30") throw Error("Filtered cue timing");
   medleyFilter.value = "unscheduled";
   medleyFilter.dispatchEvent(new Event("change", { bubbles: true }));
   await waitFor(() => document.querySelector(".song-run-sheet-cue")?.textContent.includes("After"));
