@@ -28,7 +28,14 @@ function applicationUrl(value: string | undefined) {
 }
 
 const uuidPart = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
-const serviceEventActionHash = new RegExp("^#services-events/" + uuidPart + "/" + uuidPart + "(?:/attachments|/duties)?$", "i");
+const serviceEventActionHash = new RegExp("^#services-events/" + uuidPart + "/" + uuidPart + "(?:/attachments|/duties(?:/([1-9][0-9]?(?:,[1-9][0-9]?){0,39}))?)?$", "i");
+
+function validServiceEventAction(hash: string) {
+  const match = serviceEventActionHash.exec(hash);
+  if (!match) return false;
+  const numbers = match[1]?.split(",").map(Number) ?? [];
+  return numbers.every(number => number <= 40) && new Set(numbers).size === numbers.length;
+}
 
 function applicationEmailActions(actions: readonly NotificationEmailAction[], appUrl: string | null) {
   if (!appUrl) return [];
@@ -39,7 +46,7 @@ function applicationEmailActions(actions: readonly NotificationEmailAction[], ap
       const target = new URL(action.url);
       // The normalized application URL is the origin root, with no query or credentials.
       if (target.href !== appUrl + target.hash) return [];
-      if (!serviceEventActionHash.test(target.hash) && !calendarAppointmentLinkFromHash(target.hash)) return [];
+      if (!validServiceEventAction(target.hash) && !calendarAppointmentLinkFromHash(target.hash)) return [];
       return [{ label, url: target.href }];
     } catch { return []; }
   });

@@ -1,4 +1,5 @@
 import React from "react";
+import { servicePlanLinkFromHash } from "../../src/service-plan-link";
 import { ServicesEvents } from "../../src/ServicesEvents";
 import { createRoot } from "react-dom/client";
 import { buildStaffingMatrix } from "../../src/StaffingRosterMatrix";
@@ -188,6 +189,30 @@ async function test() {
     throw Error("Staff reminders leaked");
   if (checks !== 1 || roster() || document.body.textContent.includes("Upcoming assignments needing qualification review")) throw Error("Manager review leaked");
   root.unmount();
+  const id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  const baseLink = "#services-events/" + id + "/" + id + "/duties";
+  if (!servicePlanLinkFromHash(baseLink)?.openDuties ||
+      ["0", "41", "1,1", "-1", "3,", "1/2"].some(tail => servicePlanLinkFromHash(baseLink + "/" + tail)))
+    throw Error("Invalid duty link parsing");
+  const link = servicePlanLinkFromHash(baseLink + "/3,2");
+  if (!link?.openDuties || link.dutyNumbers.join() !== "3,2") throw Error("Missing reminder slots");
+  const own = { name: "Audio", canRespond: true, responseStatus: "pending" };
+  window.fetch = async (url, options) => {
+    if (options?.method && options.method !== "GET") throw Error("Unexpected response");
+    return Response.json(url === "/api/events" ? [{ ...service, id, eventDate: "2099-06-01", kind: "service",
+      assetIds: [], positions: [own, { ...own, canRespond: false, name: "Other" }, own] }] : []);
+  };
+  const member = createRoot(document.getElementById("root"));
+  member.render(<ServicesEvents departmentId={id} departmentLocation="Hall" departmentTimeZone="Europe/Zurich"
+    canManage={false} contacts={[]} accountId="member" csrfToken="" onNotice={() => {}}
+    linkedEventNavigation={{ ...link, id, requestId: 1 }} />);
+  for (let i = 0; i < 15 && !document.querySelector(".event-my-duty-requests"); i++) await tick();
+  const panel = document.querySelector(".event-my-duty-requests");
+  const items = [...(panel?.querySelectorAll("li") ?? [])];
+  if (items.length !== 2 || !items[0].textContent.includes("Audio · #3") || !items[0].querySelector("mark") ||
+      items[1].querySelector("mark") || panel.textContent.includes("Other") || !panel.querySelector('[role="status"]'))
+    throw Error("Wrong reminder targets " + panel?.textContent);
+  member.unmount();
   document.body.textContent = "PASS roster qualifications";
 }
 test().catch(error => { document.body.textContent = String(error); });

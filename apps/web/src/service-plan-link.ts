@@ -1,13 +1,16 @@
 const uuid = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
-const planHash = new RegExp("^#services-events/(" + uuid + ")/(" + uuid + ")(/attachments|/duties)?$", "i");
+const planHash = new RegExp("^#services-events/(" + uuid + ")/(" + uuid + ")(/attachments|/duties(?:/[1-9][0-9]?(?:,[1-9][0-9]?){0,39})?)?$", "i");
 
 export function servicePlanLinkFromHash(hash: string) {
   const match = planHash.exec(hash);
   if (!match) return null;
   const destination = match[3]?.toLowerCase();
+  const dutyNumbers = destination?.startsWith("/duties/") ? destination.slice(8).split(",").map(Number) : undefined;
+  if (dutyNumbers && (dutyNumbers.some(number => number > 40) || new Set(dutyNumbers).size !== dutyNumbers.length)) return null;
   return { departmentId: match[1].toLowerCase(), eventId: match[2].toLowerCase(),
     ...(destination === "/attachments" ? { openAttachments: true } : {}),
-    ...(destination === "/duties" ? { openDuties: true } : {}),
+    ...(destination === "/duties" || dutyNumbers ? { openDuties: true } : {}),
+    ...(dutyNumbers ? { dutyNumbers } : {}),
   };
 }
 

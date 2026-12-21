@@ -1489,10 +1489,11 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
         const { actions, songSections } = recipient;
         const songCount = songSections?.reduce((sum, section) => sum + section.songs.length, 0) ?? 0;
         countsByRecipient.songListCount = Math.max(countsByRecipient.songListCount, songCount);
-        const attachmentLinks = actions.filter(({ url }) => url.endsWith("/attachments")).length;
-        const agendaLinks = actions.length - attachmentLinks - actions.filter(({ url }) => url.endsWith("/duties")).length;
+        const eventLinks = staffEventLinkPreview(recipient.scope.eventIds, actions, songSections);
+        const attachmentLinks = eventLinks.filter(link => link.attachments).length;
+        const agendaLinks = eventLinks.filter(link => link.agenda).length;
         if (recipient.contact_id) staffDeliveries.push({ contactId: recipient.contact_id, eventIds: recipient.scope.eventIds,
-          eventLinks: staffEventLinkPreview(recipient.scope.eventIds, actions, songSections), agendaLinkCount: agendaLinks,
+          eventLinks, agendaLinkCount: agendaLinks,
           attachmentLinkCount: attachmentLinks, songListCount: songCount });
         countsByRecipient.attachmentLinkCount = Math.max(countsByRecipient.attachmentLinkCount, attachmentLinks);
         countsByRecipient.agendaLinkCount = Math.max(countsByRecipient.agendaLinkCount, agendaLinks);

@@ -26,6 +26,9 @@ const actions = [
   { label: "<Run sheet>\n&A", url: plan },
   { label: "Attachments", url: plan + "/attachments" },
   { label: "My duties", url: plan + "/duties" },
+  { label: "Selected requests", url: plan + "/duties/1,40" },
+  { label: "Wrong duty suffix repeated", url: plan + "/duties/2,2" },
+  { label: "Wrong duty suffix out of range", url: plan + "/duties/41" },
   { label: "Wrong duty suffix", url: plan + "/duties/123" },
   { label: "Wrong attachment suffix", url: plan + "/attachments/123" },
   { label: "External host", url: "https://other.example/" + hash },
@@ -44,6 +47,8 @@ assert.ok(withActions.text.includes("<Run sheet> &A: " + plan));
 assert.ok(withActions.html.includes('href="' + plan + '"'));
 assert.ok(withActions.text.includes("Attachments: " + plan + "/attachments"));
 assert.ok(withActions.html.includes('href="' + plan + '/attachments"'));
+assert.ok(withActions.text.includes("Selected requests: " + plan + "/duties/1,40"));
+assert.ok(withActions.html.includes('href="' + plan + '/duties/1,40"'));
 assert.ok(withActions.text.includes("My duties: " + plan + "/duties"));
 assert.ok(withActions.html.includes('href="' + plan + '/duties"'));
 assert.doesNotMatch(withActions.text + withActions.html, /Wrong attachment suffix|Wrong duty suffix/);

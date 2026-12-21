@@ -251,7 +251,7 @@ export function staffEventLinkPreview(eventIds: readonly string[], actions: read
     return {
       eventId,
       ...(sections && { songCount: sections.find(section => section.eventId === eventId)?.songs.length ?? 0 }),
-      ...(actions.some(action => action.url.endsWith(suffix + "/duties")) && { duties: true }),
+      ...(actions.some(action => action.url.replace(/\/duties\/[0-9,]+$/, "/duties").endsWith(suffix + "/duties")) && { duties: true }),
       agenda: actions.some(action => action.url.endsWith(suffix)),
       attachments: actions.some(action => action.url.endsWith(suffix + "/attachments")),
     };
@@ -286,9 +286,11 @@ export function staffMailActions(
     const event = events.get(id);
     if (!uuid.test(id) || !event?.staffIds.has(contactKey)) return [];
     const eventUrl = origin + "/#services-events/" + locationKey + "/" + id;
+    const requests = includeDutyLinks ? event.duties.filter(duty => duty.canRespond && includedDuty(duty, id, contactKey, selection)) : [];
+    const numbers = selection ? requests.map(duty => duty.index + 1).join(",") : "";
     return [
-      ...(includeDutyLinks && event.duties.some(duty => duty.canRespond && includedDuty(duty, id, contactKey, selection))
-        ? [{ label: respond + ": " + staffEventLabel(event), url: eventUrl + "/duties" }] : []),
+      ...(requests.length
+        ? [{ label: respond + ": " + staffEventLabel(event), url: eventUrl + "/duties" + (numbers ? "/" + numbers : "") }] : []),
       ...(includeAgendaLinks && event.hasAgenda ? [{ label: agenda + ": " + staffEventLabel(event), url: eventUrl }] : []),
       ...(attachmentEvents?.has(id) ? [{ label: attachments + ": " + staffEventLabel(event), url: eventUrl + "/attachments" }] : []),
     ];

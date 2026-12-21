@@ -364,7 +364,7 @@ function WorkspaceApp() {
   useEffect(() => {
     if (page !== modulePage("event-absences")) setAbsenceOrigin(undefined);
   }, [page]);
-  const [pendingEventNavigation, setPendingEventNavigation] = useState<{ id: string; requestId: number; roleTarget?: import("./module-registry").EventRoleTarget; openAttachments?: boolean; openDuties?: boolean; openPositions?: boolean } | null>(null);
+  const [pendingEventNavigation, setPendingEventNavigation] = useState<{ id: string; requestId: number; roleTarget?: import("./module-registry").EventRoleTarget; openAttachments?: boolean; openDuties?: boolean; dutyNumbers?: number[]; openPositions?: boolean } | null>(null);
   const [pendingResourceNavigation, setPendingResourceNavigation] = useState<{ id: string; requestId: number } | null>(null);
   const [pendingDirectorySearch, setPendingDirectorySearch] = useState<{ destination: FullSearchDestination; departmentId: string; query: string; requestId: number } | null>(null);
   const finishDirectorySearch = useCallback((requestId: number) => {
@@ -1024,7 +1024,7 @@ function WorkspaceApp() {
     }
     openedSharedPlan.current = workspaceHash;
     setPendingEventNavigation({ id: plan.eventId, requestId: ++entityNavigationRequestId.current,
-      openAttachments: plan.openAttachments, openDuties: plan.openDuties });
+      openAttachments: plan.openAttachments, openDuties: plan.openDuties, dutyNumbers: plan.dutyNumbers });
   }, [authUser, department.id, departments, modulesReady, page, workspaceHash, switchDepartment]);
 
   useEffect(() => {

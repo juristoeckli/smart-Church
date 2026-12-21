@@ -38,7 +38,13 @@ import { staffDutyText, staffMailActions, staffEventLinkPreview, staffSongSectio
     { ...pending, pending: true, index: 1, name: "Audio", canRespond: false }];
   const targetedActions = slot => staffMailActions(events, [id], "lee", false, "https://example.org", dept, undefined, "fr", true, [slot]);
   assert.deepEqual(targetedActions(selected), []);
-  assert.equal(targetedActions({ ...selected, index: 0 }).length, 1);
+  const targeted = targetedActions({ ...selected, index: 0 });
+  assert.equal(targeted.length, 1);
+  assert.ok(targeted[0].url.endsWith("/duties/1"));
+  const rendered = renderNotificationEmail("Schedule", "Welcome", "https://example.org", "fr", undefined, targeted);
+  assert.ok(rendered.html.includes('href="' + targeted[0].url + '"') && rendered.text.includes(targeted[0].url));
+  assert.equal(staffEventLinkPreview([id], targeted)[0].duties, true);
+  assert.equal(staffEventLinkPreview([id], targeted)[0].agenda, false);
   assert.deepEqual(targetedActions({ ...selected, index: 0, name: "Video" }), []);
   const actions = staffMailActions(events, [id], "lee", true, "https://example.org", dept, new Set([id]));
   const email = renderNotificationEmail("Schedule", "Welcome", "https://example.org", "en", undefined, actions);
