@@ -143,26 +143,49 @@ function RotationPicker({ matches, verified, matching, selectLabel, checkFirst, 
 }) {
   const [manual, setManual] = useState<Set<string>>();
   const { selected, blocked } = rotationSelection(matches, manual);
-  const [overlap, reset] = {
-    en: ["Overlaps a checked service. Uncheck it first.", "Restore suggested dates"],
-    de: ["Überschneidung mit einem ausgewählten Termin. Zuerst abwählen.", "Vorschlag wiederherstellen"],
-    fr: ["Chevauche un service coché. Décochez-le d’abord.", "Rétablir les dates proposées"],
-    it: ["Si sovrappone a un servizio selezionato. Deselezionalo prima.", "Ripristina le date suggerite"],
+  const byId = new Map(matches.map(item => [item.event.id, item]));
+  const [overlap, reset, replace] = {
+    en: ["Overlaps", "Restore suggested dates", "Select this service and uncheck"],
+    de: ["Überschneidung", "Vorschlag wiederherstellen", "Diesen Termin wählen und folgende abwählen"],
+    fr: ["Chevauchement", "Rétablir les dates proposées", "Sélectionner ce service et décocher"],
+    it: ["Sovrapposizione", "Ripristina le date suggerite", "Seleziona questo servizio e deseleziona"],
   }[getActiveLanguage()];
   return <details className="rotation-matches">
     <summary>{matching} ({selected.size === matches.length ? matches.length : selected.size + "/" + matches.length})</summary>
-    {matches.map(({ event, name, declined, index }) => <label key={event.id}>
-      <input type="checkbox" checked={selected.has(event.id)} disabled={blocked.has(event.id)}
-        onChange={change => {
-          const next = new Set(selected);
-          if (change.currentTarget.checked) next.add(event.id);
-          else next.delete(event.id);
-          setManual(next);
-        }} />
-      <bdi data-no-translate>{eventDetails({ ...event, allDay: event.isAllDay })} · {event.title} · {name} #{index + 1}</bdi>
-      {declined && " · " + translate("events.declined")}
-      {blocked.has(event.id) && <small>{overlap}</small>}
-    </label>)}
+    {matches.map(({ event, name, declined, index }) => {
+      const conflicts = blocked.get(event.id) ?? [];
+      const summary = conflicts.map(id => {
+        const other = byId.get(id)!;
+        return [other.event.title, eventDetails({ ...other.event, allDay: other.event.isAllDay }),
+          other.name + " #" + (other.index + 1)].join(" · ");
+      }).join(" / ");
+      return <Fragment key={event.id}>
+        <label>
+          <input type="checkbox" checked={selected.has(event.id)} disabled={blocked.has(event.id)}
+            onChange={change => {
+              const next = new Set(selected);
+              if (change.currentTarget.checked) next.add(event.id);
+              else next.delete(event.id);
+              setManual(next);
+            }} />
+          <bdi data-no-translate>{eventDetails({ ...event, allDay: event.isAllDay })} · {event.title} · {name} #{index + 1}</bdi>
+          {declined && " · " + translate("events.declined")}
+          {conflicts.length > 0 && <small>{overlap} ({conflicts.length})</small>}
+        </label>
+        {conflicts.length > 0 && <button className="button button-secondary rotation-replace" type="button"
+          aria-label={[event.title, formatUserDate(event.eventDate), event.startTime, replace, summary].join(" · ")}
+          onClick={click => {
+            const input = click.currentTarget.previousElementSibling?.querySelector("input");
+            const next = new Set(selected);
+            for (const id of conflicts) next.delete(id);
+            next.add(event.id);
+            setManual(next);
+            requestAnimationFrame(() => input?.focus());
+          }}>
+          {replace} · <bdi data-no-translate>{summary}</bdi>
+        </button>}
+      </Fragment>;
+    })}
     {manual && <button className="button button-quiet" type="button" onClick={() => setManual(undefined)}>{reset}</button>}
     {matches.length > 0 && (verified
       ? <button className="button button-secondary" type="button" disabled={!selected.size || selected.size > maxEvents}

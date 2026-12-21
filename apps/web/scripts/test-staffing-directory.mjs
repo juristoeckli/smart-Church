@@ -22,10 +22,10 @@ const rotationChoices = [
   { event: midnightTarget, declined: false },
 ];
 assert.deepEqual(rotationSelection(rotationChoices), {
-  selected: new Set(["eve", "target"]), blocked: new Set(["long", "declined"]),
+  selected: new Set(["eve", "target"]), blocked: new Map([["long", ["eve", "target"]], ["declined", ["target"]]]),
 });
 assert.deepEqual(rotationSelection(rotationChoices, new Set(["long"])), {
-  selected: new Set(["long"]), blocked: new Set(["eve", "declined", "target"]),
+  selected: new Set(["long"]), blocked: new Map([["eve", ["long"]], ["declined", ["long"]], ["target", ["long"]]]),
 });
 assert.equal(rotationSelection(rotationChoices, new Set()).blocked.size, 0);
 const choice = (id, startTime, endTime, declined = false) => ({

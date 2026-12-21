@@ -467,17 +467,19 @@ async function check() {
   const resetPicker = await until(() => bulk.querySelector(".event-staffing-dates select"));
   if (resetPicker.value !== "" || volunteer.value !== "" || bulk.querySelector("tbody")) throw Error("Role change retained a stale choice");
   const expiryDates = dates.slice(0, 2).map(event => ({ ...event, positions: [audio, declined] }));
-  expiryDates.push({ ...expiryDates[0], id: "long", title: "Long service", endTime: "11:00" });
-  root.render(<MultiEventStaffing key="expiry" onOpenSlot={(event, index) => { openedConflict = [event.id, index]; }} coverageRoleId="audio" fixedSlots={{ 0: 1, 1: 1, long: 1 }}
+  expiryDates.push({ ...expiryDates[0], id: "long", title: "Long service", endTime: "11:00" },
+    { ...expiryDates[0], id: "middle", title: "Second service", startTime: "10:00", endTime: "11:00" },
+    { ...expiryDates[0], id: "after", title: "Later service", startTime: "11:00", endTime: "12:00" });
+  root.render(<MultiEventStaffing key="expiry" onOpenSlot={(event, index) => { openedConflict = [event.id, index]; }} coverageRoleId="audio" fixedSlots={{ 0: 1, 1: 1, long: 1, middle: 1, after: 1 }}
     qualifications={[{ id: "dated", active: true, name: "Sound", contactIds: ["lee"], expirations: { lee: dates[0].eventDate } }]}
-    schedule={expiryDates} markedEvents={expiryDates} eventIds={["0", "1", "long"]} roles={[{ id: "audio", name: "Audio" }]}
+    schedule={expiryDates} markedEvents={expiryDates} eventIds={expiryDates.map(event => event.id)} roles={[{ id: "audio", name: "Audio" }]}
     groups={[]} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example" }]} departmentId="site" csrfToken="test" t={key => key} />);
   const expiry = await until(() => !bulk.isConnected && document.querySelector(".event-multi-staffing"));
   expiry.querySelector("summary").click();
   await until(() => expiry.querySelector(".selected-staffing-slot"));
   const selectedSlots = expiry.querySelectorAll(".selected-staffing-slot");
   const target = [...selectedSlots].find(button => button.getAttribute("aria-label").includes("Service 0"));
-  if (selectedSlots.length !== 3 || !target?.textContent.includes("Audio · #2") || !target.textContent.includes("Declined"))
+  if (selectedSlots.length !== 5 || !target?.textContent.includes("Audio · #2") || !target.textContent.includes("Declined"))
     throw Error("Incorrect fixed position " + target?.textContent);
   const previewCount = previews.length;
   target.click();
@@ -491,8 +493,19 @@ async function check() {
   fixed.querySelector("summary").click();
   const option = title => [...fixed.querySelectorAll("label")].find(label => label.textContent.includes(title)).querySelector("input");
   const short = option("Service 0"), long = option("Long service");
-  if (!short.checked || !long.disabled || !fixed.textContent.includes("(1/2)")) throw Error("Suggested overlapping services");
+  if (!short.checked || !long.disabled || !fixed.textContent.includes("(3/4)")) throw Error("Suggested overlapping services");
+  const middle = option("Second service"), later = option("Later service");
+  const replaceShort = fixed.querySelector(".rotation-replace");
+  if (!replaceShort?.textContent.includes("Service 0") || !replaceShort.textContent.includes("Second service") || replaceShort.textContent.includes("Later service") || !replaceShort.textContent.includes("Audio #2") ||
+      !replaceShort.getAttribute("aria-label").includes("Long service")) throw Error("Missing overlap details");
+  replaceShort.click();
+  await until(() => long.checked && short.disabled);
+  if (middle.checked || !later.checked || previews.length !== previewCount) throw Error("Switch affected unrelated dates or started a preview");
+  fixed.querySelector(".button-quiet").click();
+  await until(() => short.checked && long.disabled);
   short.click();
+  await until(() => !short.checked);
+  middle.click();
   await until(() => !long.disabled);
   long.click();
   await until(() => short.disabled && long.checked);
@@ -501,7 +514,7 @@ async function check() {
   const firstDate = target.previousElementSibling.querySelector("[data-staffing-date]");
   firstDate.click();
   await until(() => !target.isConnected);
-  if (expiry.querySelectorAll(".selected-staffing-slot").length !== 2 || previews.length !== previewCount)
+  if (expiry.querySelectorAll(".selected-staffing-slot").length !== 4 || previews.length !== previewCount)
     throw Error("Excluded date retained a position or started a preview");
   const series = Array.from({ length: 42 }, (_, i) => ({ ...dates[0], id: "series-" + i,
     eventDate: new Date(Date.UTC(2028, 0, i + 1)).toISOString().slice(0, 10) })).reverse();

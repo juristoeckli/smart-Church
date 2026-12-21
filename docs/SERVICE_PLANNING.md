@@ -100,7 +100,7 @@ Select a day, team or role in the summary to narrow the conflict list. Role coun
 
 ### Choose non-overlapping services
 
-When comparing volunteers, suggested dates cover as many compatible services as possible. If two schedules cover the same number, the suggestion favors the one with fewer declined assignments to replace. Services can start when the previous one ends. To choose a different schedule, uncheck a conflicting service first. Review the selected positions before applying.
+When comparing volunteers, suggested dates cover as many compatible services as possible. If two schedules cover the same number, the suggestion favors the one with fewer declined assignments to replace. Services can start when the previous one ends. For an overlapping service, review the dates and slot numbers listed beside it. **Select this service and uncheck** replaces just those conflicts in the proposed schedule. Other checked dates stay selected. **Restore suggested dates** returns to the automatic selection. Review the selected positions before applying.
 
 ### Check bulk coverage before assigning
 

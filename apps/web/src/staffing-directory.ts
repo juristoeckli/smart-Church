@@ -352,8 +352,12 @@ export function rotationSelection(items: readonly { event: ServiceEvent; decline
   const selected = new Set<string>();
   for (let plan = best[candidates.length]; plan.last; plan = plan.last.previous) selected.add(plan.last.id);
   const active = windows.filter(item => selected.has(item.id));
-  const blocked = new Set(windows.filter(item => !selected.has(item.id) &&
-    (!(item.end > item.start) || active.some(other => item.start < other.end && other.start < item.end))).map(item => item.id));
+  const blocked = new Map<string, string[]>();
+  for (const item of windows) {
+    if (selected.has(item.id)) continue;
+    const conflicts = active.filter(other => item.start < other.end && other.start < item.end);
+    if (conflicts.length || !(item.end > item.start)) blocked.set(item.id, conflicts.map(other => other.id));
+  }
   return { selected, blocked };
 }
 
