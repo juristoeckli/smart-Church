@@ -266,6 +266,27 @@ async function check() {
   await tick();
   if (requests.at(-1).personIds.join() !== "Lee" || !button("Queue email"))
     throw Error("Review did not preserve the remaining hidden recipient");
+  async function refreshDates(schedule) {
+    root.render(<ServiceStaffEmail key="lostDate" event={events[1]} events={schedule} contacts={contacts}
+      initialEventIds={["Second","First"]} departmentId="site" csrfToken="" />);
+    await tick();
+  }
+  await refreshDates(events);
+  document.querySelector(".event-staff-email-recipients input").click();
+  for (const field of document.querySelectorAll("input[required],textarea[required]")) input(field, "Keep draft");
+  await tick();
+  await refreshDates([{...events[0], cancelledAt:"2026-11-20"},events[1]]);
+  if (!document.querySelector(".staff-email-removed") || !document.querySelector('button[type="submit"]').disabled)
+    throw Error("Cancelled date skipped review");
+  await refreshDates(events);
+  document.querySelector(".staff-email-removed button").click();
+  await tick();
+  const beforeRetry = requests.length;
+  document.querySelector('button[type="submit"]').click();
+  await tick();
+  if (requests.length !== beforeRetry + 1 || requests.at(-1).eventStaff.eventIds.join() !== "Second" ||
+      document.querySelector("textarea[required]").value !== "Keep draft")
+    throw Error("Restored event rejoined email or draft lost");
   const team = Array.from({ length: 101 }, (_, i) => ({ id: String(i), firstName: "Person" + i, lastName: "Example" }));
   const series = [[0, 40], [40, 80], [80, 100], [100, 101], [0, 1]].map(([from, to], index) => ({
     ...events[0], id: "event" + index, eventDate: "2027-02-0" + (index + 1),

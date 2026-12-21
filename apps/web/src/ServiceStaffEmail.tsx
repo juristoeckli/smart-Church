@@ -195,7 +195,18 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   const personIds = recipients.filter((person) => selected.includes(person.id)).map((person) => person.id);
   const [removedRecipients, setRemovedRecipients] = useState<Set<string>>(() => new Set());
   const lostRecipients = selected.filter(id => !recipientIds.has(id));
-  const reviewRoster = removedRecipients.size > 0 || lostRecipients.length > 0;
+  const [removedEvents, setRemovedEvents] = useState<Set<string>>(() => new Set());
+  const lostEvents = selectedEventIds.filter(id => !selectedEvents.some(item => item.id === id));
+  const reviewRoster = removedRecipients.size > 0 || lostRecipients.length > 0 ||
+    removedEvents.size > 0 || lostEvents.length > 0;
+  useEffect(() => {
+    if (!lostEvents.length) return;
+    setRemovedEvents(previous => new Set([...previous, ...lostEvents]));
+    setSelectedEventIds(current => current.filter(id => !lostEvents.includes(id)));
+    setDateChoices(current => new Map([...current].map(([id, dates]) =>
+      [id, dates.filter(date => !lostEvents.includes(date))] as const)));
+    setPreview(undefined);
+  }, [lostEvents]);
   useEffect(() => {
     if (!lostRecipients.length) return;
     setRemovedRecipients(previous => new Set([...previous, ...lostRecipients]));
@@ -858,15 +869,21 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
           setIncludeSongList(change.currentTarget.checked); setPreview(undefined);
         }} /> {translate("events.staffMailIncludeSongList")}</label>
       </fieldset>
-      {removedRecipients.size > 0 && <div className="staff-email-removed" role="alert">
-        <p>{({
+      {(removedRecipients.size > 0 || removedEvents.size > 0) && <div className="staff-email-removed" role="alert">
+        {removedEvents.size > 0 && <p>{({
+          en: "Unavailable events were removed. Review the remaining dates.",
+          de: "Nicht verfügbare Termine wurden entfernt. Prüfe die übrigen Termine.",
+          fr: "Les événements indisponibles ont été retirés. Vérifiez les dates restantes.",
+          it: "Gli eventi non disponibili sono stati rimossi. Verifica le date rimaste."
+        })[getActiveLanguage()]} ({removedEvents.size})</p>}
+        {removedRecipients.size > 0 && <p>{({
           en: "Staffing changed. Recipients no longer assigned were removed. Review the remaining selection.",
           de: "Die Einteilung wurde geändert. Nicht mehr eingeteilte Empfänger wurden entfernt. Prüfe die Auswahl.",
           fr: "Les affectations ont changé. Les personnes sans affectation ont été retirées. Vérifiez la sélection.",
           it: "Gli incarichi sono cambiati. I destinatari senza incarico sono stati rimossi. Verifica la selezione."
-        })[getActiveLanguage()]} ({removedRecipients.size})</p>
+        })[getActiveLanguage()]} ({removedRecipients.size})</p>}
         <button type="button" className="button button-secondary" disabled={busy}
-          onClick={() => setRemovedRecipients(new Set())}>
+          onClick={() => { setRemovedRecipients(new Set()); setRemovedEvents(new Set()); }}>
           {{en:"Selection reviewed", de:"Auswahl geprüft", fr:"Sélection vérifiée", it:"Selezione verificata"}[getActiveLanguage()]}
         </button>
       </div>}
