@@ -504,6 +504,27 @@ async function check() {
   if (!addRoles.disabled || plans.size !== 2 || plans.get("video")?.a !== 3 || plans.get("video")?.b !== 1 ||
       plans.get("sound")?.a !== 1 || plans.get("sound")?.b !== 0 ||
       coveragePanel.querySelectorAll("tbody input:checked").length !== 4) throw Error("Incorrect bulk vacancy previews");
+  const scoped = [{ ...early, positions: [{ ...opening, category: "Other" }, declinedSlot, opening] },
+    { ...both[1], positions: [{ ...opening, category: "Other" }, opening] }];
+  let summarySlots;
+  render(buildStaffingMatrix(scoped, [], position => position.category === "Tech", d => d, event => event.startTime),
+    scoped, undefined, (role, dates, slots) => {
+      summarySlots = slots;
+      return <span>Scoped planner</span>;
+    }, new Set(["sound"]));
+  await pause();
+  coveragePanel.querySelector('input[type="checkbox"]').click();
+  await pause();
+  coveragePanel.querySelector("tbody tr td:last-child summary").click();
+  await pause();
+  const chooser = coveragePanel.querySelector(".coverage-slot-choice");
+  if (summarySlots?.a !== 2 || summarySlots?.b !== 1 || chooser?.options.length !== 2 ||
+      !chooser.options[0].textContent.includes("Declined") || !chooser.options[1].textContent.includes("Unfilled"))
+    throw Error("Summary planner included hidden roles or ignored vacancies " + JSON.stringify(summarySlots));
+  chooser.value = "1";
+  chooser.dispatchEvent(new Event("change", { bubbles: true }));
+  await pause();
+  if (summarySlots?.a !== 1 || summarySlots?.b !== 1) throw Error("Summary planner ignored explicit choice");
   const plan = [
     { title: "Opening", position: "Audio", durationMinutes: 4 },
     { title: "Sermon", position: "Pastor", responsiblePositions: ["pastor"], agendaItemId: "sermon", durationMinutes: 15 },

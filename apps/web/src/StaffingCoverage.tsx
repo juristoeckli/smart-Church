@@ -85,6 +85,47 @@ export function coverageRows(matrix: StaffingMatrix, byCategory = false) {
 
 export type CoveragePlanner = (roleId: string, events: ServiceEvent[], fixedSlots?: Record<string, number>) => ReactNode;
 
+function SummaryPlanner({ roleId, gaps, renderPlanner }: {
+  roleId: string; gaps: CoverageSlot[]; renderPlanner: CoveragePlanner;
+}) {
+  const [choices, setChoices] = useState(new Map<string, CoverageSlot>());
+  const grouped = new Map<string, CoverageSlot[]>();
+  for (const gap of gaps) {
+    const id = gap.event.id;
+    const slots = grouped.get(id) ?? [];
+    slots.push(gap);
+    grouped.set(id, slots);
+  }
+  const declined = (gap: CoverageSlot) => gap.event.positions?.[gap.index]?.responseStatus === "declined";
+  const selected = [...grouped].map(([id, slots]) => {
+    const saved = choices.get(id);
+    const current = slots.find(slot => slot.index === saved?.index && slot.event === saved.event);
+    return current ?? slots.find(slot => !declined(slot)) ?? slots[0];
+  });
+  const fixed = Object.fromEntries(selected.map(slot => [slot.event.id, slot.index]));
+  const planner = renderPlanner(roleId, selected.map(slot => slot.event), fixed);
+  if (!planner) return null;
+  const labels = copy[getActiveLanguage()];
+  return <>
+    {selected.map(({ event, index }) => {
+      const slots = grouped.get(event.id)!;
+      if (slots.length < 2) return null;
+      return <label key={event.id}>
+        <bdi data-no-translate>{[formatUserDate(event.eventDate), event.startTime, event.title, event.positions?.[index]?.name].join(" · ")}</bdi>
+        <select className="coverage-slot-choice" value={index} onChange={e => {
+          const choice = slots.find(slot => slot.index === Number(e.currentTarget.value));
+          if (choice) setChoices(new Map(choices).set(event.id, choice));
+        }}>
+          {slots.map(slot => <option key={slot.index} value={slot.index}>
+            #{slot.index + 1} · {labels[declined(slot) ? 8 : 7]}
+          </option>)}
+        </select>
+      </label>;
+    })}
+    {planner}
+  </>;
+}
+
 export function editableRole(event: ServiceEvent, index: number) {
   const slot = event.positions?.[index];
   if (!slot?.staffingRoleId || event.importedFrom || event.cancelledAt || slot.churchToolsManaged || slot.canEditAssignment !== true
@@ -534,9 +575,12 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
             key={gap.event.id + ":" + gap.index} onClick={() => onOpenSlot(gap.event, gap.index)}>{gap.label}</button>)}
         </details> : 0}</td>
       </tr>
-        {expanded.has(row.key) && renderPlanner && coverageGroups(row.gaps).map(([roleId, events]) => {
-          const planner = renderPlanner(roleId, [...events.values()]);
-          return planner && <tr key={roleId}><td colSpan={headings.length}>{planner}</td></tr>;
+        {expanded.has(row.key) && renderPlanner && coverageGroups(row.gaps).map(([roleId]) => {
+          if (activeRoleIds && !activeRoleIds.has(roleId)) return null;
+          const gaps = row.gaps.filter(slot => editableRole(slot.event, slot.index) === roleId);
+          return <tr key={roleId}><td colSpan={headings.length}>
+            <SummaryPlanner roleId={roleId} gaps={gaps} renderPlanner={renderPlanner} />
+          </td></tr>;
         })}
       </Fragment>)}</tbody>
     </table></div>}
