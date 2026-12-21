@@ -181,17 +181,41 @@ export async function compareStaffing(eventId: string, departmentId: string, sig
 
 export function StaffingComparison({ comparison, t }: { comparison: Comparison; t: (key: string) => string }) {
   const [issuesOnly, setIssuesOnly] = useState(false);
+  const [gap, setGap] = useState("");
+  const [all, fewer, fewerAssigned, vacant, unknown, scope, empty] = {
+    en: ["All staffing roles", "Fewer saved positions", "Fewer saved assignments", "Vacant after refresh", "Unverified after refresh", "Refresh applies to the whole event.", "No matching roles."],
+    de: ["Alle Dienste", "Weniger gespeicherte Stellen", "Weniger gespeicherte Einteilungen", "Nach Aktualisierung offen", "Nach Aktualisierung ungeprüft", "Die Aktualisierung gilt für die gesamte Veranstaltung.", "Keine passenden Dienste."],
+    fr: ["Tous les rôles", "Moins de postes enregistrés", "Moins d’affectations enregistrées", "Vacants après actualisation", "Non vérifiés après actualisation", "L’actualisation concerne tout l’événement.", "Aucun rôle correspondant."],
+    it: ["Tutti i ruoli", "Meno posti salvati", "Meno incarichi salvati", "Vacanti dopo l’aggiornamento", "Non verificati dopo l’aggiornamento", "L’aggiornamento riguarda l’intero evento.", "Nessun ruolo corrispondente."],
+  }[getActiveLanguage()];
+  const filters = [
+    { id: "positions", label: fewer, rows: comparison.roles.filter(r => r.source > r.saved) },
+    { id: "assignments", label: fewerAssigned, rows: comparison.roles.filter(r =>
+      r.coverage?.source && r.coverage.saved && r.coverage.source.assigned > r.coverage.saved.assigned) },
+    { id: "vacant", label: vacant, rows: comparison.roles.filter(r => r.coverage?.proposed?.vacant) },
+    { id: "unverified", label: unknown, rows: comparison.roles.filter(r => r.coverage?.proposed?.unverified) },
+  ].filter(filter => filter.rows.length);
+  const selected = filters.find(filter => filter.id === gap);
+  const hasIssues = comparison.roles.some(row => staffingReviewReasons(row.reviewReasons).length > 0);
+  const review = hasIssues && issuesOnly;
+  const visible = (selected?.rows ?? comparison.roles).filter(row => !review || staffingReviewReasons(row.reviewReasons).length);
   return <section>
     <p role="status">{t("Staffing preview. No changes saved.")}</p>
     {comparison.catalog === "limited" && <p>{t("Some ChurchTools role definitions are unavailable.")}</p>}
-    {comparison.roles.some(row => staffingReviewReasons(row.reviewReasons).length > 0) &&
+    {filters.length > 0 && <select className="staffing-role-gap" aria-label={all} value={selected?.id ?? ""} onChange={e => setGap(e.currentTarget.value)}>
+      <option value="">{all} ({comparison.roles.length})</option>
+      {filters.map(filter => <option key={filter.id} value={filter.id}>{filter.label} ({filter.rows.length})</option>)}
+    </select>}
+    {hasIssues &&
       <label><input type="checkbox" checked={issuesOnly} onChange={e => setIssuesOnly(e.currentTarget.checked)} />
         {{ en: "Only roles needing review", de: "Nur zu prüfende Dienste", fr: "Rôles à vérifier uniquement", it: "Solo ruoli da verificare" }[getActiveLanguage()]}
       </label>}
+    {(selected || review) && <p>{scope}</p>}
+    {!visible.length && (selected || review) && <p role="status">{empty}</p>}
     {staffingReviewReasons(comparison.uncategorized).map(reason => <p key={reason}>{reason}</p>)}
     <div className="table-scroll"><table className="people-table">
       <thead><tr><th>{t("Role")}</th><th>ChurchTools</th><th>{t("Saved")}</th><th>{t("After refresh")}</th></tr></thead>
-      <tbody>{comparison.roles.filter(row => !issuesOnly || staffingReviewReasons(row.reviewReasons).length).map((row, i) => <tr key={i}>
+      <tbody>{visible.map((row, i) => <tr key={i}>
         <th scope="row"><span data-no-translate>{[row.category, row.role].filter(Boolean).join(" · ")}</span>
           {staffingReviewReasons(row.reviewReasons).map(reason => <small style={{display:"block"}} key={reason}>{reason}</small>)}
         </th>
@@ -199,7 +223,7 @@ export function StaffingComparison({ comparison, t }: { comparison: Comparison; 
         {coverageCell(row.saved, row.coverage?.saved)}
         {coverageCell(row.proposed, row.coverage?.proposed)}
       </tr>)}</tbody>
-      {!issuesOnly && <tfoot><tr><th scope="row">{t("Total")}</th><td>{comparison.sourcePositions}</td>
+      {!selected && !review && <tfoot><tr><th scope="row">{t("Total")}</th><td>{comparison.sourcePositions}</td>
         <td>{comparison.savedPositions}</td><td>{comparison.proposedPositions}</td></tr></tfoot>}
     </table></div>
     <p>{[[t("New positions"), comparison.imported], [t("Filled positions"), comparison.filled],

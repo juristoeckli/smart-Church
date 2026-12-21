@@ -18,7 +18,7 @@ window.fetch = async (url, options = {}) => {
     roles: [
       { role: "Predigt", category: "Programm", source: 2, saved: 1, proposed: 2, reviewReasons: { assigneeChanged: 1 } },
       { role: "Audio", category: url.includes("/c/staffing/") ? "Band" : "Tech", source: 1, saved: 1, proposed: 1,
-        coverage: { proposed: url.includes("/c/staffing/") ? { unverified: 1 } : { vacant: 1 } } },
+        coverage: { source: { assigned: 1 }, saved: { vacant: 1, assigned: 0 }, proposed: url.includes("/c/staffing/") ? { unverified: 1 } : { vacant: 1 } } },
     ],
     sourcePositions: 3, savedPositions: 2, proposedPositions: 3,
     imported: 1, filled: 0, contactsLinked: 0, responsesUpdated: 0, redacted: 0, reviewRequired: 1,
@@ -43,6 +43,24 @@ async function check() {
   if (rows().length !== 1 || document.querySelector("tfoot") ||
       rows()[0].textContent !== "Programm · PredigtDifferent assignees (1)212")
     throw Error("Review filter must show the affected role, reason and counts only");
+  const roleGap = document.querySelector(".staffing-role-gap");
+  async function chooseGap(value) {
+    roleGap.value = value;
+    roleGap.dispatchEvent(new Event("change", {bubbles:true}));
+    await tick();
+  }
+  await chooseGap("positions");
+  if (rows().length !== 1 || !rows()[0].textContent.includes("Predigt")) throw Error("Missing pastor position");
+  await chooseGap("assignments");
+  if (rows().length || !document.body.innerText.includes("No matching roles.")) throw Error("Review intersection");
+  document.querySelector("input[type=checkbox]").click();
+  await tick();
+  for (const gap of ["assignments","vacant"]) {
+    await chooseGap(gap);
+    if (roleGap.value !== gap || rows().length !== 1 || !rows()[0].textContent.includes("Audio") ||
+        !document.body.innerText.includes("whole event") || document.querySelector("tfoot") || calls.length !== 1)
+      throw Error("Wrong role gap or unexpected request " + gap);
+  }
   const refresh = () => [...document.querySelectorAll("button")].find(b => b.textContent.includes("Refresh ChurchTools"));
   refresh().click();
   await tick();

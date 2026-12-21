@@ -4,6 +4,10 @@ Service-plan roles can have separate staff notes. These notes are stored indepen
 
 Imported ChurchTools and Elvanto event assignments remain read-only, so staff notes cannot be changed on those events. Notes are limited to 500 characters. This first version does not provide separate note visibility groups, attachments, or per-item note threads.
 
+## Compare staffing before refreshing
+
+In an imported event, compare ChurchTools staffing to the saved roster. **Fewer saved positions** finds roles with more slots in ChurchTools. **Fewer saved assignments** compares occupied slots, including roles where both systems have the same number of positions. You can also isolate roles that would remain vacant or unverified after refresh. Filter counts refer to roles. Combine a filter with **Only roles needing review** to see the overlap. These filters affect the preview only. Refresh still applies to the whole event.
+
 ## Follow a staffing role
 
 In Services & Events, open an eligible staffing role in the roster or an event's Staffing section. Choose immediate email, a three-hour digest, or Off. The setting follows the catalog role across dates and applies once even when an event has more than one seat for that role. An email includes signed-in links to the affected events. Location email delivery and the recipient's email preference must be enabled.
