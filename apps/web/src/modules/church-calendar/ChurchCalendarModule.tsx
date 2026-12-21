@@ -191,6 +191,27 @@ function savedCalendarSelection(key?: string): string[] | null {
   } catch { return null; }
 }
 
+type ScheduleFilter = keyof typeof dutyLabels.en.scheduleOptions;
+type LinkedAppointment = Pick<Appointment, "linkedEventId" | "linkedEventCancelled" | "serviceTiming">;
+
+export function matchesLinkedSchedule(item: LinkedAppointment, filter: ScheduleFilter) {
+  if (filter === "all") return true;
+  if (!item.linkedEventId) return false;
+  if (item.linkedEventCancelled) return filter === "cancelled";
+  const mismatch = item.serviceTiming?.mismatch;
+  return filter === "changed" ? Boolean(mismatch) : mismatch === filter;
+}
+
+export function ScheduleReview({ items, value, onChange, labels }: {
+  items: LinkedAppointment[]; value: ScheduleFilter; onChange: (filter: ScheduleFilter) => void; labels: typeof dutyLabels.en;
+}) {
+  if (value === "all" && !items.some(item => item.linkedEventId)) return null;
+  return <label>{labels.scheduleLabel}<select value={value} onChange={event => onChange(event.target.value as ScheduleFilter)}>
+    {(Object.keys(labels.scheduleOptions) as ScheduleFilter[]).map(filter =>
+      <option key={filter} value={filter}>{labels.scheduleOptions[filter]} ({items.filter(item => matchesLinkedSchedule(item, filter)).length})</option>)}
+  </select></label>;
+}
+
 export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEventCue, onOpenEventRole, labels = dutyLabels.en, eventId, headers, realtime, csrfToken, onSaved }: {
   staffProfileIds?: ModuleContext["staffProfileIds"];
   onNavigateEntity?: ModuleContext["onNavigateEntity"];
@@ -673,7 +694,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const mutationHeaders = useMemo(() => ({ ...headers, "x-csrf-token": csrfToken, "content-type": "application/json" }), [headers, csrfToken]);
   const range = useMemo(() => getRange(anchor, view), [anchor, view]);
   const [dutyFilter, setDutyFilter] = useState<DutyFilter>("all");
-  useEffect(() => setDutyFilter("all"), [accountId, departmentId]);
+  const [scheduleFilter, setScheduleFilter] = useState<ScheduleFilter>("all");
+  useEffect(() => { setDutyFilter("all"); setScheduleFilter("all"); }, [accountId, departmentId]);
   const showOpenRoles = dutyFilter === "open";
   const printScope = JSON.stringify([departmentId, accountId, showOpenRoles, range.from, range.to, queryTimeZone, meetingRequests, showTimeGrid]);
 
@@ -838,7 +860,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const taggedAppointments = selectedTags?.size
     ? calendarAppointments.filter(({ tags }) => tags.some((tag) => selectedTags.has(tag.toLowerCase())))
     : calendarAppointments;
-  const visibleAppointments = dutyFilter === "all" ? taggedAppointments : taggedAppointments.filter(item => dutyText(item, dutyFilter));
+  const dutyAppointments = dutyFilter === "all" ? taggedAppointments : taggedAppointments.filter(item => dutyText(item, dutyFilter));
+  const visibleAppointments = scheduleFilter === "all" ? dutyAppointments : dutyAppointments.filter(item => matchesLinkedSchedule(item, scheduleFilter));
   const listQuery = listSearchText.trim().normalize("NFC").toLowerCase();
   const displayedAppointments = view === "list" && listQuery
     ? visibleAppointments.filter(item => matchesAppointment(item,listQuery,dutyFilter,definitionsByKey,labels.status))
@@ -1441,7 +1464,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       })));
       const url = URL.createObjectURL(new Blob([data], { type: "text/calendar;charset=utf-8" }));
       const link = document.createElement("a");
-      link.download = "appointments-" + range.from.slice(0,10) + "-" + dutyFilter + ".ics";
+      link.download = "appointments-" + range.from.slice(0,10) + "-" + dutyFilter + (scheduleFilter === "all" ? "" : "-" + scheduleFilter) + ".ics";
       link.href = url;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 30000);
@@ -1454,6 +1477,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     if (loading || loadedPrintScope !== printScope) return;
     const printParts = ["Church calendar"];
     if (dutyFilter !== "all") printParts.push(dutyFilters[dutyFilter]);
+    if (scheduleFilter !== "all") printParts.push(labels.scheduleOptions[scheduleFilter]);
     if (meetingRequests === "mine") printParts.push("Only my meeting requests");
     if (meetingRequests === "invitations") printParts.push("My invitations");
     if (selectedTags?.size) printParts.push(selectedTags.size <= 3
@@ -1604,6 +1628,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       <label>{labels.assignments}<select value={dutyFilter} onChange={event => setDutyFilter(event.target.value as DutyFilter)}>
         {Object.entries(dutyFilters).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>
+      <ScheduleReview items={dutyAppointments} value={scheduleFilter} onChange={setScheduleFilter} labels={labels} />
       <label>Meeting request display<select value={meetingRequests} onChange={(event) => selectMeetingRequestScope(event.target.value as MeetingRequestScope)}>
         <option value="all">All appointments</option>
         <option value="mine">Only my meeting requests</option>

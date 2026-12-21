@@ -1,7 +1,8 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { ServicesEvents } from "../../src/ServicesEvents";
-import { CalendarStaffing } from "../../src/modules/church-calendar/ChurchCalendarModule";
+import { dutyLabels } from "../../src/modules/church-calendar/duty-labels";
+import { CalendarStaffing, ScheduleReview, matchesLinkedSchedule } from "../../src/modules/church-calendar/ChurchCalendarModule";
 
 async function waitFor(check) {
   for (let i = 0; i < 80; i++) {
@@ -216,6 +217,23 @@ async function test() {
     await waitFor(() => !action() && dialog().textContent.includes("Jamie · " + decision));
   }
   await waitFor(() => dialog().textContent.includes("New host"));
+  const appointments = [null, "date", "time", "date", "time"].map((mismatch, i) => ({
+    linkedEventId: i === 4 ? null : "event-" + i, linkedEventCancelled: i === 3, serviceTiming: { mismatch }
+  }));
+  function Review() {
+    const [value, setValue] = React.useState("all");
+    return <><ScheduleReview items={appointments} value={value} labels={dutyLabels.en} onChange={setValue} />
+      <output>{appointments.filter(item => matchesLinkedSchedule(item, value)).map(item => item.linkedEventId).join()}</output></>;
+  }
+  root.render(<Review />);
+  await waitFor(() => document.querySelector("output"));
+  const schedule = document.querySelector("select");
+  for (const [value, expected] of [["changed","event-1,event-2"],["time","event-2"],["date","event-1"],["cancelled","event-3"],["all","event-0,event-1,event-2,event-3,"]]) {
+    schedule.value = value;
+    schedule.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => document.querySelector("output").textContent === expected);
+    if (!schedule.selectedOptions[0].textContent.endsWith("(" + expected.split(",").length + ")")) throw Error("Wrong schedule count");
+  }
   root.unmount();
   document.body.textContent = "PASS calendar service team";
 }
