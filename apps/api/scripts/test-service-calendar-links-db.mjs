@@ -339,6 +339,41 @@ try {
     console.log("PASS stale event rejection, all-day and overnight calendar links");
     console.log("PASS duplicate editor link rejection, intentional extra appointments and archived link replacement");
     console.log("PASS calendar creation, read-only, cancelled and missing event rejection, event links and calendar index");
+    const seriesId=randomUUID(), templateId=randomUUID();
+    await db.query(`
+      CREATE TEMP TABLE service_plan_templates(id uuid,department_id uuid,positions jsonb,items jsonb,event_defaults jsonb,active boolean,calendar_id uuid);
+      ALTER TABLE church_calendar_appointment_exceptions ADD updated_by uuid, ADD updated_at timestamp, ADD UNIQUE(appointment_id,original_start);
+      ALTER TABLE church_calendar_event_generations ADD id uuid, ADD template_id uuid, ADD actor_user_id uuid;
+      ALTER TABLE service_events ADD kind text, ADD description text, ADD asset_ids uuid[], ADD time_plan jsonb,
+        ADD recurrence_id uuid, ADD registration_enabled boolean, ADD registration_capacity integer, ADD registration_token text,
+        ADD fact_definition_ids uuid[], ADD built_in_fact_keys text[], ADD responsible_contact_id uuid,
+        ADD additional_responsible_contact_ids uuid[], ADD delegate_staffing boolean, ADD description_markdown text`);
+    await db.query(`INSERT INTO service_plan_templates VALUES($1,$2,'[{"name":"Audio"}]','[]',null,true,null)`,[templateId,dept]);
+    await db.query(`INSERT INTO church_calendar_appointments(id,calendar_id,department_id,title,starts_at,ends_at,all_day,recurrence,time_zone,description,description_markdown)
+      VALUES($1,$2,$3,'Series','2026-12-01 10:00','2026-12-01 11:00',false,
+      '{"frequency":"manual","dates":["2026-12-01","2026-12-02","2026-12-03"]}','Europe/Zurich','','')`,[seriesId,publicId,dept]);
+    await db.query(`INSERT INTO church_calendar_appointment_exceptions(appointment_id,original_start,cancelled,overrides) VALUES
+      ($1,'2026-12-02 10:00',true,'{}'),($1,'2026-12-03 10:00',false,'{"startsAt":"2026-12-04T12:00","endsAt":"2026-12-04T13:00"}')`,[seriesId]);
+    await db.query("INSERT INTO church_calendar_extra_dates VALUES($1,'2026-12-03 15:00','2026-12-03 16:00')",[seriesId]);
+    const generate = (originalStartAt,preview=true) => calendarApp.inject({method:"POST",url:base+"appointments/"+seriesId+"/service-events",
+      payload:{originalStartAt,throughDate:originalStartAt?.slice(0,10) ?? "2026-12-03",templateId,kind:"service",preview}});
+    const selected="2026-12-03T10:00:00";
+    const one=await generate(selected);
+    assert.equal(one.statusCode,200,one.body);
+    assert.equal(one.json().originalStartAt,selected);
+    assert.equal(one.json().planned,1);
+    assert.equal(one.json().occurrence.date,"2026-12-04");
+    assert.equal((await generate("2026-12-02T10:00")).json().skippedCancelled,1);
+    assert.equal((await generate("2026-12-03T11:00",false)).statusCode,400);
+    assert.equal((await generate("2026-12-03T15:00")).json().occurrence.startTime,"15:00");
+    const applied=await generate(selected,false);
+    assert.equal(applied.statusCode,200,applied.body);
+    assert.equal(applied.json().created,1);
+    assert.equal((await generate(selected,false)).json().alreadyLinked,1);
+    assert.equal((await generate()).json().planned,2);
+    assert.deepEqual((await db.query("SELECT event_date::text,positions->0->>'name' AS role FROM service_events WHERE recurrence_id=$1",[seriesId])).rows,
+      [{event_date:"2026-12-04",role:"Audio"}]);
+    console.log("PASS single occurrence generation, moved dates, extra dates, cancellations, repeat and bulk preview");
   } finally { await calendarApp.close(); }
 } finally {
   await db.query("ROLLBACK");

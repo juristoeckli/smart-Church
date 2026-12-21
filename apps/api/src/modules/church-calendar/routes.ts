@@ -1601,9 +1601,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     finally { client.release(); }
   });
 
-  app.post<{ Params: { id: string }; Body: { throughDate: string; templateId: string; kind: "service" | "meeting" | "community" | "other"; preview?: boolean; registrationEnabled?: boolean; registrationCapacity?: number; roleSlotCounts?: StaffingRoleSlotCount[]; staffAssignments?: Array<{ positionIndex: number; positionName: string; contactId: string; expectedStaffingRoleId?: string | null }> } }>("/api/modules/church-calendar/appointments/:id/service-events", { schema: {
+  app.post<{ Params: { id: string }; Body: { originalStartAt?: string; throughDate: string; templateId: string; kind: "service" | "meeting" | "community" | "other"; preview?: boolean; registrationEnabled?: boolean; registrationCapacity?: number; roleSlotCounts?: StaffingRoleSlotCount[]; staffAssignments?: Array<{ positionIndex: number; positionName: string; contactId: string; expectedStaffingRoleId?: string | null }> } }>("/api/modules/church-calendar/appointments/:id/service-events", { schema: {
     params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
-    body: { type: "object", additionalProperties: false, required: ["throughDate", "templateId", "kind"], properties: { throughDate: { type: "string", format: "date" }, templateId: { type: "string", format: "uuid" }, kind: { type: "string", enum: ["service", "meeting", "community", "other"] }, preview: { type: "boolean" }, registrationEnabled: { type: "boolean" }, registrationCapacity: { type: "integer", minimum: 1, maximum: 100000 }, roleSlotCounts: roleSlotCountsSchema, staffAssignments: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["positionIndex", "positionName", "contactId"], properties: { positionIndex: { type: "integer", minimum: 0, maximum: 39 }, positionName: { type: "string", minLength: 1, maxLength: 80 }, contactId: { type: "string", format: "uuid" }, expectedStaffingRoleId: { type: ["string", "null"], format: "uuid" } } } } } },
+    body: { type: "object", additionalProperties: false, required: ["throughDate", "templateId", "kind"], properties: { originalStartAt: { type: "string", minLength: 16, maxLength: 19 }, throughDate: { type: "string", format: "date" }, templateId: { type: "string", format: "uuid" }, kind: { type: "string", enum: ["service", "meeting", "community", "other"] }, preview: { type: "boolean" }, registrationEnabled: { type: "boolean" }, registrationCapacity: { type: "integer", minimum: 1, maximum: 100000 }, roleSlotCounts: roleSlotCountsSchema, staffAssignments: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["positionIndex", "positionName", "contactId"], properties: { positionIndex: { type: "integer", minimum: 0, maximum: 39 }, positionName: { type: "string", minLength: 1, maxLength: 80 }, contactId: { type: "string", format: "uuid" }, expectedStaffingRoleId: { type: ["string", "null"], format: "uuid" } } } } } },
   } }, async (request, reply) => {
     if (!context.pool || !context.isDatabaseReady()) return unavailable(reply);
     if (!context.validateMutation(request, reply)) return reply;
@@ -1635,6 +1635,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const throughDate = request.body.throughDate;
       const maximum = new Date(`${startDate}T00:00:00Z`); maximum.setUTCFullYear(maximum.getUTCFullYear() + 5);
       if (throughDate < startDate || throughDate > maximum.toISOString().slice(0, 10)) { await client.query("ROLLBACK"); return responseError(reply, 400, "Choose an end date from the series start through five years ahead."); }
+      const single = cleanLocalDateTime(request.body.originalStartAt);
+      if (request.body.originalStartAt !== undefined && (!single || single.slice(0,10) !== throughDate)) {
+        await client.query("ROLLBACK"); return responseError(reply, 400, "Select a valid original occurrence.");
+      }
       const template = await loadCalendarEventTemplate(client, departmentId, userId(request), request.body.templateId, row.calendar_id, request.body.roleSlotCounts);
       if (template.error !== undefined) { await client.query("ROLLBACK"); return responseError(reply, template.status, template.error); }
       const { positions, items, qualificationIds, factDefinitionIds, builtInFactKeys, localResponsibleContactIds, delegateStaffing } = template;
@@ -1684,19 +1688,20 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       });
       const groupError = await validateStaffingGroupAssignments(client, departmentId, positionsWithAssignments, true);
       if (groupError) { await client.query("ROLLBACK"); return responseError(reply, 409, groupError); }
-      const recurrenceStarts = occurrenceStarts(row, `${startDate}T00:00`, `${throughDate}T23:59`, 501).map(localDateTime);
+      const recurrenceStarts = single ? (calendarOccurrenceExists(row, single) ? [single] : [])
+        : occurrenceStarts(row, `${startDate}T00:00`, `${throughDate}T23:59`, 501).map(localDateTime);
       const extraDates = await client.query<{ starts_at: string; ends_at: string }>(
         `SELECT to_char(starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at,to_char(ends_at,'YYYY-MM-DD"T"HH24:MI:SS') AS ends_at
            FROM church_calendar_extra_dates WHERE appointment_id=$1 AND starts_at >= $2::timestamp AND starts_at < ($3::date + 1)::timestamp ORDER BY starts_at LIMIT 501`,
-        [row.id, `${startDate}T00:00:00`, throughDate],
+        [row.id, single ?? `${startDate}T00:00:00`, throughDate],
       );
-      const starts = [...new Set([...recurrenceStarts, ...extraDates.rows.map((extra) => extra.starts_at.replace(" ", "T"))])].sort();
+      const starts = [...new Set([...recurrenceStarts, ...extraDates.rows.map((extra) => extra.starts_at.replace(" ", "T"))])].filter(start => !single || start === single).sort();
       if (starts.length > 500) { await client.query("ROLLBACK"); return responseError(reply, 400, "That date range contains more than 500 occurrences. Choose an earlier end date."); }
       if (!starts.length) { await client.query("ROLLBACK"); return responseError(reply, 400, "No generated occurrences fall within that date range."); }
       const exceptions = await client.query<{ original_start: string; cancelled: boolean; overrides: Record<string, unknown> }>(
         `SELECT to_char(original_start,'YYYY-MM-DD"T"HH24:MI:SS') AS original_start,cancelled,overrides FROM church_calendar_appointment_exceptions
           WHERE appointment_id=$1 AND original_start >= $2::timestamp AND original_start < ($3::date + 1)::timestamp FOR UPDATE`,
-        [row.id, `${startDate}T00:00:00`, throughDate],
+        [row.id, single ?? `${startDate}T00:00:00`, throughDate],
       );
       const byStart = new Map(exceptions.rows.map((item) => [item.original_start.replace(" ", "T"), item]));
       const effectiveLink = (start: string) => {
@@ -1749,7 +1754,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       }
       if (request.body.preview) {
         await client.query("ROLLBACK");
-        return { preview: true, occurrences: starts.length, planned: planned.length, staffingSlotCount: positions.length,
+        return { preview: true, occurrences: starts.length, planned: planned.length,
+          ...(single ? { originalStartAt: single, occurrence: planned[0] ?? null } : {}), staffingSlotCount: positions.length,
           alreadyLinked: starts.filter((start) => Boolean(effectiveLink(start))).length, skippedCancelled: starts.filter((start) => Boolean(byStart.get(start)?.cancelled)).length, throughDate };
       }
       let created = 0;
