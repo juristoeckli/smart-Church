@@ -41,7 +41,7 @@ import { ServicePlanPeople } from "./ServicePlanPeople";
 import { effectiveServicePlanRoles, servicePlanContactNames, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { planArrangement, rehearsalLinks } from "./service-plan-song-details";
 import { EventSongSequence } from "./EventSongSequence";
-import { EventAgendaGroupNotes } from "./EventAgendaGroupNotes";
+import { EventAgendaGroupNotes, type AgendaNavigator } from "./EventAgendaGroupNotes";
 import { EventCalendarCreate } from "./EventCalendarCreate";
 import { ServiceEventCalendarLinks } from "./ServiceEventCalendarLinks";
 import { AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, useEventCalendarIndex } from "./EventCalendarFilter";
@@ -979,6 +979,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     destination?.focus({ preventScroll: true });
     destination?.scrollIntoView({ block: "center" });
   }, [roleJump, detailsEvent]);
+  const agendaNavigator = useRef<AgendaNavigator>(null);
   function openRosterSlot(event: ServiceEvent, index: number) {
     const snapshot = event.positions?.[index];
     if (snapshot) setRoleJump({ id: event.id, target: { roleNumber: index + 1, snapshot } });
@@ -2627,7 +2628,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       {canManage && eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && detailsEvent.eventDate <= today &&
         <EventSongUsageReview onSaved={refreshReviews} key={departmentId + ":" + detailsEvent.id} eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken}
           songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}
-      {hasSongSequence && <EventSongSequence viewerContactId={detailsEvent.viewerAgendaContactId} positions={detailsEvent.positions} key={departmentId + ":" + detailsEvent.id} title={detailsEvent.title}
+      {hasSongSequence && <EventSongSequence onShowCue={(index, trigger) => agendaNavigator.current?.show(index, trigger)} viewerContactId={detailsEvent.viewerAgendaContactId} positions={detailsEvent.positions} key={departmentId + ":" + detailsEvent.id} title={detailsEvent.title}
         departmentId={departmentId} localFiles={Boolean(worshipFileAccess)} importedFiles={canViewChurchToolsArrangementFiles}
         context={[formatEventDate(detailsEvent.eventDate), eventTimeLabel(detailsEvent), departmentTimeZone, detailsEvent.location, detailsEvent.room].filter(Boolean).join(" · ")}
         plan={detailsEvent.timePlan ?? []}
@@ -2669,7 +2670,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           songs={worshipSongsDepartment === departmentId ? worshipSongs : []} useChurchToolsFiles={canViewChurchToolsArrangementFiles} />}
       {!detailsEvent.cancelledAt && <LiveRunSheet noteView={noteView(detailsEvent)} openSong={(id, arrangementId) => openServiceSong(detailsEvent.id, id, arrangementId)} songs={worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : []} openPerson={onOpenStaffProfile} key={departmentId + ":" + detailsEvent.id} event={detailsEvent} contacts={contacts} timeZone={departmentTimeZone}
         departmentId={departmentId} csrfToken={csrfToken} canManage={canManage} />}
-      {Boolean(detailsEvent.timePlan?.length) && <EventAgendaGroupNotes noteView={noteView(detailsEvent)} key={`${departmentId}:${detailsEvent.id}:${detailsEvent.sharedAgendaSourceId ?? ""}:${detailsEvent.cancelledAt ?? ""}:${detailsEvent.agendaStatus?.locked ? "locked" : "draft"}`}
+      {Boolean(detailsEvent.timePlan?.length) && <EventAgendaGroupNotes navigatorRef={agendaNavigator} noteView={noteView(detailsEvent)} key={`${departmentId}:${detailsEvent.id}:${detailsEvent.sharedAgendaSourceId ?? ""}:${detailsEvent.cancelledAt ?? ""}:${detailsEvent.agendaStatus?.locked ? "locked" : "draft"}`}
         eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText}
         title={detailsEvent.agendaTitle || detailsEvent.title}
         context={[detailsEvent.cancelledAt && translateEventText("Cancelled"), detailsEvent.agendaTitle && detailsEvent.title,

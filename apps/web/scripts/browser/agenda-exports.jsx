@@ -30,8 +30,13 @@ window.open = () => {
 };
 function Fixture() {
   const [focus, setFocus] = React.useState("import:Audio");
-  return <EventAgendaGroupNotes eventId="service" departmentId="demo" title="Sunday" context="Church"
-    csrfToken="" t={text => text} rows={rows} noteView={{ focus, setFocus }} />;
+  const navigator = React.useRef(null);
+  return <><EventSongSequence songs={[{ id: "repeat", title: "Reprise", arrangements: [] }]}
+    plan={rows.map((row, index) => ({ title: "Reprise", songId: "repeat", songRestricted: index === 1 }))}
+    departmentId="demo" title="Sunday" context="Church" timeAt={() => "10:00"} openSong={() => {}}
+    onShowCue={(index, trigger) => navigator.current.show(index, trigger)} />
+    <EventAgendaGroupNotes navigatorRef={navigator} eventId="service" departmentId="demo" title="Sunday" context="Church"
+    csrfToken="" t={text => text} rows={rows} noteView={{ focus, setFocus }} /></>;
 }
 const button = text => [...document.querySelectorAll("button")].find(el => el.textContent.includes(text));
 async function waitFor(condition) {
@@ -345,6 +350,19 @@ async function check() {
       }
     }
   }
+  document.querySelector("#event-detail-songs summary").click();
+  await waitFor(() => button("Show in run sheet"));
+  const jumps = [...document.querySelectorAll("#event-detail-songs li button")].filter(el => el.textContent === "Show in run sheet");
+  if (jumps.length !== 2) throw Error("Restricted cue linked");
+  jumps[1].click();
+  await waitFor(() => document.activeElement.dataset.cueIndex === "2");
+  if (!document.activeElement.innerText.includes("Finale") || filter.querySelector("input").checked) throw Error("Wrong repeat cue");
+  button("Back to song list").click();
+  await waitFor(() => document.activeElement === jumps[1] && !document.querySelector("table").innerText.includes("Finale"));
+  jumps[0].click();
+  await waitFor(() => document.activeElement.dataset.cueIndex === "0");
+  document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await waitFor(() => document.activeElement === jumps[0] && filter.querySelector("input").checked);
 }
 check().then(() => { document.body.textContent = "PASS agenda exports"; })
   .catch(error => { document.body.textContent = "FAIL " + error; });

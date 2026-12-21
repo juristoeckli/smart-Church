@@ -1,7 +1,7 @@
 import { AgendaTeamPicker, AgendaTeamPreference, unavailableTeam } from "./AgendaTeamPreference";
 import { teamSelection, noteChoices, viewLabels, type NoteView } from "./agenda-note-view";
 import { downloadAgendaView, downloadAgendaViewPdf, printAgendaView } from "./print-agenda-view";
-import { Fragment, useRef, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useImperativeHandle, useLayoutEffect, type Ref, useRef, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { getActiveLanguage } from "./i18n";
 import { ArrowDown, ArrowUp, Pencil, Plus, X } from "lucide-react";
 
@@ -28,7 +28,10 @@ const printLabels = {
 const maximumColumns = 20;
 const noteKey = (id: string, key: string) => id + ":" + key;
 
-export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, t, title, context, noteView }: {
+export type AgendaNavigator = { show: (index: number, trigger: HTMLButtonElement) => void };
+
+export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csrfToken, rows, t, title, context, noteView }: {
+  navigatorRef?: Ref<AgendaNavigator>;
   noteView: NoteView;
   title: string; context: string;
   eventId: string; departmentId: string; csrfToken: string;
@@ -46,6 +49,23 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
   const [print, warning] = printLabels[getActiveLanguage()];
   const { focus, setFocus } = noteView;
   const [notesOnly, setNotesOnly] = useState(false);
+  const [jump, setJump] = useState<{ index: number; trigger: HTMLButtonElement; restore: boolean }>();
+  useLayoutEffect(() => {
+    if (!jump) return;
+    const row = table.current?.querySelector<HTMLTableRowElement>(`tr[data-cue-index="${jump.index}"]`);
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "center" });
+  }, [jump]);
+  function returnToSong() {
+    if (jump?.restore) setNotesOnly(true);
+    setJump(undefined);
+    const target = jump?.trigger;
+    if (target?.isConnected) {
+      const list = target.closest("details");
+      if (list) list.open = true;
+      target.focus();
+    } else document.querySelector<HTMLElement>("#event-detail-songs summary")?.focus();
+  }
   const [view, all, withNotes, empty] = viewLabels[getActiveLanguage()];
   const [payload, setPayload] = useState<NotesPayload>();
   const [loading, setLoading] = useState(true);
@@ -183,6 +203,14 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
     if (edit) writeNote(edit.value);
   }
 
+  useImperativeHandle(navigatorRef, () => ({
+    show(index, trigger) {
+      if (!rows[index] || rows[index].isHeading) return;
+      const hidden = filtered && !visible.has(index);
+      setJump({ index, trigger, restore: hidden || Boolean(jump?.restore) });
+      if (hidden) setNotesOnly(false);
+    },
+  }));
   return <>
     {loading && <p role="status">{t("Loading run-sheet notes…")}</p>}
     {error && <p role="alert" className="event-agenda-notes-error">{t(error)} <button className="button button-secondary"
@@ -229,7 +257,7 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
       <AgendaTeamPicker view={noteView} choices={choicesForView} disabled={managingColumns} />
       {!managingColumns && <AgendaTeamPreference view={noteView} missing={missing} />}
       <label><input type="checkbox" checked={notesOnly} disabled={managingColumns}
-        onChange={event => setNotesOnly(event.target.checked)} />{withNotes}</label>
+        onChange={event => { setJump(undefined); setNotesOnly(event.target.checked); }} />{withNotes}</label>
       <button className="button button-secondary" type="button"
         disabled={managingColumns || draftChanged || missing || Boolean(error) || (filtered && !visible.size)}
         onClick={() => {
@@ -255,6 +283,9 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
       {blocked && <p role="alert">{warning}</p>}
     </div>}
     {filtered && !visible.size && <p role="status">{empty}</p>}
+    {jump && <button type="button" className="button button-secondary" onClick={returnToSong}>
+      {({ en: "Back to song list", de: "Zurück zur Liedliste", fr: "Retour aux chants", it: "Torna ai brani" })[getActiveLanguage()]}
+    </button>}
     <div className="event-agenda-table-scroll" tabIndex={0} role="region" aria-label={t("Run-sheet table")}>
       <table ref={table} className="event-agenda-table">
         <thead><tr>
@@ -272,7 +303,12 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
             </tr>
           : <Fragment key={row.itemId ?? index}>
           {(filtered ? sectionTitles.has(index) : row.section) && <tr className="event-agenda-table-section"><th colSpan={span}>{filtered ? sectionTitles.get(index) : row.section}</th></tr>}
-          <tr>
+          <tr data-cue-index={index} tabIndex={-1} onKeyDown={event => {
+            if (event.key === "Escape" && jump && event.target === event.currentTarget) {
+              event.stopPropagation();
+              returnToSong();
+            }
+          }}>
             <td>{row.time}</td><td>{row.duration}</td><th scope="row">{row.item}</th><td>{row.responsibility}</td>
             {local.map(({ key, label }) => {
               const itemId = row.itemId;

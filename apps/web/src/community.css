@@ -188,6 +188,7 @@
 .event-agenda-table{width:100%;border-collapse:collapse;font-size:.9rem}
 .event-agenda-table th,.event-agenda-table td{padding:.6rem;vertical-align:top;text-align:start;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .event-agenda-table thead th,.event-agenda-table-section th{background:var(--surface, var(--panel));color:var(--ink)}
+.event-agenda-table tr[data-cue-index]:focus{outline:2px solid currentColor;outline-offset:-2px}
 .event-agenda-table tr:last-child>td,.event-agenda-table tr:last-child>th{border-bottom:0}
 .event-agenda-table td:first-child,.event-agenda-table td:nth-child(2){white-space:nowrap}
 .event-agenda-table th[scope=row],.event-agenda-table td:nth-child(4){min-width:8rem}

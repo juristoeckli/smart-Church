@@ -45,10 +45,11 @@ const songListLabels = {
   it: ["Stampa scaletta", "Esporta canti (CSV)", "Sezione", "Elemento", "Consenti i popup per stampare la scaletta."],
 };
 
-export function EventSongSequence({ plan, viewerContactId, positions = [], songs, timeAt, openSong, title, context, contacts = [], openPerson, departmentId, localFiles, importedFiles }: {
+export function EventSongSequence({ onShowCue, plan, viewerContactId, positions = [], songs, timeAt, openSong, title, context, contacts = [], openPerson, departmentId, localFiles, importedFiles }: {
   departmentId: string;
   localFiles: boolean;
   importedFiles: boolean;
+  onShowCue?: (index: number, trigger: HTMLButtonElement) => void;
   contacts?: Contact[];
   openPerson?: (id: string) => void;
   title: string;
@@ -237,6 +238,10 @@ export function EventSongSequence({ plan, viewerContactId, positions = [], songs
           <ServicePlanPeople people={assignees} openPerson={openPerson} />
           {description && (duties || assignees.length > 0) && " · "}{description}
         </div>}
+        {onShowCue && <button className="button button-quiet" type="button"
+          onClick={event => onShowCue(index, event.currentTarget)}>
+          {({ en: "Show in run sheet", de: "Im Ablauf anzeigen", fr: "Voir dans le déroulé", it: "Mostra nella scaletta" })[getActiveLanguage()]}
+        </button>}
         {(chart || audio) && <div className="form-actions">
           {chart && <a href={chart} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a>}
           {audio && <a href={audio} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a>}
