@@ -167,7 +167,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
         if (role.status !== "Requested" || (filter !== "Requested" && filter !== reminder)) return [];
       } else if (filter === "gaps" ? role.status === "Requested" : role.status !== filter) return [];
       return [{
-        event: row.event, index: role.index,
+        event: row.event, index: role.index, status: role.status,
         mailable: pendingReport && Boolean(onPendingDraft && role.contactId),
         assignee: role.assignee, contactId: role.contactId,
         roleId: role.status === "Requested" ? undefined : editableRole(row.event, role.index),
@@ -189,12 +189,17 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
     const group = roleChoices.get(row.roleId) ?? new Map<string, typeof row>();
     const previous = group.get(row.event.id);
     // Prefer a vacancy over a declined slot. Preserve explicit choices when adding dates.
-    if (!previous || (previous.event.positions?.[previous.index]?.contactId && !row.event.positions?.[row.index]?.contactId))
+    if (!previous || (previous.status === "Declined" && row.status === "Unfilled"))
       group.set(row.event.id, row);
     roleChoices.set(row.roleId, group);
   }
   const selected = details.filter(item => (item.roleId || item.mailable) && choices.get(selectionKey(item)) === item.token);
   const selectedKeys = new Set(selected.map(selectionKey));
+  const alternatives = selected.flatMap(row => {
+    if (!row.roleId || row.status !== "Declined") return [];
+    const alternative = roleChoices.get(row.roleId)?.get(row.event.id);
+    return alternative?.status === "Unfilled" ? [alternative] : [];
+  });
   const mailable = details.filter(row => row.mailable);
   const canDraft = mailable.length > 0;
   const batches = pendingBatches(mailable);
@@ -294,6 +299,17 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
     </div>}
     {selectable && <>
       <p>{hint}</p>
+      {alternatives.length > 0 && <button type="button" className="button button-secondary coverage-switch-vacancies"
+        onClick={() => {
+          const next = new Map(choices);
+          for (const item of alternatives) next.set(selectionKey(item), item.token);
+          setChoices(next);
+        }}>
+        {{ en: "Switch selected declines to vacancies for the same role and event",
+          de: "Absagen durch freie Plätze im gleichen Dienst und Termin ersetzen",
+          fr: "Remplacer les refus sélectionnés par des places libres pour le même rôle et événement",
+          it: "Sostituisci i rifiuti selezionati con posti liberi per lo stesso ruolo ed evento" }[getActiveLanguage()]} ({alternatives.length})
+      </button>}
       <div className="staffing-roster-tools">{[...roleChoices].map(([roleId, group]) => {
         const candidates = [...group.values()];
         const first = candidates[0];

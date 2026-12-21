@@ -271,6 +271,14 @@ async function check() {
   const subset = new DOMParser().parseFromString(reportHtml, "text/html");
   if (subset.querySelectorAll("tbody tr").length !== 2 || reportHtml.includes("Imported") || !subset.title.includes("2/5"))
     throw Error("Selection print " + subset.title);
+  const switchVacancies = coveragePanel.querySelector(".coverage-switch-vacancies");
+  if (!switchVacancies?.textContent.includes("(1)")) throw Error("Wrong vacancy alternative count");
+  switchVacancies.click();
+  await pause();
+  if (fixed?.a !== 1 || fixed?.b !== 1 || Object.keys(fixed).length !== 2 || coveragePanel.querySelector(".coverage-switch-vacancies"))
+    throw Error("Failed to switch to the same role vacancy");
+  bulkButton("Export selected positions").click();
+  if ((await csv.text()).includes("Declined")) throw Error("Export retained a switched decline");
   document.body.textContent = "PASS roster overlaps";
 }
 check().catch(error => { document.body.textContent = String(error); });
