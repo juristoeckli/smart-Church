@@ -419,7 +419,8 @@ function BookingWindow({ booking, target }: { booking: LinkedResourceBooking; ta
 
 type BookingActions = (item: Appointment, booking: LinkedResourceBooking) => import("react").ReactNode;
 
-function SeriesLinkReview({ dates, language, timeLabel, onNavigateEntity }: {
+function SeriesLinkReview({ dates, language, timeLabel, onNavigateEntity, previewActions }: {
+  previewActions: (originals: Set<string>) => React.ReactNode;
   dates: Appointment[]; language: keyof typeof dutyLabels; timeLabel: (item: Appointment) => string;
   onNavigateEntity: NonNullable<ModuleContext["onNavigateEntity"]>;
 }) {
@@ -448,6 +449,7 @@ function SeriesLinkReview({ dates, language, timeLabel, onNavigateEntity }: {
     <select aria-label={heading} value={filter} onChange={event => setFilter(event.target.value)}>
       {Object.entries(options).map(([key, label]) => <option key={key} value={key}>{label} ({rows.filter(row => row.states.has(key)).length})</option>)}
     </select>
+    {previewActions(new Set(visible.filter(row => row.item.canManage).map(({ item }) => item.originalOccurrenceStartAt ?? item.occurrenceStartAt)))}
     <ul style={{ maxHeight: 260, overflowY: "auto" }}>{visible.map(({ item, service, group, states }) =>
       <li key={item.originalOccurrenceStartAt ?? item.occurrenceStartAt}>
         <span data-no-translate>{displayStart(item).slice(0,10)} · {timeLabel(item)} · {item.title}</span>
@@ -1811,6 +1813,26 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       (item.canManage || item.linkedEventId))
     .sort((a, b) => displayStart(a).localeCompare(displayStart(b))) : [];
   const visibleSection = sections.includes(appointmentSection) ? appointmentSection : "All";
+  function reviewPreviewActions(originals: Set<string>) {
+    const services = serviceDates.filter(date => originals.has(date.original) && canSelectServiceDate(date));
+    const groups = signupFeedback?.preview?.eligible.filter(date => originals.has(date.original)) ?? [];
+    const [serviceLabel, groupLabel] = {
+      en: ["Select shown dates in service preview", "Select shown dates in registration preview"],
+      de: ["Angezeigte Termine in der Dienstvorschau auswählen", "Angezeigte Termine in der Anmeldevorschau auswählen"],
+      fr: ["Sélectionner ces dates dans l’aperçu des services", "Sélectionner ces dates dans l’aperçu des inscriptions"],
+      it: ["Seleziona queste date nell’anteprima dei servizi", "Seleziona queste date nell’anteprima delle iscrizioni"],
+    }[language];
+    return <>
+      {visibleSection !== "Registration" && serviceDates.length > 0 && <button type="button" className="button button-secondary"
+        disabled={busy || !services.length} onClick={() => setSelectedDates(new Set(services.map(date => date.schedule)))}>
+        {serviceLabel} ({services.length}/{originals.size})
+      </button>}
+      {visibleSection !== "Events" && Boolean(signupFeedback?.preview?.eligible.length) && <button type="button" className="button button-secondary"
+        disabled={busy || signupFeedback?.error || !groups.length} onClick={() => setSignupSelection(new Set(groups.map(date => date.original)))}>
+        {groupLabel} ({groups.length}/{originals.size})
+      </button>}
+    </>;
+  }
   function sectionStyle(section: AppointmentSection) {
     return { display: visibleSection === "All" || visibleSection === section ? "contents" : "none" };
   }
@@ -2118,7 +2140,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       />}
       </div>
       {reviewOccurrences.length > 0 && onNavigateEntity && (visibleSection === "All" || visibleSection === "Events" || visibleSection === "Registration") &&
-        <SeriesLinkReview key={editing?.appointmentId} dates={reviewOccurrences} language={language} timeLabel={timeLabel} onNavigateEntity={onNavigateEntity} />}
+        <SeriesLinkReview previewActions={reviewPreviewActions} key={editing?.appointmentId} dates={reviewOccurrences} language={language} timeLabel={timeLabel} onNavigateEntity={onNavigateEntity} />}
       <div data-appointment-section="Registration" style={sectionStyle("Registration")}>
         {editorLinks && (editorLinks.signupToken || editorLinks.signupGroupName || editorLinks.eventRegistration) &&
           <div className="church-calendar-list-links wide">{registrationLinks(editorLinks)}</div>}
