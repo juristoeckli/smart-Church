@@ -1,10 +1,13 @@
-import { personalPlanMatcher } from "./service-plan-responsibility-ui";
+import { useState } from "react";
+import { ServicePlanPeople } from "./ServicePlanPeople";
+import { effectiveServicePlanRoles, personalPlanMatcher, servicePlanPeople } from "./service-plan-responsibility-ui";
 import { RehearsalMaterials } from "./EventSongSequence";
-import { scheduleServicePlan, type ServiceEvent, type WorshipSong } from "@smart-church/contracts";
+import { scheduleServicePlan, type Contact, type ServiceEvent, type WorshipSong } from "@smart-church/contracts";
 import { getActiveLanguage } from "./i18n";
 import { planArrangement, servicePlanSongDetails } from "./service-plan-song-details";
 
-export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, openCue, openSong, departmentId, localFiles, importedFiles, personal }: {
+export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, openCue, openSong, departmentId, localFiles, importedFiles, personal, contacts, openPerson }: {
+  contacts: Contact[]; openPerson?: (id: string) => void;
   personal?: { matches: (position: NonNullable<ServiceEvent["positions"]>[number]) => boolean; pending: boolean };
   departmentId: string; localFiles: boolean; importedFiles: boolean;
   events: ServiceEvent[];
@@ -15,9 +18,11 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
   openSong: (eventId: string, songId: string, arrangementId: string | undefined, trigger: HTMLButtonElement) => void;
 }) {
   const language = getActiveLanguage();
+  const [personId, setPersonId] = useState("");
+  const people = new Map<string, string>();
   const groups = new Map<string, {
     label: string; song: WorshipSong; arrangement?: WorshipSong["arrangements"][number]; unavailable: boolean;
-    services: Map<ServiceEvent, { index: number; label: string }[]>;
+    services: Map<ServiceEvent, { index: number; label: string; roles: string; assigned: ReturnType<typeof servicePlanPeople> }[]>;
   }>();
   for (const event of events) {
     const mine = personal && personalPlanMatcher((event.positions ?? []).filter(personal.matches),
@@ -44,7 +49,11 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
       const timing = schedule?.[index];
       const offset = timing?.dayOffset ? (timing.dayOffset > 0 ? "+" : "") + timing.dayOffset + "d " : "";
       const time = timing ? offset + timing.startTime : item.startTime;
-      cues.push({ index, label: ["#" + (index + 1), time, item.title].filter(Boolean).join(" · ") });
+      const assigned = servicePlanPeople(item, event.positions ?? [], contacts);
+      if (!personal && openPerson) for (const person of assigned) {
+        if (person.id) people.set(person.id, person.name);
+      }
+      cues.push({ index, assigned, roles: effectiveServicePlanRoles(item).join(", "), label: ["#" + (index + 1), time, item.title].filter(Boolean).join(" · ") });
       group.services.set(event, cues);
     });
   }
@@ -53,10 +62,24 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
     en: "Songs by arrangement", de: "Lieder nach Arrangement",
     fr: "Chants par arrangement", it: "Canti per arrangiamento",
   }[language];
+  const selected = people.has(personId) ? personId : "";
+  const visible = [...groups].flatMap(([key, group]) => {
+    const services = [...group.services].map(([event, cues]) => [event, selected
+      ? cues.filter(cue => cue.assigned.some(person => person.id === selected)) : cues] as const)
+      .filter(([, cues]) => cues.length);
+    return services.length ? [{ key, group, services }] : [];
+  });
   return <details className={personal ? "personal-service-songs" : "marked-service-songs"}>
-    <summary>{title} ({groups.size})</summary>
-    {[...groups].map(([key, group]) => {
-      const services = [...group.services];
+    <summary>{title} ({visible.length}{selected && " / " + groups.size})</summary>
+    {people.size > 0 && <label>
+      {({ en: "Responsible person", de: "Verantwortliche Person", fr: "Responsable", it: "Responsabile" })[language]}
+      <select value={selected} onChange={e => setPersonId(e.target.value)}>
+        <option value="">{({ en: "Everyone", de: "Alle", fr: "Tous", it: "Tutti" })[language]}</option>
+        {[...people].sort((a, b) => a[1].localeCompare(b[1], language)).map(([id, name]) =>
+          <option key={id} value={id} data-no-translate>{name}</option>)}
+      </select>
+    </label>}
+    {visible.map(({ key, group, services }) => {
       return <div key={key} className="event-duty-quick-filters">
         <button type="button" className="staffing-person-link" disabled={group.unavailable}
           onClick={e => openSong(services[0][0].id, group.song.id, group.arrangement?.id, e.currentTarget)}>
@@ -66,10 +89,15 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
           <button type="button" className="button button-secondary" onClick={() => openEvent(event)}>
             <bdi data-no-translate>{eventLabel(event)}</bdi> × {cues.length}
           </button>
-          {cues.map(cue => <button key={cue.index} type="button" className="song-run-sheet-cue"
-            aria-label={eventLabel(event) + " · " + cue.label} onClick={() => openCue(event, cue.index, group.song.id)}>
-            <bdi data-no-translate>{cue.label}</bdi>
-          </button>)}
+          {cues.map(cue => <div key={cue.index}>
+            <button type="button" className="song-run-sheet-cue"
+              aria-label={eventLabel(event) + " · " + cue.label} onClick={() => openCue(event, cue.index, group.song.id)}>
+              <bdi data-no-translate>{cue.label}</bdi>
+            </button>
+            <small><bdi data-no-translate>{cue.roles}</bdi>{cue.roles && cue.assigned.length > 0 && " · "}
+              <ServicePlanPeople people={cue.assigned} openPerson={openPerson} />
+            </small>
+          </div>)}
         </div>)}
         {!group.unavailable && <RehearsalMaterials song={group.song} arrangement={group.arrangement}
           departmentId={departmentId} localFiles={localFiles} importedFiles={importedFiles} />}

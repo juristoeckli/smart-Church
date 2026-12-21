@@ -13,7 +13,7 @@ const event = { viewerAgendaContactId: "me", attendanceRecordedAt: today + "T10:
     { ...audio, name: "Band", responseStatus: "accepted" }, { name: "Private", contactId: "other" }],
   timePlan: [{ title: "Line check", songId: "hymn", arrangementId: "live", startTime: "09:45", position: "Audio", durationMinutes: 10 },
     { title: "Hidden", songId: "hymn", songRestricted: true },
-    { title: "Reprise", responsibleContactIds: ["me"], songId: "hymn", arrangementId: "live" }] };
+    { title: "Reprise", responsibleContactIds: ["me", "singer"], songId: "hymn", arrangementId: "live" }] };
 let calendarReads = 0, openedAppointment, factsParams;
 const originalStartAt = "2026-01-01T10:00:00";
 window.fetch = async (url, options) => {
@@ -237,8 +237,9 @@ async function test() {
   if (filename !== "song-occurrences.csv" || report.trim().split("\r\n").length !== 3 ||
       !report.includes("23:55") || !report.includes("00:05") || !report.includes("2026-01-01") ||
       !report.includes("Reprise") || report.includes("Hidden")) throw Error("Incorrect occurrence report " + report);
-  root.render(<ServicesEvents key="planner" departmentId="site" departmentLocation="Hall" departmentTimeZone="UTC"
-    canManage worshipFileAccess={{ canUpload: false }} accountId="planner" contacts={[{ id: "me", firstName: "Jo", lastName: "Lee" }]} csrfToken="" onNotice={() => {}} />);
+  let openedPerson;
+  root.render(<ServicesEvents key="planner" onOpenStaffProfile={id => { openedPerson = id; }} departmentId="site" departmentLocation="Hall" departmentTimeZone="UTC"
+    canManage worshipFileAccess={{ canUpload: false }} accountId="planner" contacts={[{ id: "me", firstName: "Jo", lastName: "Lee" }, { id: "singer", firstName: "Kim", lastName: "Song" }]} csrfToken="" onNotice={() => {}} />);
   await waitFor(() => document.querySelector(".schedule-view-toggle"));
   document.querySelectorAll(".schedule-view-toggle button")[0].click();
   const listExport = await waitFor(() => [...document.querySelectorAll("button")].find(button =>
@@ -305,11 +306,24 @@ async function test() {
   if (rehearsal.querySelectorAll(".worship-files").length !== 2 || rehearsal.querySelector(".churchtools-arrangement-files") ||
       [...rehearsal.querySelectorAll("a")].map(a => a.href).join(",") !== "https://example.org/chart,https://example.org/audio")
     throw Error("Incorrect local rehearsal access");
-  if (rehearsal.querySelectorAll(".staffing-person-link").length !== 1 ||
+  if (rehearsal.querySelectorAll(".event-duty-quick-filters > .staffing-person-link").length !== 1 ||
       rehearsal.querySelectorAll(".button").length !== 2 || rehearsal.textContent.includes("Rehearsal") ||
       !rehearsal.textContent.includes("90 BPM") || !rehearsal.textContent.includes("6/8") ||
       ![...rehearsal.querySelectorAll(".button")].every(b => b.textContent.includes("× 2"))) throw Error("Wrong rehearsal list " + rehearsal.textContent);
   if (rehearsal.querySelectorAll(".song-run-sheet-cue").length !== 4 || rehearsal.textContent.includes("Hidden")) throw Error("Incorrect marked cues");
+  const responsible = rehearsal.querySelector("select");
+  if (responsible.options.length !== 3 || !rehearsal.querySelector(".song-service-cues small").textContent.includes("Audio · Jo Lee"))
+    throw Error("Missing responsible people");
+  responsible.value = "singer";
+  responsible.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => rehearsal.querySelectorAll(".song-run-sheet-cue").length === 2);
+  if (rehearsal.textContent.includes("Line check") || !rehearsal.textContent.includes("Reprise") ||
+      rehearsal.textContent.includes("× 2")) throw Error("Responsible filter retained unrelated cues");
+  [...rehearsal.querySelectorAll("small button")].find(b => b.textContent === "Kim Song").click();
+  if (openedPerson !== "singer") throw Error("Wrong rehearsal profile");
+  responsible.value = "";
+  responsible.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => rehearsal.querySelectorAll(".song-run-sheet-cue").length === 4);
   document.querySelector(".marked-run-sheets-pdf").click();
   await waitFor(() => blob?.type === "application/pdf");
   const pdf = await blob.text();
