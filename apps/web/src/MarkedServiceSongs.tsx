@@ -42,6 +42,14 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
 }) {
   const language = getActiveLanguage();
   const [personId, setPersonId] = useState("");
+  const [search, setSearch] = useState("");
+  const normalize = (value: string) => value.normalize("NFC").toLocaleLowerCase(language);
+  const terms = normalize(search).split(/\s+/).filter(Boolean);
+  function matchesSearch(song: string, event: ServiceEvent, cue: string) {
+    if (!terms.length) return true;
+    const details = normalize([song, eventLabel(event), cue].join(" "));
+    return terms.every(term => details.includes(term));
+  }
   const [musicFilter, setMusicFilter] = useState("");
   const [musicLabel, allMusic, incomplete, missingKey, missingTempo, missingMeter, unavailableVersion] = {
     en: ["Song details", "All arrangements", "Incomplete details", "Missing key", "Missing tempo", "Missing time signature", "Unavailable arrangement"],
@@ -119,7 +127,8 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
   const matching = [...groups].flatMap(([key, group]) => {
     const services = [...group.services].map(([event, cues]) => [event,
       cues.filter(cue => (!selected || cue.assigned.some(person => person.id === selected))
-        && (!activeIssue || cue.issues.some(i => i.kind === activeIssue)))] as const)
+        && (!activeIssue || cue.issues.some(i => i.kind === activeIssue))
+        && matchesSearch(group.label, event, cue.label))] as const)
       .filter(([, cues]) => cues.length);
     return services.length ? [{ key, group, services }] : [];
   });
@@ -221,7 +230,12 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
     drafts[drafts.length - 1].push(...indexes.map(index => ({ event, index })));
   }
   return <details className={personal ? "personal-service-songs" : "marked-service-songs"}>
-    <summary>{title} ({visible.length}{(selected || activeIssue || musicFilter) && " / " + groups.size})</summary>
+    <summary>{title} ({visible.length}{(selected || activeIssue || musicFilter || terms.length > 0) && " / " + groups.size})</summary>
+    <label>
+      {{ en: "Search songs, arrangements and cues", de: "Lieder, Arrangements und Ablaufpunkte suchen",
+        fr: "Rechercher des chants, versions et éléments", it: "Cerca canti, arrangiamenti e voci" }[language]}
+      <input type="search" className="rehearsal-search" value={search} onChange={event => setSearch(event.currentTarget.value)} />
+    </label>
     {(people.size > 0 || selected) && <label>
       {({ en: "Responsible person", de: "Verantwortliche Person", fr: "Responsable", it: "Responsabile" })[language]}
       <select value={selected} onChange={e => setPersonId(e.target.value)}>

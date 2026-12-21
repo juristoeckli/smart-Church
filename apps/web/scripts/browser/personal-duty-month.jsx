@@ -566,6 +566,20 @@ async function test() {
       !versions.textContent.includes("Key: G") || !versions.textContent.includes("Key: D") ||
       versions.textContent.includes("Cancelled report")) throw Error("Wrong arrangements " + versions.textContent);
   if (versions.querySelector(".song-reminder-draft")) throw Error("Unexpected reminder permission");
+  const rehearsalSearch = versions.querySelector(".rehearsal-search");
+  const findMusic = query => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(rehearsalSearch, query);
+    rehearsalSearch.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  findMusic("  4/4  ORGAN  110  hymn ");
+  await waitFor(() => versions.querySelectorAll(".staffing-person-link").length === 1);
+  versions.querySelector(".rehearsal-export").click();
+  if (!blob.content.includes("Organ") || blob.content.includes("Acoustic") || blob.content.includes("Unavailable arrangement"))
+    throw Error("Rehearsal search exported other arrangements");
+  findMusic("Organ 6/8");
+  await waitFor(() => versions.querySelector(".rehearsal-export").disabled);
+  findMusic("");
+  await waitFor(() => versions.querySelectorAll(".staffing-person-link").length === 3);
   const music = versions.querySelector(".song-details-filter");
   const changeMusic = value => {
     music.value = value;
