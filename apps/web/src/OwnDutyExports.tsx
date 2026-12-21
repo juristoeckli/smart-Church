@@ -5,7 +5,14 @@ import { runSheetRoleCues } from "./RunSheetStaffing";
 import { scheduleServicePlan, type ServiceEvent, type ServicePosition } from "@smart-church/contracts";
 import { csvCell, printHtml } from "./service-exports";
 
+import { calendarSnapshot } from "./modules/church-calendar/appointment-export";
+import { zonedInputToUtc } from "./modules/resource-scheduler/zoned-input";
+
 type OwnDuty = {
+  eventId: string;
+  start: string;
+  end?: string;
+  allDay: boolean;
   date: string;
   event: string;
   time: string;
@@ -42,6 +49,7 @@ export function buildOwnDutyRows(events: readonly ServiceEvent[], matchesPositio
         });
       }
       return [{
+        eventId: event.id, start: event.startTime?.slice(0, 5) ?? "", end: event.endTime?.slice(0, 5), allDay: Boolean(event.isAllDay),
         date: event.eventDate,
         event: event.title,
         time: formatTime(event),
@@ -74,7 +82,40 @@ export function ownDutyPrintHtml(rows: readonly OwnDuty[], departmentLocation: s
     <tbody>${rows.map((duty) => `<tr>${values(duty, include).map((value) => `<td>${printHtml(value)}</td>`).join("")}</tr>`).join("")}</tbody></table></body></html>`;
 }
 
-export function OwnDutyExports({ rows, departmentLocation, pendingOnly, onNotice, month }: {
+function activeDuty(row: OwnDuty) {
+  return !row.cancelled && row.status !== "Declined";
+}
+
+export function ownDutyCalendar(rows: readonly OwnDuty[], timeZone: string, include = false) {
+  const groups = new Map<string, OwnDuty[]>();
+  for (const row of rows) {
+    if (!activeDuty(row)) continue;
+    const group = groups.get(row.eventId) ?? [];
+    group.push(row);
+    groups.set(row.eventId, group);
+  }
+  return calendarSnapshot(Array.from(groups.values(), group => {
+    const first = group[0];
+    const { date, start, end, allDay } = first;
+    const endDate = end && end < start
+      ? new Date(Date.parse(date + "T00:00:00Z") + 86400000).toISOString().slice(0, 10)
+      : date;
+    const resourceWindow = allDay ? null : {
+      startsAt: zonedInputToUtc(date + "T" + start, timeZone),
+      endsAt: zonedInputToUtc(endDate + "T" + (end || start), timeZone),
+    };
+    return {
+      appointmentId: "duty-" + first.eventId, originalOccurrenceStartAt: "service",
+      occurrenceStartAt: date, occurrenceEndAt: date, allDay, resourceWindow,
+      title: first.event, place: first.location, calendarName: "", subtitle: "",
+      roles: group.map(row => row.role + " · " + row.status).join("\n"),
+      linkedSchedule: include ? [...new Set(group.flatMap(row => row.cues))].join("\n") : "",
+    };
+  }));
+}
+
+export function OwnDutyExports({ timeZone, rows, departmentLocation, pendingOnly, onNotice, month }: {
+  timeZone: string;
   month?: string;
   rows: OwnDuty[];
   departmentLocation: string;
@@ -84,11 +125,18 @@ export function OwnDutyExports({ rows, departmentLocation, pendingOnly, onNotice
   const [withCues, setWithCues] = useState(false);
   const available = rows.some(row => row.cues.length);
   const include = available && withCues;
-  function download() {
-    const url = URL.createObjectURL(new Blob([ownDutyCsv(rows, include)], { type: "text/csv;charset=utf-8" }));
+  function download(calendar = false) {
+    let content: string;
+    try {
+      content = calendar ? ownDutyCalendar(rows, timeZone, include) : ownDutyCsv(rows, include);
+    } catch {
+      onNotice("Unable to export the schedule. Check service times and the location time zone.");
+      return;
+    }
+    const url = URL.createObjectURL(new Blob([content], { type: calendar ? "text/calendar;charset=utf-8" : "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = (pendingOnly ? "my-pending-duties" : "my-service-schedule") + (month ? "-" + month : "") + ".csv";
+    link.download = (pendingOnly ? "my-pending-duties" : "my-service-schedule") + (month ? "-" + month : "") + (calendar ? ".ics" : ".csv");
     document.body.append(link);
     link.click();
     link.remove();
@@ -118,7 +166,10 @@ export function OwnDutyExports({ rows, departmentLocation, pendingOnly, onNotice
       {({ en: "Include run-sheet items for my roles", de: "Ablaufpunkte für meine Dienste einschließen",
         fr: "Inclure les éléments du déroulé pour mes rôles", it: "Includi le voci della scaletta per i miei ruoli" })[getActiveLanguage()]}
     </label>}
-    <button className="button button-secondary" type="button" disabled={!rows.length} onClick={download}><Download size={15} />Export my duties</button>
+    <button className="button button-secondary" type="button" disabled={!rows.length} onClick={() => download()}><Download size={15} />Export my duties</button>
+    <button className="button button-secondary" type="button" disabled={!rows.some(activeDuty)} onClick={() => download(true)}>
+      <Download size={15} />{({ en: "Active duties (.ics)", de: "Aktive Dienste (.ics)", fr: "Services actifs (.ics)", it: "Servizi attivi (.ics)" })[getActiveLanguage()]}
+    </button>
     <button className="button button-secondary" type="button" disabled={!rows.length} onClick={print}><Printer size={15} />Print my duties</button>
   </>;
 }

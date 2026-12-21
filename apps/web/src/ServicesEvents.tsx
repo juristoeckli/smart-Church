@@ -2569,7 +2569,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                       onNotice(translate("events.multiStaffApplied").replace("{applied}", String(result.applied)).replace("{skipped}", String(result.skipped)));
                       void loadEvents();
                     }} />}
-                {showMyDuties && scheduleView === "list" && <OwnDutyExports rows={ownDutyRows} departmentLocation={departmentLocation} pendingOnly={showMyRequests} onNotice={onNotice} />}
+                {showMyDuties && scheduleView === "list" && <OwnDutyExports timeZone={departmentTimeZone} rows={ownDutyRows} departmentLocation={departmentLocation} pendingOnly={showMyRequests} onNotice={onNotice} />}
                 {canManage && scheduleView === "list" && <><button className="button button-secondary" type="button" onClick={downloadStaffingReport} disabled={!hasReportRows}><Download size={15} />Export staffing</button><button className="button button-secondary" type="button" onClick={printStaffingReport} disabled={!hasReportRows}><Printer size={15} />Print staffing</button></>}
               </div>
             </details>}
@@ -2658,7 +2658,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         </div> : scheduleView === "month" ? <div className="schedule-calendar" aria-label={translate("events.calendarLabel")}>
           <div className="schedule-calendar-toolbar"><div><strong>{new Intl.DateTimeFormat(document.documentElement.lang || "en", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${calendarMonth}-01T12:00:00Z`))}</strong><span>{translate("events.gatheringCount").replace("{count}", String(calendarEventCount))}</span></div><div><button className="community-row-action" type="button" aria-label={translate("events.previousMonth")} onClick={() => moveCalendarMonth(-1)}><ArrowLeft size={16} /></button><button className="button button-secondary" type="button" onClick={() => { setCalendarMonth(today.slice(0, 7)); }}>{translate("events.today")}</button><button className="community-row-action" type="button" aria-label={translate("events.nextMonth")} onClick={() => moveCalendarMonth(1)}><ArrowRight size={16} /></button></div></div>
           {showMyDuties && <div className="event-duty-quick-filters">
-            <OwnDutyExports rows={ownDutyRows} month={calendarMonth} departmentLocation={departmentLocation} pendingOnly={showMyRequests} onNotice={onNotice} />
+            <OwnDutyExports timeZone={departmentTimeZone} rows={ownDutyRows} month={calendarMonth} departmentLocation={departmentLocation} pendingOnly={showMyRequests} onNotice={onNotice} />
           </div>}
           {monthPairs.length > 0 && <details className="event-schedule-disclosure personal-duty-overlaps">
             <summary>{overlapLabel} ({monthPairs.length})</summary>

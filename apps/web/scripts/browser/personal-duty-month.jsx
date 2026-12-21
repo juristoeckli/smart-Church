@@ -1,5 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { ownDutyCalendar, buildOwnDutyRows } from "../../src/OwnDutyExports";
 import { ServicesEvents } from "../../src/ServicesEvents";
 
 const today = new Date().toISOString().slice(0, 10);
@@ -34,6 +35,15 @@ async function waitFor(find) {
   throw Error("Missing " + find + " " + document.body.innerText.slice(0, 160));
 }
 async function test() {
+  const night = { ...event, eventDate: "2026-03-28", startTime: "23:30", endTime: "03:30" };
+  const sample = ownDutyCalendar(buildOwnDutyRows([
+    night, { ...event, id: "all", eventDate: "2026-12-31", isAllDay: true },
+    { ...night, id: "cancelled", cancelledAt: today }, { ...night, id: "declined", positions: [{ ...audio, responseStatus: "declined" }] },
+  ], () => true, false, () => ""), "Europe/Zurich");
+  if (!sample.includes("DTSTART:20260328T223000Z") || !sample.includes("DTEND:20260329T013000Z") ||
+      !sample.includes("DTSTART;VALUE=DATE:20261231") || !sample.includes("DTEND;VALUE=DATE:20270101") ||
+      sample.split("BEGIN:VEVENT").length !== 3 || /Line check|cancelled|declined|Private/.test(sample))
+    throw Error("Incorrect all-day, overnight, DST or private duty handling");
   const root = createRoot(document.getElementById("root"));
   root.render(<ServicesEvents departmentId="site" departmentLocation="Hall" departmentTimeZone="UTC"
     canManage={false} accountId="member" contacts={[]} csrfToken="" onNotice={() => {}} />);
@@ -51,11 +61,19 @@ async function test() {
   if (!badge(".is-requested")?.includes("Audio") || !badge(".is-confirmed")?.includes("Band") ||
       badge(".is-requested").includes("Band")) throw Error("Roles did not match their replies");
   calendar().querySelector('input[type="checkbox"]').click();
-  await new Promise(resolve => setTimeout(resolve, 50));
+  await waitFor(() => calendar().querySelector('input[type="checkbox"]:checked'));
   exportButton().click();
   const csv = await blob.text();
   if (!csv.includes("Line check") || !csv.includes("Band") || /Private|Next gathering/.test(csv) ||
       !filename.includes(today.slice(0, 7))) throw Error("Wrong month " + csv);
+  const downloadCalendar = async () => {
+    [...calendar().querySelectorAll("button")].find(button => button.textContent.includes("(.ics)")).click();
+    if (!filename.endsWith(".ics") || !blob.type.startsWith("text/calendar")) throw Error("Missing calendar download");
+    return (await blob.text()).replaceAll("\r\n ", "");
+  };
+  const full = await downloadCalendar();
+  if (full.split("BEGIN:VEVENT").length !== 3 || !full.includes("Audio · Requested") || !full.includes("Band · Confirmed")
+    || !full.includes("Line check") || /Private|Next gathering/.test(full)) throw Error("Wrong personal calendar");
   filters[2].click();
   await waitFor(() => calendar().textContent.includes("My duties (1)"));
   exportButton().click();
@@ -64,6 +82,8 @@ async function test() {
       pair.textContent.includes("Private") || !calendar().querySelector(".schedule-calendar-event").textContent.includes("Overlaps my other duties"))
     throw Error("Missing overlap with filtered assignment");
   if ((await blob.text()).includes("Band") || calendar().querySelector(".is-confirmed")) throw Error("Accepted duty leaked");
+  const pending = await downloadCalendar();
+  if (pending.split("BEGIN:VEVENT").length !== 2 || /Lighting|Band|Rehearsal/.test(pending)) throw Error("Wrong pending calendar");
   const move = index => calendar().querySelectorAll(".schedule-calendar-toolbar button")[index].click();
   move(2);
   const nextMonth = next.toISOString().slice(0, 7);
