@@ -183,6 +183,17 @@ async function check() {
   await tick();
   if(requests.at(-1).eventStaff.sampleContactId!=="Lee" || requests.at(-1).personIds.length!==2 ||
       !document.body.textContent.includes("Sample for Lee")) throw Error("Wrong sample or changed recipients");
+  const previousRequests = requests.length;
+  input(search,"Pat");
+  await tick();
+  const trimRecipients = button("Remove recipients outside filters (1)");
+  if (!trimRecipients || !button("Queue email")) throw Error("Filtering changed selection before explicit removal");
+  trimRecipients.click();
+  await tick();
+  if (button("Queue email") || requests.length !== previousRequests || button("Remove recipients outside filters") ||
+      !pickOne(1,"Remove for this event · Pat") || pickOne(0,"Remove for this event · Pat") ||
+      document.querySelector(".event-staff-email-review").textContent.includes("Lee"))
+    throw Error("Filtered removal lost dates, retained a recipient or kept an outdated preview");
   const twins = contacts.map(person => ({...person,firstName:"Chris",lastName:"Smith",email:"private@example.org"}));
   root.render(<ServiceStaffEmail key="duplicates" event={events[1]} events={events}
     contacts={twins} initialEventIds={["Second"]} departmentId="site" csrfToken="" />);

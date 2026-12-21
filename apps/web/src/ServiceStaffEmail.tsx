@@ -219,7 +219,8 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     });
     setPreview(undefined);
   }, [lostRecipients]);
-  const hiddenCount = personIds.filter(id => !shownIds.has(id)).length;
+  const outsideIds = personIds.filter(id => !shownIds.has(id));
+  const hiddenCount = outsideIds.length;
   const allShownSelected = [...shownIds].every(id => selected.includes(id));
   const selectionWouldExceedLimit = new Set([...personIds, ...shownIds]).size > maxStaffRecipients;
   const eventChoices = new Map(personIds.map(id => {
@@ -742,7 +743,12 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
               });
               setPreview(undefined);
             }}>{restoreDates}</button>}
-          {hiddenCount > 0 && <button className="button button-quiet" type="button" onClick={() => changeRecipients(personIds, false)}>
+          {hiddenCount > 0 && hiddenCount < personIds.length && <button className="button button-secondary" type="button" disabled={busy}
+            onClick={() => changeRecipients(outsideIds, false)}>{{
+              en: "Remove recipients outside filters", de: "Empfänger ausserhalb der Filter entfernen",
+              fr: "Retirer les destinataires hors filtres", it: "Rimuovi destinatari fuori dai filtri"
+            }[getActiveLanguage()]} ({hiddenCount})</button>}
+          {hiddenCount > 0 && <button className="button button-quiet" type="button" disabled={busy} onClick={() => changeRecipients(personIds, false)}>
             {translate("events.staffMailClearAll")}</button>}
           <small role="status">{translate("events.staffMailSelectedCount").replace("{count}", String(personIds.length))}
             {hiddenCount > 0 && " · " + translate("events.staffMailHiddenCount").replace("{count}", String(hiddenCount))}</small>
