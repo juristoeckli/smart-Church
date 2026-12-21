@@ -11,6 +11,7 @@ const runBrowser = promisify(execFile);
 const browser = process.env.CHROME_PATH || (process.platform === "win32"
   ? "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe" : "google-chrome");
 const fixtures = [
+  ["calendar-service-team.jsx", "calendar service team"],
   ["insert-template-items.jsx", "template insertion"],
   ["agenda-exports.jsx", "agenda exports"],
   ["agenda-role-copy.jsx", "agenda role copy"],

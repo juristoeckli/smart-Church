@@ -45,6 +45,7 @@ import { StaffingRoleSlotCounts } from "../../StaffingRoleSlotCounts";
 import { applyServiceRoleSlotCounts, eventDescriptionPlainText, type CalendarTemplateCreationSettings, type EventDescriptionReference, type PublicRegistrationEvent, type ServicePosition, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
 import { restrictedStaffingRoleIds, useStaffingRoleCandidates } from "../../staffing-role-candidates";
 import { translate, translateFor } from "../../i18n";
+import { matchesTeamStaffing, staffingLabel } from "../../staffing-directory";
 import { staffingPlaceholder } from "../../StaffingPerson";
 import { canClaimServiceDuty, claimServiceDuty } from "../../service-duty-claim";
 import { publicText } from "../../public-translations";
@@ -189,7 +190,7 @@ function savedCalendarSelection(key?: string): string[] | null {
   } catch { return null; }
 }
 
-function CalendarStaffing({ labels = dutyLabels.en, eventId, headers, realtime, csrfToken, onSaved }: {
+export function CalendarStaffing({ labels = dutyLabels.en, eventId, headers, realtime, csrfToken, onSaved }: {
   labels?: typeof dutyLabels.en; csrfToken: string; onSaved: () => void;
   eventId: string; headers: Record<string,string>; realtime?: ModuleContext["realtime"];
 }) {
@@ -259,8 +260,7 @@ function CalendarStaffing({ labels = dutyLabels.en, eventId, headers, realtime, 
     }).catch(() => { if (!controller.signal.aborted) setPositions(null); });
     return () => controller.abort();
   }, [eventId, headers, open, retry]);
-  const attention = positions?.filter(row => row.responseStatus === "declined" || row.responseStatus === "pending"
-    || !(row.assigneeName || row.guestAssigneeName || row.contactId)) ?? [];
+  const attention = positions?.filter(row => matchesTeamStaffing(row, "cover") || matchesTeamStaffing(row, "awaiting")) ?? [];
   return <details onToggle={event => {
     setOpen(event.currentTarget.open);
     if (!event.currentTarget.open) setPositions(undefined);
@@ -279,10 +279,12 @@ function CalendarStaffing({ labels = dutyLabels.en, eventId, headers, realtime, 
           {needsAttention && !attention.length && <p role="status">{labels.done}</p>}
         </div>
         {(needsAttention ? attention : positions).map(position => {
-        const name = staffingPlaceholder(position.assigneeName) || position.assigneeName || position.guestAssigneeName;
+        const label = staffingLabel(position);
+        const name = staffingPlaceholder(label) || label;
+        const response = position.responseStatus ?? position.sourceResponseStatus;
         return <div key={JSON.stringify([position.slot,position.name,position.contactId,position.responseStatus])}>
           <strong>{[position.category,position.name].filter(Boolean).join(" · ")}</strong>
-          <div>{name || (position.contactId ? labels.assigned : labels.unassigned)}{position.responseStatus && " · " + labels.status[position.responseStatus]}</div>
+          <div>{name || (position.contactId ? labels.assigned : labels.unassigned)}{response && " · " + labels.status[response]}</div>
           {position.canClaim && csrfToken && <button type="button" className="button button-secondary"
             disabled={claiming !== undefined} onClick={() => void claim(position)}
             aria-label={translate("events.selfClaimRole").replace("{position}", () => position.name)}>
