@@ -18,7 +18,8 @@ export function unresolvedAssignment(personId: unknown, contactId: unknown, name
 
 export function isConcealedChurchToolsPerson(person: unknown): boolean {
   const entry = record(person);
-  return entry.icon === "user-shield" || record(entry.domainAttributes).icon === "user-shield";
+  return entry.icon === "user-shield" || record(entry.domainAttributes).icon === "user-shield"
+    || record(entry.domain_attributes).icon === "user-shield";
 }
 
 export function staffingBreakdown(events: readonly { positions: readonly {
@@ -48,10 +49,13 @@ function record(value: unknown): Record<string, unknown> {
 export function staffingPersonIdentity(item: Record<string, unknown>): { id?: string; conflict?: true } {
   if (isConcealedChurchToolsPerson(item.person)) return {};
   const person = record(item.person);
-  const domain = person.domainType;
+  const domain = person.domainType ?? person.domain_type;
+  if (person.domainType != null && person.domain_type != null && person.domainType !== person.domain_type)
+    return { conflict: true };
   // A domain object's own ID can identify the wrapper, not the person.
-  const nested = domain === "person" ? person.domainIdentifier ?? person.id : domain ? undefined : person.id;
-  const values = [item.personId, item.person_id, person.personId, person.person_id, nested]
+  const nested = domain === "person" ? person.domainIdentifier ?? person.domain_identifier ?? person.id : domain ? undefined : person.id;
+  const values = [item.personId, item.person_id, person.personId, person.person_id, nested,
+    domain === "person" ? person.domain_identifier : undefined]
     .filter(value => value != null && value !== 0 && value !== "0" && value !== "");
   if (!values.length) return {};
   if (domain && domain !== "person") return { conflict: true };
@@ -71,11 +75,11 @@ function fullName(person: Record<string, unknown>) {
 export function churchToolsAssigneeName(item: Record<string, unknown>, roleName: string) {
   if (isConcealedChurchToolsPerson(item.person)) return concealedChurchToolsAssigneeLabel;
   const person = record(item.person);
-  const isPerson = person.domainType === "person";
-  const attributes = isPerson ? record(person.domainAttributes) : {};
-  const named = text(item.personName) || text(item.person_name) || text(person.name) || text(person.displayName)
+  const isPerson = (person.domainType ?? person.domain_type) === "person";
+  const attributes = isPerson ? [record(person.domainAttributes), record(person.domain_attributes)] : [];
+  const named = text(item.personName) || text(item.person_name) || text(person.name) || text(person.displayName) || text(person.display_name)
     || (isPerson && text(person.title)) || fullName(person)
-    || text(attributes.displayName) || fullName(attributes);
+    || attributes.map(entry => text(entry.displayName) || text(entry.display_name) || fullName(entry)).find(Boolean);
   if (named) return named.slice(0,160);
 
   // Older event services use name for either a role or a free-text assignee.

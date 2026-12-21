@@ -23,6 +23,17 @@ for (const person of [
   { domainType: "person", domainAttributes: { first_name: "Anna", last_name: "Muster" } },
   { domainType: "person", domainAttributes: { displayName: "Anna Muster" } },
 ]) assert.equal(churchToolsAssigneeName({ person }, "Predigt"), "Anna Muster");
+const wrappedPastor = { person: { id: 99, domain_type: "person", domain_identifier: 12,
+  domain_attributes: { display_name: "Anna Muster" } } };
+assert.deepEqual(staffingPersonIdentity(wrappedPastor), {id:"12"});
+assert.equal(churchToolsAssigneeName(wrappedPastor, "Pastor"), "Anna Muster");
+for (const mismatch of [{domainIdentifier: 13}, {domainType: "group"}]) {
+  assert.deepEqual(staffingPersonIdentity({person:{...wrappedPastor.person,...mismatch}}), {conflict:true});
+}
+const hiddenPerson = {personName:"Private",person:{...wrappedPastor.person,domainAttributes:{displayName:"Private"},
+  domain_attributes:{icon:"user-shield"}}};
+assert.deepEqual(staffingPersonIdentity(hiddenPerson), {});
+assert.equal(churchToolsAssigneeName(hiddenPerson, "Pastor"), concealedChurchToolsAssigneeLabel);
 assert.equal(churchToolsAssigneeName({ person_name: "Guest" }, "Band"), "Guest");
 assert.deepEqual(staffingPersonIdentity({person:{person_id:21}}),{id:"21"});
 assert.deepEqual(staffingPersonIdentity({personId:22,person:{person_id:21}}),{conflict:true});
@@ -327,7 +338,7 @@ try {
   assert.equal(missing.statusCode,200,missing.body);
   assert.equal(missing.json().reviewReasons.unresolved,1);
   assert.equal((await roster(event))[pastorIndex].churchToolsUnresolvedAssignee,true);
-  events[0].eventServices[0].person = {domainType:"person",domainAttributes:{firstName:"Recovered",lastName:"Pastor"}};
+  events[0].eventServices[0].person = {domain_type:"person",domain_attributes:{first_name:"Recovered",last_name:"Pastor"}};
   const compare = headers => app.inject({method:"GET",url:"/api/modules/sync/churchtools/events/"+event+"/staffing/comparison",headers});
   assert.equal((await compare({})).statusCode,403);
   const comparison = await compare({admin:"yes"});
@@ -353,12 +364,12 @@ try {
   assert.deepEqual(await roster(event),unresolvedRoster);
   const reviewedHeaders = {admin:"yes",csrf:"yes","x-staffing-revision":comparison.json().revision};
   assert.match(reviewedHeaders["x-staffing-revision"],/^[a-f0-9]{64}$/);
-  events[0].eventServices[0].person.domainAttributes.firstName = "Changed";
+  events[0].eventServices[0].person.domain_attributes.first_name = "Changed";
   const changedSource = await reviewedRefresh(reviewedHeaders);
   assert.equal(changedSource.statusCode,409,changedSource.body);
   assert.equal(changedSource.json().code,"staffing_changed");
   assert.deepEqual(await roster(event),unresolvedRoster);
-  events[0].eventServices[0].person.domainAttributes.firstName = "Recovered";
+  events[0].eventServices[0].person.domain_attributes.first_name = "Recovered";
   const localEdit = [...unresolvedRoster,{name:"Local duty"}];
   await query("UPDATE service_events SET positions=$2 WHERE id=$1",[event,JSON.stringify(localEdit)]);
   assert.equal((await refreshEvent(reviewedHeaders)).statusCode,409);
@@ -385,10 +396,10 @@ try {
   assert.equal((await refreshEvent()).json().contactsLinked,undefined);
   assert.equal((await roster(event))[pastorIndex].contactId,undefined);
   await query("UPDATE contacts SET archived_at=now() WHERE id=$1",[duplicateContact]);
-  events[0].eventServices[0].person.domainAttributes.firstName = "Other";
+  events[0].eventServices[0].person.domain_attributes.first_name = "Other";
   assert.equal((await refreshEvent()).json().contactsLinked,undefined);
   assert.equal((await roster(event))[pastorIndex].contactId,undefined);
-  events[0].eventServices[0].person.domainAttributes.firstName = "Recovered";
+  events[0].eventServices[0].person.domain_attributes.first_name = "Recovered";
   const linked = await refreshEvent();
   assert.equal(linked.json().contactsLinked,1,linked.body);
   assert.equal(linked.json().status,"updated");
