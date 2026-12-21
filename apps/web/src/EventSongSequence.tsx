@@ -8,7 +8,7 @@ import { staffingPlaceholder } from "./StaffingPerson";
 import type { Contact, ServicePlanItem, ServicePosition, WorshipSong } from "@smart-church/contracts";
 import { downloadAgendaView, printAgendaView } from "./print-agenda-view";
 import { getActiveLanguage, translate } from "./i18n";
-import { runSheetSections, songSegmentOverruns } from "./live-run-sheet-schedule";
+import { runSheetSections, songSegmentOverruns, songsWithoutScheduledMinutes, missingSlotLabels } from "./live-run-sheet-schedule";
 import { missingDurationLabels, rehearsalSeconds, planSongFields, planArrangement, rehearsalLinks, servicePlanSongDetails } from "./service-plan-song-details";
 
 const overrunLabels = {
@@ -70,7 +70,7 @@ const reviewLabels = {
   fr: ["Vérification des chants", "Tonalité manquante", "Tempo manquant", "Mesure manquante", "Arrangement indisponible", "Dépassement de durée"],
   it: ["Controllo brani", "Tonalità mancante", "Tempo mancante", "Metro mancante", "Arrangiamento non disponibile", "Durata superata"],
 };
-const checks = ["key", "tempo", "meter", "unavailable", "overrun", "duration"] as const;
+const checks = ["key", "tempo", "meter", "unavailable", "overrun", "duration", "unscheduled"] as const;
 const reviewFilters = [...checks, "flagged", "clear"] as const;
 type SongCheck = typeof reviewFilters[number];
 
@@ -96,7 +96,7 @@ export function EventSongSequence({ reviewMissing, onShowCue, plan, viewerContac
   const [roleLabel, allRoles, myRoles] = roleLabels[getActiveLanguage()];
   const [review, setReview] = useState<SongCheck>();
   const [reviewTitle, ...individualLabels] = reviewLabels[getActiveLanguage()];
-  const checkLabels = [...individualLabels, missingDurationLabels[getActiveLanguage()], ...{
+  const checkLabels = [...individualLabels, missingDurationLabels[getActiveLanguage()], missingSlotLabels[getActiveLanguage()], ...{
     en: ["Any warning", "No warnings"],
     de: ["Mit Warnungen", "Ohne Warnungen"],
     fr: ["Avec avertissements", "Sans avertissement"],
@@ -132,6 +132,7 @@ export function EventSongSequence({ reviewMissing, onShowCue, plan, viewerContac
     en: "Songs unavailable in this catalog", de: "In diesem Katalog nicht verfügbare Lieder",
     fr: "Chants indisponibles dans ce catalogue", it: "Brani non disponibili in questo catalogo",
   }[getActiveLanguage()];
+  const unscheduled = songsWithoutScheduledMinutes(plan);
   const excess = songSegmentOverruns(plan, new Map(selections.map(({ index, arrangement }) =>
     [index, rehearsalSeconds(arrangement) ?? 0] as const)));
   const roles = new Map<string, string>();
@@ -171,7 +172,7 @@ export function EventSongSequence({ reviewMissing, onShowCue, plan, viewerContac
     const flags = {
       key: !unavailable && !fields.key?.trim(), tempo: !unavailable && !fields.bpm,
       meter: !unavailable && !fields.meter?.trim(), unavailable, overrun: Boolean(overrun),
-      duration: !unavailable && !rehearsalSeconds(arrangement),
+      duration: !unavailable && !rehearsalSeconds(arrangement), unscheduled: unscheduled.has(entry.index),
     };
     const warnings = checks.flatMap((key, i) => flags[key] && key !== "overrun" ? [checkLabels[i]] : []);
     const flagged = checks.some(check => flags[check]);

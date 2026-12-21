@@ -45,6 +45,24 @@ export function runSheetSections(plan: readonly ServicePlanItem[]) {
 }
 
 /** A zero-minute song shares its live segment. Report the excess once, on the last timed song. */
+export const missingSlotLabels = {
+  en: "No scheduled minutes", de: "Keine Minuten eingeplant",
+  fr: "Aucune durée prévue", it: "Nessun minuto previsto",
+};
+
+export function songsWithoutScheduledMinutes(plan: ServicePlanItem[]) {
+  const missing = new Set<number>();
+  for (const { start, anchor, end } of liveSegments(plan)) {
+    const slot = plan[anchor];
+    if (slot.songRestricted || (slot.durationMinutes ?? 0) > 0) continue;
+    for (let i = start; i < end; i++) {
+      const item = plan[i];
+      if (item.songId && !item.songRestricted && !item.isSectionHeading) missing.add(i);
+    }
+  }
+  return missing;
+}
+
 export function songSegmentOverruns(plan: ServicePlanItem[], secondsByIndex: ReadonlyMap<number, number>) {
   return new Map(songTimingWarnings(plan, secondsByIndex).map(row => [row.last, row.excess]));
 }

@@ -608,6 +608,12 @@ async function test() {
   document.querySelector(".song-run-sheet-cue").click();
   if (target?.[0] !== medley || target[1] !== 2 || !document.querySelector(".song-service-cues").textContent.includes("1:00"))
     throw Error("Shared timing included a restricted song, another phase or the wrong reprise");
+  medleyFilter.value = "unscheduled";
+  medleyFilter.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => document.querySelector(".song-run-sheet-cue")?.textContent.includes("After"));
+  document.querySelector(".marked-service-songs .rehearsal-export").click();
+  if (blob.content.split("\r\n").length !== 2 || !blob.content.includes("No scheduled minutes") ||
+      !blob.content.includes("After") || /Hidden|Final|Lead/.test(blob.content)) throw Error("Incorrect untimed phase export");
   root.unmount();
   document.body.textContent = "PASS personal duty month";
 }

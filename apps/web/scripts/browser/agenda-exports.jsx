@@ -153,6 +153,9 @@ async function check() {
   await waitFor(()=>button("Missing key (1)"));
   if (!button("Missing tempo (1)") || !button("Missing time signature (1)") || !button("Unavailable arrangement (1)"))
     throw Error("Wrong arrangement and default field counts");
+  button("No scheduled minutes (1)").click();
+  await waitFor(() => document.querySelectorAll("ol li").length === 1);
+  if (!document.querySelector("ol").textContent.includes("New song")) throw Error("Shared slot reported as untimed");
   button("Missing arrangement duration (1)").click();
   await waitFor(() => document.querySelectorAll("ol li").length === 1);
   if (!document.querySelector("ol").textContent.includes("New song")) throw Error("Wrong missing duration cue");
@@ -168,7 +171,7 @@ async function check() {
   const filteredSongs = await blob.text();
   if (!filteredSongs.includes("New song") || /Hymn|Hidden/.test(filteredSongs)) throw Error("Wrong filtered song export");
   button("Print song list").click();
-  for (const warning of ["Missing key","Missing tempo","Missing time signature","Missing arrangement duration"]) {
+  for (const warning of ["Missing key","Missing tempo","Missing time signature","Missing arrangement duration","No scheduled minutes"]) {
     if (![printed,filteredSongs,document.querySelector("ol").textContent].every(text=>text.includes(warning)))
       throw Error("Missing song warning " + warning);
   }
