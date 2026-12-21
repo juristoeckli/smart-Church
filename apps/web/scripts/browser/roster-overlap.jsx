@@ -84,6 +84,27 @@ async function check() {
     index === 2 ? { ...position, sourceAssigneeName: "Name hidden in ChurchTools" } : position) }, schedule[2]];
   render(buildStaffingMatrix(coverageEvents, [{ id: "person", firstName: "Lee", lastName: "Example" }], () => true, d => d, event => event.startTime), coverageEvents);
   await pause();
+  const compact = [...document.querySelectorAll("label")].find(label=>label.textContent.trim()==="Compact roster").querySelector("input");
+  compact.click();
+  await pause();
+  const table = document.querySelector(".staffing-roster-table");
+  const cell = table.querySelector('summary[aria-label^="=Late"][aria-label*="Tech"]');
+  if (table.tBodies[0].rows.length!==2 || cell?.textContent!=="Declined 1 · Requested 1") throw Error("Incorrect compact status");
+  cell.click();
+  [...cell.parentElement.querySelectorAll("button")].find(button=>button.textContent==="Video").click();
+  if (opened.join()!=="b,1") throw Error("Compact roster opened wrong duty");
+  const matrixButton = label=>[...document.querySelectorAll(".staffing-roster-tools button")].find(button=>button.textContent===label);
+  matrixButton("Export matrix").click();
+  const compactCsv = await csv.text();
+  if (filename!=="event-staffing-counts.csv" || !compactCsv.includes("'=Late") || !compactCsv.includes("Unfilled 1") ||
+    /Lee Example|Name hidden|Cancelled/.test(compactCsv)) throw Error("Wrong compact CSV "+compactCsv);
+  let compactHtml;
+  window.open=()=>({document:{open(){},write(value){compactHtml=value;},close(){},getElementById(){return null;}}});
+  matrixButton("Print matrix").click();
+  if (!compactHtml.includes("Declined 1 · Requested 1") || /Lee Example|Name hidden|Cancelled/.test(compactHtml))
+    throw Error("Wrong compact print output");
+  compact.click();
+  await pause();
   const totals = [...document.querySelectorAll("label")].find(label => label.textContent.trim() === "Coverage by event");
   const coveragePanel = totals.closest("details");
   coveragePanel.open = true;

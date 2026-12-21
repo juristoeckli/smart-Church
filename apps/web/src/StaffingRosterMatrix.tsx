@@ -55,7 +55,32 @@ export function buildStaffingMatrix(
 
 const roleSummary = (role: Role) => [role.assignee, role.status].filter(Boolean).join(" · ");
 
-export function staffingMatrixCsv(matrix: StaffingMatrix) {
+const compactLabels = {
+  en: ["Compact roster", "Unfilled", "Declined", "Requested", "Confirmed", "Assigned"],
+  de: ["Kompakter Dienstplan", "Offen", "Abgelehnt", "Angefragt", "Bestätigt", "Eingeteilt"],
+  fr: ["Planning compact", "Vacants", "Refusés", "Demandés", "Confirmés", "Attribués"],
+  it: ["Turni compatti", "Vacanti", "Rifiutati", "Richiesti", "Confermati", "Assegnati"],
+};
+
+function compactStatus(roles: Role[] = []) {
+  const labels = compactLabels[getActiveLanguage()];
+  return ["Unfilled", "Declined", "Requested", "Confirmed", "Assigned"].flatMap((status, i) => {
+    const count = roles.filter(role => role.status === status).length;
+    return count ? [labels[i + 1] + " " + count] : [];
+  }).join(" · ");
+}
+
+export function staffingMatrixCsv(matrix: StaffingMatrix, compact = false) {
+  if (compact) {
+    const summary = [
+      ["Date", "Event", "Time", "Location", ...matrix.categories.map(category => category.name)],
+      ...matrix.rows.filter(row => !row.event.cancelledAt).map(row => [
+        row.event.eventDate, row.event.title, row.time, row.location,
+        ...matrix.categories.map(category => compactStatus(row.roles.get(category.key))),
+      ]),
+    ];
+    return "\uFEFF" + summary.map(row => row.map(csvCell).join(",")).join("\r\n");
+  }
   const rows = [
     ["Date", "Event", "Time", "Location", "Responsible person", "Event status", "Pastor", ...matrix.categories.map(({ name }) => `Role category · ${name}`), "Preaching" ],
     ...matrix.rows.map(({ event, time, location, responsible, preaching, roles }) => [
@@ -67,13 +92,18 @@ export function staffingMatrixCsv(matrix: StaffingMatrix) {
   return `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
 }
 
-export function staffingMatrixPrintHtml(matrix: StaffingMatrix, location: string) {
+export function staffingMatrixPrintHtml(matrix: StaffingMatrix, location: string, compact = false) {
   const maximumColumns = 5;
   const tables: string[] = [];
   for (let offset = 0; offset < Math.max(1, matrix.categories.length); offset += maximumColumns) {
     const categories = matrix.categories.slice(offset, offset + maximumColumns);
     const headings = categories.map(({ name }) => `<th scope="col">${printHtml(name)}</th>`).join("");
-    const rows = matrix.rows.map((row) => {
+    const rows = matrix.rows.filter(row => !compact || !row.event.cancelledAt).map((row) => {
+      if (compact) {
+        const cells = categories.map(({key}) => "<td>" + printHtml(compactStatus(row.roles.get(key)) || "—") + "</td>").join("");
+        const context = [row.date, row.time, row.location].filter(Boolean).join(" · ");
+        return `<tr><th scope="row">${printHtml(row.event.title)}<p>${printHtml(context)}</p></th>${cells}</tr>`;
+      }
       const context = [row.date, row.time, row.location, row.event.pastorNames?.length ? `Pastor: ${row.event.pastorNames.join(", ")}` : "", row.preaching && `Preaching: ${row.preaching}`, row.responsible && `Responsible: ${row.responsible}`, row.event.cancelledAt && "Cancelled"].filter(Boolean).join(" · ");
       const cells = categories.map(({ key }) => `<td>${(row.roles.get(key) ?? []).map((role) => `<p><strong>${printHtml(role.name)}</strong><br>${printHtml(roleSummary(role))}${role.description ? `<br><small>${printHtml(role.description)}</small>` : ""}</p>`).join("") || "—"}</td>`).join("");
       return `<tr><th scope="row">${printHtml(row.event.title)}<p>${printHtml(context)}</p></th>${cells}</tr>`;
@@ -168,6 +198,13 @@ export function StaffingRosterMatrix({ onPendingDraft, departmentId, onReviewAbs
   markedEvents: ReadonlySet<string>;
   onToggleMarked: (id: string) => void;
 }) {
+  const [compact, setCompact] = useState(false);
+  const compactHelp = {
+    en: "Expand a count to see the positions. Compact reports show counts without volunteer names. Cancelled events are excluded.",
+    de: "Anzahl aufklappen, um Dienste zu sehen. Kompakte Berichte enthalten keine Mitarbeitendennamen. Abgesagte Anlässe sind ausgeschlossen.",
+    fr: "Dépliez un total pour voir les postes. Les rapports compacts omettent les noms des bénévoles et les événements annulés.",
+    it: "Espandi un totale per vedere i ruoli. I rapporti compatti escludono i nomi dei volontari e gli eventi annullati.",
+  }[getActiveLanguage()];
   const [showOverlaps, setShowOverlaps] = useState(false);
   const overlaps = showOverlaps ? rosterOverlaps(matrix, schedule) : undefined;
   const [checkLabel, overlapLabel, none] = ({
@@ -196,7 +233,7 @@ export function StaffingRosterMatrix({ onPendingDraft, departmentId, onReviewAbs
     }
     popup.opener = null;
     popup.document.open();
-    popup.document.write(staffingMatrixPrintHtml(matrix, location));
+    popup.document.write(staffingMatrixPrintHtml(matrix, location, compact));
     popup.document.close();
     popup.document.getElementById("print-roster")?.addEventListener("click", () => popup.print());
   }
@@ -207,9 +244,12 @@ export function StaffingRosterMatrix({ onPendingDraft, departmentId, onReviewAbs
       <label className="event-registration-toggle"><input type="checkbox" checked={showOverlaps}
         onChange={event => setShowOverlaps(event.currentTarget.checked)} />{checkLabel}</label>
       {overlaps?.pairs.length === 0 && <span role="status">{none}</span>}
-      <button className="button button-secondary" type="button" onClick={() => download(staffingMatrixCsv(matrix), "event-staffing-matrix.csv")}><Download size={15} />Export matrix</button>
+      <button className="button button-secondary" type="button" onClick={() => download(staffingMatrixCsv(matrix, compact), compact ? "event-staffing-counts.csv" : "event-staffing-matrix.csv")}><Download size={15} />Export matrix</button>
       <button className="button button-secondary" type="button" onClick={print}><Printer size={15} />Print matrix</button>
+      <label className="event-registration-toggle"><input type="checkbox" checked={compact}
+        onChange={event => setCompact(event.currentTarget.checked)} />{compactLabels[getActiveLanguage()][0]}</label>
     </div>
+    {compact && <p role="status">{compactHelp}</p>}
     {overlaps && overlaps.pairs.length > 0 && <details className="roster-overlap-review">
       <summary>{reviewLabel} ({overlaps.pairs.length})</summary>
       <button type="button" className="button button-secondary" onClick={() => download(overlapCsv(overlaps.pairs), "overlapping-duties.csv")}>
@@ -227,7 +267,7 @@ export function StaffingRosterMatrix({ onPendingDraft, departmentId, onReviewAbs
     <div className="table-scroll"><table className="people-table staffing-roster-table">
       <caption>Staffing roster by role category</caption>
       <thead><tr><th scope="col">Event</th>{matrix.categories.map(({ key, name }) => <th scope="col" key={key}>{name}</th>)}</tr></thead>
-      <tbody>{matrix.rows.map((row) => <tr key={row.event.id}>
+      <tbody>{matrix.rows.filter(row => !compact || !row.event.cancelledAt).map((row) => <tr key={row.event.id}>
         <th scope="row">
           <div className="event-actions">
             <button className="event-name-trigger" type="button" onClick={() => onOpenEvent(row.event)}>{row.event.title}</button>
@@ -235,6 +275,7 @@ export function StaffingRosterMatrix({ onPendingDraft, departmentId, onReviewAbs
           </div>
           <small>{[row.date, row.time, row.location].filter(Boolean).join(" · ")}</small>
           <CompareStaffingEvent event={row.event} checked={markedEvents.has(row.event.id)} onToggle={onToggleMarked} />
+          {!compact && <>
           {Boolean(row.event.pastorNames?.length) && <small>Pastor · <span data-no-translate>{row.event.pastorNames?.join(", ")}</span></small>}
           {row.preaching && <small>Preaching · <span data-no-translate>{row.preaching}</span></small>}
           {row.responsible && <small>Responsible: <ResponsiblePeople people={row.people} openPerson={openPerson} /></small>}
@@ -243,9 +284,13 @@ export function StaffingRosterMatrix({ onPendingDraft, departmentId, onReviewAbs
             key={departmentId + ":" + row.event.id + ":" + row.event.eventDate}
             departmentId={departmentId} event={row.event} slots={[...row.roles.values()].flat()} openSlot={onOpenSlot}
             review={({ id, title, eventDate }) => onReviewAbsences({ id, title, eventDate })} />}
+          </>}
         </th>
-        {matrix.categories.map(({ key }) => <td key={key}>{row.roles.has(key) ? <ul>
-          {row.roles.get(key)?.map((role) => <li key={role.index}><strong title={role.description}><button
+        {matrix.categories.map(({ key, name }) => {
+          const roles = row.roles.get(key);
+          if (!roles) return <td key={key}>—</td>;
+          const list = <ul>
+          {roles.map((role) => <li key={role.index}><strong title={role.description}><button
             type="button" className="staffing-person-link" data-no-translate
             aria-label={[row.event.title, row.date, role.name, "#" + (role.index + 1)].join(" · ")}
             onClick={() => onOpenSlot(row.event, role.index)}>{role.name}</button></strong><small>{role.contactId && openPerson
@@ -257,7 +302,12 @@ export function StaffingRosterMatrix({ onPendingDraft, departmentId, onReviewAbs
                 {[event.title, formatUserDate(event.eventDate), !event.isAllDay && event.startTime?.slice(0, 5), otherRole].filter(Boolean).join(" · ")}
               </button></small>)}
             <DutyReminderTime confirmedAt={role.confirmedReminderAt} unansweredAt={role.unansweredReminderAt} />{role.description && <small className="staffing-role-description">{role.description}</small>}</li>)}
-        </ul> : "—"}</td>)}
+          </ul>;
+          return <td key={key}>{compact ? <details>
+            <summary aria-label={[row.event.title, row.date, name, compactStatus(roles)].join(" · ")}>{compactStatus(roles)}</summary>
+            {list}
+          </details> : list}</td>;
+        })}
       </tr>)}</tbody>
     </table></div>
     <StaffingCoverage onPendingDraft={onPendingDraft} renderPlanner={renderPlanner} matrix={matrix} onOpenSlot={onOpenSlot} onNotice={onNotice} />
