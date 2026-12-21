@@ -1,4 +1,5 @@
 import { appointmentInstants, appointmentWallTime, canonicalTimeZone } from "../../calendar-time.js";
+import { linkedServiceTiming, type LinkedServiceTiming } from "./my-service-duties.js";
 import type { Pool } from "pg";
 import { calendarOccurrenceExists, cleanLocalDateTime, type Recurrence } from "../../calendar-occurrences.js";
 
@@ -17,6 +18,8 @@ type ServiceEventCalendarLink = {
   overrideStart: string | null;
   overrideEnd?: string | null;
   occurrenceEnd?: string | null;
+  service?: LinkedServiceTiming;
+  cancelled?: boolean;
   appointmentZone?: string | null;
   locationZone?: string | null;
   allDay: boolean;
@@ -53,7 +56,14 @@ export async function loadServiceEventCalendarLinks(db: Pick<Pool, "query">, dep
            CASE WHEN jsonb_typeof(exception.overrides->'allDay')='boolean'
              THEN (exception.overrides->>'allDay')::boolean ELSE appointment.all_day END AS "allDay",
            appointment.time_zone AS "appointmentZone",department.time_zone AS "locationZone",
-           ${eventId ? `exception.overrides->>'endsAt' AS "overrideEnd",
+           ${!eventId && !exportFilter ? `jsonb_build_object(
+             'service_date',to_char(event.event_date,'YYYY-MM-DD'),
+             'service_start',to_char(event.start_time,'HH24:MI'),
+             'service_end',to_char(event.end_time,'HH24:MI'),
+             'service_all_day',event.is_all_day,
+             'registration_time_zone',COALESCE(department.time_zone,'UTC')) AS service,
+             event.cancelled_at IS NOT NULL AS cancelled,` : ""}
+           ${!exportFilter ? `exception.overrides->>'endsAt' AS "overrideEnd",
              to_char(COALESCE(extra.ends_at,candidate.occurrence_start + (appointment.ends_at - appointment.starts_at)),
                'YYYY-MM-DD"T"HH24:MI:SS') AS "occurrenceEnd",` : ""}
            exception.overrides->>'startsAt' AS "overrideStart",extra.starts_at IS NOT NULL AS extra,
@@ -113,10 +123,28 @@ export function calendarLinksForService(rows: readonly ServiceEventCalendarLink[
   }).sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time) || a.title.localeCompare(b.title));
 }
 
+function scheduleIssue(row: ServiceEventCalendarLink) {
+  if (row.cancelled) return "cancelled";
+  if (!row.service) return null;
+  const start = cleanLocalDateTime(row.overrideStart) ?? row.originalStartAt;
+  const end = cleanLocalDateTime(row.overrideEnd) ?? cleanLocalDateTime(row.occurrenceEnd);
+  const zone = row.appointmentZone || row.service.registration_time_zone;
+  const instants = !row.allDay && end ? appointmentInstants(start, end, zone) : null;
+  return linkedServiceTiming(row.service, start, row.allDay, instants).mismatch;
+}
+
 export function buildServiceEventCalendarIndex(occurrences: readonly ServiceEventCalendarLink[]) {
   const calendarNames = new Map<string, string>();
   const links = new Map<string, { eventId: string; calendarId: string; tags: Map<string, string> }>();
-  for (const { eventId, calendarId, calendarName, tags } of occurrences) {
+  const scheduleIssues = new Map<string, Set<string>>();
+  for (const row of occurrences) {
+    const { eventId, calendarId, calendarName, tags } = row;
+    const issue = scheduleIssue(row);
+    if (issue) {
+      const issues = scheduleIssues.get(eventId) ?? new Set<string>();
+      issues.add(issue);
+      scheduleIssues.set(eventId, issues);
+    }
     calendarNames.set(calendarId, calendarName);
     const key = eventId + ":" + calendarId;
     const link = links.get(key) ?? { eventId, calendarId, tags: new Map<string, string>() };
@@ -131,6 +159,7 @@ export function buildServiceEventCalendarIndex(occurrences: readonly ServiceEven
     links.set(key, link);
   }
   return {
+    scheduleIssues: Array.from(scheduleIssues, ([eventId, issues]) => ({ eventId, issues: [...issues] })),
     calendars: Array.from(calendarNames, ([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
     links: Array.from(links.values(), ({ eventId, calendarId, tags }) => ({
       eventId, calendarId, tags: [...tags.values()].sort((a, b) => a.localeCompare(b)),
