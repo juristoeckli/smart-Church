@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Contact, ServiceEvent } from "@smart-church/contracts";
 import { conflictingVolunteerSlots, reviewedStaffingSlot, staffingAssignment, staffingDirectory } from "./staffing-directory";
+import { hasQualifications, type VolunteerQualification } from "./VolunteerQualificationReview";
 import { editableRole } from "./StaffingCoverage";
 import { printAgendaView } from "./print-agenda-view";
 import { csvCell } from "./service-exports";
@@ -77,7 +78,8 @@ const reasonKey = {
 } as const;
 const personName = (person: Contact) => [person.firstName, person.lastName].filter(Boolean).join(" ");
 
-export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixedSlots, eventIds, markedEvents, roles, contacts, groups, departmentId, csrfToken, t, onApplied }: {
+export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, coverageRoleId, fixedSlots, eventIds, markedEvents, roles, contacts, groups, departmentId, csrfToken, t, onApplied }: {
+  qualifications?: VolunteerQualification[];
   schedule: ServiceEvent[];
   onOpenSlot: (event: ServiceEvent, index: number) => void;
   coverageRoleId?: string;
@@ -127,6 +129,20 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
   const [excluded, setExcluded] = useState<PreviewRow[]>([]);
   const loadedIds = eventIds.filter(id => rolesByEvent.has(id));
   const included = loadedIds.filter(id => !excluded.some(row => row.eventId === id));
+  const [qualifiedOnly, setQualifiedOnly] = useState(false);
+  const unverified = new Map<string, Map<number, string[]>>();
+  if (open && contactId && staffingRoleId) for (const event of dates) {
+    event.positions?.forEach((slot, index) => {
+      if (!slot.qualificationIds?.length || editableRole(event, index) !== staffingRoleId.toLowerCase()
+        || (fixedSlots && fixedSlots[event.id] !== index)) return;
+      const missing = slot.qualificationIds.filter(id => !hasQualifications(contactId, [id], qualifications, event.eventDate));
+      if (!missing.length) return;
+      const bySlot = unverified.get(event.id) ?? new Map<number, string[]>();
+      bySlot.set(index, missing.map(id => qualifications.find(q => q.id === id)?.name).filter((name): name is string => Boolean(name)));
+      unverified.set(event.id, bySlot);
+    });
+  }
+  const qualificationWarning = ({ en: "Qualification unconfirmed", de: "Qualifikation unbestätigt", fr: "Qualification non confirmée", it: "Qualifica non confermata" })[getActiveLanguage()];
   function matchingSlots(declined: boolean) {
     if (!open || !staffingRoleId) return [];
     return dates.flatMap(event => {
@@ -135,6 +151,7 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
       if (contactId && positions.some(slot => slot.staffingRoleId?.toLowerCase() === role
         && slot.contactId?.toLowerCase() === contactId.toLowerCase())) return [];
       const index = positions.findIndex((slot, i) => (!fixedSlots || fixedSlots[event.id] === i)
+        && !(qualifiedOnly && unverified.get(event.id)?.has(i))
         && editableRole(event, i) === role && (declined
           ? Boolean(slot.contactId && slot.responseStatus === "declined")
           : !slot.contactId && !slot.assigneeName && !slot.responseStatus));
@@ -287,7 +304,7 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
         contactName: assignee, response: slot.responseStatus });
       const disabled = Boolean(assignee && occupied !== "replace" && !(occupied === "cover" && slot.responseStatus === "declined"));
       return [<option key={index} value={index} disabled={disabled} data-no-translate>
-        {slot.name} · #{index + 1}{label && " · " + label}
+        {slot.name} · #{index + 1}{label && " · " + label}{unverified.get(event.id)?.has(index) && " · " + qualificationWarning}
       </option>];
     });
     if (options.length < 2 && slots[event.id] === undefined) return null;
@@ -420,6 +437,10 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
               onClick={() => chooseDates(dates.filter(item => !item.cancelledAt && !item.importedFrom && hasRole(item.id, staffingRoleId)).map(item => item.id))}>
               {({ en: "Only editable events with this role", de: "Nur bearbeitbare Termine mit diesem Dienst", fr: "Événements modifiables avec ce rôle", it: "Solo eventi modificabili con questo ruolo" })[getActiveLanguage()]}
             </button>
+            {unverified.size > 0 && <label>
+              <input type="checkbox" checked={qualifiedOnly} onChange={e => setQualifiedOnly(e.currentTarget.checked)} />
+              {({ en: "Skip unconfirmed qualifications in both shortcuts below", de: "Bei beiden folgenden Aktionen nur erfüllte Anforderungen berücksichtigen", fr: "Ignorer les qualifications non confirmées pour les deux actions suivantes", it: "Ignora le qualifiche non confermate per le due azioni seguenti" })[getActiveLanguage()]}
+            </label>}
             {staffingRoleId && <>
               <button type="button" className="button button-quiet" disabled={!vacantSlots.length}
                 onClick={() => selectSlots(vacantSlots, false)}>
@@ -431,11 +452,13 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
               </button>
             </>}
             {dates.map(item => <Fragment key={item.id}><label>
-              <input type="checkbox" checked={included.includes(item.id)}
+              <input type="checkbox" data-staffing-date checked={included.includes(item.id)}
                 onChange={e => chooseDates(e.target.checked ? [...included, item.id] : included.filter(id => id !== item.id))} />
               <span data-no-translate>{item.title} · {eventDetails({ ...item, allDay: item.isAllDay })}{included.includes(item.id) && slots[item.id] !== undefined && " · #" + (slots[item.id] + 1)}</span>
               {(item.cancelledAt || item.importedFrom) ? <small>{translate("events.multiStaffUnavailable")}</small>
                 : staffingRoleId && !hasRole(item.id, staffingRoleId) && <small>{translate("events.multiStaffMissing")}</small>}
+              {Array.from(unverified.get(item.id) ?? []).map(([index, names]) =>
+                <small key={index} data-no-translate>#{index + 1} · {qualificationWarning}{names.length ? " · " + names.join(", ") : ""}</small>)}
             </label>{slotPicker(item)}</Fragment>)}
           </fieldset>
         </details>

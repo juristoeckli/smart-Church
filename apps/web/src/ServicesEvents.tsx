@@ -52,7 +52,7 @@ import { ServiceResponsiblePeopleFields, ServiceStaffingDelegationField } from "
 import { ServiceEventFactsPanel } from "./ServiceEventFactsPanel";
 import { ServiceEventFilesPanel } from "./ServiceEventFilesPanel";
 import { ChurchToolsEventAttachments } from "./ChurchToolsEventAttachments";
-import { VolunteerQualificationReview, type VolunteerQualification } from "./VolunteerQualificationReview";
+import { hasQualifications, VolunteerQualificationReview, type VolunteerQualification } from "./VolunteerQualificationReview";
 import { VolunteerQualificationVerification } from "./VolunteerQualificationVerification";
 import { EventVolunteerAvailabilityWarning, MarkedAvailabilityReview, VolunteerAvailability } from "./VolunteerAvailability";
 import { allowedScheduleView, readScheduleView, rememberScheduleView, type ScheduleView } from "./schedule-view";
@@ -103,14 +103,7 @@ type ManageableEventRegistration = Omit<EventRegistration, "status"> & { status:
 type EventPositionSwap = { id: string; event_id: string; event_title: string; event_date: string; target_event_id: string; target_event_title: string; target_event_date: string; from_position_index: number; from_position_name: string; to_position_index: number; to_position_name: string; requester_contact_id: string; requester_name: string; target_contact_id: string; target_name: string; status: "pending" | "accepted" | "declined" | "cancelled"; created_at: string; canRespond: boolean; canCancel: boolean; canAccept?: boolean };
 type QualificationDraft = Omit<VolunteerQualification, "id" | "expirations"> & { expirations: Record<string, string | null> };
 
-function hasQualifications(contactId: string, requiredIds: string[], qualifications: VolunteerQualification[], eventDate: string) {
-  return requiredIds.every((id) => {
-    const qualification = qualifications.find((item) => item.id === id && item.active);
-    const expiration = qualification?.expirations?.[contactId];
-    return qualification?.contactIds.includes(contactId) && (!expiration || expiration >= eventDate)
-      && (!qualification.requiresVerification || qualification.verifiedContactIds?.includes(contactId));
-  });
-}
+
 
 function VolunteerQualificationSettings({ departmentId, csrfToken, today, contacts, qualifications, onChanged, onClose }: { departmentId: string; csrfToken: string; today: string; contacts: Contact[]; qualifications: VolunteerQualification[]; onChanged: () => Promise<void>; onClose: () => void }) {
   const [name, setName] = useState("");
@@ -2417,7 +2410,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             <MarkedAvailabilityReview key={departmentId + ":" + markedStaffingEventIds.join(",")} marked={staffingComparison.marked}
               schedule={events} departmentId={departmentId} onOpenSlot={openRosterSlot} onReload={signal => loadEvents(signal, true)} t={translateEventText} />}
           {canManage && comparisonAvailable && eventsDepartmentId === departmentId && markedStaffingEventIds.length >= 2 &&
-            <MultiEventStaffing schedule={events} onOpenSlot={openRosterSlot} key={departmentId + ":" + markedStaffingEventIds.join(",")} eventIds={markedStaffingEventIds}
+            <MultiEventStaffing qualifications={volunteerQualifications} schedule={events} onOpenSlot={openRosterSlot} key={departmentId + ":" + markedStaffingEventIds.join(",")} eventIds={markedStaffingEventIds}
               markedEvents={events.filter(item => staffingComparison.marked.has(item.id))}
               roles={staffingRoleCatalog.roles} contacts={contacts} groups={staffingGroups} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText}
               onApplied={(result, keepSelection) => {
@@ -2454,7 +2447,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             const role = staffingRoleCatalog.roles.find(item => !item.archivedAt && item.id.toLowerCase() === roleId);
             if (!role) return null;
             const ids = dates.map(item => item.id).sort();
-            return <MultiEventStaffing schedule={events} onOpenSlot={openRosterSlot} key={JSON.stringify([departmentId, roleId, fixedSlots, ...ids])} coverageRoleId={role.id} fixedSlots={fixedSlots}
+            return <MultiEventStaffing qualifications={volunteerQualifications} schedule={events} onOpenSlot={openRosterSlot} key={JSON.stringify([departmentId, roleId, fixedSlots, ...ids])} coverageRoleId={role.id} fixedSlots={fixedSlots}
               eventIds={ids} markedEvents={dates} roles={[role]} contacts={contacts} groups={staffingGroups}
               departmentId={departmentId} csrfToken={csrfToken} t={translateEventText}
               onApplied={result => {

@@ -13,6 +13,15 @@ export type VolunteerQualification = {
   verifiedContactIds?: string[];
 };
 
+export function hasQualifications(contactId: string, requiredIds: string[], qualifications: VolunteerQualification[], eventDate: string) {
+  return requiredIds.every((id) => {
+    const qualification = qualifications.find((item) => item.id === id && item.active);
+    const expiration = qualification?.expirations?.[contactId];
+    return qualification?.contactIds.includes(contactId) && (!expiration || expiration >= eventDate)
+      && (!qualification.requiresVerification || qualification.verifiedContactIds?.includes(contactId));
+  });
+}
+
 type Status = "expired" | "expiring" | "verification";
 const statusLabels: Record<Status, string> = {
   expired: "Expired", expiring: "Expiring soon", verification: "Verification required",

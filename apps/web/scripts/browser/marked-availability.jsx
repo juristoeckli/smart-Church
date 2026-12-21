@@ -96,9 +96,9 @@ async function check() {
       panel.querySelectorAll("li").length !== 1) throw Error("Resume lost progress");
   const audio = { name: "Audio", staffingRoleId: "audio", canEditAssignment: true };
   const filled = { ...audio, contactId: "other", responseStatus: "accepted" };
-  const declined = { ...filled, responseStatus: "declined" };
+  const declined = { ...filled, responseStatus: "declined", qualificationIds: ["dated"] };
   const dates = [
-    [filled, audio, audio, declined],
+    [filled, { ...audio, qualificationIds: ["pending"] }, audio, declined],
     [declined, { ...audio, guestAssigneeName: "Guest" }, { ...audio, churchToolsManaged: true }],
     [{ ...filled, contactId: "lee" }, audio],
     [audio], [audio], [{ ...audio, canEditAssignment: false }], [filled],
@@ -117,7 +117,10 @@ async function check() {
       reasons: [["absence", "qualification"], ["qualification"], []][Number(eventId)],
     })) });
   };
-  root.render(<MultiEventStaffing schedule={dates} markedEvents={dates} eventIds={[...dates.map(e => e.id), "missing"]}
+  root.render(<MultiEventStaffing qualifications={[
+    { id: "dated", active: true, name: "Sound", contactIds: ["lee"], expirations: { lee: dates[0].eventDate } },
+    { id: "pending", active: true, name: "Safety", contactIds: ["lee"], requiresVerification: true },
+  ]} schedule={dates} markedEvents={dates} eventIds={[...dates.map(e => e.id), "missing"]}
     roles={[{ id: "audio", name: "Audio" }]} groups={[]} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example" }]}
     departmentId="site" csrfToken="test" t={key => key} />);
   async function until(find) {
@@ -136,13 +139,21 @@ async function check() {
   bulk.querySelector(".event-staffing-dates summary").click();
   const pickSlots = async (label, expectedMode, expectedSlots) => {
     (await until(() => [...bulk.querySelectorAll("button")].find(button => button.textContent.includes(label)))).click();
-    await until(() => bulk.querySelectorAll(".event-staffing-dates input:checked").length === expectedSlots.length);
+    await until(() => !bulk.querySelector("tbody") && bulk.querySelectorAll(".event-staffing-dates [data-staffing-date]:checked").length === expectedSlots.length);
     bulk.querySelector("form").requestSubmit();
     await until(() => bulk.querySelectorAll("tbody tr").length === expectedSlots.length);
     const input = inputs.at(-1);
     if (input.occupied !== expectedMode || JSON.stringify(input.slotChoices.map(s => [s.eventId, s.positionIndex])) !== JSON.stringify(expectedSlots))
       throw Error("Incorrect slot choices " + JSON.stringify(input));
   };
+  const qualified = [...bulk.querySelectorAll("label")].find(label => label.textContent.includes("Skip unconfirmed")).querySelector("input");
+  const warnings = [...bulk.querySelectorAll(".event-staffing-dates small")].filter(el => el.textContent.includes("Qualification unconfirmed"));
+  if (warnings.length !== 2 || !warnings[0].textContent.includes("#2 · Qualification unconfirmed · Safety") ||
+    !warnings[1].textContent.includes("#1 · Qualification unconfirmed · Sound")) throw Error("Wrong qualification warnings");
+  qualified.click();
+  await pickSlots("First declined slot per date (1)", "cover", [["0", 3]]);
+  await pickSlots("First vacant slot per date (1)", "skip", [["0", 2]]);
+  qualified.click();
   await pickSlots("First declined slot per date (2)", "cover", [["0", 3], ["1", 0]]);
   await pickSlots("First vacant slot per date (1)", "skip", [["0", 1]]);
   const picker = bulk.querySelector(".event-staffing-dates select");
@@ -158,7 +169,7 @@ async function check() {
     await delay(10);
   }
   for (const index of [1, 2, 0, 0]) {
-    bulk.querySelectorAll(".event-staffing-dates input")[index].click();
+    bulk.querySelectorAll(".event-staffing-dates [data-staffing-date]")[index].click();
     await delay(10);
   }
   bulk.querySelector("form").requestSubmit();
@@ -174,16 +185,16 @@ async function check() {
   await until(() => !bulk.querySelector("tbody"));
   bulk.querySelector("form").requestSubmit();
   await until(() => bulk.querySelectorAll("tbody tr").length === 2);
-  if (inputs[2].slotChoices.length !== 1 || inputs[2].slotChoices[0].positionIndex !== 2 ||
-      inputs[2].slotChoices[0].eventId !== "0" || inputs[3].slotChoices.length) throw Error("Incorrect retained slot choices");
-  if (previews.join("|") !== "0,1|0|0,1,2|1,2") throw Error("Excluded unrelated dates");
+  if (inputs[4].slotChoices.length !== 1 || inputs[4].slotChoices[0].positionIndex !== 2 ||
+      inputs[4].slotChoices[0].eventId !== "0" || inputs[5].slotChoices.length) throw Error("Incorrect retained slot choices");
+  if (previews.join("|") !== "0|0|0,1|0|0,1,2|1,2") throw Error("Excluded unrelated dates");
   const role = bulk.querySelector('option[value="audio"]').closest("select");
   for (const value of ["", "audio"]) {
     role.value = value;
     role.dispatchEvent(new Event("change", { bubbles: true }));
     await delay(10);
   }
-  bulk.querySelector(".event-staffing-dates input").click();
+  bulk.querySelector(".event-staffing-dates [data-staffing-date]").click();
   const resetPicker = await until(() => bulk.querySelector(".event-staffing-dates select"));
   if (resetPicker.value !== "" || volunteer.value !== "" || bulk.querySelector("tbody")) throw Error("Role change retained a stale choice");
   document.body.textContent = "PASS marked availability";
