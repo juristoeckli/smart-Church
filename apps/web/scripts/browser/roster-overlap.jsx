@@ -688,6 +688,31 @@ async function check() {
     await pause();
     if (batchPanel() || document.querySelector(".vacancy-draft")) throw Error("Catalog failure offered draft");
   }
+  const sameDay = [early, late].map((event, index) => ({ ...event, title:"Service", location:"Central",
+    room:index ? "Studio" : "Chapel", timePlan:localPlan, positions:[] }));
+  const renderServices = events => root.render(<RunSheetRoleReview key="same-day" catalog={batchCatalog}
+    events={events} formatDate={date=>date} formatTime={event=>event.startTime + "–" + event.endTime}
+    onOpenCue={(event, cue)=>{openedCue=[event.id,cue];}} onEdit={event=>{edited=event.id;}} />);
+  renderServices(sameDay);
+  await pause();
+  const servicePicker = document.querySelector('.run-sheet-role-review select[aria-label="Event"]');
+  if (!servicePicker.options[2].textContent.includes("10:00–11:00 · Service · Central · Studio")) throw Error("Missing event context");
+  servicePicker.value = late.id;
+  servicePicker.dispatchEvent(new Event("change", {bubbles:true}));
+  await pause();
+  if (document.querySelectorAll(".roster-vacancy-batch").length !== 1 || !batchPanel().textContent.includes("Studio"))
+    throw Error("Wrong event vacancies");
+  document.querySelector(".run-sheet-role-review li .staffing-person-link").click();
+  document.querySelector(".run-sheet-role-review .vacancy-draft").click();
+  if (openedCue[0] !== late.id || edited !== late.id) throw Error("Wrong event actions");
+  document.querySelector(".export-role-gaps").click();
+  const oneService = await csv.text();
+  if (!oneService.includes("Studio") || !oneService.includes("10:00–11:00") || oneService.includes("Chapel"))
+    throw Error("Incorrect service export " + oneService);
+  renderServices([sameDay[0]]);
+  await pause();
+  if (!document.querySelector(".export-role-gaps").disabled || batchPanel() || document.querySelector(".run-sheet-role-review li"))
+    throw Error("Lost selection expanded to other services");
   document.body.textContent = "PASS roster overlaps";
 }
 check().catch(error => { document.body.textContent = String(error); });

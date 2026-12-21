@@ -17,8 +17,8 @@ function localVacancyLabel() {
 
 type DraftRole = { key: string; name: string; matches: ServiceStaffingRole[] };
 
-function VacancyBatch({ event, date, roles, onEdit }: {
-  event: ServiceEvent; date: string; roles: DraftRole[];
+function VacancyBatch({ event, label, roles, onEdit }: {
+  event: ServiceEvent; label: string; roles: DraftRole[];
   onEdit: (event: ServiceEvent, draft: ServicePosition[]) => void;
 }) {
   const [choices, setChoices] = useState(new Map<string, string>());
@@ -35,7 +35,7 @@ function VacancyBatch({ event, date, roles, onEdit }: {
     return entry ? [runSheetVacancy(name, entry)] : [];
   });
   return <details className="roster-vacancy-batch">
-    <summary>{heading} · <bdi data-no-translate>{date} · {event.title}</bdi> ({vacancies.length}/{roles.length})</summary>
+    <summary>{heading} · <bdi data-no-translate>{label}</bdi> ({vacancies.length}/{roles.length})</summary>
     <button type="button" className="button button-secondary" disabled={!roles.some(row => row.matches.length === 1)}
       onClick={() => {
         const next = new Map(choices);
@@ -63,13 +63,21 @@ function VacancyBatch({ event, date, roles, onEdit }: {
   </details>;
 }
 
-export function RunSheetRoleReview({ events, formatDate, onOpenCue, onEdit, catalog }: {
+export function RunSheetRoleReview({ events, formatDate, formatTime = event => event.startTime, onOpenCue, onEdit, catalog }: {
   catalog: { roles: ServiceStaffingRole[]; loading: boolean; error: unknown };
   events: ServiceEvent[];
   formatDate: (date: string) => string;
+  formatTime?: (event: ServiceEvent) => string;
   onOpenCue: OpenRosterCue;
   onEdit: (event: ServiceEvent, draft?: ServicePosition[]) => void;
 }) {
+  const [eventId, setEventId] = useState("");
+  const [allEvents, unavailable, timeColumn, roomColumn] = {
+    en: ["All events", "No longer available", "Time", "Room"],
+    de: ["Alle Anlässe", "Nicht mehr verfügbar", "Zeit", "Raum"],
+    fr: ["Tous les événements", "Indisponible", "Heure", "Salle"],
+    it: ["Tutti gli eventi", "Non più disponibile", "Ora", "Sala"],
+  }[getActiveLanguage()];
   const [role, setRole] = useState("");
   const [source, setSource] = useState("");
   const [match, setMatch] = useState("");
@@ -115,11 +123,14 @@ export function RunSheetRoleReview({ events, formatDate, onOpenCue, onEdit, cata
     });
   });
   if (!rows.length) return null;
-  const selected = roles.has(role) ? role : "";
+  const eventLabel = (event: ServiceEvent) =>
+    [formatDate(event.eventDate), formatTime(event), event.title, event.location, event.room].filter(Boolean).join(" · ");
   const sourceName = (event: ServiceEvent) => event.importedFrom === "churchtools" ? "ChurchTools"
     : event.importedFrom === "elvanto" ? "Elvanto" : "Smart-Church";
   const sources = new Set(rows.map(row => sourceName(row.event)));
-  const candidates = rows.filter(row => (!selected || row.key === selected) && (!source || sourceName(row.event) === source));
+  const filtered = rows.filter(row => (!role || row.key === role) && (!source || sourceName(row.event) === source));
+  const services = new Map(filtered.map(({ event }) => [event.id, event]));
+  const candidates = filtered.filter(row => !eventId || row.event.id === eventId);
   const catalogReady = !catalog.loading && !catalog.error;
   function matchType(key: string) {
     const count = catalogByName.get(key)?.length ?? 0;
@@ -127,10 +138,10 @@ export function RunSheetRoleReview({ events, formatDate, onOpenCue, onEdit, cata
   }
   const visible = match ? candidates.filter(row => catalogReady && matchType(row.key) === match) : candidates;
   function exportGaps() {
-    downloadServiceCsv("missing-run-sheet-roles.csv", [columns, ...visible.flatMap(({ event, key, name, cues }) =>
+    downloadServiceCsv("missing-run-sheet-roles.csv", [[...columns, timeColumn, roomColumn], ...visible.flatMap(({ event, key, name, cues }) =>
       cues.map(cue => [sourceName(event), formatDate(event.eventDate), event.title, event.location ?? "", name, cue.label,
         catalog.loading || catalog.error ? "—" : (catalogByName.get(key) ?? []).map(entry =>
-          [entry.category, entry.name].filter(Boolean).join(" · ")).join(" | ")]))]);
+          [entry.category, entry.name].filter(Boolean).join(" · ")).join(" | "), formatTime(event), event.room ?? ""]))]);
   }
   const batches = new Map<ServiceEvent, DraftRole[]>();
   for (const { event, key, name } of visible) {
@@ -142,14 +153,22 @@ export function RunSheetRoleReview({ events, formatDate, onOpenCue, onEdit, cata
   }
   return <details className="run-sheet-role-review">
     <summary>{heading} ({visible.length}/{rows.length})</summary>
-    <select aria-label={heading} value={selected} onChange={event => setRole(event.target.value)}>
+    <select aria-label={heading} value={role} onChange={event => setRole(event.target.value)}>
       <option value="">{all}</option>
+      {role && !roles.has(role) && <option value={role} disabled>{unavailable}</option>}
       {[...roles].map(([key, name]) => <option key={key} value={key} data-no-translate>{name}</option>)}
     </select>
     <select aria-label={columns[0]} value={source} onChange={event => setSource(event.target.value)}>
       <option value="">{allSources}</option>
       {[...new Set([...sources, ...(source ? [source] : [])])].map(name => <option key={name} value={name}>{name}</option>)}
     </select>
+    {(services.size > 1 || eventId) && <select aria-label={columns[2]} value={eventId} onChange={e => setEventId(e.currentTarget.value)}>
+      <option value="">{allEvents} ({services.size})</option>
+      {eventId && !services.has(eventId) && <option value={eventId} disabled>{unavailable}</option>}
+      {[...services.values()].map(event => <option key={event.id} value={event.id} data-no-translate>
+        {eventLabel(event)} · {sourceName(event)}
+      </option>)}
+    </select>}
     <select aria-label={columns[6]} value={match} onChange={event => setMatch(event.target.value)}>
       <option value="">{anyMatch} ({candidates.length})</option>
       {[["none", noMatch], ["single", singleMatch], ["multiple", ambiguous]].map(([value, label]) =>
@@ -161,9 +180,9 @@ export function RunSheetRoleReview({ events, formatDate, onOpenCue, onEdit, cata
       onClick={exportGaps}>{download}</button>
     {[...batches].map(([event, entries]) => entries.length > 1 && <VacancyBatch
       key={JSON.stringify([event.id, event.rosterRevision, entries.map(row => [row.key, row.matches.map(match => match.id)])])}
-      event={event} date={formatDate(event.eventDate)} roles={entries} onEdit={onEdit} />)}
+      event={event} label={eventLabel(event)} roles={entries} onEdit={onEdit} />)}
     <ul>{visible.map(({ event, key, name, cues }) => <li key={JSON.stringify([event.id, key])}>
-      <strong data-no-translate>{formatDate(event.eventDate)} · {event.title} · {name}</strong>
+      <strong data-no-translate>{eventLabel(event)} · {name}</strong>
       {catalogReady && <small> · {({ none: noMatch, single: singleMatch, multiple: ambiguous })[matchType(key)]}</small>}
       {cues.map(cue => <div key={cue.index}><button type="button" className="staffing-person-link" data-no-translate
         onClick={() => onOpenCue(event, { label: cue.label, agendaItemId: cue.agendaItemId, role: name })}>{cue.label}</button></div>)}
