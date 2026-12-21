@@ -12,7 +12,7 @@ async function waitFor(check) {
 }
 
 async function test() {
-  let navigation;
+  let navigation, profile;
   const calls = [];
   window.fetch = async (url, options) => {
     if (url !== "/api/events?eventId=linked" && url !== "/api/events") return Response.json([]);
@@ -20,16 +20,17 @@ async function test() {
     if (options.headers["x-department-id"] !== "site")
       return Response.json({}, { status: 404 });
     return Response.json([{ id: "linked", title: "Service", kind: "service", eventDate: "2027-01-01", startTime: "10:00", endTime: "11:00", location: "Hall", assetIds: [], importedFrom: "churchtools", positions: [
-      { name: "Predigt", sourcePastorName: "Alex Example", sourceResponseStatus: "accepted" },
-      { name: "Band", sourceAssigneeName: "Sam Example", sourceResponseStatus: calls.length === 1 ? "pending" : "accepted" },
-      { name: "Audio", sourceAssigneeName: "Name hidden in ChurchTools", assigneeName: "Private person" },
+      { name: "Predigt", contactId: "pastor", sourcePastorName: "Alex Example", sourceResponseStatus: "accepted" },
+      { name: "Band", contactId: "archived", sourceAssigneeName: "Sam Example", sourceResponseStatus: calls.length === 1 ? "pending" : "accepted" },
+      { name: "Audio", contactId: "hidden", sourceResponseStatus: "accepted", sourceAssigneeName: "Name hidden in ChurchTools", assigneeName: "Private person" },
       { name: "Video", staffingRoleId: "camera" },
       { name: "Video", staffingRoleId: "camera" },
       { name: "Moderation", sourceAssigneeName: "Jo Example", responseStatus: "declined", sourceResponseStatus: "accepted" },
     ] }]);
   };
   const root = createRoot(document.getElementById("root"));
-  root.render(<CalendarStaffing onOpenEventRole={(id, roleTarget) => { navigation = { id, roleTarget }; }} eventId="linked" headers={{ "x-department-id": "site" }} csrfToken="" onSaved={() => {}} />);
+  root.render(<CalendarStaffing staffProfileIds={new Set(["pastor", "hidden"])}
+    onNavigateEntity={(type, id) => { profile = [type, id]; }} onOpenEventRole={(id, roleTarget) => { navigation = { id, roleTarget }; }} eventId="linked" headers={{ "x-department-id": "site" }} csrfToken="" onSaved={() => {}} />);
   await waitFor(() => document.querySelector("summary"));
   if (calls.length) throw Error("Loaded before opening");
   document.querySelector("summary").click();
@@ -37,6 +38,10 @@ async function test() {
   await waitFor(() => team().includes("Alex Example · accepted"));
   if (team().includes("Private person") || !team().includes("Name hidden in ChurchTools") ||
       !team().includes("Jo Example · declined") || !team().includes("Sam Example · pending")) throw Error("Wrong staffing " + team());
+  const links = document.querySelectorAll(".staffing-person-link");
+  if (links.length !== 1 || links[0].textContent !== "Alex Example") throw Error("Unexpected calendar directory access");
+  links[0].click();
+  if (profile?.join("/") !== "person/pastor") throw Error("Wrong pastor profile");
   document.querySelector("button[aria-pressed]").click();
   await waitFor(() => !team().includes("Predigt"));
   if (!team().includes("Video") || !team().includes("Moderation") || !team().includes("Band") || team().includes("Audio"))
@@ -53,11 +58,11 @@ async function test() {
   await waitFor(() => document.activeElement.id === "event-role-row-4");
   showRoster(2, { ...navigation.roleTarget, assignmentLabel: "Previous volunteer" });
   await waitFor(() => document.activeElement.id === "event-detail-roles");
-  root.render(<CalendarStaffing eventId="linked" headers={{ "x-department-id": "site" }} csrfToken="" onSaved={() => {}} />);
+  root.render(<CalendarStaffing onNavigateEntity={() => {}} eventId="linked" headers={{ "x-department-id": "site" }} csrfToken="" onSaved={() => {}} />);
   await waitFor(() => document.querySelector("summary.church-calendar-signup-link"));
   document.querySelector("summary.church-calendar-signup-link").click();
   await waitFor(() => team().includes("Alex Example · accepted"));
-  if (document.querySelector(".church-calendar-event-link") || team().includes("Private person")) throw Error("Unexpected planner link or hidden name");
+  if (document.querySelector(".church-calendar-event-link, .staffing-person-link") || team().includes("Private person")) throw Error("Unexpected planner link or hidden name");
   root.unmount();
   document.body.textContent = "PASS calendar service team";
 }

@@ -2041,6 +2041,8 @@ function WorkspaceApp() {
     setPage(modulePage(groupPostsDestination.id));
   } : undefined;
   const moduleContext = {
+    staffProfileIds: page === calendarPage && canSearchPeople
+      ? new Set(contacts.filter(person => !person.archivedAt).map(person => person.id)) : undefined,
     onOpenEventRole: (page === modulePage("event-absences") && canManageEventAbsences) || (page === calendarPage && canManageEvents)
       ? (id: string, roleTarget: import("./module-registry").EventRoleTarget) => {
           setPendingEventNavigation({ id, requestId: ++entityNavigationRequestId.current, roleTarget });

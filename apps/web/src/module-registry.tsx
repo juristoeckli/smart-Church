@@ -20,6 +20,7 @@ export type DirectorySearchNavigation = { query: string; requestId: number; onHa
 export type EventRoleTarget = { roleNumber: number; role: string; contactId?: string; staffingRoleId?: string | null; assignmentLabel?: string | null };
 
 export interface ModuleContext {
+  staffProfileIds?: ReadonlySet<string>;
   onOpenEventRole?: (eventId: string, target: EventRoleTarget) => void;
   absenceEvent?: { id: string; title: string; eventDate: string };
   language: UserLanguage;
