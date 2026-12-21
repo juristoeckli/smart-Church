@@ -197,7 +197,8 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   const lostRecipients = selected.filter(id => !recipientIds.has(id));
   const [removedEvents, setRemovedEvents] = useState<Set<string>>(() => new Set());
   const lostEvents = selectedEventIds.filter(id => !selectedEvents.some(item => item.id === id));
-  const reviewRoster = removedRecipients.size > 0 || lostRecipients.length > 0 ||
+  const [removedDates, setRemovedDates] = useState(false);
+  const reviewRoster = removedDates || removedRecipients.size > 0 || lostRecipients.length > 0 ||
     removedEvents.size > 0 || lostEvents.length > 0;
   useEffect(() => {
     if (!lostEvents.length) return;
@@ -225,6 +226,24 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     const chosen = dateChoices.get(id);
     return [id, [...duties.get(id)!.keys()].filter(key => !chosen || chosen.includes(key))] as const;
   }));
+  // Compare only dates still in the draft. Unchecking an event is intentional.
+  const previousDates = useRef(new Map<string, string[]>());
+  useEffect(() => {
+    const changed = personIds.filter(id => {
+      const prior = dateChoices.get(id) ?? previousDates.current.get(id);
+      return prior?.some(date => selectedEventIds.includes(date) && !lostEvents.includes(date)
+        && !duties.get(id)?.has(date));
+    });
+    previousDates.current = eventChoices;
+    if (!changed.length) return;
+    setDateChoices(current => {
+      const next = new Map(current);
+      for (const id of changed) next.set(id, eventChoices.get(id)!);
+      return next;
+    });
+    setRemovedDates(true);
+    setPreview(undefined);
+  });
   const narrowerDates = shown.some(person => matchingDates.get(person.id)!.size < duties.get(person.id)!.size);
   const [onlyDates, datesHelp, restoreDates] = {
     en: ["Select matching dates only", "For visible recipients, include only events matching the current filters. Other selections stay unchanged.", "All dates for selected people shown"],
@@ -460,6 +479,8 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   function changeEvents(next: string[]) {
     const bounded = [...new Set([event.id, ...next])].slice(0, 10);
     setSelectedEventIds(bounded);
+    setDateChoices(current => new Map([...current].map(([id, dates]) =>
+      [id, dates.filter(date => bounded.includes(date))] as const)));
     const nextEvents = bounded.flatMap((id) => {
       const candidate = availableEvents.find((item) => item.id === id);
       return candidate ? [candidate] : [];
@@ -582,6 +603,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
 
   function prepareReminder(slots: Set<string>, ids: Set<string>) {
     setExcludedSlots(new Set());
+    previousDates.current = new Map();
     setReminder(previous => previous ? { ...previous, slots } : { slots, selected, dates: dateChoices, includeDuties,
       filters: [recipientQuery, roleCategory, roleFilter, responseFilter] });
     setRecipientQuery(""); setRoleCategory(""); setRoleFilter(""); setResponseFilter("");
@@ -646,6 +668,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
           const [query, category, role, response] = reminder.filters;
           setRecipientQuery(query); setRoleCategory(category); setRoleFilter(role); setResponseFilter(response);
           setSelected(reminder.selected);
+          previousDates.current = new Map();
           setDateChoices(reminder.dates);
           setIncludeDuties(reminder.includeDuties);
           setExcludedSlots(new Set());
@@ -869,7 +892,13 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
           setIncludeSongList(change.currentTarget.checked); setPreview(undefined);
         }} /> {translate("events.staffMailIncludeSongList")}</label>
       </fieldset>
-      {(removedRecipients.size > 0 || removedEvents.size > 0) && <div className="staff-email-removed" role="alert">
+      {(removedDates || removedRecipients.size > 0 || removedEvents.size > 0) && <div className="staff-email-removed" role="alert">
+        {removedDates && <p>{({
+          en: "Some volunteers are no longer assigned on selected dates. Review their remaining dates.",
+          de: "Einige Freiwillige sind an ausgewählten Terminen nicht mehr eingeteilt. Prüfe ihre übrigen Termine.",
+          fr: "Certains bénévoles ne sont plus affectés aux dates choisies. Vérifiez leurs dates restantes.",
+          it: "Alcuni volontari non sono più assegnati alle date scelte. Verifica le date rimanenti."
+        })[getActiveLanguage()]}</p>}
         {removedEvents.size > 0 && <p>{({
           en: "Unavailable events were removed. Review the remaining dates.",
           de: "Nicht verfügbare Termine wurden entfernt. Prüfe die übrigen Termine.",
@@ -883,7 +912,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
           it: "Gli incarichi sono cambiati. I destinatari senza incarico sono stati rimossi. Verifica la selezione."
         })[getActiveLanguage()]} ({removedRecipients.size})</p>}
         <button type="button" className="button button-secondary" disabled={busy}
-          onClick={() => { setRemovedRecipients(new Set()); setRemovedEvents(new Set()); }}>
+          onClick={() => { setRemovedRecipients(new Set()); setRemovedEvents(new Set()); setRemovedDates(false); }}>
           {{en:"Selection reviewed", de:"Auswahl geprüft", fr:"Sélection vérifiée", it:"Selezione verificata"}[getActiveLanguage()]}
         </button>
       </div>}

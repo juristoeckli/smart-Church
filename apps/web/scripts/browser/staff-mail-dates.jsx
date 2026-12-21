@@ -275,6 +275,17 @@ async function check() {
   document.querySelector(".event-staff-email-recipients input").click();
   for (const field of document.querySelectorAll("input[required],textarea[required]")) input(field, "Keep draft");
   await tick();
+  const firstDuty = () => document.querySelector('.event-staff-email-review input[aria-label*="First"]');
+  if (!firstDuty()?.checked) throw Error("Missing initial date for Lee");
+  await refreshDates([{...events[0], positions:[]},events[1]]);
+  if (!document.querySelector(".staff-email-removed") || !document.querySelector('button[type="submit"]').disabled)
+    throw Error("Partial assignment loss skipped review");
+  await refreshDates(events);
+  if (firstDuty()?.checked !== false) throw Error("Restored assignment silently rejoined email");
+  document.querySelector(".staff-email-removed button").click();
+  await tick();
+  firstDuty().click();
+  await tick();
   await refreshDates([{...events[0], cancelledAt:"2026-11-20"},events[1]]);
   if (!document.querySelector(".staff-email-removed") || !document.querySelector('button[type="submit"]').disabled)
     throw Error("Cancelled date skipped review");
