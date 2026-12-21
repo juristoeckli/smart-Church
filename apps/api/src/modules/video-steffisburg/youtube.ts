@@ -104,10 +104,12 @@ export async function youtubeApi<T>(accessToken: string, path: string, method: "
   let data: Record<string, unknown> = {};
   try { data = text ? JSON.parse(text) as Record<string, unknown> : {}; } catch { /* handled below */ }
   if (!response.ok) {
-    const message = typeof (data.error as { message?: unknown } | undefined)?.message === "string"
-      ? String((data.error as { message: string }).message).slice(0, 180)
+    const apiError = data.error as { message?: unknown; errors?: Array<{ reason?: unknown }> } | undefined;
+    const message = typeof apiError?.message === "string"
+      ? apiError.message.slice(0, 180)
       : `YouTube returned HTTP ${response.status}.`;
-    throw new Error(message);
+    const reason = apiError?.errors?.[0]?.reason;
+    throw new Error(typeof reason === "string" ? `${message} (${reason.slice(0, 80)})` : message);
   }
   return data as T;
 }
@@ -153,6 +155,17 @@ export async function createYoutubeBroadcast(accessToken: string, input: { title
   );
   if (!resource.id) throw new Error("YouTube did not return a broadcast ID.");
   return { id: resource.id, status: resource.status?.lifeCycleStatus ?? "created" };
+}
+
+export function selectYoutubeSchedulingStreamId(streams: Array<{ id: string; title: string }>) {
+  const normalizeName = (name: string) => name.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
+  for (const streamName of ["Smart-Church", "BMD Streaming Encoder 4K"]) {
+    const expectedName = normalizeName(streamName);
+    const matches = streams.filter((stream) => normalizeName(stream.title) === expectedName);
+    if (matches.length > 1) throw new Error(`YouTube has multiple reusable streams named '${streamName}'. Rename or remove duplicates so the correct stream key can be selected.`);
+    if (matches.length === 1) return matches[0].id;
+  }
+  throw new Error("Neither reusable YouTube stream 'Smart-Church' nor 'BMD Streaming Encoder 4K' was found. Create or restore one in YouTube Studio before scheduling events.");
 }
 
 export async function bindYoutubeBroadcastToStream(accessToken: string, broadcastId: string, streamId: string) {

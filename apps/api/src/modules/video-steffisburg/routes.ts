@@ -7,7 +7,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { registerVideoSteffisburgReplication } from "./replication.js";
 import { BmdConverterWorker } from "./bmd-converter-worker.js";
-import { addYoutubeVideoToPlaylist, bindYoutubeBroadcastToStream, createYoutubeBroadcast, decryptYoutubeToken, deleteYoutubeBroadcast, encryptYoutubeToken, ensureYoutubeTokenKey, exchangeYoutubeCode, refreshYoutubeAccessToken, setYoutubeVideoUnlisted, transitionYoutubeBroadcast, updateYoutubeBroadcast, youtubeApi, youtubeAuthorizationUrl, youtubeChannel, youtubeOAuthConfigured, youtubePlaylists } from "./youtube.js";
+import { addYoutubeVideoToPlaylist, bindYoutubeBroadcastToStream, createYoutubeBroadcast, decryptYoutubeToken, deleteYoutubeBroadcast, encryptYoutubeToken, ensureYoutubeTokenKey, exchangeYoutubeCode, refreshYoutubeAccessToken, selectYoutubeSchedulingStreamId, setYoutubeVideoUnlisted, transitionYoutubeBroadcast, updateYoutubeBroadcast, youtubeApi, youtubeAuthorizationUrl, youtubeChannel, youtubeOAuthConfigured, youtubePlaylists } from "./youtube.js";
 
 type VideoPermission = "video_basic" | "streaming_operator" | "stream_admin" | "routing_user" | "routing_admin";
 const videoPostOperations = new Set(["command", "restart-site", "encoder-settings", "videohub-route", "videohub-presets"]);
@@ -377,27 +377,36 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     });
   }
 
-  async function scheduleYoutubeBroadcast(departmentId: string, stream: { title: string; description: string; scheduledStartAt: string; privacyStatus: "private" | "unlisted" | "public" }) {
-    const accessToken = await youtubeAccessToken(departmentId);
-    const streamKeys: Array<{ id?: string; snippet?: { title?: string } }> = [];
+  async function reusableYoutubeStreams(accessToken: string) {
+    const streamKeys: Array<{ id: string; title: string }> = [];
     let pageToken = "";
     do {
       const query = new URLSearchParams({ part: "id,snippet,contentDetails", mine: "true", maxResults: "50", ...(pageToken ? { pageToken } : {}) });
       const page = await youtubeApi<{ items?: Array<{ id?: string; snippet?: { title?: string } }>; nextPageToken?: string }>(accessToken, `liveStreams?${query}`);
-      streamKeys.push(...(page.items ?? []));
+      for (const key of page.items ?? []) {
+        if (key.id && key.snippet?.title) streamKeys.push({ id: key.id, title: key.snippet.title });
+      }
       pageToken = page.nextPageToken ?? "";
     } while (pageToken && streamKeys.length < 500);
 
-    const matchingKeys = streamKeys.filter((key) => key.id && key.snippet?.title?.trim() === "BMD Streamingencoder 4K");
-    if (matchingKeys.length !== 1) {
-      throw new Error(matchingKeys.length
-        ? "YouTube has multiple reusable streams named 'BMD Streamingencoder 4K'. Rename or remove duplicates so the correct stream key can be selected."
-        : "The reusable YouTube stream 'BMD Streamingencoder 4K' was not found. Create or restore it in YouTube Studio before scheduling events.");
-    }
+    return streamKeys;
+  }
 
-    const broadcast = await createYoutubeBroadcast(accessToken, { title: stream.title, description: stream.description, scheduledStartTime: stream.scheduledStartAt, privacyStatus: stream.privacyStatus });
+  async function youtubeSchedulingStep<T>(step: string, action: () => T | Promise<T>): Promise<T> {
     try {
-      await bindYoutubeBroadcastToStream(accessToken, broadcast.id, matchingKeys[0].id!);
+      return await action();
+    } catch (error) {
+      throw new Error(`${step}: ${error instanceof Error ? error.message : "Unknown error."}`, { cause: error });
+    }
+  }
+
+  async function scheduleYoutubeBroadcast(departmentId: string, stream: { title: string; description: string; scheduledStartAt: string; privacyStatus: "private" | "unlisted" | "public" }) {
+    const accessToken = await youtubeSchedulingStep("YouTube authorization", () => youtubeAccessToken(departmentId));
+    const streams = await youtubeSchedulingStep("Loading reusable YouTube stream keys", () => reusableYoutubeStreams(accessToken));
+    const selectedStreamId = await youtubeSchedulingStep("Selecting the YouTube stream key", () => selectYoutubeSchedulingStreamId(streams));
+    const broadcast = await youtubeSchedulingStep("Creating the YouTube broadcast", () => createYoutubeBroadcast(accessToken, { title: stream.title, description: stream.description, scheduledStartTime: stream.scheduledStartAt, privacyStatus: stream.privacyStatus }));
+    try {
+      await youtubeSchedulingStep("Binding the broadcast to the selected YouTube stream key", () => bindYoutubeBroadcastToStream(accessToken, broadcast.id, selectedStreamId));
       return broadcast;
     } catch (error) {
       try { await deleteYoutubeBroadcast(accessToken, broadcast.id); }
@@ -408,6 +417,43 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       }
       throw error;
     }
+  }
+
+  const schedulingStreams = new Map<string, Promise<string>>();
+
+  function scheduleSavedYoutubeStream(departmentId: string, streamId: string): Promise<string> {
+    const key = `${departmentId}:${streamId}`;
+    const existingAttempt = schedulingStreams.get(key);
+    if (existingAttempt) return existingAttempt;
+    const attempt = (async () => {
+      const result = await pool!.query<{ title: string; description: string; scheduled_start_at: Date; privacy_status: "private" | "unlisted" | "public"; youtube_broadcast_id: string | null }>(
+        "SELECT title,description,scheduled_start_at,privacy_status,youtube_broadcast_id FROM video_planned_streams WHERE id=$1 AND department_id=$2",
+        [streamId, departmentId],
+      );
+      const stream = result.rows[0];
+      if (!stream) throw new Error("Planned stream not found.");
+      if (stream.youtube_broadcast_id) return stream.youtube_broadcast_id;
+      try {
+        const broadcast = await scheduleYoutubeBroadcast(departmentId, { title: stream.title, description: stream.description, scheduledStartAt: stream.scheduled_start_at.toISOString(), privacyStatus: stream.privacy_status });
+        try {
+          await pool!.query("UPDATE video_planned_streams SET youtube_broadcast_id=$2,youtube_status='scheduled',youtube_error=NULL,updated_at=now() WHERE id=$1 AND department_id=$3", [streamId, broadcast.id, departmentId]);
+        } catch (error) {
+          app.log.error({ err: error, departmentId, plannedStreamId: streamId, broadcastId: broadcast.id }, "Could not save the scheduled YouTube broadcast locally.");
+          throw new Error("Saving the YouTube broadcast in Smart-Church: YouTube created the event, but its broadcast ID could not be saved locally. Check YouTube Studio before retrying.", { cause: error });
+        }
+        return broadcast.id;
+      } catch (error) {
+        const message = error instanceof Error ? error.message.slice(0, 500) : "YouTube scheduling failed.";
+        try {
+          await pool!.query("UPDATE video_planned_streams SET youtube_status='error',youtube_error=$2,updated_at=now() WHERE id=$1 AND department_id=$3 AND youtube_broadcast_id IS NULL", [streamId, message, departmentId]);
+        } catch (storageError) {
+          app.log.error({ err: storageError, departmentId, plannedStreamId: streamId }, "Could not record the YouTube scheduling error locally.");
+        }
+        throw error;
+      }
+    })().finally(() => schedulingStreams.delete(key));
+    schedulingStreams.set(key, attempt);
+    return attempt;
   }
 
   function youtubeServiceDescription(eventDate: string, eventTime: string) {
@@ -477,12 +523,18 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         })
         : { broadcasts: [] as YoutubeBroadcast[], created: 0, updated: 0 };
       const youtubeIds = remoteSync.broadcasts.flatMap((broadcast) => broadcast.id ? [broadcast.id] : []);
-      const [streams, nextEvent, adjacentEvents] = await Promise.all([
+      const [streams, pendingStreams, nextEvent, adjacentEvents] = await Promise.all([
         youtubeIds.length ? pool!.query<{ id: string; event_id: string | null; speaker: string; theme: string; youtube_broadcast_id: string; youtube_error: string | null; youtube_playlist_id: string | null; youtube_playlist_title: string | null }>(
           `SELECT id,event_id,speaker,theme,youtube_broadcast_id,youtube_error,youtube_playlist_id,youtube_playlist_title
              FROM video_planned_streams
             WHERE department_id=$1 AND youtube_broadcast_id=ANY($2::text[])`, [selectedDepartmentId, youtubeIds],
         ) : { rows: [] as Array<{ id: string; event_id: string | null; speaker: string; theme: string; youtube_broadcast_id: string; youtube_error: string | null; youtube_playlist_id: string | null; youtube_playlist_title: string | null }> },
+        pool!.query<{ id: string; event_id: string | null; title: string; description: string; speaker: string; theme: string; scheduled_start_at: Date; privacy_status: "private" | "unlisted" | "public"; youtube_status: "local" | "error"; youtube_error: string | null; youtube_playlist_id: string | null; youtube_playlist_title: string | null }>(
+          `SELECT id,event_id,title,description,speaker,theme,scheduled_start_at,privacy_status,youtube_status,youtube_error,youtube_playlist_id,youtube_playlist_title
+             FROM video_planned_streams
+            WHERE department_id=$1 AND youtube_broadcast_id IS NULL AND youtube_status IN ('local','error')
+            ORDER BY scheduled_start_at`, [selectedDepartmentId],
+        ),
         currentOrNextService(selectedDepartmentId, request.authenticatedUser!.id),
         previousAndFollowingServices(selectedDepartmentId, request.authenticatedUser!.id),
       ]);
@@ -497,6 +549,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         adjacentEvents,
         youtube: { configured: youtubeOAuthConfigured(oauthSettings.clientId, oauthSettings.clientSecret, oauthSettings.redirectUri), connected: Boolean(connection) && !connectionNeedsReconnect, ...(connectionNeedsReconnect ? { needsReconnect: true } : {}), ...(connection ? { channelId: connection.channel_id, channelTitle: connection.channel_title } : {}) },
         playlists,
+        pendingStreams: pendingStreams.rows.map((stream) => ({
+          id: stream.id, eventId: stream.event_id, title: stream.title, description: stream.description,
+          speaker: stream.speaker, theme: stream.theme, startsAt: stream.scheduled_start_at.toISOString(),
+          privacyStatus: stream.privacy_status, youtubeBroadcastId: null, youtubeStatus: stream.youtube_status,
+          youtubeError: stream.youtube_error, youtubePlaylistId: stream.youtube_playlist_id,
+          youtubePlaylistTitle: stream.youtube_playlist_title, studioUrl: "",
+        })),
         streams: remoteSync.broadcasts.flatMap((broadcast) => {
           const youtubeBroadcastId = broadcast.id;
           const scheduledStartAt = broadcast.snippet?.scheduledStartTime;
@@ -715,35 +774,42 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!title || !Number.isFinite(scheduledStartAt.getTime())) return reply.code(400).send({ error: "Enter a stream title and valid start time." });
     let playlist: { id: string; title: string } | null;
     try { playlist = await selectedYoutubePlaylist(selectedDepartmentId, request.body.playlistId); }
-    catch (error) { return reply.code(400).send({ error: error instanceof Error ? error.message : "Could not validate the selected YouTube playlist." }); }
+    catch (error) { return reply.code(400).send({ error: `Validating the selected YouTube playlist: ${error instanceof Error ? error.message : "Could not validate the playlist."}` }); }
     const description = youtubeServiceDescription(event.eventDate, event.startTime);
     const id = randomUUID();
-    await pool!.query(
-      `INSERT INTO video_planned_streams (id, department_id, event_id, title, description, speaker, theme, scheduled_start_at, privacy_status, youtube_playlist_id, youtube_playlist_title, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-       RETURNING id, event_id, title, description, speaker, theme, scheduled_start_at, privacy_status, youtube_broadcast_id, youtube_status, youtube_error, youtube_playlist_id, youtube_playlist_title`,
-      [id, selectedDepartmentId, event.id, title, description, speaker, theme, scheduledStartAt.toISOString(), request.body.privacyStatus, playlist?.id ?? null, playlist?.title ?? null, request.authenticatedUser!.username],
-    );
+    try {
+      await pool!.query(
+        `INSERT INTO video_planned_streams (id, department_id, event_id, title, description, speaker, theme, scheduled_start_at, privacy_status, youtube_playlist_id, youtube_playlist_title, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        [id, selectedDepartmentId, event.id, title, description, speaker, theme, scheduledStartAt.toISOString(), request.body.privacyStatus, playlist?.id ?? null, playlist?.title ?? null, request.authenticatedUser!.username],
+      );
+    } catch (error) {
+      request.log.error({ err: error, departmentId: selectedDepartmentId }, "Could not save the new planned stream locally.");
+      return reply.code(503).send({ error: "Saving the event in Smart-Church: the local event could not be saved. Check the database connection and try again." });
+    }
+    let schedulingError: string | undefined;
     if (await youtubeConnection(selectedDepartmentId)) {
       try {
-        const broadcast = await scheduleYoutubeBroadcast(selectedDepartmentId, { title, description, scheduledStartAt: scheduledStartAt.toISOString(), privacyStatus: request.body.privacyStatus });
-        await pool!.query("UPDATE video_planned_streams SET youtube_broadcast_id=$2,youtube_status='scheduled',youtube_error=NULL,updated_at=now() WHERE id=$1", [id, broadcast.id]);
+        const broadcastId = await scheduleSavedYoutubeStream(selectedDepartmentId, id);
         if (playlist?.id) {
           try {
             const accessToken = await youtubeAccessToken(selectedDepartmentId);
-            await addYoutubeVideoToPlaylist(accessToken, playlist.id, broadcast.id);
+            await addYoutubeVideoToPlaylist(accessToken, playlist.id, broadcastId);
             await pool!.query("UPDATE video_planned_streams SET youtube_playlist_added_at=now(),updated_at=now() WHERE id=$1", [id]);
           } catch (error) {
-            request.log.info({ err: error, broadcastId: broadcast.id }, "Scheduled YouTube event is not available to add to its playlist yet; it will retry automatically.");
+            request.log.info({ err: error, broadcastId }, "Scheduled YouTube event is not available to add to its playlist yet; it will retry automatically.");
           }
         }
       } catch (error) {
-        const message = error instanceof Error ? error.message.slice(0, 500) : "YouTube scheduling failed.";
-        await pool!.query("UPDATE video_planned_streams SET youtube_status='error',youtube_error=$2,updated_at=now() WHERE id=$1", [id, message]);
+        request.log.warn({ err: error, departmentId: selectedDepartmentId, plannedStreamId: id }, "YouTube broadcast scheduling failed.");
+        schedulingError = error instanceof Error ? error.message.slice(0, 500) : "YouTube scheduling failed.";
       }
     }
     const result = await pool!.query("SELECT id, event_id, title, description, speaker, theme, scheduled_start_at, privacy_status, youtube_broadcast_id, youtube_status, youtube_error, youtube_playlist_id, youtube_playlist_title FROM video_planned_streams WHERE id=$1", [id]);
-    return reply.code(201).send(result.rows[0]);
+    const plannedStream = result.rows[0];
+    return reply.code(201).send(schedulingError && !plannedStream?.youtube_broadcast_id
+      ? { ...plannedStream, youtube_status: "error", youtube_error: schedulingError }
+      : plannedStream);
   });
 
   app.put<{ Params: { id: string }; Body: { title: string; speaker: string; theme: string; scheduledStartAt: string; privacyStatus: "private" | "unlisted" | "public"; playlistId?: string | null } }>("/api/video/planned-streams/:id", {
@@ -760,6 +826,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     );
     const existing = existingResult.rows[0];
     if (!existing) return reply.code(404).send({ error: "Planned stream not found." });
+    if (schedulingStreams.has(`${selectedDepartmentId}:${existing.id}`)) return reply.code(409).send({ error: "This stream is currently being scheduled on YouTube. Try again when scheduling finishes." });
     const title = request.body.title.trim();
     const speaker = request.body.speaker.trim();
     const theme = request.body.theme.trim();
@@ -767,7 +834,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!title || !Number.isFinite(scheduledStartAt.getTime())) return reply.code(400).send({ error: "Enter a stream title and valid start time." });
     let playlist: { id: string; title: string } | null;
     try { playlist = await selectedYoutubePlaylist(selectedDepartmentId, request.body.playlistId === undefined ? existing.youtube_playlist_id : request.body.playlistId); }
-    catch (error) { return reply.code(400).send({ error: error instanceof Error ? error.message : "Could not validate the selected YouTube playlist." }); }
+    catch (error) { return reply.code(400).send({ error: `Validating the selected YouTube playlist: ${error instanceof Error ? error.message : "Could not validate the playlist."}` }); }
     const serviceDate = existing.event_id ? await pool!.query<{ event_date: string; start_time: string }>(
       "SELECT to_char(event_date,'YYYY-MM-DD') AS event_date,to_char(start_time,'HH24:MI') AS start_time FROM service_events WHERE id=$1 AND department_id=$2",
       [existing.event_id, selectedDepartmentId],
@@ -828,12 +895,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!stream) return reply.code(404).send({ error: "Planned stream not found." });
     if (stream.youtube_broadcast_id) return reply.code(409).send({ error: "This stream is already scheduled on YouTube." });
     try {
-      const broadcast = await scheduleYoutubeBroadcast(selectedDepartmentId, { title: stream.title, description: stream.description, scheduledStartAt: stream.scheduled_start_at.toISOString(), privacyStatus: stream.privacy_status });
-      await pool!.query("UPDATE video_planned_streams SET youtube_broadcast_id=$2,youtube_status='scheduled',youtube_error=NULL,updated_at=now() WHERE id=$1", [stream.id, broadcast.id]);
-      return { synced: true, youtubeBroadcastId: broadcast.id };
+      const broadcastId = await scheduleSavedYoutubeStream(selectedDepartmentId, stream.id);
+      return { synced: true, youtubeBroadcastId: broadcastId };
     } catch (error) {
       const message = error instanceof Error ? error.message.slice(0, 500) : "YouTube scheduling failed.";
-      await pool!.query("UPDATE video_planned_streams SET youtube_status='error',youtube_error=$2,updated_at=now() WHERE id=$1", [stream.id, message]);
+      request.log.warn({ err: error, departmentId: selectedDepartmentId, plannedStreamId: stream.id }, "YouTube broadcast scheduling retry failed.");
       return reply.code(502).send({ error: message });
     }
   });
@@ -850,6 +916,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     );
     const stream = streamResult.rows[0];
     if (!stream) return reply.code(404).send({ error: "Planned stream not found." });
+    if (schedulingStreams.has(`${selectedDepartmentId}:${stream.id}`)) return reply.code(409).send({ error: "This stream is currently being scheduled on YouTube. Try again when scheduling finishes." });
     if (stream.youtube_broadcast_id) {
       try { await deleteYoutubeBroadcast(await youtubeAccessToken(selectedDepartmentId), stream.youtube_broadcast_id); }
       catch (error) { return reply.code(502).send({ error: error instanceof Error ? error.message : "Could not delete the YouTube broadcast." }); }
