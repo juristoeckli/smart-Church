@@ -4,11 +4,20 @@ import { App } from "../../src/App";
 import { translateFor } from "../../src/i18n";
 
 let language = "de";
+let dateTimeFormat = "DD.MM.YYYY HH:MM";
+let rejectPreference = false;
 const department = { id: "site", location: "Test location", timeZone: "Europe/Zurich", role: "site_admin", enabledModules: [], permissions: [] };
 const menuPreferences = { order: [], hidden: [], hiddenSections: [], sections: [{ id: "custom", name: "Custom shortcuts", itemIds: ["duplicate-resource"] }], duplicates: [{ id: "duplicate-resource", targetId: "core:Resources" }] };
-window.fetch = async input => {
+window.fetch = async (input, options) => {
   const path = String(input).split("?")[0];
-  if (path === "/api/auth/status") return Response.json({ authenticated: true, setupRequired: false, csrfToken: "test", user: { id: "user", username: "test", displayName: "Test User", role: "user", mustChangePassword: false, dateTimeFormat: "DD.MM.YYYY HH:MM", language, languageIsCustom: true, serverPermissions: [], menuPreferences } });
+  if (path === "/api/auth/status") return Response.json({ authenticated: true, setupRequired: false, csrfToken: "test", user: { id: "user", username: "test", displayName: "Test User", role: "user", mustChangePassword: false, dateTimeFormat, language, languageIsCustom: true, serverPermissions: [], menuPreferences } });
+  if (path === "/api/auth/preferences" && options?.method === "PUT") {
+    if (rejectPreference) return Response.json({ error: "Test preference failure" }, { status: 400 });
+    const preference = JSON.parse(options.body);
+    if (preference.language) language = preference.language;
+    if (preference.dateTimeFormat) dateTimeFormat = preference.dateTimeFormat;
+    return Response.json({ language, languageIsCustom: true, dateTimeFormat });
+  }
   if (path === "/api/departments") return Response.json([department]);
   if (path === "/api/branding") return Response.json({ logoDataUrl: null });
   if (path === "/api/health") return Response.json({ status: "ok", services: { api: "ok", database: "ok" } });
@@ -52,6 +61,34 @@ try {
     duplicate.click();
     await waitFor(() => window.location.hash === "#resources" && duplicate.getAttribute("aria-current") === "page");
   }
+  const settings = await waitFor(() => navButtons("nav.settings")[0]);
+  settings.click();
+  const formatSection = await waitFor(() => document.querySelector('[aria-labelledby="date-time-format-title"]'));
+  const languageSection = document.querySelector('[aria-labelledby="language-preference-title"]');
+  const select = (section, value) => {
+    const input = section.querySelector("select");
+    input.value = value;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  const save = async section => (await waitFor(() => section.querySelector("button:not(:disabled)"))).click();
+  document.querySelector(".topbar-language-button").click();
+  const german = await waitFor(() => [...document.querySelectorAll(".topbar-language-menu button")].find(button => button.textContent === translateFor("en", "language.german")));
+  german.click();
+  await waitFor(() => languageSection.querySelector('[role="status"]')?.textContent === translateFor("de", "settings.personal.languageSaved"));
+  if (formatSection.querySelector(".personal-preference-feedback")) throw new Error("Language feedback leaked into date format");
+  select(formatSection, "YYYY-MM-DD HH:MM");
+  await save(formatSection);
+  await waitFor(() => formatSection.querySelector('[role="status"]')?.textContent === translateFor("de", "settings.personal.formatSaved"));
+  if (formatSection.querySelector(".personal-preference-feedback-error") || languageSection.querySelector(".personal-preference-feedback-error")) throw new Error("Successful preference displayed as an error");
+  rejectPreference = true;
+  select(formatSection, "DD.MM.YYYY HH:MM");
+  await save(formatSection);
+  await waitFor(() => formatSection.querySelector('[role="alert"].personal-preference-feedback-error')?.textContent === "Test preference failure");
+  if (languageSection.querySelector('[role="alert"]')) throw new Error("Date format error leaked into language");
+  rejectPreference = false;
+  select(languageSection, "en");
+  await save(languageSection);
+  await waitFor(() => languageSection.querySelector('[role="status"]')?.textContent === translateFor("en", "settings.personal.languageSaved"));
   root.unmount();
   document.body.textContent = "PASS localized core navigation";
 } catch (error) { document.body.textContent = `FAIL ${error.message}`; }
