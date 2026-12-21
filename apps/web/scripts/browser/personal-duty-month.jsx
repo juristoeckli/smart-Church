@@ -197,7 +197,7 @@ async function test() {
     throw Error("Missing overlap with filtered assignment");
   if ((blob.content).includes("Band") || calendar().querySelector(".is-confirmed")) throw Error("Accepted duty leaked");
   const pending = await downloadCalendar();
-  if (pending.split("BEGIN:VEVENT").length !== 2 || /Lighting|Band|Rehearsal/.test(pending)) throw Error("Wrong pending calendar");
+  if (pending.split("BEGIN:VEVENT").length !== 2 || /Lighting|Band|Rehearsal|Reprise/.test(pending)) throw Error("Wrong pending calendar");
   const move = index => calendar().querySelectorAll(".schedule-calendar-toolbar button")[index].click();
   move(2);
   const nextMonth = next.toISOString().slice(0, 7);
@@ -251,6 +251,9 @@ async function test() {
   await waitFor(() => !linked.querySelector(".event-calendar-link-actions"));
   const assignments = document.querySelector(".personal-run-sheets");
   assignments.open = true;
+  await waitFor(() => assignments.innerText.includes("Line check"));
+  if (/Reprise|Band|Hidden/.test(assignments.innerText)) throw Error("Non-pending assignment in requests");
+  filters[1].click();
   const assignmentLink = await waitFor(() => [...assignments.querySelectorAll("li button")].find(b => b.textContent.includes("Reprise")));
   assignmentLink.focus();
   assignmentLink.click();
@@ -260,6 +263,8 @@ async function test() {
   await waitFor(() => !document.querySelector("#event-detail-agenda"));
   await waitFor(() => document.activeElement === assignmentLink);
   if (!assignments.open) throw Error("Lost personal assignments");
+  filters[2].click();
+  await waitFor(() => !assignments.innerText.includes("Reprise"));
   for (const selector of [".event-name-trigger", ".event-details-button", ".event-time-cell"]) {
     (await waitFor(() => document.querySelector(".event-clickable-row " + selector))).click();
     await waitFor(() => document.querySelector(".event-my-duty-requests")?.textContent.includes("Audio"));

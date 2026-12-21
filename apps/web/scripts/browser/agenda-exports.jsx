@@ -356,6 +356,23 @@ async function check() {
   await waitFor(() => document.querySelectorAll(".personal-run-sheets li button").length === 2);
   document.querySelectorAll(".personal-run-sheets li button")[1].click();
   if (chosenIndex !== 2) throw Error("Lost repeated cue index");
+  const mixedService = { ...assignment, positions: [
+    { name: "Audio", canRespond: true, sourceResponseStatus: "pending" },
+    { name: "Band", canRespond: true, responseStatus: "accepted" },
+    { name: "Camera", canRespond: true, responseStatus: "pending" },
+  ], timePlan: [
+    { title: "Soundcheck", position: "Audio", responsiblePositions: ["Band"], responsibleContactIds: ["self"] },
+    { title: "Confirmed music", position: "Band" },
+    { title: "Other team", position: "Camera" },
+    assignment.timePlan[0],
+  ] };
+  root.render(<PersonalRunSheets key="repeated" timeZone="UTC" formatDate={date => date}
+    events={[mixedService]} pendingOnly matchesPosition={position => position.name !== "Camera"} onOpen={() => {}} />);
+  await waitFor(() => document.querySelector(".personal-run-sheets li")?.textContent.includes("Soundcheck"));
+  scheduleButton("CSV").click();
+  const pendingCsv = await blob.text();
+  if (!pendingCsv.includes("Audio") || /Band|Camera|Confirmed music|Other team|Read|Direct assignment/.test(pendingCsv))
+    throw Error("Incorrect pending assignment CSV " + pendingCsv);
   const shortSong = { ...timedSong, arrangements: [{ ...timedSong.arrangements[0], durationSeconds: 121 }] };
   const missing = { ...cue, title: "Medley", durationMinutes: undefined };
   const shared = [cue, { title: "Part", isSectionHeading: true }, missing, cue,

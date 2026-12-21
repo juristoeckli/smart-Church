@@ -2958,7 +2958,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
 
 
         {scheduleView === "list" && !isLoading && !loadError && eventsDepartmentId === departmentId &&
-          <PersonalRunSheets key={departmentId} events={staffingFilter === "mine" && !activeRole && !roleCategoryFilter
+          <PersonalRunSheets key={departmentId} matchesPosition={dutyPositionMatches} pendingOnly={showMyRequests} events={staffingFilter === "mine" && !activeRole && !roleCategoryFilter
             ? matchingResponsibleEvents : dutyRosterEvents} formatDate={formatEventDate} timeZone={departmentTimeZone}
             onCue={(event, index, trigger) => {
               personalCueTrigger.current = trigger;

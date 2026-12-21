@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Clock3, X } from "lucide-react";
 import { planArrangement, rehearsalLinks, servicePlanSongDetails } from "./service-plan-song-details";
-import type { Contact, ServiceEvent, WorshipSong } from "@smart-church/contracts";
+import type { Contact, ServiceEvent, ServicePosition, WorshipSong } from "@smart-church/contracts";
 import { staffingPlaceholder } from "./StaffingPerson";
 import { ServicePlanPeople } from "./ServicePlanPeople";
 import { personalPlanMatcher, personalRoleKeys, roleKey, effectiveServicePlanRoles, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
@@ -75,7 +75,9 @@ function slotMap(rows: ReturnType<typeof timedRunSheet>, groups: ReturnType<type
   return schedule;
 }
 
-export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone }: {
+export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone, matchesPosition, pendingOnly }: {
+  matchesPosition?: (position: ServicePosition) => boolean;
+  pendingOnly?: boolean;
   events: readonly ServiceEvent[];
   formatDate: (date: string) => string;
   onOpen: (event: ServiceEvent) => void;
@@ -99,22 +101,26 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone 
   const options = new Map<string, { label: string; count: number }>();
   const matches = events.flatMap(event => {
     if (event.cancelledAt || !event.timePlan?.length) return [];
-    const matchesItem = personalPlanMatcher(event.positions ?? [], event.viewerAgendaContactId);
+    const positions = (event.positions ?? []).filter(position =>
+      (!matchesPosition || matchesPosition(position)) &&
+      (!pendingOnly || (position.responseStatus ?? position.sourceResponseStatus ?? "pending") === "pending"));
+    const viewer = pendingOnly ? undefined : event.viewerAgendaContactId;
+    const matchesItem = personalPlanMatcher(positions, viewer);
     const items = event.timePlan.flatMap((item, index) => matchesItem(item) ? [{ item, index }] : []);
-    return items.length ? [{ event, items }] : [];
+    return items.length ? [{ event, items, positions, viewer }] : [];
   }).sort((a, b) => a.event.eventDate.localeCompare(b.event.eventDate) ||
     (a.event.startTime ?? "").localeCompare(b.event.startTime ?? ""));
   if (!matches.length) return null;
-  const groups = expanded ? matches.flatMap(({ event, items }) => {
+  const groups = expanded ? matches.flatMap(({ event, items, positions, viewer }) => {
     const plan = event.timePlan ?? [];
     const times = slotMap(timedRunSheet(event), scheduledSongGroups(plan));
     const sections = runSheetSections(plan);
     const date = formatDate(event.eventDate);
     const name = [event.title, event.location, event.room].filter(Boolean).join(" · ");
-    const mine = personalRoleKeys(event.positions ?? []);
+    const mine = personalRoleKeys(positions);
     const rows = items.flatMap(({ item, index }) => {
       const labels = new Map<string, string>();
-      if (event.viewerAgendaContactId && item.responsibleContactIds?.includes(event.viewerAgendaContactId)) labels.set("direct", direct);
+      if (viewer && item.responsibleContactIds?.includes(viewer)) labels.set("direct", direct);
       for (const role of effectiveServicePlanRoles(item)) {
         if (mine.has(roleKey(role))) labels.set("role:" + roleKey(role), role);
       }

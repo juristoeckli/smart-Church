@@ -56,7 +56,7 @@ export function buildOwnDutyRows(events: readonly ServiceEvent[], matchesPositio
       }];
     });
     const first = duties.find(activeDuty);
-    if (first && roleCues && event.viewerAgendaContactId) {
+    if (!pendingOnly && first && roleCues && event.viewerAgendaContactId) {
       const linked = new Set(duties.flatMap(duty => duty.cues));
       first.direct = roleCues().map(cue => cue.label).filter(label => !linked.has(label));
     }
