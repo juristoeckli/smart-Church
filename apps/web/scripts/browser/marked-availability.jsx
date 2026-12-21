@@ -181,6 +181,28 @@ async function check() {
   const skip = await until(() => [...bulk.querySelectorAll("button")].find(b => b.textContent.includes("Exclude shown dates (1)")));
   if (bulk.querySelectorAll("tbody tr").length !== 1 || !bulk.querySelector("tbody").textContent.includes("Service 0") ||
     !bulk.textContent.includes("CSV (1)") || !bulk.querySelector("button.button-primary")?.disabled || !bulk.textContent.includes("Show all dates to apply")) throw Error("Incorrect filtered review");
+  const originalOpen = window.open;
+  const originalClick = HTMLAnchorElement.prototype.click;
+  const originalUrl = URL.createObjectURL;
+  const output = document.implementation.createHTMLDocument();
+  let download, file, printed = false;
+  try {
+    window.open = () => ({ document: output, focus() {}, print() { printed = true; } });
+    HTMLAnchorElement.prototype.click = function () { download = this.download; };
+    URL.createObjectURL = blob => { file = blob; return originalUrl.call(URL, blob); };
+    const buttons = [...bulk.querySelectorAll("button")];
+    buttons.find(button => button.textContent.includes("CSV (1)")).click();
+    buttons.find(button => button.textContent.includes("Print staffing preview (1)")).click();
+  } finally {
+    window.open = originalOpen;
+    HTMLAnchorElement.prototype.click = originalClick;
+    URL.createObjectURL = originalUrl;
+  }
+  const csv = await file.text();
+  if (download !== "staffing-exceptions.csv" || !printed || csv.split("\r\n").length !== 2 ||
+      output.querySelectorAll("tbody tr").length !== 1 || output.querySelector("p").textContent !== "1 / 3" ||
+      [csv, output.body.textContent].some(text => !text.includes("Service 0") || /Service [12]/.test(text)))
+    throw Error("Export did not respect exception filter");
   skip.click();
   await until(() => !bulk.querySelector("tbody"));
   bulk.querySelector("form").requestSubmit();
