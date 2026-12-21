@@ -1,0 +1,84 @@
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { ServicesEvents } from "../../src/ServicesEvents";
+
+const event = {
+  id: "service", title: "Gottesdienst", eventDate: "2026-11-29", kind: "service",
+  startTime: "10:00", endTime: "11:15", location: "ChurchTools", importedFrom: "churchtools",
+  isAllDay: false, assetIds: [], timePlan: [], positions: [
+    { name: "Predigt", category: "Programm", sourcePastorName: "Alex Example" },
+    { name: "Audio", category: "Technik", sourceAssigneeName: "Sam Example" },
+    { name: "Video", category: "Technik", sourceAssigneeName: "Jo Example" },
+    { name: "Band", category: "Musik", sourceAssigneeName: "Kim Example" },
+    { name: "Moderation", category: "Programm", sourceAssigneeName: "Lou Example" },
+  ]
+};
+let writes = 0;
+let saved = { ...event, positions: [] };
+window.fetch = async (url, options) => {
+  if ((options?.method ?? "GET") !== "GET") {
+    writes++;
+    if (url.endsWith("/service/staffing/reviewed") && options.method === "POST" &&
+        options.headers["x-staffing-revision"] === "a".repeat(64) && options.headers["x-department-id"] === "site") {
+      saved = event;
+      return Response.json({ imported: 5, sourcePositions: 5, savedPositions: 5 });
+    }
+    return Response.json({}, { status: 400 });
+  }
+  if (url === "/api/events") return Response.json([saved]);
+  if (url === "/api/events/service") return Response.json(saved);
+  if (url.endsWith("/service/staffing/comparison")) return Response.json({
+    roles: event.positions.map(slot => ({ category: slot.category, role: slot.name, saved: saved.positions.length ? 1 : 0, source: 1, proposed: 1 })),
+    sourcePositions: 5, savedPositions: saved.positions.length, proposedPositions: 5, revision: "a".repeat(64),
+    imported: 0, filled: 0, contactsLinked: 0, responsesUpdated: 0, redacted: 0, reviewRequired: 0
+  });
+  if (url.endsWith("/staffing-roles")) return Response.json({ roles: [] });
+  if (url.includes("song-categories")) return Response.json({ categories: [] });
+  if (url.includes("song-sources")) return Response.json({ sources: [] });
+  if (url.includes("song-marks")) return Response.json({ songIds: [] });
+  return Response.json([]);
+};
+const tick = () => new Promise(resolve => setTimeout(resolve, 100));
+async function waitFor(find) {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const result = find();
+    if (result) return result;
+    await tick();
+  }
+  throw Error("Missing " + find + " " + document.body.innerText.slice(-200));
+}
+async function check() {
+  createRoot(document.getElementById("root")).render(<ServicesEvents accountId="manager" departmentId="site"
+    departmentLocation="Hall" departmentTimeZone="Europe/Zurich" contacts={[]} canManage canViewChurchToolsAttachments
+    csrfToken="test" onNotice={() => {}} linkedEventNavigation={{ id: event.id, requestId: 1 }} onLinkedEventHandled={() => {}} />);
+  const button = label => [...document.querySelectorAll("button")].find(el => el.textContent.includes(label));
+  const initial = await waitFor(() => button("Compare ChurchTools staffing"));
+  if (document.getElementById("event-role-row-0")) throw Error("Expected empty imported roster");
+  initial.click();
+  await waitFor(() => document.querySelector(".staffing-role-gap"));
+  if (writes || button("Open position #1")) throw Error("Comparison claimed an unsaved position");
+  button("Refresh ChurchTools staffing").click();
+  await waitFor(() => document.getElementById("event-role-row-4"));
+  const compare = await waitFor(() => button("Compare ChurchTools staffing"));
+  const roster = event.positions.map((slot, index) => {
+    const row = document.getElementById("event-role-row-" + index);
+    if (!row?.innerText.includes(slot.name) || !row.innerText.includes(slot.sourcePastorName ?? slot.sourceAssigneeName))
+      throw Error("Missing imported assignment " + slot.name + " " + row?.innerText);
+    return row;
+  });
+  compare.click();
+  const jump = await waitFor(() => button("Open position #1"));
+  jump.focus();
+  jump.click();
+  await tick();
+  if (document.activeElement !== roster[0]) throw Error("Pastor position did not receive focus");
+  const escape = () => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  escape();
+  await tick();
+  if (document.activeElement !== jump || !jump.isConnected) throw Error("Escape did not return to comparison");
+  escape();
+  await tick();
+  if (jump.isConnected || writes !== 1) throw Error("Dialog remained open or inspection wrote data");
+  document.body.textContent = "PASS imported service dialog";
+}
+check().catch(error => { document.body.textContent = String(error); });

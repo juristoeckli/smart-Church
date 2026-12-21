@@ -18,6 +18,7 @@ const fixtures = [
   ["agenda-exports.jsx", "agenda exports"],
   ["agenda-role-copy.jsx", "agenda role copy"],
   ["staffing-comparison.jsx", "staffing comparison"],
+  ["imported-service-dialog.jsx", "imported service dialog"],
   ["service-recurrence.jsx", "service recurrence"],
   ["series-staffing.jsx", "series staffing"],
   ["schedule-startup.jsx", "schedule startup"],
