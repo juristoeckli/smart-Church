@@ -2901,7 +2901,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             qualifications={volunteerQualifications} today={today} onOpenSlot={openRosterSlot} onReview={setQualificationManagerOpen} />}
           {!detailsEvent && <EventStaffingSubscriptions positionRoles={dutyRosterEvents.flatMap(event => (event.positions ?? []).filter(dutyPositionMatches))}
             watch={staffingRoleWatches} />}
-          <StaffingRosterMatrix onOpenCue={(event, cue) => {
+          <StaffingRosterMatrix onOpenCue={(event, cue, teamFocus) => {
+            if (teamFocus) noteView(event).setFocus(teamFocus);
             calendarCue.current = { eventId: event.id, cue };
             setDutyLink(null);
             setDetailsEvent(event);

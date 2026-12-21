@@ -38,7 +38,7 @@ window.fetch = async (path, options) => {
 let openedCue;
 const root = createRoot(document.getElementById("root"));
 function render(matrix, schedule, onPendingDraft, renderPlanner) {
-  root.render(<StaffingRosterMatrix onOpenCue={(event, cue) => { openedCue = [event.id, cue]; }} renderPlanner={renderPlanner} onPendingDraft={onPendingDraft} departmentId="dept" onReviewAbsences={origin => { reviewed = origin; }} matrix={matrix} schedule={schedule}
+  root.render(<StaffingRosterMatrix onOpenCue={(event, cue, focus) => { openedCue = [event.id, cue, focus]; }} renderPlanner={renderPlanner} onPendingDraft={onPendingDraft} departmentId="dept" onReviewAbsences={origin => { reviewed = origin; }} matrix={matrix} schedule={schedule}
   markedEvents={new Set()} today="2026-11-20" onOpenSlot={(event, index) => { opened = [event.id, index]; }} />);
  }
 render(matrix, schedule);
@@ -403,7 +403,12 @@ async function check() {
   bulkButton("Print positions").click();
   if (!reportHtml.includes("Camera &lt;2&gt;") || reportHtml.includes("Hidden cue")) throw Error("Cue print");
   if (cueCsv.includes("camera note") || reportHtml.includes("camera note")) throw Error("Notes leaked into exports");
-  notePanel.querySelector("button").click();
+  for (const [index, focus] of ["local:tech", "import:TECH"].entries()) {
+    notePanel.querySelectorAll("li button")[index].click();
+    if (openedCue[2] !== focus || openedCue[1].agendaItemId !== "camera-cue" || openedCue[1].role !== "Video" ||
+        openedCue[0] !== "b") throw Error("Incorrect team note target " + JSON.stringify(openedCue));
+  }
+  notePanel.querySelector("button.button-secondary").click();
   await pause();
   if (!notePanel.textContent.includes("Notes unavailable") || notePanel.textContent.includes("camera note"))
     throw Error("Revoked notes retained");

@@ -131,7 +131,7 @@ function pendingBatches<T extends { event: ServiceEvent; contactId?: string }>(r
 
 export type PendingDraft = (slots: { event: ServiceEvent; index: number }[], response?: "pending" | "accepted" | "mixed") => void;
 
-export type OpenRosterCue = (event: ServiceEvent, cue: import("./module-registry").EventCueTarget) => void;
+export type OpenRosterCue = (event: ServiceEvent, cue: import("./module-registry").EventCueTarget, teamFocus?: string) => void;
 
 export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, onNotice, renderPlanner, onPendingDraft }: {
   departmentId: string;
@@ -496,7 +496,8 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
               </div>)}
                 {row.categoryKey && row.cues.some(cue => cue.agendaItemId) && <RosterTeamNotes
                   key={JSON.stringify([departmentId, row.event.id, row.event.sharedAgendaSourceId, row.categoryKey, row.index, row.roleName, row.cues.map(cue => cue.agendaItemId)])}
-                  departmentId={departmentId} eventId={row.event.id} category={row.categoryKey} cues={row.cues} />}
+                  departmentId={departmentId} eventId={row.event.id} category={row.categoryKey} cues={row.cues}
+                  onOpen={(cue, focus) => onOpenCue(row.event, { ...cue, role: row.roleName }, focus)} />}
               </> : value}</td>)}
         </tr>)}</tbody>
       </table>
