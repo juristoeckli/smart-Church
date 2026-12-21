@@ -3,15 +3,23 @@ import {createRoot} from "react-dom/client";
 import {TeamAbsenceCalendar} from "../../src/modules/event-absences/TeamAbsenceCalendar";
 
 const day="2027-02-01";
-let target;
+let target, mode="complete";
 const root=createRoot(document.getElementById("root"));
-window.fetch=async path=>{
+window.fetch=async (path, options)=>{
   const page2=path.includes("page=2");
+  if(page2 && mode==="waiting") return new Promise((_,reject)=>{
+    options.signal.addEventListener("abort",()=>reject(new Error("Cancelled")),{once:true});
+  });
+  if(page2 && mode!=="duplicate")return Response.json({
+    categories:["Tech"],hasMore:false,total:3,conflictsTruncated:mode==="truncated",
+    people:[{displayName:"Sam",categories:["Tech"],dayKeys:{[day]:"third"},absences:[{startsOn:day,endsOn:day}]}],
+    conflicts:{third:[{role:"Lights",category:"Tech",accepted:true,start:"11:00"}]}
+  });
   return Response.json({
-    categories:["Tech"], hasMore:!page2,
+    total:3,categories:["Tech"], hasMore:!page2,
     people:["first","second"].map(key=>({displayName:"Alex Example",categories:["Tech"],
       dayKeys:{[day]:key},absences:[{startsOn:day,endsOn:day}]})),
-    conflictsTruncated:page2,
+    conflictsTruncated:false,
     conflicts:{
       first:[{role:"Audio",category:"Tech",accepted:true,start:"10:00"}],
       second:[{role:"Video",category:"tech",accepted:false,start:"10:15"},{role:"Host",category:null,accepted:true,start:null}],
@@ -39,6 +47,27 @@ async function test(){
      groups[0].querySelectorAll("button").length!==2 || panel().textContent.includes("Hidden"))throw Error("Wrong conflict grouping");
   groups[0].querySelectorAll("button")[1].click();
   if(target.join()!==[day,day,"Tech","Alex Example",false,"second","Video","pending"].join())throw Error("Wrong conflict target");
+  const action=text=>[...document.querySelectorAll(".team-calendar button")].find(button=>button.textContent===text);
+  const all=()=>action("Duty conflicts across all pages");
+  all().click();
+  await waitFor(()=>panel()?.textContent.includes("Lights"));
+  if(!panel().textContent.includes("(4)") || panel().textContent.includes("Hidden"))throw Error("Wrong totals across pages");
+  [...panel().querySelectorAll("button")].find(b=>b.textContent.includes("Lights")).click();
+  if(target[5]!=="third"||target[6]!=="Lights")throw Error("Wrong second-page target");
+  action("Show current page only").click();
+  await waitFor(()=>all()&&!panel()?.textContent.includes("Lights"));
+  mode="waiting";
+  all().click();
+  await waitFor(()=>action("Cancel review (2/3)"));
+  action("Cancel review (2/3)").click();
+  await waitFor(all);
+  if(document.querySelector(".team-calendar [role=alert]") || !panel().textContent.includes("(3)"))throw Error("Cancelled review changed page");
+  for(mode of ["duplicate","truncated"]){
+    all().click();
+    await new Promise(resolve=>setTimeout(resolve,80));
+    if(!document.querySelector(".team-calendar [role=alert]") || !all() || panel()?.textContent.includes("Lights"))
+      throw Error("Incomplete data accepted "+mode);
+  }
   document.querySelector(".team-calendar nav button:last-child").click();
   await waitFor(()=>document.querySelector(".team-calendar [role=alert]"));
   if(panel())throw Error("Truncated or stale conflicts");

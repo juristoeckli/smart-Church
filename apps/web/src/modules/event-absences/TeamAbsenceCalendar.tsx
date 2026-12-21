@@ -31,9 +31,11 @@ function calendarCell(data: Calendar, person: Calendar["people"][number], day: s
   return { unique, duties };
 }
 
-function ConflictSummary({ data, dates, onReview }: {
-  data: Calendar; dates: string[];
-  onReview?: (day: string, person: string, key: string, category: string, role: string, response: string) => void;
+type ReviewConflict = (day: string, person: string, key: string, category: string, role: string, response: string) => void;
+
+function ConflictSummary({ data, dates, onReview, allLabel }: {
+  data: Calendar; dates: string[]; allLabel?: string;
+  onReview?: ReviewConflict;
 }) {
   if (!data.conflicts || data.conflictsTruncated) return null;
   const [heading, noCategory] = {
@@ -57,9 +59,9 @@ function ConflictSummary({ data, dates, onReview }: {
     }
     return [...categories.values()].map(group => ({ day, ...group }));
   });
-  if (!groups.length) return null;
-  return <details className="team-calendar-summary">
-    <summary>{heading} ({groups.reduce((total, group) => total + group.duties.length, 0)})</summary>
+  if (!groups.length) return allLabel ? <p role="status">{allLabel} (0)</p> : null;
+  return <details className="team-calendar-summary" open={allLabel ? true : undefined}>
+    <summary>{allLabel ?? heading} ({groups.reduce((total, group) => total + group.duties.length, 0)})</summary>
     {groups.map(({day, name, duties}) => {
       const accepted = duties.filter(duty => duty.accepted).length;
       return <details key={JSON.stringify([day,name])}>
@@ -115,7 +117,8 @@ function printCalendar(popup: Window, title: string, rows: string[][]) {
   popup.print();
 }
 
-function CalendarExport({ departmentId, parameters, dates, time, expected, showConflicts }: {
+function CalendarExport({ departmentId, parameters, dates, time, expected, showConflicts, current, onReview }: {
+  current: Calendar; onReview?: ReviewConflict;
   departmentId: string; parameters: string; dates: string[]; time: Intl.DateTimeFormat; expected: number; showConflicts: boolean;
 }) {
   const language = getActiveLanguage();
@@ -133,8 +136,17 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
   const printLabel = { en: "Print all matching people", de: "Alle Treffer drucken",
     fr: "Imprimer tous les résultats", it: "Stampa tutti i risultati" }[language];
   const [blocked, setBlocked] = useState(false);
-  async function download(print = false) {
+  const [combined, setCombined] = useState<Calendar>();
+  const [reviewing, setReviewing] = useState(false);
+  const [allLabel, stopReview, reviewFailed, reset] = {
+    en: ["Duty conflicts across all pages", "Cancel review", "Incomplete conflict data. Refresh or narrow the date range.", "Show current page only"],
+    de: ["Dienstkonflikte auf allen Seiten", "Prüfung abbrechen", "Unvollständige Konfliktdaten. Aktualisieren oder Zeitraum verkürzen.", "Nur aktuelle Seite anzeigen"],
+    fr: ["Conflits sur toutes les pages", "Annuler la vérification", "Données incomplètes. Actualisez ou réduisez la période.", "Page actuelle uniquement"],
+    it: ["Conflitti in tutte le pagine", "Annulla verifica", "Dati incompleti. Aggiorna o riduci il periodo.", "Mostra solo la pagina corrente"],
+  }[language];
+  async function download(print = false, review = false) {
     if (active.current) return;
+    setReviewing(review);
     setError(false);
     const popup = print ? window.open("", "_blank", "width=1100,height=760") : null;
     setBlocked(print && !popup);
@@ -151,6 +163,9 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
       const query = new URLSearchParams(parameters);
       const lines = [[t.person, t.category, ...dates]];
       const seen = new Set<string>();
+      const people: Calendar["people"] = [];
+      const conflicts: NonNullable<Calendar["conflicts"]> = Object.create(null);
+      let count = 0;
       for (let page = 1; ; page++) {
         query.set("page", String(page));
         const response = await fetch("/api/modules/event-absences/team-calendar?" + query, {
@@ -165,7 +180,13 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
         for (const person of data.people) {
           const keys = Object.values(person.dayKeys ?? {});
           if (!keys.length || keys.some(key => seen.has(key))) throw new Error();
+          count++;
           keys.forEach(key => seen.add(key));
+          if (review) {
+            for (const key of keys) if (data.conflicts?.[key]?.length) conflicts[key] = data.conflicts[key];
+            people.push(person);
+            continue;
+          }
           const roles = person.duties?.length ? person.duties.map(duty =>
             [duty.category, duty.role, translate(duty.accepted ? "events.accepted" : "events.awaitingResponse")].filter(Boolean).join(" · "))
             : person.categories;
@@ -175,11 +196,15 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
           });
           lines.push([person.displayName, roles.join(", "), ...cells]);
         }
-        setProgress(lines.length - 1);
+        setProgress(count);
         if (!data.hasMore) break;
-        if (lines.length - 1 >= expected) throw new Error();
+        if (count >= expected) throw new Error();
       }
-      if (lines.length - 1 !== expected) throw new Error();
+      if (count !== expected) throw new Error();
+      if (review) {
+        setCombined({ people, conflicts, categories: current.categories, hasMore: false });
+        return;
+      }
       if (popup) return printCalendar(popup, t.title, lines);
       const link = document.createElement("a");
       link.download = "team-absences-" + dates[0] + "-" + dates[dates.length - 1] + ".csv";
@@ -193,16 +218,21 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
       if (active.current === controller) { active.current = null; setProgress(null); }
     }
   }
-  return <div className="event-absence-actions">
+  return <><div className="event-absence-actions">
     {blocked && <span role="alert">{{ en: "Allow pop-ups to print.", de: "Zum Drucken Pop-ups erlauben.",
       fr: "Autorisez les fenêtres contextuelles pour imprimer.", it: "Consenti le finestre a comparsa per stampare." }[language]}</span>}
     {progress === null ? <>
       <button type="button" className="button button-secondary" onClick={() => download()}>{label} · CSV ({expected})</button>
       <button type="button" className="button button-secondary" onClick={() => download(true)}>{printLabel} ({expected})</button>
+      {showConflicts && expected > current.people.length && <button type="button" className="button button-secondary"
+        onClick={() => combined ? setCombined(undefined) : void download(false, true)}>{combined ? reset : allLabel}</button>}
     </>
-      : <button type="button" className="button button-secondary" onClick={() => active.current?.abort()}>{cancel} ({progress}/{expected})</button>}
-    {error && <span role="alert">{failed}</span>}
-  </div>;
+      : <button type="button" className="button button-secondary" onClick={() => active.current?.abort()}>{reviewing ? stopReview : cancel} ({progress}/{expected})</button>}
+    {error && <span role="alert">{reviewing ? reviewFailed : failed}</span>}
+  </div>
+    {showConflicts && <ConflictSummary key={combined ? "all" : "page"} data={combined ?? current} dates={dates}
+      allLabel={combined ? allLabel : undefined} onReview={onReview} />}
+  </>;
 }
 
 export function DutyResponseFilter({ value, onChange }: { value: string; onChange: (value: string) => void }) {
@@ -342,8 +372,7 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
       <button type="button" className="button button-secondary" onClick={() => { setAwayOn(""); setPage(1); }}>{allDays}</button>
     </div>}
     {data && data.people.length > 0 && <CalendarExport key={key} departmentId={departmentId} parameters={parameters}
-      dates={dates} time={time} expected={(awayOn ? data.daily?.[awayOn] : data.total) ?? 0} showConflicts={showConflicts} />}
-    {showConflicts && data && <ConflictSummary data={data} dates={dates}
+      dates={dates} time={time} expected={(awayOn ? data.daily?.[awayOn] : data.total) ?? 0} showConflicts={showConflicts} current={data}
       onReview={onConflicts && ((day, person, key, group, duty, response) =>
         onConflicts(day, day, group || category, person, eventOnly, key, duty, response))} />}
     {showConflicts && data?.people.length && (data.conflictsTruncated || !data.conflicts)
