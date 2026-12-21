@@ -40,6 +40,8 @@ window.fetch = async (url, options) => {
   const path = String(url).split("?")[0];
   if (path === "/api/events") return Response.json(events);
   if (path === "/api/service-plan-templates") throw Error("Template server unavailable");
+  if (path === "/api/worship/songs" && options.headers["x-department-id"] === "restricted-site")
+    return Response.json({ error: "Forbidden" }, { status: 403 });
   if (path === "/api/worship/songs" && requests.filter(url => url === path).length <= 2)
     return Response.json({ error: "Unavailable" }, { status: 503 });
   if (path === "/api/worship/songs") return Response.json([{ id: "known", title: "Catalog song", active: true, arrangements: [] }]);
@@ -158,6 +160,17 @@ async function checkSchedule() {
       submitted.recurrence.excludedDates?.join() !== skip.value ||
       submitted.recurrence.endDate !== form.elements.recurrenceEndDate.value)
     throw Error("Missing recurrence in event submission " + JSON.stringify(submitted) + form.querySelector(":invalid")?.name);
+  flushSync(() => root.render(<ServicesEvents {...props} departmentId="restricted-site" />));
+  await new Promise(resolve => setTimeout(resolve, 150));
+  flushSync(() => [...document.querySelectorAll("button")].find(button => button.textContent === "Workload").click());
+  const restrictedDuty = [...document.querySelectorAll(".event-workload li")].find(row => row.textContent.includes("Stream"));
+  if (!restrictedDuty) throw Error("Missing workload after department change");
+  flushSync(() => restrictedDuty.querySelector("button").click());
+  await new Promise(resolve => setTimeout(resolve, 80));
+  const restrictedEvent = document.querySelector(".event-details-modal");
+  if (!restrictedEvent?.textContent.includes("Imported service") || restrictedEvent.textContent.includes("Catalog song") ||
+      restrictedEvent.querySelector("#event-detail-songs, .song-catalog-notice, .unavailable-song-cues"))
+    throw Error("Catalog denial leaked previous department songs or offered a retry");
   const marked = ["a", "b", "c", "d", "outside", "imported"].map((id, i) => ({
     ...gathering(id, id, today), rosterRevision: "100." + i, importedFrom: i === 5 ? "churchtools" : undefined,
     positions: [{ name: "Audio", contactId: "lee", responseStatus: "accepted" },
