@@ -39,10 +39,11 @@ const events = [gathering("today", "Today service", today), gathering("past", "Y
 events.push({ ...gathering("imported", "Imported service", today), timePlan: [
   { title: "Opening", songId: "known" }, { title: "Unknown", songId: "missing" },
   { title: "Private", songId: "restricted", songRestricted: true },
-], importedFrom: "churchtools", positions: [
+], importedFrom: "churchtools", pastorNames: ["Pastor Example"], positions: [
   { name: "Audio", category: "Sound", sourceAssigneeName: "Guest Example", sourceResponseStatus: "accepted" },
   { name: "Pastor", sourcePastorName: "Pastor Example" },
   { name: "Audio", category: "Stream", sourceAssigneeName: "Guest Example", sourceResponseStatus: "pending" },
+  { name: "Pfarrer", contactId: "second-pastor" },
 ] });
 window.fetch = async (url, options) => {
   if (url === "/api/events" && options?.method === "POST") {
@@ -63,7 +64,7 @@ window.fetch = async (url, options) => {
 };
 const root = createRoot(document.getElementById("root"));
 const props = { accountId: "manager", departmentLocation: "Test", departmentTimeZone: "Europe/Zurich",
-  contacts: [], canManage: true, csrfToken: "", onNotice() {} };
+  contacts: [{id:"second-pastor", firstName:"Second", lastName:"Example"}], canManage: true, csrfToken: "", onNotice() {} };
 const month = () => [...document.querySelectorAll("button")].find(button => button.textContent === "Month");
 const list = () => [...document.querySelectorAll("button")].find(button => button.textContent === "List");
 const dateTab = label => [...document.querySelectorAll('.event-toolbar-dates [role="tab"]')].find(button => button.textContent.startsWith(label));
@@ -87,6 +88,8 @@ async function checkSchedule() {
     const row = document.activeElement;
     if (row.id !== "event-role-row-" + index || !row.textContent.includes(name))
       throw Error("Imported duty focus " + role + " " + row.outerHTML.slice(0, 240));
+    if (![...row.closest(".event-details-modal").querySelectorAll("dd")].some(cell =>
+      cell.textContent === "Pastor Example, Second Example")) throw Error("Incomplete pastor summary in event details");
     if (role === "Stream") {
       const retry = document.querySelector(".song-catalog-notice button");
       if (!retry || document.querySelector(".unavailable-song-cues")) throw Error("Catalog outage mistaken for missing songs");
