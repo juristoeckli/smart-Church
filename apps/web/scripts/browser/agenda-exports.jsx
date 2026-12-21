@@ -309,7 +309,8 @@ async function check() {
     events={[assignment, { ...assignment, id: "two", title: "Cancelled", cancelledAt: "yesterday" },
       { ...assignment, id: "three", title: "Restricted", timePlan: [{ ...assignment.timePlan[0], songRestricted: true }] },
       { ...assignment, id: "four", title: "Imported", importedFrom: "churchtools", eventDate: "2099-01-01",
-        positions: [{ name: "Band", canRespond: true }], timePlan: [{ title: "Intro", position: "band", responsiblePositions: ["Other role"], startTime: "11:00" }] }]} />);
+        positions: [{ name: "Band", canRespond: true }], timePlan: [{ title: "Intro", position: "band", responsiblePositions: ["Other role"], startTime: "11:00" },
+          { title: "Shared duty", position: "Band", responsibleContactIds: ["self"] }] }]} />);
   await waitFor(() => document.querySelector(".personal-run-sheets summary"));
   document.querySelector(".personal-run-sheets summary").click();
   await waitFor(() => document.querySelector(".personal-run-sheets button"));
@@ -330,6 +331,20 @@ async function check() {
   await waitFor(() => blob?.type === "application/pdf");
   groups[1].querySelector("button").click();
   if (selected !== assignment) throw Error("Wrong event opened");
+  const assignmentScope = document.querySelector(".personal-run-sheets select");
+  if (assignmentScope.options.length !== 3) throw Error("Unexpected assignment choices");
+  for (const filter of ["direct", "role:band"]) {
+    assignmentScope.value = filter;
+    assignmentScope.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => document.querySelectorAll(".personal-run-sheets li").length === 2 &&
+      document.querySelector(".personal-run-sheets").innerText.includes(filter === "direct" ? "Read" : "Intro"));
+    scheduleButton("CSV").click();
+    scheduleButton("Print my duties").click();
+    for (const output of [await blob.text(), printed]) {
+      if (output.split("Shared duty").length !== 2 || /Restricted|Other role|Cancelled/.test(output) ||
+          (filter === "direct" ? /Intro|band/i : /Read|Direct assignment/).test(output)) throw Error("Incorrect filtered schedule " + output.slice(-280));
+    }
+  }
   const shortSong = { ...timedSong, arrangements: [{ ...timedSong.arrangements[0], durationSeconds: 121 }] };
   const missing = { ...cue, title: "Medley", durationMinutes: undefined };
   const shared = [cue, { title: "Part", isSectionHeading: true }, missing, cue,
