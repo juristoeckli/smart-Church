@@ -59,14 +59,7 @@ window.fetch = async (url, options) => {
   if (url.includes("agenda-group-notes")) return Response.json({ ownerId: event.id, columns: [], columnOptions: [], notes: [], importedNotes: [] });
   return Response.json([]);
 };
-// Chrome's virtual clock can finish before a native Blob.text() read resolves.
-class TextDownload extends Blob {
-  constructor(parts, options) {
-    super(parts, options);
-    if (parts.every(part => typeof part === "string")) this.content = parts.join("");
-  }
-}
-window.Blob = TextDownload;
+import "./text-download.mjs";
 let blob, filename;
 URL.createObjectURL = value => { blob = value; return "blob:test"; };
 HTMLAnchorElement.prototype.click = function () { filename = this.download; };

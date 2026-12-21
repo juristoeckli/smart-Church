@@ -1,3 +1,4 @@
+import "./text-download.mjs";
 import React from "react";
 import { servicePlanLinkFromHash } from "../../src/service-plan-link";
 import { ServicesEvents } from "../../src/ServicesEvents";
