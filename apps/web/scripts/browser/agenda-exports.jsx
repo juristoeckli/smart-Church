@@ -141,6 +141,11 @@ async function check() {
   button("Export songs").click();
   const filteredSongs = await blob.text();
   if (!filteredSongs.includes("New song") || /Hymn|Hidden/.test(filteredSongs)) throw Error("Wrong filtered song export");
+  button("Print song list").click();
+  for (const warning of ["Missing key","Missing tempo","Missing time signature"]) {
+    if (![printed,filteredSongs,document.querySelector("ol").textContent].every(text=>text.includes(warning)))
+      throw Error("Missing song warning " + warning);
+  }
   button("Unavailable arrangement (1)").click();
   await waitFor(()=>document.querySelector("ol").textContent.includes("Selected arrangement unavailable"));
   button("Unavailable arrangement (1)").click();

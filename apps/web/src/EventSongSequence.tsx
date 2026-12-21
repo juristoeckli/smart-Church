@@ -154,10 +154,12 @@ export function EventSongSequence({ onShowCue, plan, viewerContactId, positions 
     const { item, song, arrangement, overrun } = entry;
     const fields = planSongFields(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId);
     const unavailable = !!item.arrangementUnavailable || !!item.arrangementId && !arrangement?.active;
-    return { ...entry, checks: {
+    const flags = {
       key: !unavailable && !fields.key?.trim(), tempo: !unavailable && !fields.bpm,
       meter: !unavailable && !fields.meter?.trim(), unavailable, overrun: Boolean(overrun),
-    } };
+    };
+    const warnings = checks.flatMap((key, i) => flags[key] && key !== "overrun" ? [checkLabels[i]] : []);
+    return { ...entry, checks: flags, warnings };
   });
   const entries = review ? reviewed.filter(entry => entry.checks[review]) : reviewed;
   const subset = entries.length < selections.length;
@@ -165,11 +167,11 @@ export function EventSongSequence({ onShowCue, plan, viewerContactId, positions 
     review && checkLabels[checks.indexOf(review)]].filter(Boolean).join(" ") : "";
   const fileLabel = subset ? translate("events.agendaSongs") + "-" + entries.length + "-of-" + selections.length : translate("events.agendaSongs");
   function songTable() {
-    const rows = entries.map(({ item, index, song, arrangement, overrun, people, length, order }) => ({
+    const rows = entries.map(({ item, index, song, arrangement, warnings, overrun, people, length, order }) => ({
       cells: [
         String(order + 1), timeAt(item, index),
         { main: sections.get(item) || "", detail: item.title === song.title ? [] : [item.title] },
-        servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage()),
+        { main: servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage()), detail: warnings },
         item.durationMinutes == null ? "" : String(item.durationMinutes), overrun ? { main: length, detail: [overrunLabel + " " + overrun] } : length, people,
       ],
     }));
@@ -216,17 +218,17 @@ export function EventSongSequence({ onShowCue, plan, viewerContactId, positions 
     const header = table.createTHead().insertRow();
     for (const text of ["#", translate("events.time"), section, itemLabel, translate("events.songTitle"),
       translate("events.arrangement"), translate("events.songKeyFilter"), translate("events.arrangementTempo"),
-      translate("events.arrangementMeter"), translate("events.durationInMinutes"), translate("events.arrangementDuration"), overrunLabel + " (m:ss)", translate("events.responsiblePeople")]) {
+      translate("events.arrangementMeter"), translate("events.durationInMinutes"), translate("events.arrangementDuration"), overrunLabel + " (m:ss)", translate("events.responsiblePeople"), reviewTitle]) {
       const cell = document.createElement("th");
       cell.textContent = text;
       header.append(cell);
     }
     const body = table.createTBody();
-    entries.forEach(({ item, index, song, arrangement, overrun, people, length, order }) => {
+    entries.forEach(({ item, index, song, arrangement, warnings, overrun, people, length, order }) => {
       const row = body.insertRow();
       const fields = planSongFields(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage());
       for (const value of [order + 1, timeAt(item, index), sections.get(item), item.title, song.title,
-        fields.name, fields.key, fields.bpm, fields.meter, item.durationMinutes, length, overrun, people]) {
+        fields.name, fields.key, fields.bpm, fields.meter, item.durationMinutes, length, overrun, people, warnings.join(" · ")]) {
         row.insertCell().textContent = String(value ?? "");
       }
     });
@@ -272,7 +274,7 @@ export function EventSongSequence({ onShowCue, plan, viewerContactId, positions 
       {pdfState === "failed" && <p role="alert">{failure}</p>}
       {blocked && <p role="alert">{warning}</p>}
     </div>}
-    {expanded && <ol>{entries.map(({ item, index, song, arrangement, overrun, people, assignees, duties, description, length, order }) => {
+    {expanded && <ol>{entries.map(({ item, index, song, arrangement, warnings, overrun, people, assignees, duties, description, length, order }) => {
       const context = [timeAt(item, index), item.durationMinutes != null && item.durationMinutes + " " + translate("events.minuteSuffix"),
         sections.get(item), item.title !== song.title && item.title].filter(Boolean);
       return <li value={order + 1} key={item.agendaItemId ?? index}>
@@ -280,6 +282,7 @@ export function EventSongSequence({ onShowCue, plan, viewerContactId, positions 
         <button type="button" className="staffing-person-link" data-no-translate
           disabled={item.arrangementUnavailable} onClick={() => openSong(song.id, arrangement?.id ?? item.arrangementId)}>{servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage())}</button>
         {length && <small> · {translate("events.arrangementDurationValue").replace("{duration}", length)}</small>}
+        {warnings.length > 0 && <div><strong>{warnings.join(" · ")}</strong></div>}
         {overrun && <div><strong>{overrunLabel} {overrun}</strong></div>}
         {people && <div data-no-translate>
           {duties}{duties && assignees.length > 0 && " · "}
