@@ -79,7 +79,32 @@ const reasonKey = {
 } as const;
 const personName = (person: Contact) => [person.firstName, person.lastName].filter(Boolean).join(" ");
 
-function RotationComparison({ people, targets, schedule, selected, choose, onOpenSlot, exclude, departmentId, csrfToken }: {
+function rotationMatches(events: ServiceEvent[], roleId: string, personId: string, qualifications: VolunteerQualification[],
+  fixed: Readonly<Record<string, number>> | undefined, blocked: (id: string) => boolean) {
+  const role = roleId.toLowerCase();
+  return events.flatMap(event => {
+    const positions = event.positions ?? [];
+    if (blocked(event.id) || positions.some(slot => slot.staffingRoleId?.toLowerCase() === role &&
+      slot.contactId?.toLowerCase() === personId.toLowerCase())) return [];
+    const matches = positions.flatMap((position, index) => {
+      if ((fixed && fixed[event.id] !== index) || editableRole(event, index) !== role) return [];
+      const declined = Boolean(position.contactId && position.responseStatus === "declined");
+      if (!declined && (position.contactId || position.assigneeName || position.responseStatus)) return [];
+      if (!hasQualifications(personId, position.qualificationIds ?? [], qualifications, event.eventDate)) return [];
+      return [{ event, index, declined, name: position.name }];
+    });
+    // Prefer an empty slot over displacing a declined volunteer.
+    const match = matches.find(slot => !slot.declined) ?? matches[0];
+    return match ? [match] : [];
+  });
+}
+
+function RotationComparison({ people, targets, schedule, selected, choose, onOpenSlot, exclude, departmentId, csrfToken,
+  roleId, qualifications, fixedSlots, selectMatches }: {
+  roleId: string;
+  qualifications: VolunteerQualification[];
+  fixedSlots?: Readonly<Record<string, number>>;
+  selectMatches: (personId: string, matches: ReturnType<typeof rotationMatches>) => void;
   departmentId: string; csrfToken: string;
   onOpenSlot: (event: ServiceEvent, index: number) => void;
   exclude: (ids: string[]) => void;
@@ -98,6 +123,12 @@ function RotationComparison({ people, targets, schedule, selected, choose, onOpe
     const workload = counts.get(person.id);
     return { person, workload, total: (workload?.confirmed ?? 0) + (workload?.requested ?? 0) };
   }).sort((a, b) => (a.workload?.conflicts.size ?? 0) - (b.workload?.conflicts.size ?? 0) || a.total - b.total) : [];
+  const [matching, selectLabel, checkFirst] = {
+    en: ["Qualified slots", "Select for preview", "Check absences before selecting these slots."],
+    de: ["Passende Dienste", "Für Vorschau auswählen", "Vor der Auswahl Abwesenheiten prüfen."],
+    fr: ["Postes compatibles", "Sélectionner pour aperçu", "Vérifiez les absences avant la sélection."],
+    it: ["Ruoli compatibili", "Seleziona per anteprima", "Verifica le assenze prima della selezione."],
+  }[getActiveLanguage()];
   const visible = rows.slice(0, limit);
   const ids = visible.map(row => row.person.id);
   const scope = JSON.stringify([departmentId, ids, targets.map(item => [item.id, item.eventDate, item.isAllDay, item.startTime, item.endTime])]);
@@ -140,6 +171,9 @@ function RotationComparison({ people, targets, schedule, selected, choose, onOpe
       {typeof current === "object" && current.incomplete && <p role="status">{partial}</p>}
       <ul>{visible.map(({ person, workload }) => {
         const affected = typeof current === "object" ? current.absent.get(person.id) : undefined;
+        const matches = rotationMatches(targets, roleId, person.id, qualifications, fixedSlots,
+          id => Boolean(affected?.has(id) || workload?.conflicts.has(id)));
+        const verified = typeof current === "object" && !current.incomplete;
         return <li key={person.id}>
         <button type="button" className="button button-secondary" aria-pressed={person.id === selected}
           onClick={() => choose(person.id)}><bdi data-no-translate>{personName(person)}</bdi></button>
@@ -170,6 +204,16 @@ function RotationComparison({ people, targets, schedule, selected, choose, onOpe
                 fr: "Exclure les dates en conflit", it: "Escludi date con sovrapposizioni" })[getActiveLanguage()]} ({workload.conflicts.size})
             </button>}
         </details>}
+        <details className="rotation-matches">
+          <summary>{matching} ({matches.length})</summary>
+          {matches.map(({ event, name, declined, index }) => <div key={event.id}>
+            <bdi data-no-translate>{eventDetails({ ...event, allDay: event.isAllDay })} · {event.title} · {name} #{index + 1}</bdi>
+            {declined && " · " + translate("events.declined")}
+          </div>)}
+          {matches.length > 0 && (verified
+            ? <button className="button button-secondary" type="button" onClick={() => selectMatches(person.id, matches)}>{selectLabel}</button>
+            : <small>{checkFirst}</small>)}
+        </details>
       </li>; })}</ul>
       {limit < rows.length && <button type="button" className="button button-quiet" onClick={() => setLimit(limit + 10)}>{more}</button>}
     </>}
@@ -569,6 +613,12 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
             <ServiceVolunteerOptions contacts={filteredPeople} positions={[{ staffingRoleId }]} roles={roleOptions} groups={groups} t={t} />
           </select></label>
           {staffingRoleId && comparisonDates.length > 0 && !groupCandidates.incomplete && <RotationComparison departmentId={departmentId} csrfToken={csrfToken}
+            roleId={staffingRoleId} qualifications={qualifications} fixedSlots={fixedSlots}
+            selectMatches={(id, matches) => {
+              setContactId(id);
+              setSelectedOnly(true);
+              selectSlots(matches.map(({ event, index }) => [event.id, index] as const), matches.some(match => match.declined));
+            }}
             people={filteredPeople} schedule={schedule} targets={comparisonDates} selected={contactId} onOpenSlot={onOpenSlot}
             exclude={ids => { setSelectedOnly(true); chooseDates(included.filter(id => !ids.includes(id))); }}
             choose={id => { setContactId(id); clearReview(); }} />}

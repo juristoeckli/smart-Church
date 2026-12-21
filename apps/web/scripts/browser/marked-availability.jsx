@@ -116,11 +116,11 @@ async function check() {
   window.fetch = async (url, options) => {
     if (url.endsWith("/series-availability")) {
       const body = JSON.parse(options.body);
-      if (body.contactIds.join() !== "zoe,lee" || body.dates.length !== 4 || body.startTime !== "09:00" ||
+      if (body.contactIds.join() !== "zoe,lee" || body.dates.length !== (availabilityCalls < 3 ? 4 : 3) || body.startTime !== "09:00" ||
           options.headers["x-department-id"] !== "site" || options.headers["x-csrf-token"] !== "test") throw Error("Bad scope");
       availabilityCalls++;
       if (availabilityCalls === 1) return Response.json({}, { status: 503 });
-      return Response.json({ incomplete: availabilityCalls === 2, conflicts: [{ date: dates[5].eventDate, contactId: "lee" }] });
+      return Response.json({ incomplete: availabilityCalls === 2, conflicts: body.dates.includes(dates[5].eventDate) ? [{ date: dates[5].eventDate, contactId: "lee" }] : [] });
     }
     if (url.endsWith("/staffing-bulk/apply")) {
       appliedInput = JSON.parse(options.body);
@@ -167,7 +167,7 @@ async function check() {
   await until(() => volunteerPicker.value === "lee");
   if (!bulk.textContent.includes("Events missing from the schedule are excluded (1)")) throw Error("Missing date not reported");
   bulk.querySelector(".event-staffing-dates summary").click();
-  const conflictDetails = comparison.querySelector("li details");
+  const conflictDetails = comparison.querySelector("li details:not(.rotation-matches):not(.rotation-absence)");
   conflictDetails.querySelector("summary").click();
   const existing = conflictDetails.querySelectorAll(".staffing-person-link");
   if (existing.length !== 2 || !existing[0].textContent.includes("Parallel rehearsal · Mixer #2") ||
@@ -175,7 +175,7 @@ async function check() {
   existing[0].click();
   if (openedConflict?.join() !== "other-duty,1") throw Error("Incorrect overlap target");
   conflictDetails.querySelector(".rotation-exclude").click();
-  await until(() => !comparison.querySelector("li details"));
+  await until(() => !comparison.querySelector("li details:not(.rotation-matches):not(.rotation-absence)"));
   const initialDates = bulk.querySelectorAll("[data-staffing-date]");
   if (initialDates[1].checked || [...initialDates].filter(input => input.checked).length !== 6 ||
       !bulk.querySelector("[data-selection-scope]").checked || inputs.length) throw Error("Overlap exclusion affected unrelated dates");
@@ -184,6 +184,7 @@ async function check() {
   await until(() => comparison.querySelector('[role="alert"]'));
   check.click();
   await until(() => comparison.querySelector(".rotation-absence"));
+  if (comparison.querySelector(".rotation-matches button")) throw Error("Incomplete check allowed selection");
   if (comparison.textContent.includes("Absent (0)") || !comparison.querySelector('[role="status"]')) throw Error("Incomplete check implied availability");
   check.click();
   await until(() => comparison.textContent.includes("Absent (0)"));
@@ -193,6 +194,18 @@ async function check() {
   away.querySelector("button").click();
   await until(() => !initialDates[5].checked && !comparison.querySelector(".rotation-absence"));
   if (initialDates[1].checked || inputs.length || comparison.textContent.includes("Absent (0)")) throw Error("Stale check or unrelated change");
+  check.click();
+  const matches = compareButtons[1].closest("li").querySelector(".rotation-matches");
+  matches.querySelector("summary").click();
+  const useMatches = await until(() => matches.querySelector("button"));
+  if (!matches.textContent.includes("Qualified slots (1)") || !matches.textContent.includes("Audio #3") ||
+      matches.textContent.includes("Service 2")) throw Error("Wrong qualified slots " + matches.textContent);
+  useMatches.click();
+  await until(() => [...initialDates].filter(input => input.checked).length === 1 && initialDates[0].checked);
+  if (bulk.querySelector(".event-staffing-dates select").value !== "2" || inputs.length)
+    throw Error("Wrong suggested slot or unexpected request");
+  [...bulk.querySelectorAll("button")].find(button => button.textContent.includes("Restore (7)")).click();
+  await until(() => [...initialDates].every(input => input.checked));
   const rotation = bulk.querySelector(".staffing-rotation");
   rotation.querySelector("summary").click();
   const [day, interval] = rotation.querySelectorAll("select");
@@ -320,6 +333,18 @@ async function check() {
   bulk.querySelector(".event-staffing-dates [data-staffing-date]").click();
   const resetPicker = await until(() => bulk.querySelector(".event-staffing-dates select"));
   if (resetPicker.value !== "" || volunteer.value !== "" || bulk.querySelector("tbody")) throw Error("Role change retained a stale choice");
+  const expiryDates = dates.slice(0, 2).map(event => ({ ...event, positions: [audio, declined] }));
+  root.render(<MultiEventStaffing key="expiry" coverageRoleId="audio" fixedSlots={{ 0: 1, 1: 1 }}
+    qualifications={[{ id: "dated", active: true, name: "Sound", contactIds: ["lee"], expirations: { lee: dates[0].eventDate } }]}
+    schedule={expiryDates} markedEvents={expiryDates} eventIds={["0", "1"]} roles={[{ id: "audio", name: "Audio" }]}
+    groups={[]} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example" }]} departmentId="site" csrfToken="test" t={key => key} />);
+  const expiry = await until(() => !bulk.isConnected && document.querySelector(".event-multi-staffing"));
+  expiry.querySelector("summary").click();
+  (await until(() => expiry.querySelector(".rotation-comparison summary"))).click();
+  const fixed = await until(() => expiry.querySelector(".rotation-matches"));
+  if (!fixed.textContent.includes("Service 0") || fixed.textContent.includes("Service 1") ||
+      !fixed.textContent.includes("Audio #2") || fixed.textContent.includes("Audio #1"))
+    throw Error("Did not enforce fixed slot and qualification expiration " + fixed.textContent);
   document.body.textContent = "PASS marked availability";
 }
 check().catch(error => { document.body.textContent = String(error); });
