@@ -34,11 +34,18 @@ function calendarCell(data: Calendar, person: Calendar["people"][number], day: s
 
 type ReviewConflict = (day: string, person: string, key: string, category: string, role: string, response: string) => void;
 
-function ConflictSummary({ data, dates, onReview, onPosition, allLabel }: {
-  onPosition?: (day: string, person: string, key: string, category: string, role: string, response: string, start: string | null) => void;
+type PositionOption = { label: string; open: () => void };
+function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allLabel }: {
+  cancelLookup: () => void;
+  onPosition?: (day: string, person: string, key: string, category: string, role: string, response: string, start: string | null) => Promise<PositionOption[] | undefined>;
   data: Calendar; dates: string[]; allLabel?: string;
   onReview?: ReviewConflict;
 }) {
+  const [picker, setPicker] = useState<{ id: string; options: PositionOption[] }>();
+  function closePicker() {
+    cancelLookup();
+    setPicker(undefined);
+  }
   const [totals, setTotals] = useState(false);
   const [reportDate, setReportDate] = useState("");
   const [reportTeam, setReportTeam] = useState("");
@@ -115,11 +122,11 @@ function ConflictSummary({ data, dates, onReview, onPosition, allLabel }: {
   return <details className="team-calendar-summary" open={allLabel ? true : undefined}>
     <summary>{allLabel ?? heading} ({groups.reduce((total, group) => total + group.duties.length, 0)})</summary>
     <div className="form-actions">
-      <select aria-label={allDates} value={reportDate} onChange={e => setReportDate(e.target.value)}>
+      <select aria-label={allDates} value={reportDate} onChange={e => { closePicker(); setReportDate(e.target.value); }}>
         <option value="">{allDates}</option>
         {[...days].map(day => <option key={day} value={day}>{formatUserDate(day)}</option>)}
       </select>
-      <select aria-label={allTeams} value={reportTeam} onChange={e => setReportTeam(e.target.value)}>
+      <select aria-label={allTeams} value={reportTeam} onChange={e => { closePicker(); setReportTeam(e.target.value); }}>
         <option value="">{allTeams}</option>
         {[...teams].map(([id, name]) => <option key={id} value={id} data-no-translate>{name}</option>)}
       </select>
@@ -133,16 +140,30 @@ function ConflictSummary({ data, dates, onReview, onPosition, allLabel }: {
       return <details key={JSON.stringify([day,name])}>
         <summary>{formatUserDate(day)} · <span data-no-translate>{name || noCategory}</span> · {translate("events.accepted")} ({accepted}) · {translate("events.awaitingResponse")} ({duties.length - accepted})</summary>
         <ul>{duties.map((duty,index) => {
+          const id = JSON.stringify([day, name, duty.key, index]);
           const label = [duty.start ?? translate("events.allDay"), duty.person, duty.role,
             translate(duty.accepted ? "events.accepted" : "events.awaitingResponse")].join(" · ");
           return <li key={index} data-no-translate>{onReview && duty.person && duty.person.length <= 120
             ? <button type="button" className="team-calendar-conflict"
-                onClick={() => onReview(day, duty.person, duty.key, name, duty.role, duty.accepted ? "accepted" : "pending")}>{label}</button>
+                onClick={() => { closePicker(); onReview(day, duty.person, duty.key, name, duty.role, duty.accepted ? "accepted" : "pending"); }}>{label}</button>
             : label}
             {onPosition && duty.person && duty.person.length <= 120 && <button type="button" className="button button-quiet"
-              onClick={() => onPosition(day, duty.person, duty.key, duty.category?.trim() ?? "", duty.role, duty.accepted ? "accepted" : "pending", duty.start ?? null)}>
+              aria-expanded={picker?.id === id}
+              onClick={async () => {
+                closePicker();
+                if (picker?.id === id) return;
+                const options = await onPosition(day, duty.person, duty.key, duty.category?.trim() ?? "", duty.role,
+                  duty.accepted ? "accepted" : "pending", duty.start ?? null);
+                if (options) setPicker({ id, options });
+              }}>
               {{ en: "Open position", de: "Dienst öffnen", fr: "Ouvrir le poste", it: "Apri incarico" }[getActiveLanguage()]}
-            </button>}</li>;
+            </button>}
+            {picker?.id === id && <fieldset className="conflict-position-picker">
+              <legend>{{ en: "Choose a position", de: "Dienst wählen", fr: "Choisir un poste", it: "Scegli un incarico" }[getActiveLanguage()]}</legend>
+              {picker.options.map((option, i) => <button type="button" key={i} className="button button-secondary"
+                onClick={() => { closePicker(); option.open(); }}>{option.label}</button>)}
+            </fieldset>}
+          </li>;
         })}</ul>
       </details>;
     })}
@@ -210,7 +231,17 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
         const rows = await result.json();
         if (controller.signal.aborted) return;
         const matches = Array.isArray(rows) ? rows.filter(row => row.role === role && (row.category?.trim() ?? "") === category
-          && (row.startTime ?? null) === start && (row.responseStatus === "accepted") === (response === "accepted")) : [];
+          && (row.startTime ?? null) === start && row.responseStatus === response
+          && (!eventId || eventId === row.eventId)) : [];
+        if (matches.length > 1 && matches.every(row => row.eventId && row.eventTitle && row.eventDate &&
+            row.contactId && Number.isInteger(row.roleNumber) && row.roleNumber > 0)) {
+          const options = matches.map(row => ({
+            label: [formatUserDate(row.eventDate), row.startTime ?? translate("events.allDay"), row.eventTitle,
+              row.location, row.room, role + " #" + row.roleNumber].filter(Boolean).join(" · "),
+            open: () => onOpenEventRole?.(row.eventId, { roleNumber: row.roleNumber, role, contactId: row.contactId }),
+          }));
+          if (new Set(options.map(option => option.label)).size === options.length) return options;
+        }
         const match = matches[0];
         if (matches.length === 1 && match.eventId && match.contactId && Number.isInteger(match.roleNumber) && match.roleNumber > 0) {
           onOpenEventRole?.(match.eventId, { roleNumber: match.roleNumber, role, contactId: match.contactId });
@@ -327,7 +358,7 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
     {error && <span role="alert">{reviewing ? reviewFailed : failed}</span>}
   </div>
     {showConflicts && <ConflictSummary key={combined ? "all" : "page"} data={combined ?? current} dates={dates}
-      allLabel={combined ? allLabel : undefined} onReview={onReview && ((...args) => { lookup.current?.abort(); onReview(...args); })} onPosition={onOpenEventRole && onReview ? openPosition : undefined} />}
+      allLabel={combined ? allLabel : undefined} cancelLookup={() => lookup.current?.abort()} onReview={onReview} onPosition={onOpenEventRole && onReview ? openPosition : undefined} />}
   </>;
 }
 

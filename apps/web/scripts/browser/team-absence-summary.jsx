@@ -11,6 +11,11 @@ window.fetch=async (path, options)=>{
     const query=new URL(path,location.href).searchParams;
     if(query.get("dayKey")!=="second" || query.get("role")!=="Video" || query.get("response")!=="pending")throw Error("Wrong query");
     const row={eventId:"service",role:"Video",category:"tech",startTime:"10:15",roleNumber:4,contactId:"alex",responseStatus:"pending"};
+    if (mode==="choose" || mode==="same") {
+      const full={...row,eventTitle:"Worship",eventDate:day,room:"Hall",reason:"Private reason"};
+      return Response.json([full,{...full,eventId:"other",...(mode==="choose"?{room:"Chapel",roleNumber:6}:{})}],
+        {headers:{"x-smart-church-has-more":"false"}});
+    }
     return Response.json(mode==="ambiguous"?[row,{...row,eventId:"other"}]:[row],{headers:{"x-smart-church-has-more":String(mode==="paged")}});
   }
   const page2=path.includes("page=2");
@@ -72,7 +77,16 @@ async function test(){
   await waitFor(()=>opened);
   if(opened[0]!=="service" || opened[1].roleNumber!==4 || opened[1].contactId!=="alex")throw Error("Wrong role");
   opened=target=null;
-  for(mode of ["ambiguous","paged"]){
+  mode="choose";
+  jump.click();
+  const picker=()=>panel().querySelector(".conflict-position-picker");
+  await waitFor(picker);
+  if(opened || target || picker().querySelectorAll("button").length!==2 || !picker().textContent.includes("Chapel") ||
+    picker().textContent.includes("Private reason")) throw Error("Unsafe position choices");
+  picker().querySelectorAll("button")[1].click();
+  await waitFor(()=>opened && !picker());
+  if(opened[0]!=="other" || opened[1].roleNumber!==6 || opened[1].contactId!=="alex")throw Error("Wrong conflict choice");
+  for(mode of ["ambiguous","paged","same"]){
   opened=target=null;
   jump.click();
   await waitFor(()=>target);
