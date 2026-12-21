@@ -54,11 +54,15 @@ function eventLabel(event: ServiceEvent) {
   return `${event.eventDate} · ${event.title}${event.isAllDay ? " · All day" : ` · ${event.startTime}`}`;
 }
 
-export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfToken, agendaRequestId, initialEventIds, rosterMatches, pendingOnly, fromEditor }: {
+export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfToken, agendaRequestId, initialEventIds, rosterMatches, pendingOnly: rosterPending, fromEditor }: {
   rosterMatches?: (position: ServicePosition, event: ServiceEvent, index: number) => boolean;
   pendingOnly?: boolean;
   event: ServiceEvent; events: ServiceEvent[]; contacts: Contact[]; departmentId: string; csrfToken: string; agendaRequestId?: number; initialEventIds?: readonly string[]; fromEditor?: boolean;
 }) {
+  const [reminder, setReminder] = useState<{
+    slots: Set<string>; selected: string[]; dates: Map<string, string[]>; includeDuties: boolean;
+  }>();
+  const pendingOnly = rosterPending || Boolean(reminder);
   const [selectedEventIds, setSelectedEventIds] = useState<string[]>(() => initialEventIds ? [...initialEventIds] : [event.id]);
   const [dateChoices, setDateChoices] = useState(new Map<string, string[]>());
   const [selected, setSelected] = useState<string[]>([]);
@@ -94,7 +98,14 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     return selectedEvent ? [selectedEvent] : [];
   });
   const [limitToRoster, setLimitToRoster] = useState(true);
-  const matchPosition = pendingOnly || limitToRoster ? rosterMatches : undefined;
+  const slotKey = (item: ServiceEvent, index: number) => {
+    const position = item.positions![index];
+    return JSON.stringify([item.id, index, position.contactId, position.name, position.staffingRoleId]);
+  };
+  const matchPosition = reminder
+    ? (role: ServicePosition, item: ServiceEvent, index: number) =>
+        reminder.slots.has(slotKey(item, index)) && (role.responseStatus ?? role.sourceResponseStatus ?? "pending") === "pending"
+    : rosterPending || limitToRoster ? rosterMatches : undefined;
   const assignments = staffAssignments(selectedEvents, matchPosition);
   const assigned = new Set(assignments.map(role => role.contactId));
   const recipients = contacts.filter(person => assigned.has(person.id) && !person.archivedAt);
@@ -119,6 +130,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   const duties = new Map<string, Map<string, string[]>>();
   const matchingDates = new Map<string, Set<string>>();
   const matches = new Map<string, Set<string>>();
+  const reminderSlots = new Set<string>();
   for (const role of assignments) {
     const person = eligiblePeople.get(role.contactId);
     if (!person) continue;
@@ -135,6 +147,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     const text = eventSearchTerms([person.firstName, person.lastName, role.name, role.category,
       eventLabel(role.event), role.event.eventDate.split("-").reverse().join(".")].join(" ")).join(" ");
     if (!terms.every(term => text.includes(term))) continue;
+    if (role.response === "pending") reminderSlots.add(slotKey(role.event, role.index));
     const dates = matchingDates.get(person.id) ?? new Set<string>();
     dates.add(role.event.id);
     matchingDates.set(person.id, dates);
@@ -427,7 +440,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
         <legend>Events and recipients</legend>
         <div className="event-staff-email-events">
           {availableEvents.filter((candidate) => candidate.id === event.id || selectedEventIds.includes(candidate.id)).map((candidate) => <label key={candidate.id}>
-            <input type="checkbox" checked={selectedEventIds.includes(candidate.id)} disabled={candidate.id === event.id}
+            <input type="checkbox" checked={selectedEventIds.includes(candidate.id)} disabled={Boolean(reminder) || candidate.id === event.id}
               onChange={(change) => changeEvents(change.target.checked ? [...selectedEventIds, candidate.id] : selectedEventIds.filter((id) => id !== candidate.id))} />
             {eventLabel(candidate)}{candidate.id === event.id ? " · Opened event" : ""}
           </label>)}
@@ -439,6 +452,14 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
           </details>}
         </div>
         <small>{selectedEventIds.length} of 10 events selected. Recipients are assigned, non-declined staff on these events.</small>
+        {reminder && <button type="button" className="button button-secondary" onClick={() => {
+          setSelected(reminder.selected);
+          setDateChoices(reminder.dates);
+          setIncludeDuties(reminder.includeDuties);
+          setReminder(undefined);
+          setPreview(undefined); setStatus(""); setError("");
+        }}>{({ en: "Restore previous selection", de: "Vorherige Auswahl wiederherstellen",
+          fr: "Rétablir la sélection précédente", it: "Ripristina selezione precedente" })[getActiveLanguage()]}</button>}
         {pendingOnly && <p>{({ en: "Only selected pending duties", de: "Nur ausgewählte offene Anfragen", fr: "Demandes en attente sélectionnées uniquement", it: "Solo richieste in attesa selezionate" })[getActiveLanguage()]}</p>}
         {rosterMatches && !pendingOnly && <label>
           <input type="checkbox" checked={limitToRoster} onChange={change => {
@@ -468,6 +489,16 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
           <button className="button button-secondary" type="button" disabled={!recipientQuery && !responseFilter && !effectiveCategory && !effectiveRole}
             onClick={() => { setRecipientQuery(""); setRoleCategory(""); setRoleFilter(""); setResponseFilter(""); }}>{labels[6]}</button>
         </div>}
+        {!pendingOnly && responseFilter === "pending" && reminderSlots.size > 0 &&
+          <button type="button" className="button button-secondary" disabled={shownIds.size > maxStaffRecipients}
+            onClick={() => {
+              setReminder({ slots: reminderSlots, selected, dates: dateChoices, includeDuties });
+              setSelected([...shownIds]); setDateChoices(new Map()); setIncludeDuties(true);
+              setPreview(undefined); setStatus(""); setError("");
+            }}>
+            {({ en: "Prepare reminders for matching duties", de: "Erinnerungen für passende Dienste vorbereiten",
+              fr: "Préparer les rappels pour les services correspondants", it: "Prepara promemoria per i servizi corrispondenti" })[getActiveLanguage()]} ({reminderSlots.size})
+          </button>}
         {categories.size > 1 && <label>{translate("events.staffMailFilterRoles")}<select value={effectiveCategory}
           onChange={change => { setRoleCategory(change.currentTarget.value); setRoleFilter(""); }}>
           <option value="">{translate("events.staffMailAllRoleCategories")}</option>

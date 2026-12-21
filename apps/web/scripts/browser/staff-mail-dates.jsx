@@ -108,6 +108,44 @@ async function check() {
   actions()[2][1].click();
   await tick();
   if (actions()[3][0].disabled) throw Error("Limit must update after removing recipients");
+  root.render(<ServiceStaffEmail key="filtered" event={events[0]} events={events} contacts={contacts}
+    initialEventIds={["First", "Second"]} departmentId="site" csrfToken="" />);
+  await tick();
+  document.querySelector(".event-staff-email-recipients input").click();
+  const response = document.querySelector('option[value="pending"]').parentElement;
+  response.value = "pending";
+  response.dispatchEvent(new Event("change", { bubbles: true }));
+  input(document.querySelector('input[type="search"]'), "Band");
+  await tick();
+  const start = requests.length;
+  button("Prepare reminders for matching duties (1)").click();
+  await tick();
+  if (requests.length !== start || !document.body.innerText.includes("Only selected pending duties") ||
+      /Video|Pat Example/.test(document.body.innerText)) throw Error("Unexpected reminder scope");
+  for (const field of document.querySelectorAll("input[required],textarea[required]")) input(field, "Reminder draft");
+  await tick();
+  document.querySelector('button[type="submit"]').click();
+  await tick();
+  const scoped = requests[start]?.eventStaff;
+  if (scoped?.pendingDuties?.length !== 1 || scoped.pendingDuties[0].index !== 1 ||
+      scoped.pendingDuties[0].eventId !== "Second" || scoped.recipientEvents[0].eventIds.join() !== "Second" ||
+      !scoped.includeDuties) throw Error("Incorrect filtered preview " + JSON.stringify(scoped));
+  const accepted = [events[0], { ...events[1], positions: events[1].positions.map((role, i) =>
+    i === 1 ? { ...role, sourceResponseStatus: "accepted" } : role) }];
+  root.render(<ServiceStaffEmail key="filtered" event={accepted[0]} events={accepted} contacts={contacts}
+    initialEventIds={["First", "Second"]} departmentId="site" csrfToken="" />);
+  await tick();
+  if (document.querySelector(".event-staff-email-recipients input") ||
+      document.querySelector('button[type="submit"]:not(:disabled)') || requests.length !== start + 1)
+    throw Error("Accepted duty remained eligible for a reminder");
+  button("Restore previous selection").click();
+  await tick();
+  if (document.querySelector(".event-staff-email-recipients input")) throw Error("Accepted duty matched pending filter");
+  input(document.querySelector('input[type="search"]'), "");
+  await tick();
+  if (document.body.innerText.includes("Only selected pending duties") ||
+      !document.querySelector(".event-staff-email-recipients input").checked ||
+      document.querySelector("textarea").value !== "Reminder draft") throw Error("Lost original draft");
   root.render(<ServiceStaffEmail key="pending" event={events[1]} events={events} contacts={contacts}
     pendingOnly initialEventIds={["Second"]} rosterMatches={(position, event, index) => event.id === "Second" && index === 1}
     departmentId="site" csrfToken="" />);
