@@ -1,3 +1,4 @@
+import { pendingStaffIndexes } from "./ServiceStaffEmail";
 import { useState } from "react";
 import { ServicePlanPeople } from "./ServicePlanPeople";
 import { effectiveServicePlanRoles, personalPlanMatcher, roleKey, servicePlanPeople } from "./service-plan-responsibility-ui";
@@ -23,7 +24,8 @@ function songStaffing(event: ServiceEvent, roles: string[]) {
   return issues;
 }
 
-export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, openCue, openSong, departmentId, localFiles, importedFiles, personal, contacts, openPerson, openSlot }: {
+export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, openCue, openSong, departmentId, localFiles, importedFiles, personal, contacts, openPerson, openSlot, onPendingDraft }: {
+  onPendingDraft?: (slots: { event: ServiceEvent; index: number }[]) => void;
   openSlot?: (event: ServiceEvent, index: number) => void;
   contacts: Contact[]; openPerson?: (id: string) => void;
   personal?: { matches: (position: NonNullable<ServiceEvent["positions"]>[number]) => boolean; pending: boolean };
@@ -98,6 +100,21 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
       .filter(([, cues]) => cues.length);
     return services.length ? [{ key, group, services }] : [];
   });
+  const pending = new Map<ServiceEvent, Set<number>>();
+  if (onPendingDraft && (!activeIssue || activeIssue === "awaiting")) {
+    for (const { services } of visible) for (const [event, cues] of services) {
+      for (const cue of cues) for (const { kind, index } of cue.issues) {
+        if (kind !== "awaiting" || index === undefined || (selected && event.positions?.[index]?.contactId !== selected)) continue;
+        const slots = pending.get(event) ?? new Set<number>();
+        slots.add(index);
+        pending.set(event, slots);
+      }
+    }
+  }
+  const draft = [...pending].flatMap(([event, slots]) => {
+    const eligible = pendingStaffIndexes(event, contacts);
+    return [...slots].filter(index => eligible.has(index)).map(index => ({ event, index }));
+  });
   return <details className={personal ? "personal-service-songs" : "marked-service-songs"}>
     <summary>{title} ({visible.length}{(selected || activeIssue) && " / " + groups.size})</summary>
     {people.size > 0 && <label>
@@ -115,6 +132,11 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
         {[...counts].map(([kind, count]) => <option key={kind} value={kind}>{labels[kind]} ({count})</option>)}
       </select>
     </label>}
+    {onPendingDraft && draft.length > 0 && <button type="button" className="button button-secondary song-reminder-draft"
+      onClick={() => onPendingDraft(draft)}>
+      {({ en: "Prepare song duty reminders", de: "Erinnerungen für Lieddienste vorbereiten",
+        fr: "Préparer les rappels des chants", it: "Prepara promemoria per i canti" })[language]} ({draft.length})
+    </button>}
     {visible.map(({ key, group, services }) => {
       return <div key={key} className="event-duty-quick-filters">
         <button type="button" className="staffing-person-link" disabled={group.unavailable}

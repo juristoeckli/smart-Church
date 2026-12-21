@@ -1643,6 +1643,17 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       </div>)}
     </div>}
   </>;
+  function preparePendingDraft(slots: { event: ServiceEvent; index: number }[]) {
+    const dates = [...new Map(slots.map(({ event }) => [event.id, event])).values()];
+    if (!dates.length || dates.length > 10) return onNotice(translate("events.markedMailLimit"));
+    const key = (position: ServicePosition, item: ServiceEvent, index: number) =>
+      JSON.stringify([item.id, index, position.contactId, position.name, position.staffingRoleId]);
+    const selected = new Set(slots.map(({ event, index }) => key(event.positions![index], event, index)));
+    setRosterMail({ department: departmentId, ids: dates.map(item => item.id), pendingOnly: true,
+      matches: (position, item, index) => selected.has(key(position, item, index))
+        && (position.responseStatus ?? position.sourceResponseStatus ?? "pending") === "pending" });
+    setDetailsEvent(dates[0]);
+  }
   function openSongCue(event: ServiceEvent, index: number, songId: string) {
     usageCue.current = { eventId: event.id, index, songId };
     setDutyLink(null);
@@ -2653,7 +2664,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                   <MarkedFactsDownload key={departmentId + markedStaffingEventIds.join(",")} departmentId={departmentId} events={markedScheduleEvents} />}
                 {markedRunSheets.length > 0 && <>
                   <MarkedServiceSongs contacts={contacts} openPerson={onOpenStaffProfile} departmentId={departmentId} localFiles={Boolean(worshipFileAccess)} importedFiles={canViewChurchToolsArrangementFiles}
-                    events={markedRunSheets} openSlot={openRosterSlot} catalog={searchSongs} openEvent={openScheduleEvent} openCue={openSongCue}
+                    events={markedRunSheets} onPendingDraft={canEmailStaff ? preparePendingDraft : undefined} openSlot={openRosterSlot} catalog={searchSongs} openEvent={openScheduleEvent} openCue={openSongCue}
                     eventLabel={event => [formatEventDate(event.eventDate), eventTimeLabel(event), event.title].join(" · ")}
                     openSong={(eventId, songId, arrangementId, trigger) => openServiceSong(eventId, songId, arrangementId, false, trigger)} />
                   <button type="button" className="button button-secondary marked-run-sheets-pdf" disabled={buildingRunSheets} onClick={downloadMarkedRunSheets}>
@@ -2748,17 +2759,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             qualifications={volunteerQualifications} today={today} onOpenSlot={openRosterSlot} onReview={setQualificationManagerOpen} />}
           {!detailsEvent && <EventStaffingSubscriptions positionRoles={dutyRosterEvents.flatMap(event => (event.positions ?? []).filter(dutyPositionMatches))}
             watch={staffingRoleWatches} />}
-          <StaffingRosterMatrix onPendingDraft={canEmailStaff ? slots => {
-            const dates = [...new Map(slots.map(({ event }) => [event.id, event])).values()];
-            if (!dates.length || dates.length > 10) return onNotice(translate("events.markedMailLimit"));
-            const key = (position: ServicePosition, item: ServiceEvent, index: number) =>
-              JSON.stringify([item.id, index, position.contactId, position.name, position.staffingRoleId]);
-            const selected = new Set(slots.map(({ event, index }) => key(event.positions![index], event, index)));
-            setRosterMail({ department: departmentId, ids: dates.map(item => item.id), pendingOnly: true,
-              matches: (position, item, index) => selected.has(key(position, item, index))
-                && (position.responseStatus ?? position.sourceResponseStatus ?? "pending") === "pending" });
-            setDetailsEvent(dates[0]);
-          } : undefined} renderPlanner={(roleId, dates, fixedSlots) => {
+          <StaffingRosterMatrix onPendingDraft={canEmailStaff ? preparePendingDraft : undefined} renderPlanner={(roleId, dates, fixedSlots) => {
             const role = staffingRoleCatalog.roles.find(item => !item.archivedAt && item.id.toLowerCase() === roleId);
             if (!role) return null;
             const ids = dates.map(item => item.id).sort();

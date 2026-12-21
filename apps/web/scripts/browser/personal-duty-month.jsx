@@ -240,7 +240,7 @@ async function test() {
       !report.includes("Reprise") || report.includes("Hidden")) throw Error("Incorrect occurrence report " + report);
   let openedPerson;
   root.render(<ServicesEvents key="planner" onOpenStaffProfile={id => { openedPerson = id; }} departmentId="site" departmentLocation="Hall" departmentTimeZone="UTC"
-    canManage worshipFileAccess={{ canUpload: false }} accountId="planner" contacts={[{ id: "me", firstName: "Jo", lastName: "Lee" }, { id: "singer", firstName: "Kim", lastName: "Song" }]} csrfToken="" onNotice={() => {}} />);
+    canManage canEmailStaff worshipFileAccess={{ canUpload: false }} accountId="planner" contacts={[{ id: "me", firstName: "Jo", lastName: "Lee" }, { id: "singer", firstName: "Kim", lastName: "Song" }]} csrfToken="" onNotice={() => {}} />);
   await waitFor(() => document.querySelector(".schedule-view-toggle"));
   document.querySelectorAll(".schedule-view-toggle button")[0].click();
   const listExport = await waitFor(() => [...document.querySelectorAll("button")].find(button =>
@@ -308,9 +308,9 @@ async function test() {
       [...rehearsal.querySelectorAll("a")].map(a => a.href).join(",") !== "https://example.org/chart,https://example.org/audio")
     throw Error("Incorrect local rehearsal access");
   if (rehearsal.querySelectorAll(".event-duty-quick-filters > .staffing-person-link").length !== 1 ||
-      rehearsal.querySelectorAll(".button").length !== 2 || rehearsal.textContent.includes("Rehearsal") ||
+      rehearsal.querySelectorAll(".song-service-cues > .button").length !== 2 || rehearsal.textContent.includes("Rehearsal") ||
       !rehearsal.textContent.includes("90 BPM") || !rehearsal.textContent.includes("6/8") ||
-      ![...rehearsal.querySelectorAll(".button")].every(b => b.textContent.includes("× 2"))) throw Error("Wrong rehearsal list " + rehearsal.textContent);
+      ![...rehearsal.querySelectorAll(".song-service-cues > .button")].every(b => b.textContent.includes("× 2"))) throw Error("Wrong rehearsal list " + rehearsal.textContent);
   if (rehearsal.querySelectorAll(".song-run-sheet-cue").length !== 4 || rehearsal.textContent.includes("Hidden")) throw Error("Incorrect marked cues");
   const responsible = rehearsal.querySelector("select");
   if (responsible.options.length !== 3 || !rehearsal.querySelector(".song-service-cues small").textContent.includes("Audio · Jo Lee"))
@@ -321,6 +321,7 @@ async function test() {
   if (rehearsal.textContent.includes("Line check") || !rehearsal.textContent.includes("Reprise") ||
       rehearsal.textContent.includes("× 2")) throw Error("Responsible filter retained unrelated cues");
   [...rehearsal.querySelectorAll("small button")].find(b => b.textContent === "Kim Song").click();
+  if (rehearsal.querySelector(".song-reminder-draft")) throw Error("Unrelated volunteer reminder");
   if (openedPerson !== "singer") throw Error("Wrong rehearsal profile");
   responsible.value = "";
   responsible.dispatchEvent(new Event("change", { bubbles: true }));
@@ -331,6 +332,14 @@ async function test() {
   await waitFor(() => rehearsal.querySelectorAll(".song-run-sheet-cue").length === 2);
   const pendingSlots = rehearsal.querySelectorAll(".song-role-slot");
   if (pendingSlots.length !== 2 || !pendingSlots[1].textContent.includes("Audio #2")) throw Error("Wrong pending song assignments");
+  const draft = rehearsal.querySelector(".song-reminder-draft");
+  if (!draft?.textContent.includes("(2)")) throw Error("Missing pending duties");
+  draft.click();
+  const composer = await waitFor(() => document.querySelector(".event-staff-email[open]"));
+  if (!composer.textContent.includes("Only selected pending duties") || !composer.textContent.includes("Jo Lee") ||
+      composer.textContent.includes("Kim Song")) throw Error("Wrong song reminder scope " + composer.textContent.slice(0, 160));
+  composer.closest(".modal-backdrop").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  await waitFor(() => !document.querySelector(".event-staff-email"));
   pendingSlots[1].click();
   await waitFor(() => document.activeElement.id === "event-role-row-1" && document.activeElement.textContent.includes("Audio"));
   document.activeElement.closest(".modal-backdrop").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
@@ -411,6 +420,7 @@ async function test() {
       !versions.querySelector(".staffing-person-link:disabled")?.textContent.includes("unavailable") ||
       !versions.textContent.includes("Key: G") || !versions.textContent.includes("Key: D") ||
       versions.textContent.includes("Cancelled report")) throw Error("Wrong arrangements " + versions.textContent);
+  if (versions.querySelector(".song-reminder-draft")) throw Error("Unexpected reminder permission");
   const gaps = versions.querySelector(".song-staffing-filter");
   for (const kind of ["missing", "unfilled", "declined", "awaiting"]) {
     if (!gaps.querySelector('option[value="' + kind + '"]')) throw Error("Missing issue " + kind);
