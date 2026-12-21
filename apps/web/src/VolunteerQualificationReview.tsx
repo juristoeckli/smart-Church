@@ -48,12 +48,15 @@ export function useVolunteerQualifications(departmentId: string, accountId: stri
 }
 
 export function hasQualifications(contactId: string, requiredIds: string[], qualifications: VolunteerQualification[], eventDate: string) {
-  return requiredIds.every((id) => {
-    const qualification = qualifications.find((item) => item.id === id && item.active);
-    const expiration = qualification?.expirations?.[contactId];
-    return qualification?.contactIds.includes(contactId) && (!expiration || expiration >= eventDate)
-      && (!qualification.requiresVerification || qualification.verifiedContactIds?.includes(contactId));
-  });
+  return requiredIds.every(id => !qualificationIssue(contactId, qualifications.find(item => item.id === id), eventDate));
+}
+
+export function qualificationIssue(contactId: string, qualification: VolunteerQualification | undefined, eventDate: string) {
+  if (!qualification?.active) return "unavailable";
+  if (!qualification.contactIds.includes(contactId)) return "missing";
+  const expiration = qualification.expirations?.[contactId];
+  if (expiration && expiration < eventDate) return "expired";
+  if (qualification.requiresVerification && !qualification.verifiedContactIds?.includes(contactId)) return "verification";
 }
 
 type Status = "expired" | "expiring" | "verification";

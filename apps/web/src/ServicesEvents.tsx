@@ -52,6 +52,7 @@ import { ServiceResponsiblePeopleFields, ServiceStaffingDelegationField } from "
 import { ServiceEventFactsPanel } from "./ServiceEventFactsPanel";
 import { ServiceEventFilesPanel } from "./ServiceEventFilesPanel";
 import { ChurchToolsEventAttachments } from "./ChurchToolsEventAttachments";
+import { RosterQualificationReview } from "./RosterQualificationReview";
 import { hasQualifications, useVolunteerQualifications, VolunteerQualificationReview, type VolunteerQualification } from "./VolunteerQualificationReview";
 import { VolunteerQualificationVerification } from "./VolunteerQualificationVerification";
 import { EventVolunteerAvailabilityWarning, MarkedAvailabilityReview, VolunteerAvailability } from "./VolunteerAvailability";
@@ -2429,6 +2430,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             ? matchingResponsibleEvents : dutyRosterEvents} formatDate={formatEventDate} timeZone={departmentTimeZone}
             onOpen={event => hasLiveRunSheet(event) ? openLiveRunSheet(event) : setDetailsEvent(event)} />}
         {scheduleView === "roster" && canManage ? (!staffingMatrix || isLoading || loadError ? <p className="empty-state">{loadError ? translate("events.scheduleLoadFailed") : translate("events.loading")}</p> : <>
+          {qualificationsFailed === false && <RosterQualificationReview key={departmentId} matrix={staffingMatrix}
+            qualifications={volunteerQualifications} today={today} onOpenSlot={openRosterSlot} />}
           {!detailsEvent && <EventStaffingSubscriptions positionRoles={dutyRosterEvents.flatMap(event => (event.positions ?? []).filter(dutyPositionMatches))}
             watch={staffingRoleWatches} />}
           <StaffingRosterMatrix onPendingDraft={canEmailStaff ? slots => {

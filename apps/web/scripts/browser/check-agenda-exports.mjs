@@ -22,6 +22,7 @@ for (const [entry, expected] of [
   ["workload-peak.jsx", "workload peak"],
   ["roster-overlap.jsx", "roster overlaps"],
   ["marked-availability.jsx", "marked availability"],
+  ["roster-qualifications.jsx", "roster qualifications"],
   ["template-arrangement.jsx", "template arrangement"],
   ["template-role-import.jsx", "template role import"],
 ]) await checkFixture(entry, expected);

@@ -1,0 +1,74 @@
+import React from "react";
+import { ServicesEvents } from "../../src/ServicesEvents";
+import { createRoot } from "react-dom/client";
+import { buildStaffingMatrix } from "../../src/StaffingRosterMatrix";
+import { RosterQualificationReview } from "../../src/RosterQualificationReview";
+
+const role = { name: "Audio", contactId: "lee", responseStatus: "accepted", qualificationIds: ["sound"] };
+const service = { id: "service", eventDate: "2027-06-01", startTime: "10:00", title: "Sunday", location: "Hall", positions: [
+  { ...role, name: "Hidden" }, { ...role, qualificationIds: ["sound", "training"] },
+  { ...role, responseStatus: "declined" }, { ...role, contactId: "archived" },
+  { ...role, name: "Band", responseStatus: "pending", qualificationIds: ["music", "unknown"] },
+  { ...role, name: "Video", qualificationIds: ["video"] }, { ...role, contactId: undefined },
+] };
+const events = [service, { ...service, id: "cancelled", cancelledAt: "2027-05-01" },
+  { ...service, id: "past", eventDate: "2027-05-30" }];
+const matrix = buildStaffingMatrix(events, [{ id: "lee", firstName: "Lee" }, { id: "archived", archivedAt: "2026-01-01" }],
+  position => position.name !== "Hidden", date => date, event => event.startTime);
+const base = { active: true, contactIds: ["lee"] };
+const qualifications = [
+  { ...base, id: "sound", name: "Mixer", expirations: { lee: "2027-05-31" } },
+  { ...base, id: "video", name: "Camera", expirations: { lee: service.eventDate } },
+  { ...base, id: "training", name: "Safety", requiresVerification: true },
+  { ...base, id: "music", name: "Rehearsal", contactIds: [] },
+];
+let opened;
+const root = createRoot(document.getElementById("root"));
+const render = data => root.render(<RosterQualificationReview matrix={matrix} qualifications={data} today="2027-05-31"
+  onOpenSlot={(event, index) => { opened = [event.id, index]; }} />);
+const tick = () => new Promise(resolve => setTimeout(resolve, 100));
+async function test() {
+  render(qualifications);
+  await tick();
+  document.querySelector("summary").click();
+  const rows = () => [...document.querySelectorAll("li")];
+  if (rows().length !== 2 || !["Audio #2", "Mixer · Expired", "Safety · Verification required", "Band #5", "Rehearsal · Not held",
+    "Requirement unavailable"].every(value => document.body.textContent.includes(value))) throw Error(document.body.textContent);
+  const input = document.querySelector("input");
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "sAfEtY");
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  await tick();
+  if (rows().length !== 1) throw Error("Qualification filter did not narrow the review");
+  rows()[0].querySelector("button").click();
+  if (opened?.join() !== "service,1") throw Error("Wrong assignment");
+  render([...qualifications.map(item => ({ ...item, ...base, requiresVerification: false, expirations: {} })), { ...base, id: "unknown" }]);
+  await tick();
+  if (document.querySelector("summary")) throw Error("Resolved assignments still shown");
+  let checks = 0;
+  window.fetch = async url => {
+    if (url === "/api/events") return Response.json([{ ...service, eventDate: "2099-06-01", kind: "service", isAllDay: false,
+      endTime: "11:00", assetIds: [], timePlan: [], positions: [{ name: "Band" }, service.positions[1]] }]);
+    if (url === "/api/events/volunteer-qualifications") { checks++; return Response.json(qualifications); }
+    return Response.json([]);
+  };
+  const page = canManage => root.render(<ServicesEvents departmentId="site" departmentLocation="Hall" departmentTimeZone="Europe/Zurich"
+    canManage={canManage} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example", status: "member" }]}
+    accountId="planner" csrfToken="token" onNotice={() => {}} />);
+  const roster = () => [...document.querySelectorAll("button")].find(el => el.textContent === "Roster matrix");
+  page(true);
+  await tick();
+  roster().click();
+  await tick();
+  const summary = [...document.querySelectorAll("summary")].find(el => el.textContent.includes("Upcoming assignments needing qualification review (1)"));
+  if (!summary) throw Error("Roster review missing " + document.body.textContent.slice(-320));
+  summary.click();
+  summary.parentElement.querySelector("li button").click();
+  await tick();
+  if (document.activeElement.id !== "event-role-row-1") throw Error("Incorrect role focus " + document.activeElement.id);
+  page(false);
+  await tick();
+  if (checks !== 1 || roster() || document.body.textContent.includes("Upcoming assignments needing qualification review")) throw Error("Manager review leaked");
+  root.unmount();
+  document.body.textContent = "PASS roster qualifications";
+}
+test().catch(error => { document.body.textContent = String(error); });

@@ -1,0 +1,56 @@
+import { useState } from "react";
+import type { ServiceEvent } from "@smart-church/contracts";
+import type { StaffingMatrix } from "./StaffingRosterMatrix";
+import { qualificationIssue, type VolunteerQualification } from "./VolunteerQualificationReview";
+import { formatUserDate } from "./date-format";
+import { getActiveLanguage } from "./i18n";
+
+const labels = {
+  en: ["Upcoming assignments needing qualification review", "Search event, role, volunteer or qualification", "Show more", "No matches", "Expired", "Verification required", "Not held", "Requirement unavailable"],
+  de: ["Kommende Dienste mit zu prüfenden Qualifikationen", "Anlass, Dienst, Person oder Qualifikation suchen", "Mehr anzeigen", "Keine Treffer", "Abgelaufen", "Bestätigung erforderlich", "Nicht vorhanden", "Anforderung nicht verfügbar"],
+  fr: ["Affectations à venir avec qualifications à vérifier", "Rechercher un événement, rôle, bénévole ou qualification", "Afficher plus", "Aucun résultat", "Expirée", "Vérification requise", "Non détenue", "Exigence indisponible"],
+  it: ["Turni futuri con qualifiche da verificare", "Cerca evento, ruolo, volontario o qualifica", "Mostra altri", "Nessun risultato", "Scaduta", "Verifica richiesta", "Non posseduta", "Requisito non disponibile"],
+};
+
+export function RosterQualificationReview({ matrix, qualifications, today, onOpenSlot }: {
+  matrix: StaffingMatrix;
+  qualifications: VolunteerQualification[];
+  today: string;
+  onOpenSlot: (event: ServiceEvent, index: number) => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [limit, setLimit] = useState(20);
+  const [title, find, more, empty, expired, verification, missing, unavailable] = labels[getActiveLanguage()];
+  const reasons = { expired, verification, missing, unavailable };
+  const catalog = new Map(qualifications.map(item => [item.id, item]));
+  const assignments = matrix.rows.flatMap(({ event, date, time, roles }) => {
+    if (event.cancelledAt || event.eventDate < today) return [];
+    return [...roles.values()].flat().flatMap(({ contactId, assignee, name, index, status }) => {
+      if (!contactId || status === "Declined") return [];
+      const problems = (event.positions?.[index]?.qualificationIds ?? []).flatMap(id => {
+        const item = catalog.get(id);
+        const issue = qualificationIssue(contactId, item, event.eventDate);
+        if (!issue) return [];
+        const expiry = issue === "expired" && item?.expirations?.[contactId];
+        return [[item?.name, reasons[issue], expiry && formatUserDate(expiry)].filter(Boolean).join(" · ")];
+      });
+      const label = [date, time, event.title, name + " #" + (index + 1), assignee].filter(Boolean).join(" · ");
+      return problems.length ? [{ event, index, label, problems }] : [];
+    });
+  }).sort((a, b) => a.event.eventDate.localeCompare(b.event.eventDate) || a.event.startTime.localeCompare(b.event.startTime));
+  if (!assignments.length) return null;
+  const query = search.trim().toLocaleLowerCase();
+  const matches = assignments.filter(row => [row.label, ...row.problems].some(value => value.toLocaleLowerCase().includes(query)));
+  return <details className="qualification-verification">
+    <summary>{title} ({assignments.length})</summary>
+    <label>{find}<input type="search" value={search} onChange={e => { setSearch(e.currentTarget.value); setLimit(20); }} /></label>
+    {!matches.length && <p role="status">{empty}</p>}
+    <ul className="qualification-review-list">
+      {matches.slice(0, limit).map(({ event, index, label, problems }) => <li key={event.id + ":" + index}>
+        <button type="button" className="button button-secondary" data-no-translate onClick={() => onOpenSlot(event, index)}>{label}</button>
+        <div data-no-translate>{problems.map((problem, i) => <span key={i}>{problem}</span>)}</div>
+      </li>)}
+    </ul>
+    {matches.length > limit && <button type="button" className="button button-secondary" onClick={() => setLimit(limit + 20)}>{more} ({matches.length - limit})</button>}
+  </details>;
+}
