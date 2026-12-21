@@ -108,12 +108,20 @@ async function check() {
   dates[6].eventDate = "2026-12-15";
   const inputs = [];
   const previews = [];
-  let appliedInput, kept, openedConflict;
+  let appliedInput, kept, openedConflict, availabilityCalls = 0;
   const otherDuty = { ...dates[1], id: "other-duty", title: "Parallel rehearsal", positions: [
     { ...filled, contactId: "lee", responseStatus: "declined" },
     { ...filled, contactId: "lee", name: "Mixer" }, { ...filled, contactId: "lee", name: "Lights" },
   ] };
   window.fetch = async (url, options) => {
+    if (url.endsWith("/series-availability")) {
+      const body = JSON.parse(options.body);
+      if (body.contactIds.join() !== "zoe,lee" || body.dates.length !== 4 || body.startTime !== "09:00" ||
+          options.headers["x-department-id"] !== "site" || options.headers["x-csrf-token"] !== "test") throw Error("Bad scope");
+      availabilityCalls++;
+      if (availabilityCalls === 1) return Response.json({}, { status: 503 });
+      return Response.json({ incomplete: availabilityCalls === 2, conflicts: [{ date: dates[5].eventDate, contactId: "lee" }] });
+    }
     if (url.endsWith("/staffing-bulk/apply")) {
       appliedInput = JSON.parse(options.body);
       return Response.json({ applied: 1, skipped: 1 });
@@ -171,6 +179,20 @@ async function check() {
   const initialDates = bulk.querySelectorAll("[data-staffing-date]");
   if (initialDates[1].checked || [...initialDates].filter(input => input.checked).length !== 6 ||
       !bulk.querySelector("[data-selection-scope]").checked || inputs.length) throw Error("Overlap exclusion affected unrelated dates");
+  const check = comparison.querySelector(".rotation-check");
+  check.click();
+  await until(() => comparison.querySelector('[role="alert"]'));
+  check.click();
+  await until(() => comparison.querySelector(".rotation-absence"));
+  if (comparison.textContent.includes("Absent (0)") || !comparison.querySelector('[role="status"]')) throw Error("Incomplete check implied availability");
+  check.click();
+  await until(() => comparison.textContent.includes("Absent (0)"));
+  const away = comparison.querySelector(".rotation-absence");
+  if (!away.textContent.includes("Service 5")) throw Error("Wrong affected service");
+  away.querySelector("summary").click();
+  away.querySelector("button").click();
+  await until(() => !initialDates[5].checked && !comparison.querySelector(".rotation-absence"));
+  if (initialDates[1].checked || inputs.length || comparison.textContent.includes("Absent (0)")) throw Error("Stale check or unrelated change");
   const rotation = bulk.querySelector(".staffing-rotation");
   rotation.querySelector("summary").click();
   const [day, interval] = rotation.querySelectorAll("select");

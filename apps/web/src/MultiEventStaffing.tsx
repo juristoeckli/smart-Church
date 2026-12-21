@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Contact, ServiceEvent } from "@smart-church/contracts";
+import { rotationAbsences } from "./rotation-availability";
 import { rotationWorkloads, conflictingVolunteerSlots, reviewedStaffingSlot, staffingAssignment, staffingDirectory } from "./staffing-directory";
 import { hasQualifications, type VolunteerQualification } from "./VolunteerQualificationReview";
 import { editableRole } from "./StaffingCoverage";
@@ -78,14 +79,15 @@ const reasonKey = {
 } as const;
 const personName = (person: Contact) => [person.firstName, person.lastName].filter(Boolean).join(" ");
 
-function RotationComparison({ people, targets, schedule, selected, choose, onOpenSlot, exclude }: {
+function RotationComparison({ people, targets, schedule, selected, choose, onOpenSlot, exclude, departmentId, csrfToken }: {
+  departmentId: string; csrfToken: string;
   onOpenSlot: (event: ServiceEvent, index: number) => void;
   exclude: (ids: string[]) => void;
   people: Contact[]; targets: ServiceEvent[]; schedule: ServiceEvent[]; selected: string; choose: (id: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [limit, setLimit] = useState(10);
-  const [title, hint, confirmed, pending, assigned, conflicts, more] = {
+  const [title, hint, confirmed, requestedLabel, assigned, conflicts, more] = {
     en: ["Compare workloads", "Visible duties in the selected months. Preview to check absences and qualifications.", "Confirmed", "Requested", "Already on team", "Overlapping events", "Show more"],
     de: ["Auslastung vergleichen", "Sichtbare Dienste in den gewählten Monaten. Vorschau prüft Abwesenheiten und Qualifikationen.", "Bestätigt", "Angefragt", "Bereits im Team", "Überschneidungen", "Mehr anzeigen"],
     fr: ["Comparer les charges", "Services visibles des mois sélectionnés. Vérifiez les absences et qualifications dans l’aperçu.", "Confirmés", "Demandés", "Déjà dans l’équipe", "Conflits horaires", "Voir plus"],
@@ -96,14 +98,60 @@ function RotationComparison({ people, targets, schedule, selected, choose, onOpe
     const workload = counts.get(person.id);
     return { person, workload, total: (workload?.confirmed ?? 0) + (workload?.requested ?? 0) };
   }).sort((a, b) => (a.workload?.conflicts.size ?? 0) - (b.workload?.conflicts.size ?? 0) || a.total - b.total) : [];
+  const visible = rows.slice(0, limit);
+  const ids = visible.map(row => row.person.id);
+  const scope = JSON.stringify([departmentId, ids, targets.map(item => [item.id, item.eventDate, item.isAllDay, item.startTime, item.endTime])]);
+  const [check, away, partial, failure, omit] = {
+    en: ["Check absences", "Absent", "Some people or times could not be checked.", "Absence check failed. Try again.", "Exclude affected services"],
+    de: ["Abwesenheiten prüfen", "Abwesend", "Einige Personen oder Zeiten konnten nicht geprüft werden.", "Prüfung fehlgeschlagen. Bitte erneut versuchen.", "Betroffene Termine ausschließen"],
+    fr: ["Vérifier les absences", "Absent", "Certaines personnes ou heures n’ont pas pu être vérifiées.", "Échec de la vérification. Réessayez.", "Exclure les services concernés"],
+    it: ["Controlla assenze", "Assente", "Alcune persone o orari non sono stati verificati.", "Verifica non riuscita. Riprova.", "Escludi i servizi interessati"],
+  }[getActiveLanguage()];
+  const [review, setReview] = useState<{ scope: string; result: "busy" | "failed" | Awaited<ReturnType<typeof rotationAbsences>> }>();
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setReview(undefined);
+    return () => { pending.current?.abort(); pending.current = null; };
+  }, [scope]);
+  const current = review?.scope === scope ? review.result : undefined;
+  async function checkAbsences() {
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setReview({ scope, result: "busy" });
+    const timeout = window.setTimeout(() => controller.abort(), 30000);
+    try {
+      const result = await rotationAbsences(targets, ids, departmentId, csrfToken, controller.signal);
+      if (pending.current === controller) setReview({ scope, result });
+    } catch {
+      if (pending.current === controller) setReview({ scope, result: "failed" });
+    } finally {
+      window.clearTimeout(timeout);
+      if (pending.current === controller) pending.current = null;
+    }
+  }
   return <details className="rotation-comparison" onToggle={event => { if (event.target === event.currentTarget) setExpanded(event.currentTarget.open); }}>
     <summary>{title} ({people.length})</summary>
     {expanded && <>
       <p>{hint}</p>
-      <ul>{rows.slice(0, limit).map(({ person, workload }) => <li key={person.id}>
+      <button className="button button-secondary rotation-check" type="button" disabled={!ids.length || current === "busy"}
+        onClick={() => void checkAbsences()}>{check} ({ids.length}){current === "busy" && "…"}</button>
+      {current === "failed" && <p role="alert">{failure}</p>}
+      {typeof current === "object" && current.incomplete && <p role="status">{partial}</p>}
+      <ul>{visible.map(({ person, workload }) => {
+        const affected = typeof current === "object" ? current.absent.get(person.id) : undefined;
+        return <li key={person.id}>
         <button type="button" className="button button-secondary" aria-pressed={person.id === selected}
           onClick={() => choose(person.id)}><bdi data-no-translate>{personName(person)}</bdi></button>
-        <small> {confirmed} {workload?.confirmed ?? 0} · {pending} {workload?.requested ?? 0} · {assigned} {workload?.assigned.size ?? 0}</small>
+        <small> {confirmed} {workload?.confirmed ?? 0} · {requestedLabel} {workload?.requested ?? 0} · {assigned} {workload?.assigned.size ?? 0}</small>
+        {affected ? <details className="rotation-absence">
+          <summary>{away} ({affected.size})</summary>
+          {targets.filter(item => affected.has(item.id)).map(item => <div key={item.id} data-no-translate>
+            {eventDetails({ ...item, allDay: item.isAllDay })} · {item.title}
+          </div>)}
+          {person.id === selected && affected.size < targets.length &&
+            <button type="button" className="button button-secondary" onClick={() => exclude([...affected])}>{omit}</button>}
+        </details> : typeof current === "object" && !current.incomplete && <small> · {away} (0)</small>}
         {!!workload?.conflicts.size && <details><summary>{conflicts} ({workload.conflicts.size})</summary>
           {targets.filter(item => workload.conflicts.has(item.id)).map(item =>
             <div key={item.id}>
@@ -122,7 +170,7 @@ function RotationComparison({ people, targets, schedule, selected, choose, onOpe
                 fr: "Exclure les dates en conflit", it: "Escludi date con sovrapposizioni" })[getActiveLanguage()]} ({workload.conflicts.size})
             </button>}
         </details>}
-      </li>)}</ul>
+      </li>; })}</ul>
       {limit < rows.length && <button type="button" className="button button-quiet" onClick={() => setLimit(limit + 10)}>{more}</button>}
     </>}
   </details>;
@@ -520,7 +568,7 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
             <option value="">{translate("events.multiStaffChoosePerson")}</option>
             <ServiceVolunteerOptions contacts={filteredPeople} positions={[{ staffingRoleId }]} roles={roleOptions} groups={groups} t={t} />
           </select></label>
-          {staffingRoleId && comparisonDates.length > 0 && !groupCandidates.incomplete && <RotationComparison
+          {staffingRoleId && comparisonDates.length > 0 && !groupCandidates.incomplete && <RotationComparison departmentId={departmentId} csrfToken={csrfToken}
             people={filteredPeople} schedule={schedule} targets={comparisonDates} selected={contactId} onOpenSlot={onOpenSlot}
             exclude={ids => { setSelectedOnly(true); chooseDates(included.filter(id => !ids.includes(id))); }}
             choose={id => { setContactId(id); clearReview(); }} />}
