@@ -10,7 +10,7 @@ const runBrowser = promisify(execFile);
 
 const browser = process.env.CHROME_PATH || (process.platform === "win32"
   ? "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe" : "google-chrome");
-for (const [entry, expected] of [
+const fixtures = [
   ["insert-template-items.jsx", "template insertion"],
   ["agenda-exports.jsx", "agenda exports"],
   ["agenda-role-copy.jsx", "agenda role copy"],
@@ -26,7 +26,13 @@ for (const [entry, expected] of [
   ["roster-qualifications.jsx", "roster qualifications"],
   ["template-arrangement.jsx", "template arrangement"],
   ["template-role-import.jsx", "template role import"],
-]) await checkFixture(entry, expected);
+  ["video-youtube-errors.jsx", "YouTube scheduling error dialogs"],
+  ["video-routing-timeline.jsx", "Videohub routing baseline filtering"],
+  ["video-routing-presets.jsx", "Videohub routing preset review"],
+];
+const selectedFixtures = process.argv[2] ? fixtures.filter(([entry]) => entry === process.argv[2]) : fixtures;
+if (!selectedFixtures.length) throw new Error(`Unknown browser fixture: ${process.argv[2]}`);
+for (const [entry, expected] of selectedFixtures) await checkFixture(entry, expected);
 
 async function checkFixture(entry, expected) {
   const result = await build({

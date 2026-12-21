@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { VideoTab } from "./video-tabs";
-import { Activity, AlertTriangle, Check, ChevronDown, Clock3, Cloud, Download, LockKeyhole, Monitor, Play, Plus, Radio, RefreshCw, Route, Save, Settings2, Shield, Square, Trash2, Video } from "lucide-react";
+import { Activity, AlertTriangle, Check, ChevronDown, Clock3, Cloud, Copy, Download, LockKeyhole, Monitor, Play, Plus, Radio, RefreshCw, Route, Save, Settings2, Shield, Square, Trash2, Video } from "lucide-react";
 import type { ModuleRealtime } from "../../module-registry";
 import { ModuleTranslationHost } from "../../module-registry";
 import type { UserLanguage } from "@smart-church/contracts";
@@ -28,8 +28,26 @@ type RouteState = { connected?: boolean; error?: string; model?: string; inputs?
 type RouteHistoryChange = { output: number; before?: number | null; after?: number; user?: string; time?: number };
 type RouteHistoryDetail = { field: string; index: number; before?: unknown; after?: unknown; user?: string; time?: number };
 type RouteHistoryEvent = { id?: string; time?: number; started_at?: number; user?: string; kind?: string; changes?: RouteHistoryChange[]; details?: RouteHistoryDetail[]; state?: RouteState };
+
+function visibleRoutingHistory(events: RouteHistoryEvent[]) {
+  const fields = ["inputs", "outputs", "routes", "locks"] as const;
+  let previousState: RouteState | undefined;
+  return events.filter((entry) => {
+    const state = entry.state;
+    const hasRecordedChanges = Boolean(entry.changes?.length || entry.details?.length);
+    const hasStateDifference = Boolean(previousState && state && fields.some((field) => {
+      const before = previousState?.[field];
+      const after = state[field];
+      return Array.isArray(before) && Array.isArray(after) && JSON.stringify(before) !== JSON.stringify(after);
+    }));
+    if (state) previousState = state;
+    return entry.kind !== "baseline" || hasRecordedChanges || hasStateDifference;
+  });
+}
+
 type ApiSnapshot = { error?: string; message?: string; available?: boolean; worker?: { state: string; error?: string | null }; status?: { sites?: VideoSite[]; videohubs?: Record<string, RouteState>; vpn?: { state?: string; error?: string | null } } };
 type Preset = { id: string; name: string; revision?: string; routes?: number[] };
+type PresetPreview = { name: string; revision: string; expected_routes: number[]; changes: Array<{ output: number; output_label: string; from_input: number; from_label: string; to_input: number; to_label: string; locked: boolean }> };
 type EncoderProfile = { profile: string; configs?: { bitrate?: number }[] };
 type EncoderSettings = { platform: string; server?: string; quality: string; url: string; protocol: string; has_key: boolean; profiles: EncoderProfile[]; status: string; presets: unknown; customizable_url: boolean };
 type EncoderPresetDetails = { platform: string; servers: { server: string; url: string }[]; profiles: EncoderProfile[]; default_quality?: string; has_key: boolean; deletion?: { allowed?: boolean; reason?: string; filename?: string; services?: string[] } };
@@ -39,7 +57,7 @@ type XmlPreflight = { filename?: string; services?: string[]; replaces_existing?
 type PlannedEvent = { id: string; title: string; eventDate: string; startTime: string; endTime?: string; speaker: string; theme: string; source: string; startsAt: string; isCurrent: boolean; relation?: "previous" | "following" | "anchor" | "current" };
 type YoutubePlaylist = { id: string; title: string };
 type PlannedStream = { id: string; eventId?: string | null; title: string; description: string; speaker: string; theme: string; startsAt: string; privacyStatus: "private" | "unlisted" | "public"; youtubeBroadcastId?: string | null; youtubeStatus: "local" | "scheduled" | "error" | "recorded_unlisted"; youtubeError?: string | null; youtubePlaylistId?: string | null; youtubePlaylistTitle?: string | null; studioUrl: string };
-type PlannedStreamsState = { nextEvent: PlannedEvent | null; adjacentEvents: PlannedEvent[]; streams: PlannedStream[]; playlists: YoutubePlaylist[]; youtube: { configured: boolean; connected: boolean; needsReconnect?: boolean; channelTitle?: string } };
+type PlannedStreamsState = { nextEvent: PlannedEvent | null; adjacentEvents: PlannedEvent[]; streams: PlannedStream[]; pendingStreams?: PlannedStream[]; playlists: YoutubePlaylist[]; youtube: { configured: boolean; connected: boolean; needsReconnect?: boolean; channelTitle?: string } };
 type YoutubeStudioBroadcast = { id: string; title: string; startsAt: string | null; status: string; privacyStatus: "private" | "unlisted" | "public"; previewUrl: string | null; studioUrl: string };
 type YoutubeStudioSelection = YoutubeStudioBroadcast & {
   broadcastId: string;
@@ -51,6 +69,7 @@ type YoutubeStudioSelection = YoutubeStudioBroadcast & {
 type YoutubePastStream = { id: string; title: string; startsAt: string | null; endedAt: string | null; thumbnailUrl: string | null; privacyStatus: "private" | "unlisted" | "public"; viewCount: number | null; likeCount: number | null; watchUrl: string; studioUrl: string };
 type YoutubePastStreamsPage = { streams: YoutubePastStream[]; nextPageToken?: string | null };
 type StreamWizard = { step: "choose" | "settings"; service: PlannedEvent; streamId: string | null; title: string; speaker: string; theme: string; startsAt: string; privacyStatus: "private" | "unlisted" | "public"; playlistId: string };
+type YoutubeErrorDialog = { heading: string; message: string; eventTitle?: string; guidance?: string; warning?: boolean };
 function eventSourceLabel(source: string) {
   if (!source || source.toLowerCase() === "local") return "Local";
   if (source.toLowerCase() === "churchtools") return "ChurchTools";
@@ -97,6 +116,10 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
   const [presetNameOpen, setPresetNameOpen] = useState(false);
   const [presetName, setPresetName] = useState("");
   const [pendingPresetAction, setPendingPresetAction] = useState<{ kind: "recall" | "delete"; preset: Preset } | null>(null);
+  const [presetPreview, setPresetPreview] = useState<PresetPreview | null>(null);
+  const [presetPreviewLoading, setPresetPreviewLoading] = useState(false);
+  const [presetPreviewError, setPresetPreviewError] = useState("");
+  const presetPreviewRequest = useRef(0);
   const presetsMenuRef = useRef<HTMLDivElement>(null);
   const matrixWrapRef = useRef<HTMLDivElement>(null);
   const [selectedEncoder, setSelectedEncoder] = useState("");
@@ -128,6 +151,8 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
   const [planningStream, setPlanningStream] = useState(false);
   const [streamWizard, setStreamWizard] = useState<StreamWizard | null>(null);
   const [streamWizardError, setStreamWizardError] = useState("");
+  const [youtubeErrorDialog, setYoutubeErrorDialog] = useState<YoutubeErrorDialog | null>(null);
+  const youtubeErrorDialogRef = useRef<HTMLDialogElement>(null);
   const [connectingYoutube, setConnectingYoutube] = useState(false);
   const [youtubeStudioBroadcasts, setYoutubeStudioBroadcasts] = useState<YoutubeStudioBroadcast[]>([]);
   const [youtubeStudioActiveBroadcasts, setYoutubeStudioActiveBroadcasts] = useState<YoutubeStudioBroadcast[]>([]);
@@ -142,7 +167,18 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
   const [youtubePastStreamsLoadingMore, setYoutubePastStreamsLoadingMore] = useState(false);
   const [youtubePastStreamsNextPageToken, setYoutubePastStreamsNextPageToken] = useState<string | null>(null);
   const [youtubePastStreamsError, setYoutubePastStreamsError] = useState("");
+  const [copiedYoutubeLink, setCopiedYoutubeLink] = useState("");
   const xmlFileInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const dialog = youtubeErrorDialogRef.current;
+    if (youtubeErrorDialog && dialog && !dialog.open) dialog.showModal();
+  }, [youtubeErrorDialog]);
+
+  function dismissYoutubeError() {
+    youtubeErrorDialogRef.current?.close();
+    setYoutubeErrorDialog(null);
+  }
 
   const api = useCallback(async <T,>(path: string, options: RequestInit = {}): Promise<T> => {
     const headers = new Headers(options.headers);
@@ -151,8 +187,18 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
       if (options.body !== undefined) headers.set("content-type", "application/json");
       headers.set("x-csrf-token", csrfToken);
     }
-    const response = await fetch(path, { ...options, headers, cache: "no-store" });
-    const result = await response.json() as T & { error?: string; message?: string };
+    let response: Response;
+    try {
+      response = await fetch(path, { ...options, headers, cache: "no-store" });
+    } catch {
+      throw new Error("The Smart-Church API could not be reached. Check the server connection and try again.");
+    }
+    let result: T & { error?: string; message?: string };
+    try {
+      result = await response.json() as T & { error?: string; message?: string };
+    } catch {
+      throw new Error(`The Smart-Church API returned an unexpected response (HTTP ${response.status}).`);
+    }
     if (!response.ok) {
       const validationMessage = result.error === "Bad Request" ? result.message : undefined;
       throw new Error(validationMessage || result.error || result.message || `Video request failed (${response.status}).`);
@@ -230,6 +276,7 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
     return () => window.clearInterval(timer);
   }, [tab, refreshPlannedStreams]);
 
+
   const refreshYoutubeStudioBroadcasts = useCallback(async () => {
     if (tab !== "Overview" || !plannedStreamsState?.youtube.connected) {
       setYoutubeStudioBroadcasts([]);
@@ -305,6 +352,16 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
       setYoutubePastStreamsLoadingMore(false);
     }
   }, [api, youtubePastStreamsLoadingMore, youtubePastStreamsNextPageToken]);
+
+  async function copyYoutubeWatchLink(broadcastId: string) {
+    try {
+      await navigator.clipboard.writeText(`https://www.youtube.com/watch?v=${encodeURIComponent(broadcastId)}`);
+      setCopiedYoutubeLink(broadcastId);
+      window.setTimeout(() => setCopiedYoutubeLink((current) => current === broadcastId ? "" : current), 2200);
+    } catch {
+      setNotice("Could not copy the YouTube link. Check browser clipboard permissions.");
+    }
+  }
 
   useEffect(() => {
     void refreshYoutubePastStreams();
@@ -584,7 +641,9 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
     if (!streamWizard) return;
     const startsAt = new Date(streamWizard.startsAt);
     if (!streamWizard.title.trim() || Number.isNaN(startsAt.getTime())) {
-      setStreamWizardError("Enter a stream title and a valid start time.");
+      const message = "Enter a stream title and a valid start time.";
+      setStreamWizardError(message);
+      setYoutubeErrorDialog({ heading: "Invalid stream settings", message, eventTitle: streamWizard.title });
       return;
     }
     setPlanningStream(true);
@@ -600,15 +659,35 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
         method: streamWizard.streamId ? "PUT" : "POST", body,
       });
       const wasExisting = Boolean(streamWizard.streamId);
+      if (saved.youtube_status === "error") {
+        setStreamWizard(null);
+        setNextServiceCollapsed(true);
+        setHighlightedStreamId(saved.id ?? streamWizard.streamId ?? "");
+        setYoutubeErrorDialog({
+          heading: "YouTube scheduling failed", eventTitle: streamWizard.title,
+          message: saved.youtube_error || "YouTube could not schedule the event.",
+          guidance: "The event was saved locally. After resolving the problem, use Schedule on YouTube to retry it.",
+        });
+        await refreshPlannedStreams();
+        return;
+      }
       const broadcastFound = !wasExisting && saved.youtube_status === "scheduled" && saved.youtube_broadcast_id
         ? await refreshPlannedStreamsUntilFound(saved.youtube_broadcast_id)
         : (await refreshPlannedStreams(), true);
       setStreamWizard(null);
       setNextServiceCollapsed(true);
       setHighlightedStreamId(saved.id ?? streamWizard.streamId ?? "");
-      setNotice(saved.youtube_status === "error" ? `The stream was saved locally, but YouTube scheduling failed: ${saved.youtube_error || "try again from the planned streams list."}` : !broadcastFound ? "The stream was created, but YouTube has not listed it yet. Use Sync YouTube to try again." : wasExisting ? "The planned stream settings were saved." : plannedStreamsState?.youtube.connected ? "The stream was created and scheduled on YouTube." : "The stream was saved locally. Connect YouTube to schedule it on the channel.");
+      if (!broadcastFound) {
+        setYoutubeErrorDialog({ heading: "Waiting for YouTube to list the event", eventTitle: streamWizard.title, message: "YouTube accepted the new broadcast, but it has not appeared in the planned streams list yet.", guidance: "Use Sync YouTube to refresh the list.", warning: true });
+      } else if (saved.youtube_status === "local" && !wasExisting) {
+        setYoutubeErrorDialog({ heading: "YouTube connection required", eventTitle: streamWizard.title, message: "The event was saved locally. Connect YouTube to schedule it on the channel.", guidance: "After connecting, use Schedule on YouTube to retry it.", warning: true });
+      } else {
+        setNotice(wasExisting ? "The planned stream settings were saved." : "The stream was created and scheduled on YouTube.");
+      }
     } catch (error) {
-      setStreamWizardError(error instanceof Error ? error.message : "Could not save the planned stream.");
+      const message = error instanceof Error ? error.message : "Could not save the planned stream.";
+      setStreamWizardError(message);
+      setYoutubeErrorDialog({ heading: "Could not save the planned stream", eventTitle: streamWizard.title, message, guidance: "The stream settings are still open. Review the error and try again." });
     } finally {
       setPlanningStream(false);
     }
@@ -619,7 +698,9 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
     // OAuth tab after the API request completes.
     const authorizationTab = window.open("about:blank", "_blank");
     if (!authorizationTab) {
-      setPlannedStreamsError("Your browser blocked the YouTube sign-in tab. Allow pop-ups for this site and try again.");
+      const message = "Your browser blocked the YouTube sign-in tab. Allow pop-ups for this site and try again.";
+      setPlannedStreamsError(message);
+      setYoutubeErrorDialog({ heading: "YouTube connection failed", message });
       return;
     }
     setConnectingYoutube(true);
@@ -629,7 +710,9 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
       authorizationTab.location.href = result.authorizationUrl;
     } catch (error) {
       authorizationTab.close();
-      setPlannedStreamsError(error instanceof Error ? error.message : "Could not start YouTube connection.");
+      const message = error instanceof Error ? error.message : "Could not start YouTube connection.";
+      setPlannedStreamsError(message);
+      setYoutubeErrorDialog({ heading: "YouTube connection failed", message });
     } finally {
       setConnectingYoutube(false);
     }
@@ -643,7 +726,27 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
       await refreshPlannedStreams();
       setNotice(result.total ? `YouTube sync complete: ${result.created} added, ${result.updated} updated.` : "YouTube sync complete. No upcoming broadcasts were found.");
     } catch (error) {
-      setPlannedStreamsError(error instanceof Error ? error.message : "Could not sync planned streams from YouTube.");
+      const message = error instanceof Error ? error.message : "Could not sync planned streams from YouTube.";
+      setPlannedStreamsError(message);
+      setYoutubeErrorDialog({ heading: "YouTube broadcast sync failed", message });
+    } finally {
+      setPlanningStream(false);
+    }
+  }
+
+  async function retryPlannedStream(stream: PlannedStream) {
+    setPlanningStream(true);
+    setPlannedStreamsError("");
+    try {
+      const result = await api<{ youtubeBroadcastId: string }>(`/api/video/planned-streams/${encodeURIComponent(stream.id)}/sync`, { method: "POST", body: "{}" });
+      const found = await refreshPlannedStreamsUntilFound(result.youtubeBroadcastId);
+      if (found) setNotice("The stream was created and scheduled on YouTube.");
+      else setYoutubeErrorDialog({ heading: "Waiting for YouTube to list the event", eventTitle: stream.title, message: "YouTube accepted the new broadcast, but it has not appeared in the planned streams list yet.", guidance: "Use Sync YouTube to refresh the list.", warning: true });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not schedule the planned stream on YouTube.";
+      setYoutubeErrorDialog({ heading: "YouTube scheduling failed", eventTitle: stream.title, message, guidance: "The event was saved locally. After resolving the problem, use Schedule on YouTube to retry it." });
+      await refreshPlannedStreams();
+      setPlannedStreamsError(message);
     } finally {
       setPlanningStream(false);
     }
@@ -657,7 +760,9 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
       await api(`/api/video/planned-streams/${encodeURIComponent(stream.youtubeBroadcastId || stream.id)}`, { method: "DELETE" });
       await refreshPlannedStreams();
     } catch (error) {
-      setPlannedStreamsError(error instanceof Error ? error.message : "Could not delete this planned stream.");
+      const message = error instanceof Error ? error.message : "Could not delete this planned stream.";
+      setPlannedStreamsError(message);
+      setYoutubeErrorDialog({ heading: "Could not delete the planned stream", eventTitle: stream.title, message });
     } finally {
       setPlanningStream(false);
     }
@@ -747,7 +852,7 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
     setHistoryLoading(true);
     try {
       const result = await api<{ events?: RouteHistoryEvent[] }>(`/api/video/history?device=${encodeURIComponent(deviceId)}&site_id=${encodeURIComponent(siteId)}`);
-      setHistory([...(result.events ?? [])].reverse());
+      setHistory(visibleRoutingHistory(result.events ?? []).reverse());
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not load routing history.");
     } finally {
@@ -785,14 +890,46 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
     if (result) setPendingPresetAction(null);
   }
 
+  async function previewRoutingPreset(preset: Preset) {
+    if (!hub) return;
+    const requestId = ++presetPreviewRequest.current;
+    setPendingPresetAction({ kind: "recall", preset });
+    setPresetPreview(null);
+    setPresetPreviewError("");
+    setPresetPreviewLoading(true);
+    try {
+      const preview = await api<PresetPreview>("/api/video/videohub-presets", {
+        method: "POST",
+        body: JSON.stringify({ operation: "preview", device: hub.id, site_id: hub.site.id, id: preset.id }),
+      });
+      if (!Array.isArray(preview.changes) || !Array.isArray(preview.expected_routes) || !preview.revision) throw new Error("The Videohub did not return a complete preset preview.");
+      if (presetPreviewRequest.current === requestId) setPresetPreview(preview);
+    } catch (error) {
+      if (presetPreviewRequest.current === requestId) setPresetPreviewError(error instanceof Error ? error.message : "Could not preview the routing preset.");
+    } finally {
+      if (presetPreviewRequest.current === requestId) setPresetPreviewLoading(false);
+    }
+  }
+
   async function recallRoutingPreset(preset: Preset) {
-    if (!hub || !matrix?.routes) return;
-    const result = await send("videohub-presets", { operation: "recall", device: hub.id, site_id: hub.site.id, id: preset.id, revision: preset.revision, expected_routes: matrix.routes, confirmed: true }, "Routing preset recalled and verified.");
-    if (result) {
+    if (!hub || !presetPreview || presetPreview.changes.some((change) => change.locked)) return;
+    setBusy(true);
+    try {
+      await api("/api/video/videohub-presets", {
+        method: "POST",
+        body: JSON.stringify({ operation: "recall", device: hub.id, site_id: hub.site.id, id: preset.id, revision: presetPreview.revision, expected_routes: presetPreview.expected_routes, confirmed: true }),
+      });
+      await refresh();
+      setNotice("Routing preset recalled and verified.");
       setPresetsOpen(false);
       setPresetNameOpen(false);
       setPresetName("");
       setPendingPresetAction(null);
+    } catch (error) {
+      setPresetPreview(null);
+      setPresetPreviewError(error instanceof Error ? error.message : "Could not recall the routing preset.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -1176,10 +1313,26 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
         </div>
         <div className="video-planned-list-heading"><h3>Planned YouTube streams</h3>{plannedStreamsLoading && <small><RefreshCw size={12} className="video-refresh-spinning" /> {waitingForYoutubeStream ? "Waiting for the new stream…" : "Refreshing…"}</small>}</div>
         {plannedStreamsState?.streams.length ? <div className="video-planned-list">{plannedStreamsState.streams.map((stream) => <article className={`video-planned-row${stream.id === highlightedStreamId ? " video-planned-row-highlighted" : ""}`} key={stream.id}><div className="video-planned-main"><div><h4>{stream.title}</h4><p>{formatTimestamp(stream.startsAt)} · {stream.privacyStatus}</p></div><span className="video-state video-state-good">Planned in YouTube Studio</span>{stream.youtubeError && <small className="video-youtube-error">{stream.youtubeError}</small>}</div><div className="video-planned-actions"><a className="video-small-button" href={stream.studioUrl} target="_blank" rel="noreferrer">Control in Studio</a>{capabilities.canManageEncoders && <button type="button" className="video-small-button video-button-danger" disabled={planningStream} onClick={() => void deletePlannedStream(stream)}><Trash2 size={13} /> Delete</button>}</div></article>)}</div> : !plannedStreamsLoading && <Empty language={language} text={plannedStreamsState?.youtube.connected ? "No planned streams in YouTube Studio." : "Connect YouTube to view planned streams from Studio."} />}
+        {!!plannedStreamsState?.pendingStreams?.length && <>
+          <div className="video-planned-list-heading"><h3>Streams awaiting scheduling</h3></div>
+          <div className="video-planned-list">
+            {plannedStreamsState.pendingStreams.map((stream) => <article className={`video-planned-row${stream.id === highlightedStreamId ? " video-planned-row-highlighted" : ""}`} key={stream.id}>
+              <div className="video-planned-main">
+                <div><h4>{stream.title}</h4><p>{formatTimestamp(stream.startsAt)} · {stream.privacyStatus}</p></div>
+                <span className="video-state">{stream.youtubeStatus === "error" ? "Needs attention" : "Saved locally"}</span>
+                {stream.youtubeError && <small className="video-youtube-error" role="alert">{stream.youtubeError}</small>}
+              </div>
+              {capabilities.canManageEncoders && <div className="video-planned-actions">
+                <button type="button" className="video-small-button video-button-primary" disabled={planningStream || !plannedStreamsState.youtube.connected} onClick={() => void retryPlannedStream(stream)}><RefreshCw size={13} /> Schedule on YouTube</button>
+                <button type="button" className="video-small-button video-button-danger" disabled={planningStream} onClick={() => void deletePlannedStream(stream)}><Trash2 size={13} /> Delete</button>
+              </div>}
+            </article>)}
+          </div>
+        </>}
         {!capabilities.canManageEncoders && <p className="video-settings-help">Stream planning requires stream administrator access.</p>}
       </section>
       <section className="video-panel video-youtube-studio" aria-labelledby="video-youtube-studio-title">
-        <div className="video-panel-heading"><div><h2 id="video-youtube-studio-title">YouTube Studio</h2><p>Monitor active broadcasts or select a planned stream to preview and control it.</p></div><a className="video-small-button" href={youtubeStudioSelection?.studioUrl ?? "https://studio.youtube.com/"} target="_blank" rel="noreferrer">Open in Studio</a></div>
+        <div className="video-panel-heading"><div><h2 id="video-youtube-studio-title">YouTube Studio</h2><p>Monitor active broadcasts or select a planned stream to preview and control it.</p></div><div className="video-youtube-header-actions">{youtubeStudioSelection && <button type="button" className="video-small-button" onClick={() => void copyYoutubeWatchLink(youtubeStudioSelection.broadcastId)}><Copy size={13} /> {copiedYoutubeLink === youtubeStudioSelection.broadcastId ? "Link copied" : "Copy link"}</button>}<a className="video-small-button" href={youtubeStudioSelection?.studioUrl ?? "https://studio.youtube.com/"} target="_blank" rel="noreferrer">Open in Studio</a></div></div>
         {youtubeStudioError && <p className="video-youtube-error" role="alert">{youtubeStudioError}</p>}
         {!plannedStreamsState?.youtube.connected ? <Empty language={language} text="Connect YouTube to preview and control broadcasts." /> : youtubeStudioBroadcasts.length === 0 && youtubeStudioActiveBroadcasts.length === 0 && !youtubeStudioLoading && !youtubeStudioSelection ? <Empty language={language} text="No planned or active YouTube streams are available." /> : <>
           <div className="video-youtube-studio-toolbar">
@@ -1218,7 +1371,7 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
       <section className="video-panel video-youtube-past-streams" aria-labelledby="video-youtube-past-title">
         <div className="video-panel-heading"><div><h2 id="video-youtube-past-title">Past livestreams</h2><p>Recently completed broadcasts from the connected YouTube channel.</p></div><button type="button" className="video-small-button" disabled={!plannedStreamsState?.youtube.connected || youtubePastStreamsLoading} onClick={() => void refreshYoutubePastStreams()}><RefreshCw size={13} className={youtubePastStreamsLoading ? "video-refresh-spinning" : ""} /> Refresh</button></div>
         {youtubePastStreamsError && <p className="video-youtube-error" role="alert">{youtubePastStreamsError}</p>}
-        {youtubePastStreams.length ? <div className="video-youtube-past-list">{youtubePastStreams.map((stream) => <article className="video-youtube-past-row" key={stream.id}>{stream.thumbnailUrl ? <a className="video-youtube-past-thumbnail" href={stream.watchUrl} target="_blank" rel="noreferrer" aria-label={`Watch ${stream.title}`}><img src={stream.thumbnailUrl} alt="" loading="lazy" /></a> : <div className="video-youtube-past-thumbnail video-youtube-past-thumbnail-empty"><Video size={24} /></div>}<div className="video-youtube-past-content"><div className="video-youtube-past-main"><h3>{stream.title}</h3><p>{stream.endedAt ? `Ended ${formatTimestamp(stream.endedAt)}` : stream.startsAt ? formatTimestamp(stream.startsAt) : "Completed livestream"} · {stream.privacyStatus}</p><div className="video-youtube-past-stats"><span>{stream.viewCount == null ? "Views unavailable" : `${new Intl.NumberFormat().format(stream.viewCount)} views`}</span><span>{stream.likeCount == null ? "Likes unavailable" : `${new Intl.NumberFormat().format(stream.likeCount)} likes`}</span></div></div><div className="video-planned-actions"><a className="video-small-button" href={stream.watchUrl} target="_blank" rel="noreferrer">Watch</a><a className="video-small-button" href={stream.studioUrl} target="_blank" rel="noreferrer">Open in Studio</a></div></div></article>)}</div> : !youtubePastStreamsLoading && <Empty language={language} text={plannedStreamsState?.youtube.connected ? "No completed livestreams were found on this channel." : "Connect YouTube to view past livestreams."} />}
+        {youtubePastStreams.length ? <div className="video-youtube-past-list">{youtubePastStreams.map((stream) => <article className="video-youtube-past-row" key={stream.id}>{stream.thumbnailUrl ? <a className="video-youtube-past-thumbnail" href={stream.watchUrl} target="_blank" rel="noreferrer" aria-label={`Watch ${stream.title}`}><img src={stream.thumbnailUrl} alt="" loading="lazy" /></a> : <div className="video-youtube-past-thumbnail video-youtube-past-thumbnail-empty"><Video size={24} /></div>}<div className="video-youtube-past-content"><div className="video-youtube-past-main"><h3>{stream.title}</h3><p>{stream.endedAt ? `Ended ${formatTimestamp(stream.endedAt)}` : stream.startsAt ? formatTimestamp(stream.startsAt) : "Completed livestream"} · {stream.privacyStatus}</p><div className="video-youtube-past-stats"><span>{stream.viewCount == null ? "Views unavailable" : `${new Intl.NumberFormat().format(stream.viewCount)} views`}</span><span>{stream.likeCount == null ? "Likes unavailable" : `${new Intl.NumberFormat().format(stream.likeCount)} likes`}</span></div></div><div className="video-planned-actions"><button type="button" className="video-small-button" onClick={() => void copyYoutubeWatchLink(stream.id)}><Copy size={13} /> {copiedYoutubeLink === stream.id ? "Link copied" : "Copy link"}</button><a className="video-small-button" href={stream.watchUrl} target="_blank" rel="noreferrer">Watch</a><a className="video-small-button" href={stream.studioUrl} target="_blank" rel="noreferrer">Open in Studio</a></div></div></article>)}</div> : !youtubePastStreamsLoading && <Empty language={language} text={plannedStreamsState?.youtube.connected ? "No completed livestreams were found on this channel." : "Connect YouTube to view past livestreams."} />}
         {youtubePastStreamsNextPageToken && <div className="video-youtube-load-more"><button type="button" className="video-small-button" disabled={youtubePastStreamsLoadingMore} onClick={() => void loadMoreYoutubePastStreams()}><ChevronDown size={13} className={youtubePastStreamsLoadingMore ? "video-refresh-spinning" : ""} />{youtubePastStreamsLoadingMore ? "Loading…" : "Load more"}</button></div>}
       </section>
     </>}
@@ -1235,7 +1388,18 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
           {presetsOpen && <div className="video-preset-menu" id="video-routing-presets" role="dialog" aria-label="Routing presets">
             <div className="video-preset-menu-heading"><strong>Routing presets</strong>{!presetNameOpen && !pendingPresetAction && <button className="video-small-button" type="button" disabled={busy || !matrix?.connected || !capabilities.canManageRouting} onClick={() => { setPresetName(""); setPresetNameOpen(true); }}><Save size={12} /> Save current</button>}</div>
             {presetNameOpen && <form className="video-preset-name-form" onSubmit={(event) => void submitRoutingPreset(event)}><label htmlFor="video-preset-name">Preset name</label><div><input id="video-preset-name" autoFocus value={presetName} onChange={(event) => setPresetName(event.target.value)} maxLength={80} placeholder="e.g. Sunday service" required /><button className="video-small-button" type="submit" disabled={busy || !matrix?.connected || !capabilities.canManageRouting || !presetName.trim()}><Save size={12} /> Save</button><button className="video-small-button" type="button" disabled={busy} onClick={() => { setPresetNameOpen(false); setPresetName(""); }}>Cancel</button></div></form>}
-            {pendingPresetAction ? <div className="video-preset-confirm" role="alertdialog" aria-labelledby="video-preset-confirm-title"><strong id="video-preset-confirm-title">{pendingPresetAction.kind === "recall" ? "Recall this preset?" : "Delete this preset?"}</strong><p>{pendingPresetAction.kind === "recall" ? <>This will change the current router outputs to <b>{pendingPresetAction.preset.name}</b>.</> : <>This will remove <b>{pendingPresetAction.preset.name}</b>. Current routing will stay unchanged.</>}</p><div><button className="video-small-button" type="button" disabled={busy} onClick={() => setPendingPresetAction(null)}>Cancel</button><button className={`video-small-button ${pendingPresetAction.kind === "delete" ? "video-preset-delete" : ""}`} type="button" autoFocus disabled={busy} onClick={() => void (pendingPresetAction.kind === "recall" ? recallRoutingPreset(pendingPresetAction.preset) : deleteRoutingPreset(pendingPresetAction.preset))}>{pendingPresetAction.kind === "recall" ? <><Play size={12} /> Recall</> : <><Trash2 size={12} /> Delete</>}</button></div></div> : busy && presets.length === 0 ? <p className="video-preset-menu-empty">Loading presets…</p> : presets.length ? presets.map((preset) => <div className="video-preset-row" key={preset.id}><div className="video-preset-actions"><button type="button" className="video-small-button" disabled={busy || !hub || !matrix?.routes || !capabilities.canManageRouting} onClick={() => setPendingPresetAction({ kind: "recall", preset })}><Play size={12} /> Recall</button><button type="button" className="video-small-button video-preset-delete" disabled={busy || !capabilities.canAdminRouting} onClick={() => setPendingPresetAction({ kind: "delete", preset })} aria-label={`Delete preset ${preset.name}`} title={`Delete ${preset.name}`}><Trash2 size={12} /> Delete</button></div><span><strong>{preset.name}</strong><small>Saved routing preset</small></span></div>) : <p className="video-preset-menu-empty">No saved routing presets.</p>}
+            {pendingPresetAction ? <div className="video-preset-confirm" role="alertdialog" aria-labelledby="video-preset-confirm-title">
+              <strong id="video-preset-confirm-title">{pendingPresetAction.kind === "recall" ? "Review preset changes" : "Delete this preset?"}</strong>
+              <p>{pendingPresetAction.kind === "recall" ? <>Review the live routing changes before loading <b>{presetPreview?.name ?? pendingPresetAction.preset.name}</b>.</> : <>This will remove <b>{pendingPresetAction.preset.name}</b>. Current routing will stay unchanged.</>}</p>
+              {pendingPresetAction.kind === "recall" && <section className="video-preset-preview" aria-live="polite">
+                {presetPreviewLoading ? <p>Comparing this preset with the current Videohub routes…</p> : presetPreviewError ? <><p className="video-preset-preview-error" role="alert">{presetPreviewError}</p><button type="button" className="video-small-button" disabled={busy} onClick={() => void previewRoutingPreset(pendingPresetAction.preset)}><RefreshCw size={12} /> Review again</button></> : presetPreview ? <>
+                  <p>{presetPreview.changes.length ? `${presetPreview.changes.length} output${presetPreview.changes.length === 1 ? "" : "s"} will change.` : "This preset already matches the current routing. No routes will change."}</p>
+                  {presetPreview.changes.length > 0 && <ul>{presetPreview.changes.map((change) => <li key={change.output}><strong>{change.output_label}</strong><span>{change.from_label} → {change.to_label}</span>{change.locked && <em>Locked</em>}</li>)}</ul>}
+                  {presetPreview.changes.some((change) => change.locked) && <p className="video-preset-preview-error" role="alert">This preset changes locked outputs. Unlock them before loading the preset.</p>}
+                </> : null}
+              </section>}
+              <div><button className="video-small-button" type="button" disabled={busy} onClick={() => { setPendingPresetAction(null); setPresetPreview(null); setPresetPreviewError(""); }}>Cancel</button><button className={`video-small-button ${pendingPresetAction.kind === "delete" ? "video-preset-delete" : ""}`} type="button" autoFocus disabled={busy || pendingPresetAction.kind === "recall" && (presetPreviewLoading || !presetPreview || presetPreview.changes.some((change) => change.locked))} onClick={() => void (pendingPresetAction.kind === "recall" ? recallRoutingPreset(pendingPresetAction.preset) : deleteRoutingPreset(pendingPresetAction.preset))}>{pendingPresetAction.kind === "recall" ? <><Play size={12} /> Load preset</> : <><Trash2 size={12} /> Delete</>}</button></div>
+            </div> : busy && presets.length === 0 ? <p className="video-preset-menu-empty">Loading presets…</p> : presets.length ? presets.map((preset) => <div className="video-preset-row" key={preset.id}><div className="video-preset-actions"><button type="button" className="video-small-button" disabled={busy || !hub || !matrix?.routes || !capabilities.canManageRouting} onClick={() => void previewRoutingPreset(preset)}><Play size={12} /> Review</button><button type="button" className="video-small-button video-preset-delete" disabled={busy || !capabilities.canAdminRouting} onClick={() => { setPresetPreview(null); setPresetPreviewError(""); setPendingPresetAction({ kind: "delete", preset }); }} aria-label={`Delete preset ${preset.name}`} title={`Delete ${preset.name}`}><Trash2 size={12} /> Delete</button></div><span><strong>{preset.name}</strong><small>Saved routing preset</small></span></div>) : <p className="video-preset-menu-empty">No saved routing presets.</p>}
           </div>}
         </div></>}</div>
         {matrix?.connected && matrix.inputs && matrix.outputs && matrix.routes ? <div ref={matrixWrapRef} className="video-matrix-wrap" role="region" aria-label="Videohub crosspoint routing matrix" tabIndex={0}><table className="video-matrix"><thead><tr><th className="video-matrix-corner"><span>Inputs →</span><span>Outputs ↓</span></th>{matrix.inputs.map((label, inputIndex) => <th className="video-matrix-input" data-matrix-input-header={inputIndex} scope="col" key={`${inputIndex}-${label}`}><div title={label}><span>{label}</span></div><small>{inputIndex + 1}</small></th>)}</tr></thead><tbody>{matrix.outputs.map((label, outputIndex) => { const locked = matrix.locks?.[outputIndex] !== "U"; return <tr data-matrix-output={outputIndex} key={`${outputIndex}-${label}`}><th className="video-matrix-output" data-matrix-output-header={outputIndex} scope="row"><small>{outputIndex + 1}</small><span title={label}>{label}</span>{locked && <LockKeyhole className="video-matrix-lock" size={11} aria-label="Output locked" />}</th>{matrix.inputs?.map((inputLabel, inputIndex) => { const active = matrix.routes?.[outputIndex] === inputIndex; return <td className={`video-matrix-crosspoint${active ? " video-matrix-crosspoint-active" : ""}`} data-matrix-input={inputIndex} data-matrix-output={outputIndex} key={`${outputIndex}-${inputIndex}`}><button type="button" className={active ? "video-crosspoint video-crosspoint-active" : "video-crosspoint"} data-matrix-input={inputIndex} data-matrix-output={outputIndex} aria-label={`Route output ${outputIndex + 1}, ${label}, to input ${inputIndex + 1}, ${inputLabel}${active ? "; current route" : ""}${locked ? "; locked" : ""}`} aria-pressed={active} title={`${label} ← ${inputLabel}${active ? " · current route" : ""}${locked ? " · locked" : ""}`} disabled={busy || locked || active || !capabilities.canManageRouting} onClick={() => void changeRoute(outputIndex, inputIndex)}><span /></button></td>; })}</tr>; })}</tbody></table></div> : <Empty language={language} text={matrix?.error ?? "Waiting for a Videohub connection."} />}
@@ -1276,7 +1440,7 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
               {changes.length ? <ul className="video-timeline-changes">{changes.slice(0, 3).map((change, changeIndex) => {
                 const outputName = entry.state?.outputs?.[change.output] ?? `Output ${change.output + 1}`;
                 return <li key={`${change.output}-${changeIndex}`}><strong>{outputName}</strong><span>{sourceName(change.before)} <span aria-hidden="true">→</span> {sourceName(change.after)}</span></li>;
-              })}{changes.length > 3 && <li className="video-timeline-more">+ {changes.length - 3} more route changes</li>}</ul> : details.length ? <ul className="video-timeline-changes">{details.slice(0, 3).map((detail, detailIndex) => <li key={`${detail.field}-${detail.index}-${detailIndex}`}><strong>{detailLabel(detail)}</strong><span>{detailValue(detail, detail.before)} <span aria-hidden="true">→</span> {detailValue(detail, detail.after)}</span></li>)}{details.length > 3 && <li className="video-timeline-more">+ {details.length - 3} more updates</li>}</ul> : <p className="video-timeline-summary">Initial router snapshot</p>}
+              })}{changes.length > 3 && <li className="video-timeline-more">+ {changes.length - 3} more route changes</li>}</ul> : details.length ? <ul className="video-timeline-changes">{details.slice(0, 3).map((detail, detailIndex) => <li key={`${detail.field}-${detail.index}-${detailIndex}`}><strong>{detailLabel(detail)}</strong><span>{detailValue(detail, detail.before)} <span aria-hidden="true">→</span> {detailValue(detail, detail.after)}</span></li>)}{details.length > 3 && <li className="video-timeline-more">+ {details.length - 3} more updates</li>}</ul> : <p className="video-timeline-summary">{entry.kind === "baseline" ? "Router state differs from the previous observation." : "Initial router snapshot"}</p>}
               <p className="video-timeline-actor">{String(changes[0]?.user ?? details[0]?.user ?? entry.user ?? "External change")}</p>
             </article>;
           })}
@@ -1396,6 +1560,26 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
         </form>}
       </section>
     </div>}
+
+    {youtubeErrorDialog && <dialog
+      ref={youtubeErrorDialogRef}
+      className={`video-settings-modal video-youtube-error-dialog${youtubeErrorDialog.warning ? " video-youtube-error-dialog-warning" : ""}`}
+      role="alertdialog"
+      aria-labelledby="video-youtube-error-title"
+      aria-describedby="video-youtube-error-message"
+      onClose={() => setYoutubeErrorDialog(null)}
+    >
+      <header className="video-settings-modal-heading">
+        <div className="video-youtube-error-dialog-heading">
+          <AlertTriangle size={24} aria-hidden="true" />
+          <div><h2 id="video-youtube-error-title">{youtubeErrorDialog.heading}</h2>{youtubeErrorDialog.eventTitle && <p>{youtubeErrorDialog.eventTitle}</p>}</div>
+        </div>
+        <button type="button" className="video-settings-close" aria-label="Close" onClick={dismissYoutubeError}>×</button>
+      </header>
+      <p className="video-youtube-error-dialog-detail" id="video-youtube-error-message">{youtubeErrorDialog.message}</p>
+      {youtubeErrorDialog.guidance && <p className="video-youtube-error-dialog-guidance">{youtubeErrorDialog.guidance}</p>}
+      <div className="video-settings-actions"><button type="button" className="video-small-button video-button-primary" autoFocus onClick={dismissYoutubeError}>OK</button></div>
+    </dialog>}
 
   </section></ModuleTranslationHost>;
 }
