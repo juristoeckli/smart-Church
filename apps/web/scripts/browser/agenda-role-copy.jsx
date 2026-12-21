@@ -42,7 +42,15 @@ async function test() {
   choose(await waitFor(() => document.querySelector(".service-agenda-copy select")), "source");
   choose(await waitFor(() => document.querySelector(".agenda-role-mapping select")), "Audio");
   await waitFor(() => document.querySelector(".agenda-role-mapping summary").textContent.includes("1/2"));
-  choose(document.querySelectorAll(".agenda-role-mapping select")[1], "BILD");
+  (await waitFor(() => button("Keep unmatched roles for review (1)"))).click();
+  await waitFor(() => document.querySelector(".agenda-role-mapping summary").textContent.includes("2/2"));
+  const links = [...document.querySelectorAll(".agenda-role-mapping select")];
+  if (links.map(el => el.value).join() !== "Audio,BILD" || button("Keep unmatched roles for review")) {
+    throw new Error("Bulk review must preserve manual links and deduplicate missing names");
+  }
+  choose(links[1], "");
+  await waitFor(() => button("Keep unmatched roles for review (1)"));
+  choose(links[1], "BILD");
   await waitFor(() => document.querySelector(".agenda-role-mapping summary").textContent.includes("2/2"));
   (await waitFor(() => button("Replace draft agenda"))).click();
   const add = await waitFor(() => button("Add vacant position"));

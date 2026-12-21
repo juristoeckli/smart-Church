@@ -86,6 +86,7 @@ function EventAgendaMapping({ source, targets, draft, onCopy, from, to }: {
     .map(item => effectiveServicePlanRoles(item));
   const roles = new Map(sourceRoles.flat().map(name => [roleKey(name), name]));
   const matches = new Map(targets.map(name => [roleKey(name), name]));
+  const unmatched = [...roles].filter(([key, name]) => !matches.has(key) && !mapping.has(key) && name.length <= 80);
   const items = source.flatMap(original => {
     const [item] = copiedEventAgenda([original]);
     if (!item) return [];
@@ -111,6 +112,11 @@ function EventAgendaMapping({ source, targets, draft, onCopy, from, to }: {
           }
           setMapping(next);
         }}>{match}</button>
+      {unmatched.length > 0 && <button type="button" className="button button-quiet"
+        onClick={() => setMapping(new Map([...mapping, ...unmatched]))}>
+        {({ en: "Keep unmatched roles for review", de: "Nicht zugeordnete Dienste zur Prüfung behalten",
+          fr: "Conserver les rôles sans correspondance pour vérification", it: "Mantieni i ruoli senza corrispondenza per la verifica" })[getActiveLanguage()]} ({unmatched.length})
+      </button>}
       <button type="button" className="button button-quiet" disabled={!mapping.size} onClick={() => setMapping(new Map())}>{clear}</button>
       {[...roles].map(([key, name]) => <label key={key}>
         <span data-no-translate>{name}</span>
