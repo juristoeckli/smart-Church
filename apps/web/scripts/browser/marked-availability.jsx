@@ -385,7 +385,8 @@ async function check() {
   await until(() => short.checked && long.disabled);
   const series = Array.from({ length: 42 }, (_, i) => ({ ...dates[0], id: "series-" + i,
     eventDate: new Date(Date.UTC(2028, 0, i + 1)).toISOString().slice(0, 10) })).reverse();
-  const renderSeries = items => root.render(<MultiEventStaffing key="batches" qualifications={[]} schedule={items} markedEvents={items}
+  let changedTarget;
+  const renderSeries = items => root.render(<MultiEventStaffing key="batches" onOpenSlot={(event, index) => { changedTarget = [event, index]; }} qualifications={[]} schedule={items} markedEvents={items}
     eventIds={series.map(item => item.id)} roles={[{ id: "audio", name: "Audio" }]}
     groups={[]} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example" }]} departmentId="site" csrfToken="test" t={key => key} />);
   renderSeries(series);
@@ -438,15 +439,25 @@ async function check() {
   renderSeries(series.map(item => item.id === "series-1" ? { ...item, rosterRevision: "excluded" } : item));
   await delay(30);
   if (!planner.querySelector("tbody")) throw Error("Excluded date invalidated preview");
-  renderSeries(series.map(item => item.id === "series-41" ? { ...item, rosterRevision: "changed" } : item));
+  const moved = { ...series[0], room: "Studio B" };
+  renderSeries(series.map(item => item.id === "series-41" ? moved : item));
   await until(() => planner.querySelector(".staffing-roster-changed"));
   if (planner.querySelector("tbody") || planner.querySelector("button.button-primary")) throw Error("Stale assignment still actionable");
+  const changedPanel = planner.querySelector(".staffing-roster-changed");
+  if (changedPanel.querySelectorAll("li").length !== 1 || !changedPanel.textContent.includes("Studio B"))
+    throw Error("Changed room not shown");
+  const currentSlot = [...changedPanel.querySelectorAll("button")].find(button => button.textContent.includes("Audio #3"));
+  currentSlot.click();
+  if (changedTarget?.[0] !== moved || changedTarget[1] !== 2) throw Error("Wrong refreshed duty");
   await previewBatch(["series-41"]);
   if (planner.querySelector(".staffing-roster-changed")) throw Error("New preview still stale");
   planner.querySelector("form").requestSubmit();
   await until(() => releasePreview);
-  renderSeries(series.map(item => item.id === "series-41" ? { ...item, rosterRevision: "changed", startTime: "23:59" } : item));
+  renderSeries(series.map(item => item.id === "series-41" ? { ...moved, rosterRevision: "changed", positions: [{ name: "Video", staffingRoleId: "video" }, audio] } : item));
   await until(() => planner.querySelector(".staffing-roster-changed"));
+  const refreshedLinks = planner.querySelectorAll(".staffing-roster-changed button");
+  if (refreshedLinks.length !== 1 || !refreshedLinks[0].textContent.includes("Audio #2"))
+    throw Error("Roster refresh exposed an unrelated role");
   releasePreview();
   await until(() => !planner.querySelector('button[type="submit"]').disabled);
   if (planner.querySelector("tbody") || !planner.querySelector(".staffing-roster-changed"))

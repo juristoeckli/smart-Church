@@ -440,13 +440,14 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
   // Scope the preview to the reviewed events, even if a refresh arrives during the request.
   const rosterStamp = (event: ServiceEvent) => JSON.stringify([
     departmentId, event.rosterRevision, event.eventDate, event.startTime, event.endTime,
-    event.isAllDay, event.title, event.location, event.cancelledAt, event.importedFrom, event.positions,
+    event.isAllDay, event.title, event.location, event.room, event.cancelledAt, event.importedFrom, event.positions,
   ]);
   const currentEvents = new Map(dates.map(event => [event.id, event]));
-  const rosterChanged = savedReview && [...savedReview.roster].some(([id, stamp]) => {
+  const changedDates = [...(savedReview?.roster ?? [])].filter(([id, stamp]) => {
     const event = currentEvents.get(id);
     return !event || rosterStamp(event) !== stamp;
   });
+  const rosterChanged = changedDates.length > 0;
   const review = rosterChanged ? undefined : savedReview;
   const previewRows = review?.result.rows.filter(row => included.includes(row.eventId)) ?? [];
   const conflicts = new Map<string, ReturnType<typeof conflictingVolunteerSlots>>();
@@ -811,12 +812,29 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
             }}>{restore}</button>
         </li>)}</ul>
       </details>}
-      {rosterChanged && <p role="status" className="staffing-roster-changed">{({
+      {rosterChanged && <div className="staffing-roster-changed"><p role="status">{({
         en: "The roster changed. Preview the assignments again.",
         de: "Der Dienstplan hat sich geändert. Bitte die Vorschau erneut öffnen.",
         fr: "Le planning a changé. Relancez l’aperçu des affectations.",
         it: "Il piano è cambiato. Verifica di nuovo l’anteprima delle assegnazioni.",
-      })[getActiveLanguage()]}</p>}
+      })[getActiveLanguage()]} ({changedDates.length})</p>
+        <ul>{changedDates.map(([id]) => {
+          const event = currentEvents.get(id);
+          if (!event) return <li key={id}>{({
+            en: "An event is no longer available.", de: "Ein Anlass ist nicht mehr verfügbar.",
+            fr: "Un événement n’est plus disponible.", it: "Un evento non è più disponibile.",
+          })[getActiveLanguage()]}</li>;
+          return <li key={id}>
+            <span data-no-translate>{event.title} · {eventDetails({ ...event, allDay: event.isAllDay })}</span>
+            {!event.cancelledAt && event.positions?.map((slot, index) =>
+              slot.staffingRoleId?.toLowerCase() === staffingRoleId.toLowerCase() && slot.name.trim()
+                ? <div key={index}><button type="button" className="staffing-person-link" data-no-translate
+                    onClick={() => onOpenSlot(event, index)}>
+                    {[slot.category, slot.name + " #" + (index + 1)].filter(Boolean).join(" · ")}
+                  </button></div> : null)}
+          </li>;
+        })}</ul>
+      </div>}
       {review && <>
         {review.key === key && !filteredReview && <ProjectedWorkload schedule={schedule} rows={previewRows} contactId={contactId} />}
         {review.key === key && canReview && !filteredReview && replacements.length > 0 &&
