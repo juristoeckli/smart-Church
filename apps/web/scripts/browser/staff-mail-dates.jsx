@@ -440,6 +440,31 @@ async function check() {
     if (scoped.length !== 1 || scoped[0].name !== role || scoped[0].index !== (role === "Audio" ? 0 : 1) ||
         scoped[0].expectedResponse !== (role === "Audio" ? "accepted" : undefined)) throw Error("Wrong same-date role selection " + role);
   }
+  const revised = { ...confirmed, positions: confirmed.positions.map((role,index) => index === 1 ? {...role,name:"Piano"} : role) };
+  root.render(<ServiceStaffEmail key="mixed" event={revised} events={[revised]} contacts={contacts}
+    dutyScope="mixed" initialEventIds={["Second"]} rosterMatches={(_, item, index) => index < 2}
+    departmentId="site" csrfToken="" />);
+  await tick();
+  const revisedSlot = document.querySelector('.event-staff-email-review input[aria-label*="Piano"]');
+  if (!revisedSlot || revisedSlot.checked || !button("Selection reviewed") ||
+      !document.querySelector('button[type="submit"]').disabled || button("Queue email"))
+    throw Error("Changed role silently expanded the selection");
+  button("Selection reviewed").click();
+  await tick();
+  document.querySelector('button[type="submit"]').click();
+  await tick();
+  const revisedDuties = requests.at(-1).eventStaff.pendingDuties;
+  if (revisedDuties.length !== 1 || revisedDuties[0].name !== "Audio" || !button("Queue email"))
+    throw Error("Review did not retain the unchanged duty");
+  const unanswered = {...revised, positions: revised.positions.map((role,index) => index === 0
+    ? {...role,responseStatus:"pending",sourceResponseStatus:"pending"} : role)};
+  root.render(<ServiceStaffEmail key="mixed" event={unanswered} events={[unanswered]} contacts={contacts}
+    dutyScope="mixed" initialEventIds={["Second"]} rosterMatches={(_, item, index) => index < 2}
+    departmentId="site" csrfToken="" />);
+  await tick();
+  if (!button("Selection reviewed") || button("Queue email") ||
+      !document.querySelector('.event-staff-email-review input[aria-label*="Audio"]').checked)
+    throw Error("Changed response failed to require review or dropped the existing slot");
   const duplicate = { ...events[1], positions: [...events[1].positions, { name: "Band", contactId: "Lee" }] };
   root.render(<ServiceStaffEmail key="separate" event={duplicate} events={[duplicate, events[0]]} contacts={contacts}
     pendingOnly initialEventIds={["Second", "First"]} rosterMatches={position => position.contactId === "Lee"}

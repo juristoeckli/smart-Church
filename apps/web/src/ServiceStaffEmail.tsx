@@ -1,5 +1,5 @@
 import { duplicateVolunteerLabels } from "./ServiceVolunteerOptions";
-import { type Ref, useImperativeHandle, useEffect, useMemo, useRef, useState } from "react";
+import { type Ref, useImperativeHandle, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { getActiveLanguage, translate } from "./i18n";
 import { csvCell } from "./service-exports";
@@ -200,7 +200,8 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   const [removedEvents, setRemovedEvents] = useState<Set<string>>(() => new Set());
   const lostEvents = selectedEventIds.filter(id => !selectedEvents.some(item => item.id === id));
   const [removedDates, setRemovedDates] = useState(false);
-  const reviewRoster = removedDates || removedRecipients.size > 0 || lostRecipients.length > 0 ||
+  const [changedDuties, setChangedDuties] = useState(false);
+  const reviewRoster = changedDuties || removedDates || removedRecipients.size > 0 || lostRecipients.length > 0 ||
     removedEvents.size > 0 || lostEvents.length > 0;
   useEffect(() => {
     if (!lostEvents.length) return;
@@ -272,6 +273,34 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     entries.push(slot);
     pendingByDate.set(key, entries);
   }
+  // Compare assignments only on dates retained in the same draft. Opening a
+  // reminder or selecting another date explicitly starts a new selection.
+  const previousDuties = useRef(new Map<string, Map<string, string>>());
+  useLayoutEffect(() => {
+    const current = new Map<string, Map<string, string>>();
+    const added: string[] = [];
+    let changed = false;
+    if (scopedDuties && !reminder) for (const [id, dates] of eventChoices) {
+      for (const date of dates) {
+        const key = dateKey(id, date);
+        const prior = previousDuties.current.get(key);
+        const slots = new Map<string, string>();
+        for (const slot of pendingByDate.get(key) ?? []) {
+          const identity = slotKey(slot.event, slot.index);
+          slots.set(identity, slot.response);
+          if (prior && !prior.has(identity)) added.push(identity);
+          if (prior && prior.get(identity) !== slot.response) changed = true;
+        }
+        if (prior && prior.size !== slots.size) changed = true;
+        current.set(key, slots);
+      }
+    }
+    previousDuties.current = current;
+    if (!changed) return;
+    if (added.length) setExcludedSlots(previous => new Set([...previous, ...added]));
+    setChangedDuties(true);
+    setPreview(undefined);
+  });
   const included = (slot: typeof assignments[number]) => !excludedSlots.has(slotKey(slot.event, slot.index));
   const canNarrowDuties = scopedDuties && assignments.some(slot =>
     matchingDates.get(slot.contactId)?.has(slot.event.id) &&
@@ -949,7 +978,13 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
           setIncludeSongList(change.currentTarget.checked); setPreview(undefined);
         }} /> {translate("events.staffMailIncludeSongList")}</label>
       </fieldset>
-      {(removedDates || removedRecipients.size > 0 || removedEvents.size > 0) && <div className="staff-email-removed" role="alert">
+      {(changedDuties || removedDates || removedRecipients.size > 0 || removedEvents.size > 0) && <div className="staff-email-removed" role="alert">
+        {changedDuties && <p>{{
+          en: "Duties or responses changed. Review the selected duties. New or moved positions are unchecked.",
+          de: "Dienste oder Antworten wurden geändert. Prüfe die Auswahl. Neue oder verschobene Dienste sind nicht ausgewählt.",
+          fr: "Les services ou réponses ont changé. Vérifiez la sélection. Les postes nouveaux ou déplacés sont décochés.",
+          it: "Incarichi o risposte modificati. Controlla la selezione. I posti nuovi o spostati sono deselezionati."
+        }[getActiveLanguage()]}</p>}
         {removedDates && <p>{({
           en: "Some volunteers are no longer assigned on selected dates. Review their remaining dates.",
           de: "Einige Freiwillige sind an ausgewählten Terminen nicht mehr eingeteilt. Prüfe ihre übrigen Termine.",
@@ -969,7 +1004,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
           it: "Gli incarichi sono cambiati. I destinatari senza incarico sono stati rimossi. Verifica la selezione."
         })[getActiveLanguage()]} ({removedRecipients.size})</p>}
         <button type="button" className="button button-secondary" disabled={busy}
-          onClick={() => { setRemovedRecipients(new Set()); setRemovedEvents(new Set()); setRemovedDates(false); }}>
+          onClick={() => { setRemovedRecipients(new Set()); setRemovedEvents(new Set()); setRemovedDates(false); setChangedDuties(false); }}>
           {{en:"Selection reviewed", de:"Auswahl geprüft", fr:"Sélection vérifiée", it:"Selezione verificata"}[getActiveLanguage()]}
         </button>
       </div>}
