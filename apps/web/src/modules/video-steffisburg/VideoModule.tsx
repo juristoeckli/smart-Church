@@ -57,10 +57,11 @@ type XmlPreflight = { filename?: string; services?: string[]; replaces_existing?
 type PlannedEvent = { id: string; title: string; eventDate: string; startTime: string; endTime?: string; speaker: string; theme: string; source: string; startsAt: string; isCurrent: boolean; relation?: "previous" | "following" | "anchor" | "current" };
 type YoutubePlaylist = { id: string; title: string };
 type PlannedStream = { id: string; eventId?: string | null; title: string; description: string; speaker: string; theme: string; startsAt: string; privacyStatus: "private" | "unlisted" | "public"; youtubeBroadcastId?: string | null; youtubeStatus: "local" | "scheduled" | "error" | "recorded_unlisted"; youtubeError?: string | null; youtubePlaylistId?: string | null; youtubePlaylistTitle?: string | null; studioUrl: string };
-type PlannedStreamsState = { nextEvent: PlannedEvent | null; adjacentEvents: PlannedEvent[]; streams: PlannedStream[]; pendingStreams?: PlannedStream[]; playlists: YoutubePlaylist[]; youtube: { configured: boolean; connected: boolean; needsReconnect?: boolean; channelTitle?: string } };
+type PlannedStreamsState = { nextEvent: PlannedEvent | null; adjacentEvents: PlannedEvent[]; streams: PlannedStream[]; playlists: YoutubePlaylist[]; youtube: { configured: boolean; connected: boolean; needsReconnect?: boolean; channelTitle?: string } };
 type YoutubeStudioBroadcast = { id: string; title: string; startsAt: string | null; status: string; privacyStatus: "private" | "unlisted" | "public"; previewUrl: string | null; studioUrl: string };
 type YoutubeStudioSelection = YoutubeStudioBroadcast & {
   broadcastId: string;
+  liveChatAvailable?: boolean;
   streamStatus: string;
   streamQuality: { status: string | null; issues: Array<{ type: string; severity: string; reason: string; description: string }> };
   concurrentViewers: number | null;
@@ -70,6 +71,29 @@ type YoutubePastStream = { id: string; title: string; startsAt: string | null; e
 type YoutubePastStreamsPage = { streams: YoutubePastStream[]; nextPageToken?: string | null };
 type StreamWizard = { step: "choose" | "settings"; service: PlannedEvent; streamId: string | null; title: string; speaker: string; theme: string; startsAt: string; privacyStatus: "private" | "unlisted" | "public"; playlistId: string };
 type YoutubeErrorDialog = { heading: string; message: string; eventTitle?: string; guidance?: string; warning?: boolean };
+
+function YoutubeLiveChat({ broadcast }: { broadcast: YoutubeStudioSelection }) {
+  const available = broadcast.liveChatAvailable && !["complete", "revoked"].includes(broadcast.status);
+  const chatUrl = new URL("https://www.youtube.com/live_chat");
+  chatUrl.searchParams.set("v", broadcast.broadcastId);
+  chatUrl.searchParams.set("embed_domain", window.location.hostname);
+  const popoutUrl = new URL("https://www.youtube.com/live_chat");
+  popoutUrl.searchParams.set("v", broadcast.broadcastId);
+  popoutUrl.searchParams.set("is_popout", "1");
+  return <section className="video-youtube-live-chat" aria-label="YouTube live chat">
+    <div className="video-youtube-live-chat-heading">
+      <h3>Live chat</h3>
+      {available && <a className="video-small-button" href={popoutUrl.toString()} target="_blank" rel="noopener noreferrer">Open chat on YouTube</a>}
+    </div>
+    {available ? <iframe
+      key={broadcast.broadcastId}
+      src={chatUrl.toString()}
+      title="YouTube live chat"
+      referrerPolicy="strict-origin-when-cross-origin"
+    /> : <p>Live chat is unavailable for this broadcast.</p>}
+  </section>;
+}
+
 function eventSourceLabel(source: string) {
   if (!source || source.toLowerCase() === "local") return "Local";
   if (source.toLowerCase() === "churchtools") return "ChurchTools";
@@ -158,6 +182,7 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
   const [youtubeStudioActiveBroadcasts, setYoutubeStudioActiveBroadcasts] = useState<YoutubeStudioBroadcast[]>([]);
   const [youtubeStudioBroadcastId, setYoutubeStudioBroadcastId] = useState("");
   const [youtubeStudioSelection, setYoutubeStudioSelection] = useState<YoutubeStudioSelection | null>(null);
+  const selectedYoutubeBroadcast = youtubeStudioSelection?.broadcastId === youtubeStudioBroadcastId ? youtubeStudioSelection : null;
   const [youtubeStudioLoading, setYoutubeStudioLoading] = useState(false);
   const [youtubeStudioActionBusy, setYoutubeStudioActionBusy] = useState(false);
   const [youtubeStudioError, setYoutubeStudioError] = useState("");
@@ -646,6 +671,12 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
       setYoutubeErrorDialog({ heading: "Invalid stream settings", message, eventTitle: streamWizard.title });
       return;
     }
+    if (!streamWizard.streamId && startsAt.getTime() <= Date.now()) {
+      const message = "The YouTube broadcast start time must be in the future.";
+      setStreamWizardError(message);
+      setYoutubeErrorDialog({ heading: "Invalid stream settings", message, eventTitle: streamWizard.title });
+      return;
+    }
     setPlanningStream(true);
     setStreamWizardError("");
     const body = JSON.stringify({
@@ -655,18 +686,20 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
       ...(!streamWizard.streamId ? { eventId: streamWizard.service.id } : {}),
     });
     try {
-      const saved = await api<{ id?: string; youtube_broadcast_id?: string | null; youtube_status?: string; youtube_error?: string }>(streamWizard.streamId ? `/api/video/planned-streams/${encodeURIComponent(streamWizard.streamId)}` : "/api/video/planned-streams", {
+      const saved = await api<{ id?: string; youtube_broadcast_id?: string | null; youtube_status?: string; youtube_error?: string; youtube_warning?: string }>(streamWizard.streamId ? `/api/video/planned-streams/${encodeURIComponent(streamWizard.streamId)}` : "/api/video/planned-streams", {
         method: streamWizard.streamId ? "PUT" : "POST", body,
       });
       const wasExisting = Boolean(streamWizard.streamId);
-      if (saved.youtube_status === "error") {
+      if (!wasExisting && (saved.youtube_status !== "scheduled" || !saved.youtube_broadcast_id)) {
+        throw new Error(saved.youtube_error || "YouTube could not schedule the event. Check the YouTube connection.");
+      }
+      if (saved.youtube_warning) {
         setStreamWizard(null);
         setNextServiceCollapsed(true);
         setHighlightedStreamId(saved.id ?? streamWizard.streamId ?? "");
         setYoutubeErrorDialog({
-          heading: "YouTube scheduling failed", eventTitle: streamWizard.title,
-          message: saved.youtube_error || "YouTube could not schedule the event.",
-          guidance: "The event was saved locally. After resolving the problem, use Schedule on YouTube to retry it.",
+          heading: "YouTube event created", eventTitle: streamWizard.title,
+          message: saved.youtube_warning, warning: true,
         });
         await refreshPlannedStreams();
         return;
@@ -679,15 +712,13 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
       setHighlightedStreamId(saved.id ?? streamWizard.streamId ?? "");
       if (!broadcastFound) {
         setYoutubeErrorDialog({ heading: "Waiting for YouTube to list the event", eventTitle: streamWizard.title, message: "YouTube accepted the new broadcast, but it has not appeared in the planned streams list yet.", guidance: "Use Sync YouTube to refresh the list.", warning: true });
-      } else if (saved.youtube_status === "local" && !wasExisting) {
-        setYoutubeErrorDialog({ heading: "YouTube connection required", eventTitle: streamWizard.title, message: "The event was saved locally. Connect YouTube to schedule it on the channel.", guidance: "After connecting, use Schedule on YouTube to retry it.", warning: true });
       } else {
         setNotice(wasExisting ? "The planned stream settings were saved." : "The stream was created and scheduled on YouTube.");
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : "Could not save the planned stream.";
       setStreamWizardError(message);
-      setYoutubeErrorDialog({ heading: "Could not save the planned stream", eventTitle: streamWizard.title, message, guidance: "The stream settings are still open. Review the error and try again." });
+      setYoutubeErrorDialog({ heading: streamWizard.streamId ? "Could not save the planned stream" : "YouTube scheduling failed", eventTitle: streamWizard.title, message, guidance: "The stream settings are still open. Review the error and try again." });
     } finally {
       setPlanningStream(false);
     }
@@ -729,24 +760,6 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
       const message = error instanceof Error ? error.message : "Could not sync planned streams from YouTube.";
       setPlannedStreamsError(message);
       setYoutubeErrorDialog({ heading: "YouTube broadcast sync failed", message });
-    } finally {
-      setPlanningStream(false);
-    }
-  }
-
-  async function retryPlannedStream(stream: PlannedStream) {
-    setPlanningStream(true);
-    setPlannedStreamsError("");
-    try {
-      const result = await api<{ youtubeBroadcastId: string }>(`/api/video/planned-streams/${encodeURIComponent(stream.id)}/sync`, { method: "POST", body: "{}" });
-      const found = await refreshPlannedStreamsUntilFound(result.youtubeBroadcastId);
-      if (found) setNotice("The stream was created and scheduled on YouTube.");
-      else setYoutubeErrorDialog({ heading: "Waiting for YouTube to list the event", eventTitle: stream.title, message: "YouTube accepted the new broadcast, but it has not appeared in the planned streams list yet.", guidance: "Use Sync YouTube to refresh the list.", warning: true });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not schedule the planned stream on YouTube.";
-      setYoutubeErrorDialog({ heading: "YouTube scheduling failed", eventTitle: stream.title, message, guidance: "The event was saved locally. After resolving the problem, use Schedule on YouTube to retry it." });
-      await refreshPlannedStreams();
-      setPlannedStreamsError(message);
     } finally {
       setPlanningStream(false);
     }
@@ -1313,26 +1326,10 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
         </div>
         <div className="video-planned-list-heading"><h3>Planned YouTube streams</h3>{plannedStreamsLoading && <small><RefreshCw size={12} className="video-refresh-spinning" /> {waitingForYoutubeStream ? "Waiting for the new stream…" : "Refreshing…"}</small>}</div>
         {plannedStreamsState?.streams.length ? <div className="video-planned-list">{plannedStreamsState.streams.map((stream) => <article className={`video-planned-row${stream.id === highlightedStreamId ? " video-planned-row-highlighted" : ""}`} key={stream.id}><div className="video-planned-main"><div><h4>{stream.title}</h4><p>{formatTimestamp(stream.startsAt)} · {stream.privacyStatus}</p></div><span className="video-state video-state-good">Planned in YouTube Studio</span>{stream.youtubeError && <small className="video-youtube-error">{stream.youtubeError}</small>}</div><div className="video-planned-actions"><a className="video-small-button" href={stream.studioUrl} target="_blank" rel="noreferrer">Control in Studio</a>{capabilities.canManageEncoders && <button type="button" className="video-small-button video-button-danger" disabled={planningStream} onClick={() => void deletePlannedStream(stream)}><Trash2 size={13} /> Delete</button>}</div></article>)}</div> : !plannedStreamsLoading && <Empty language={language} text={plannedStreamsState?.youtube.connected ? "No planned streams in YouTube Studio." : "Connect YouTube to view planned streams from Studio."} />}
-        {!!plannedStreamsState?.pendingStreams?.length && <>
-          <div className="video-planned-list-heading"><h3>Streams awaiting scheduling</h3></div>
-          <div className="video-planned-list">
-            {plannedStreamsState.pendingStreams.map((stream) => <article className={`video-planned-row${stream.id === highlightedStreamId ? " video-planned-row-highlighted" : ""}`} key={stream.id}>
-              <div className="video-planned-main">
-                <div><h4>{stream.title}</h4><p>{formatTimestamp(stream.startsAt)} · {stream.privacyStatus}</p></div>
-                <span className="video-state">{stream.youtubeStatus === "error" ? "Needs attention" : "Saved locally"}</span>
-                {stream.youtubeError && <small className="video-youtube-error" role="alert">{stream.youtubeError}</small>}
-              </div>
-              {capabilities.canManageEncoders && <div className="video-planned-actions">
-                <button type="button" className="video-small-button video-button-primary" disabled={planningStream || !plannedStreamsState.youtube.connected} onClick={() => void retryPlannedStream(stream)}><RefreshCw size={13} /> Schedule on YouTube</button>
-                <button type="button" className="video-small-button video-button-danger" disabled={planningStream} onClick={() => void deletePlannedStream(stream)}><Trash2 size={13} /> Delete</button>
-              </div>}
-            </article>)}
-          </div>
-        </>}
         {!capabilities.canManageEncoders && <p className="video-settings-help">Stream planning requires stream administrator access.</p>}
       </section>
       <section className="video-panel video-youtube-studio" aria-labelledby="video-youtube-studio-title">
-        <div className="video-panel-heading"><div><h2 id="video-youtube-studio-title">YouTube Studio</h2><p>Monitor active broadcasts or select a planned stream to preview and control it.</p></div><div className="video-youtube-header-actions">{youtubeStudioSelection && <button type="button" className="video-small-button" onClick={() => void copyYoutubeWatchLink(youtubeStudioSelection.broadcastId)}><Copy size={13} /> {copiedYoutubeLink === youtubeStudioSelection.broadcastId ? "Link copied" : "Copy link"}</button>}<a className="video-small-button" href={youtubeStudioSelection?.studioUrl ?? "https://studio.youtube.com/"} target="_blank" rel="noreferrer">Open in Studio</a></div></div>
+        <div className="video-panel-heading"><div><h2 id="video-youtube-studio-title">YouTube Studio</h2><p>Monitor active broadcasts or select a planned stream to preview and control it.</p></div><a className="video-small-button" href={selectedYoutubeBroadcast?.studioUrl ?? "https://studio.youtube.com/"} target="_blank" rel="noreferrer">Open in Studio</a></div>
         {youtubeStudioError && <p className="video-youtube-error" role="alert">{youtubeStudioError}</p>}
         {!plannedStreamsState?.youtube.connected ? <Empty language={language} text="Connect YouTube to preview and control broadcasts." /> : youtubeStudioBroadcasts.length === 0 && youtubeStudioActiveBroadcasts.length === 0 && !youtubeStudioLoading && !youtubeStudioSelection ? <Empty language={language} text="No planned or active YouTube streams are available." /> : <>
           <div className="video-youtube-studio-toolbar">
@@ -1358,9 +1355,11 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
             </div>
             <div className="video-youtube-studio-controls">
               <div><strong>{youtubeStudioSelection?.title ?? "Select a YouTube broadcast"}</strong><span>{youtubeStudioSelection?.startsAt ? formatTimestamp(youtubeStudioSelection.startsAt) : ""}</span><span>{youtubeStudioSelection ? `Encoder signal: ${youtubeStudioSelection.streamStatus}` : ""}</span><small>Starting or ending the YouTube broadcast does not start or stop the encoder.</small></div>
-              <div className="video-overview-actions">
+              {selectedYoutubeBroadcast && <YoutubeLiveChat broadcast={selectedYoutubeBroadcast} />}
+              <div className="video-overview-actions video-youtube-studio-actions">
                 <button type="button" className="video-small-button video-button-primary" disabled={!capabilities.canOperateStreaming || youtubeStudioActionBusy || !youtubeStudioSelection || !["testing"].includes(youtubeStudioSelection.status) || youtubeStudioSelection.streamStatus !== "active"} onClick={() => void transitionYoutubeStream("live")}><Play size={13} /> {youtubeStudioActionBusy ? "Working…" : "Go live"}</button>
                 <button type="button" className="video-small-button video-button-danger" disabled={!capabilities.canOperateStreaming || youtubeStudioActionBusy || !youtubeStudioSelection || !["live", "liveStarting", "testing", "testStarting"].includes(youtubeStudioSelection.status)} onClick={() => void transitionYoutubeStream("complete")}><Square size={12} /> End stream</button>
+                {selectedYoutubeBroadcast && <button type="button" className="video-small-button" onClick={() => void copyYoutubeWatchLink(selectedYoutubeBroadcast.broadcastId)}><Copy size={13} /> {copiedYoutubeLink === selectedYoutubeBroadcast.broadcastId ? "Link copied" : "Copy link"}</button>}
               </div>
               {!capabilities.canOperateStreaming && <small className="video-settings-help">You need streaming operator access to control a broadcast.</small>}
             </div>
@@ -1555,7 +1554,7 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
           <div className="video-stream-settings-details"><span><small>Speaker</small><strong>{streamWizard.speaker || "Not assigned"}</strong></span><span><small>Service title / theme</small><strong>{streamWizard.theme || "Not listed"}</strong></span></div>
           <label className="video-field">Add recording to playlist<select value={streamWizard.playlistId} onChange={(event) => setStreamWizard((current) => current ? { ...current, playlistId: event.target.value } : current)}><option value="">Do not add to a playlist</option>{plannedStreamsState?.playlists.map((playlist) => <option key={playlist.id} value={playlist.id}>{playlist.title}{playlist.title === "GfC Steffisburg Livestream" ? " (default)" : ""}</option>)}</select></label>
           <p className="video-settings-help">The recording is added after YouTube finishes processing the stream.{!plannedStreamsState?.playlists.some((playlist) => playlist.title === "GfC Steffisburg Livestream") && plannedStreamsState?.youtube.connected ? " Create a playlist named GfC Steffisburg Livestream in YouTube first to use the default." : ""}</p>
-          <p className="video-settings-help">{!plannedStreamsState?.youtube.connected ? "This stream will be saved locally. Connect YouTube to schedule it on the channel." : !streamWizard.streamId ? "Saving this new event will schedule it on YouTube." : plannedStreamsState.streams.find((stream) => stream.id === streamWizard.streamId)?.youtubeBroadcastId ? "Saving will update this event’s YouTube broadcast." : "This planned event will be updated locally. You can schedule it on YouTube afterward."}</p>
+          <p className="video-settings-help">{!plannedStreamsState?.youtube.connected ? "Connect YouTube before creating a stream." : !streamWizard.streamId ? "Saving this new event will schedule it on YouTube." : "Saving will update this event’s YouTube broadcast."}</p>
           <div className="video-settings-actions"><button type="button" className="video-small-button" disabled={planningStream} onClick={() => { setStreamWizard((current) => current ? { ...current, step: "choose" } : current); setStreamWizardError(""); }}>Back</button><button type="submit" className="video-small-button video-button-primary" disabled={planningStream || !streamWizard.title.trim() || !streamWizard.startsAt}>{planningStream ? "Saving…" : streamWizard.streamId ? "Save stream" : "Create stream"}</button></div>
         </form>}
       </section>

@@ -27,6 +27,7 @@ const fixtures = [
   ["template-arrangement.jsx", "template arrangement"],
   ["template-role-import.jsx", "template role import"],
   ["video-youtube-errors.jsx", "YouTube scheduling error dialogs"],
+  ["video-youtube-studio.jsx", "YouTube Studio copy link and live chat"],
   ["video-routing-timeline.jsx", "Videohub routing baseline filtering"],
   ["video-routing-presets.jsx", "Videohub routing preset review"],
 ];

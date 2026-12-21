@@ -2,24 +2,22 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { VideoModule } from "../../src/modules/video-steffisburg/VideoModule";
 
-const event = { id: "service", title: "Gottesdienst", eventDate: "2026-12-27", startTime: "10:00", speaker: "Speaker", theme: "Theme", source: "local", startsAt: "2026-12-27T09:00:00Z", isCurrent: false };
+const startsAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+const event = { id: "service", title: "Gottesdienst", eventDate: startsAt.slice(0, 10), startTime: startsAt.slice(11, 16), speaker: "Speaker", theme: "Theme", source: "local", startsAt, isCurrent: false };
 const error = "Selecting the YouTube stream key: The reusable stream was not found.";
-let pending = [];
-let retryRequests = 0;
+const legacyPending = [{ id: "legacy", title: "Old failed stream", youtubeStatus: "error", youtubeError: error }];
+let streams = [];
 let createRequests = 0;
 window.fetch = async (path, options = {}) => {
   if (path === "/api/video/status") return Response.json({ available: true, worker: { state: "ready" }, status: { sites: [] } });
   if (path === "/api/video/planned-streams" && options.method === "POST") {
     createRequests++;
-    if (createRequests > 1) return Response.json({ error: "Validating the selected YouTube playlist: The playlist was not found." }, { status: 400 });
-    pending = [{ id: "pending", eventId: event.id, title: event.title, description: "", speaker: event.speaker, theme: event.theme, startsAt: event.startsAt, privacyStatus: "unlisted", youtubeStatus: "error", youtubeError: error, studioUrl: "" }];
-    return Response.json({ id: "pending", youtube_status: "error", youtube_error: error }, { status: 201 });
+    if (createRequests === 1) return Response.json({ error }, { status: 502 });
+    if (createRequests === 2) return Response.json({ error: "Validating the selected YouTube playlist: The playlist was not found." }, { status: 400 });
+    streams = [{ id: "created", eventId: event.id, title: "Successful YouTube event", description: "", speaker: event.speaker, theme: event.theme, startsAt: event.startsAt, privacyStatus: "unlisted", youtubeStatus: "scheduled", youtubeBroadcastId: "broadcast", studioUrl: "https://studio.youtube.com/" }];
+    return Response.json({ id: "created", youtube_status: "scheduled", youtube_broadcast_id: "broadcast" }, { status: 201 });
   }
-  if (path === "/api/video/planned-streams") return Response.json({ nextEvent: event, adjacentEvents: [], streams: [], pendingStreams: pending, playlists: [], youtube: { connected: true, configured: true, channelTitle: "Test channel" } });
-  if (path === "/api/video/planned-streams/pending/sync") {
-    retryRequests++;
-    return Response.json({ error: "YouTube authorization: The token expired." }, { status: 502 });
-  }
+  if (path === "/api/video/planned-streams") return Response.json({ nextEvent: event, adjacentEvents: [], streams, pendingStreams: legacyPending, playlists: [], youtube: { connected: true, configured: true, channelTitle: "Test channel" } });
   if (path === "/api/video/youtube/studio-control") return Response.json({ broadcasts: [], activeBroadcasts: [] });
   if (path === "/api/video/youtube/past-streams") return Response.json({ streams: [] });
   throw new Error(`Unexpected request: ${path}`);
@@ -42,22 +40,19 @@ try {
   (await waitFor(() => button("NEW EVENT"))).click();
   (await waitFor(() => button("Create stream", document.querySelector(".video-stream-wizard") ?? document))).click();
   let modal = await waitFor(() => document.querySelector("dialog[open]"));
-  if (!modal.matches(":modal") || !modal.textContent.includes("YouTube scheduling failed") || !modal.textContent.includes(error) || !modal.textContent.includes("saved locally")) throw new Error("Creation failure was not shown in the error dialog.");
+  if (!modal.matches(":modal") || !modal.textContent.includes("YouTube scheduling failed") || !modal.textContent.includes(error) || modal.textContent.includes("saved locally")) throw new Error("Creation failure was not shown directly in the error dialog.");
   button("OK", modal).click();
   await waitFor(() => !document.querySelector("dialog[open]"));
-  (await waitFor(() => button("Schedule on YouTube"))).click();
-  modal = await waitFor(() => document.querySelector("dialog[open]"));
-  if (retryRequests !== 1 || !modal.textContent.includes("YouTube authorization: The token expired.")) throw new Error("Retry failure was not shown in the error dialog.");
-  button("OK", modal).click();
-  await waitFor(() => !document.querySelector("dialog[open]"));
-  (await waitFor(() => button("Create Stream"))).click();
-  (await waitFor(() => button("NEW EVENT"))).click();
+  if (document.body.textContent.includes("Old failed stream") || document.body.textContent.includes("Streams awaiting scheduling") || button("Schedule on YouTube")) throw new Error("An old or failed scheduling attempt appeared in the overview.");
   (await waitFor(() => button("Create stream", document.querySelector(".video-stream-wizard") ?? document))).click();
   modal = await waitFor(() => document.querySelector("dialog[open]"));
   if (!modal.textContent.includes("Validating the selected YouTube playlist") || !document.querySelector(".video-stream-wizard")) throw new Error("Validation failure did not preserve the stream settings.");
   button("OK", modal).click();
   await waitFor(() => !document.querySelector("dialog[open]"));
   if (!document.querySelector(".video-stream-wizard")) throw new Error("Closing the error dialog closed the stream settings.");
+  (await waitFor(() => button("Create stream", document.querySelector(".video-stream-wizard") ?? document))).click();
+  await waitFor(() => document.body.textContent.includes("Successful YouTube event") && !document.querySelector(".video-stream-wizard"));
+  if (document.body.textContent.includes("Old failed stream") || document.body.textContent.includes("Streams awaiting scheduling") || createRequests !== 3) throw new Error("The overview did not contain only the successfully created broadcast.");
   document.body.textContent = "PASS YouTube scheduling error dialogs";
 } catch (failure) {
   document.body.textContent = `FAIL ${failure.message}`;
