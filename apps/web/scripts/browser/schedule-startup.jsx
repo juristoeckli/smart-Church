@@ -27,7 +27,7 @@ if (!button) throw Error("No schedule for location");
 button.click();
 setTimeout(() => {
   if (month()?.getAttribute("aria-pressed") !== "true") throw Error("Lost early Month selection");
-  flushSync(() => document.querySelector(".event-create-card").click());
+  flushSync(() => document.querySelector(".event-heading-actions .button-primary").click());
   const repeat = document.querySelector('select[name="recurrence"]');
   const form = repeat.form;
   form.elements.title.value = "Sunday";

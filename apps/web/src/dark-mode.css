@@ -347,15 +347,6 @@
   color: #a6a5bb;
 }
 
-:root[data-theme="dark"] .event-create-card {
-  background: #20232d;
-  border-color: #353845;
-}
-
-:root[data-theme="dark"] .event-create-card:hover {
-  background: #242631;
-}
-
 :root[data-theme="dark"] .event-date-badge,
 :root[data-theme="dark"] .event-kind-service {
   color: #c6b7e5;

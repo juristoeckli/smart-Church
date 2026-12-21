@@ -24,7 +24,7 @@ import { useStaffingAvailability } from "./staffing-availability";
 import { EventStaffingCategoryLineup } from "./EventStaffingCategoryLineup";
 import { EventStaffingSubscriptions, useEventStaffingSubscriptions } from "./EventStaffingSubscriptions";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type SetStateAction } from "react";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CalendarDays, Check, ClipboardList, Clock3, Download, FileMusic, Headphones, Link2, LockKeyhole, Mail, MapPin, Music2, Pencil, Plus, Printer, Repeat2, Search, Trash2, UnlockKeyhole, UserCheck, Users, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CalendarDays, Check, ChevronDown, ClipboardList, Clock3, Download, FileMusic, Headphones, Link2, LockKeyhole, Mail, MapPin, Music2, Pencil, Plus, Printer, Repeat2, Search, Settings2, SlidersHorizontal, Trash2, UnlockKeyhole, UserCheck, Users, X } from "lucide-react";
 import { isPastorServiceRole, eventDescriptionPlainText, scheduleServicePlan, servicePlanHeadingDurations, type EventDescriptionReference, type BookableResource, type Contact, type CreateServiceEvent, type EventRegistration, type ServiceEvent, type ServiceEventCheckIn, type ServiceEventKind, type ServicePlanItem, type ServicePlanTemplate, type ServicePosition, type VisitorFollowUp, type WorshipSong } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage, translate, translateFor, type TranslationKey } from "./i18n";
@@ -1383,6 +1383,12 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const comparingStaffing = comparisonAvailable && staffingComparison.onlyMarked;
   const hasScheduleFilters = Boolean(query || calendarFilter || appointmentTags.size || reviewActive || eventStatus ||
     roleCategoryFilter || exactRole || responsibleFilter || staffingFilter !== "all" || staffingComparison.onlyMarked);
+  const scheduleUi = {
+    en: { personal: "My duties & availability", manage: "Manage events & staffing", filters: "More filters", active: "Filters active", tools: "Staffing tools", details: "Details", edit: "Edit event", remove: "Delete event", staffing: "Staffing", agenda: "Agenda & resources", mine: "My assignments", requested: "My pending requests", all: "All events", assigned: "assigned" },
+    de: { personal: "Meine Dienste & Verfügbarkeit", manage: "Anlässe & Dienste verwalten", filters: "Weitere Filter", active: "Filter aktiv", tools: "Dienstplanung", details: "Details", edit: "Anlass bearbeiten", remove: "Anlass löschen", staffing: "Dienste", agenda: "Ablauf & Ressourcen", mine: "Meine Dienste", requested: "Meine offenen Anfragen", all: "Alle Anlässe", assigned: "besetzt" },
+    fr: { personal: "Mes services et disponibilités", manage: "Gérer les événements et les équipes", filters: "Plus de filtres", active: "Filtres actifs", tools: "Planification des équipes", details: "Détails", edit: "Modifier", remove: "Supprimer", staffing: "Équipe", agenda: "Déroulé et ressources", mine: "Mes services", requested: "Mes demandes en attente", all: "Tous les événements", assigned: "attribués" },
+    it: { personal: "I miei servizi e disponibilità", manage: "Gestisci eventi e servizi", filters: "Altri filtri", active: "Filtri attivi", tools: "Pianificazione dei servizi", details: "Dettagli", edit: "Modifica", remove: "Elimina", staffing: "Servizi", agenda: "Programma e risorse", mine: "I miei servizi", requested: "Le mie richieste in sospeso", all: "Tutti gli eventi", assigned: "assegnati" },
+  }[getActiveLanguage()];
   function clearScheduleFilters() {
     setQuery("");
     setCalendarFilter("");
@@ -2272,28 +2278,12 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
 
       <section className="page-heading">
         <div>
-          <div className="eyebrow">{translate("events.eyebrow")}</div>
           <h1>{translate("events.title")}</h1>
           <p className="page-subtitle">{translate("events.subtitle")}</p>
         </div>
-        <div className="event-heading-actions"><button className="button button-secondary" type="button" onClick={() => setIsWorshipLibraryOpen(true)}><Music2 size={16} /> {translate("events.worshipLibrary")}</button>{canManage && <><button className="button button-secondary" type="button" onClick={() => void openVisitorFollowUps()}><ClipboardList size={17} /> {translate("events.visitorFollowups")}</button><button className="button button-secondary" type="button" onClick={() => setQualificationManagerOpen(true)}><Users size={16} /> Volunteer qualifications</button><button className="button button-secondary" type="button" onClick={() => setStaffingRoleCatalogOpen(true)}>Staffing roles</button><button className="button button-secondary" type="button" onClick={() => setStaffingCategorySettingsOpen(true)}>{translateEventText("Staffing categories")}</button><button className="button button-primary" type="button" onClick={openCreateModal}><Plus size={18} /> {translate("events.addEvent")}</button></>}</div>
+        <div className="event-heading-actions"><button className="button button-secondary" type="button" onClick={() => setIsWorshipLibraryOpen(true)}><Music2 size={16} /> {translate("events.worshipLibrary")}</button>{canManage && <button className="button button-primary" type="button" onClick={openCreateModal}><Plus size={18} /> {translate("events.addEvent")}</button>}</div>
       </section>
       {!qualificationManagerOpen && qualificationAlert}
-      <VolunteerAvailability key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
-        onChanged={() => setAbsenceRevision((current) => current + 1)}
-        t={(message) => translateModuleText(message, eventTranslations, getActiveLanguage())} />
-
-      <DutyCalendarSubscription key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
-        t={translateEventText} />
-      <EventStaffingSubscriptions key={staffingRoleWatches.key} watch={staffingRoleWatches} />
-      <OpenDutyDigestSettings key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
-        canManage={canManage} groups={groupDirectory} t={translateEventText} />
-      {canConfigureDutyReminders && <>
-        <DutyEmailSettings key={departmentId + ":pending"} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} kind="unanswered" />
-        <DutyEmailSettings key={departmentId + ":confirmed"} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} kind="confirmed" />
-        <DutyEmailSettings key={departmentId + ":decline"} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} kind="decline" />
-      </>}
-
       <section className="stat-grid event-stat-grid" aria-label={translate("events.summaryLabel")}>
         <article className="stat-card"><div className="stat-icon stat-icon-green"><CalendarDays size={19} /></div><div className="stat-content"><span>{translate("events.upcoming")}</span><strong>{upcomingEvents.length}</strong><small>{translate("events.fromToday")}</small></div></article>
         <article className="stat-card"><div className="stat-icon stat-icon-blue"><Clock3 size={19} /></div><div className="stat-content"><span>{translate("events.thisMonth")}</span><strong>{thisMonthCount}</strong><small>{translate("events.stillToCome")}</small></div></article>
@@ -2311,137 +2301,191 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             </button>)}
           </details>}
         </div></article>
-        {canManage && <button className="stat-card stat-card-action event-create-card" type="button" onClick={openCreateModal}><span className="import-icon"><Plus size={19} /></span><span className="stat-content"><span>{translate("events.planningAhead")}</span><strong className="stat-action-title">{translate("events.scheduleGathering")}</strong><small>{translate("events.forCommunity")}</small></span><span className="card-arrow">↗</span></button>}
       </section>
 
-      <section className="directory-card">
+      <div className="event-workspace-tools">
+        <details className="event-tool-panel">
+          <summary><UserCheck size={18} /><span>{scheduleUi.personal}</span><ChevronDown size={16} /></summary>
+          <div className="event-tool-content">
+            {eventsDepartmentId === departmentId && <button className="button button-secondary" type="button" onClick={() => setDutyPreferencesOpen(true)}>{translateEventText("My duty preferences")}</button>}
+            <VolunteerAvailability key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
+              onChanged={() => setAbsenceRevision((current) => current + 1)}
+              t={(message) => translateModuleText(message, eventTranslations, getActiveLanguage())} />
+            <DutyCalendarSubscription key={departmentId} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} />
+            <EventStaffingSubscriptions key={staffingRoleWatches.key} watch={staffingRoleWatches} />
+            <OpenDutyDigestSettings key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
+              canManage={canManage} groups={groupDirectory} t={translateEventText} />
+          </div>
+        </details>
+        {(canManage || canConfigureDutyReminders || onOpenAbsenceConflicts) && <details className="event-tool-panel">
+          <summary><Settings2 size={18} /><span>{scheduleUi.manage}</span><ChevronDown size={16} /></summary>
+          <div className="event-tool-content">
+            {canManage && <div className="event-tool-buttons">
+              <button className="button button-secondary" type="button" onClick={() => void openVisitorFollowUps()}><ClipboardList size={17} /> {translate("events.visitorFollowups")}</button>
+              <button className="button button-secondary" type="button" onClick={() => setQualificationManagerOpen(true)}><Users size={16} /> Volunteer qualifications</button>
+              <button className="button button-secondary" type="button" onClick={() => setStaffingRoleCatalogOpen(true)}>Staffing roles</button>
+              <button className="button button-secondary" type="button" onClick={() => setStaffingCategorySettingsOpen(true)}>{translateEventText("Staffing categories")}</button>
+            </div>}
+            {onOpenAbsenceConflicts && <button className="button button-secondary" type="button" onClick={() => onOpenAbsenceConflicts()}>Absence conflicts</button>}
+            {canConfigureDutyReminders && <>
+              <DutyEmailSettings key={departmentId + ":pending"} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} kind="unanswered" />
+              <DutyEmailSettings key={departmentId + ":confirmed"} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} kind="confirmed" />
+              <DutyEmailSettings key={departmentId + ":decline"} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} kind="decline" />
+            </>}
+          </div>
+        </details>}
+      </div>
+
+      <section className="directory-card event-schedule-card">
         <div className="directory-heading"><div><h2>{translate("events.schedule")}</h2><p>{translate("events.scheduleDescription")}</p></div></div>
         <div className="directory-toolbar event-toolbar">
-          <div className="search-field"><Search size={17} /><input aria-label={translate("events.searchLabel")} placeholder={translate("events.searchPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)} /></div>{showStatus && <label className="event-role-category-filter">{statusLabel}
-            <select value={eventStatus} onChange={event => setEventStatus(event.target.value)}>
-              <option value="">{allStatuses}</option><option value="scheduled">{scheduledLabel}</option>
-              <option value="cancelled">{cancelledLabel}</option>
-            </select>
-          </label>}{reviewControl}{canManage && (scheduleView === "list" || scheduleView === "month" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Role category<select aria-label="Filter duty roster by role category" value={roleCategoryFilter} onChange={(event) => { if (isChurchToolsRosterFilter(staffingFilter)) setStaffingFilter("all"); setRoleCategoryFilter(event.target.value); setExactRole(""); }}><option value="">All role categories</option>{roleCategoryOptions.map(({ key, name }) => <option key={key} value={key}>{name}</option>)}{hasUncategorizedRoles && <option value={UNCATEGORIZED_ROLE_FILTER}>Uncategorized</option>}</select></label>}
-          <EventCalendarFilter index={calendarIndex} value={calendarFilter} onChange={setCalendarFilter} />
-          <AppointmentTagFilter index={calendarIndex} calendar={calendarFilter} value={appointmentTags} onChange={setAppointmentTags} />
-          {calendarIndexFailed && <span role="status">{translate("events.calendarFilterUnavailable")}</span>}
-          {scheduleView !== "attendance" && <div className="filter-tabs" role="tablist" aria-label={translate("events.filterSchedule")}>
-            <button className={filter === "upcoming" ? "filter-tab filter-tab-active" : "filter-tab"} type="button" role="tab" aria-selected={filter === "upcoming"} onClick={() => setFilter("upcoming")}>{translate("events.upcomingTab")} <span>{upcomingEvents.length}</span></button>
-            <button className={filter === "all" ? "filter-tab filter-tab-active" : "filter-tab"} type="button" role="tab" aria-selected={filter === "all"} onClick={() => setFilter("all")}>{translate("events.allTab")} <span>{events.length}</span></button>
-            <button className={filter === "past" ? "filter-tab filter-tab-active" : "filter-tab"} type="button" role="tab" aria-selected={filter === "past"} onClick={() => setFilter("past")}>{translate("events.pastTab")} <span>{events.filter((event) => event.eventDate < today).length}</span></button>
-            <button type="button" role="tab" className={filter === "range" ? "filter-tab filter-tab-active" : "filter-tab"}
-              aria-selected={filter === "range"} onClick={() => {
-                setFilter("range");
-                setCalendarMonth((range.from || range.to || today).slice(0, 7));
-              }}>{rangeLabel()}</button>
-          </div>}
-          {scheduleView !== "attendance" && filter === "range" && <EventDateRangeControls today={today} range={range}
-            onChange={next => {
-              setCustomRange(next);
-              setCalendarMonth((next.from || next.to || today).slice(0, 7));
-            }} />}
-          <div className="schedule-view-toggle" role="group" aria-label={translate("events.scheduleView")}>
-            <button className={scheduleView === "list" ? "is-active" : ""} type="button" aria-pressed={scheduleView === "list"} onClick={() => setScheduleView("list")}>{translate("events.listView")}</button>
-            <button className={scheduleView === "month" ? "is-active" : ""} type="button" aria-pressed={scheduleView === "month"} onClick={() => setScheduleView("month")}>{translate("events.monthView")}</button>
-            <button className={scheduleView === "attendance" ? "is-active" : ""} type="button" aria-pressed={scheduleView === "attendance"} onClick={() => setScheduleView("attendance")}>{translate("events.attendanceReport")}</button>
-            {canManage && <button className={scheduleView === "roster" ? "is-active" : ""} type="button" aria-pressed={scheduleView === "roster"} onClick={() => setScheduleView("roster")}>Roster matrix</button>}
-            {canManage && <button className={scheduleView === "workload" ? "is-active" : ""} type="button" aria-pressed={scheduleView === "workload"} onClick={() => setScheduleView("workload")}>Workload</button>}
-          </div>
-          {roleView && roleOptions.size > 0 && <label className="event-role-category-filter">
-            {({ en: "Staff role", de: "Dienst", fr: "Rôle", it: "Ruolo" })[getActiveLanguage()]}
-            <select value={activeRole} onChange={event => setExactRole(event.target.value)}>
-              <option value="">{({ en: "All roles", de: "Alle Dienste", fr: "Tous les rôles", it: "Tutti i ruoli" })[getActiveLanguage()]}</option>
-              {[...roleGroups].map(([key, group]) => <option key={key} value={key}>{group.label}</option>)}
-              {[...roleOptions].sort((a, b) => a[1].localeCompare(b[1])).map(([key, name]) =>
-                <option key={key} value={key}>{name}</option>)}
-            </select>
-          </label>}
-          {(scheduleView === "list" || scheduleView === "month" || scheduleView === "roster") && <label className="event-role-category-filter">Staffing<select value={(!canManage && staffingFilter in teamStaffingFilters) || (isChurchToolsRosterFilter(staffingFilter) && !allowRosterReview) ? "all" : staffingFilter} onChange={(event) => {
-            if (isChurchToolsRosterFilter(event.target.value)) { setRoleCategoryFilter(""); setExactRole(""); }
-            setStaffingFilter(event.target.value as typeof staffingFilter);
-          }}><option value="all">All roles</option><option value="mine">My assignments</option><option value="requested">My pending requests</option>{allowRosterReview && <><option value="emptyChurchTools">{emptyRosterLabel}</option><option value="missingPreaching">{missingPreachingLabel}</option></>}{canManage && Object.entries(staffingFilterLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>}
-          {hasHiddenStaffingCategories && !roleCategoryFilter && (scheduleView === "list" || scheduleView === "month" || scheduleView === "roster") && !showMyDuties && <button className="button button-secondary" type="button" aria-pressed={showHiddenStaffingColumns} onClick={() => setShowHiddenStaffingColumns(current => !current)}>{translateEventText("Show hidden staffing categories")}</button>}
-          {columnOptions.length > 0 && !roleCategoryFilter && !showMyDuties && (scheduleView === "list" || scheduleView === "roster") &&
-            <StaffingColumnPreferences options={columnOptions} preferences={staffingColumnPreferences} t={translateEventText}
-              onSaved={() => setShowHiddenStaffingColumns(false)} />}
-          {canManage && (scheduleView === "list" || scheduleView === "month" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Responsible person<select value={responsibleFilter} onChange={(change) => setResponsibleFilter(change.target.value)}><option value="">Anyone</option>{responsibilityFilters.map(([value, label]) => <option key={value} value={value}>{label}</option>)}{responsibleContacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.firstName} {contact.lastName}</option>)}</select></label>}
-          {showStatus && hasScheduleFilters && <button type="button" className="button button-secondary event-clear-filters"
-            onClick={clearScheduleFilters}>{({
-              en: "Clear filters (keep dates)", de: "Filter löschen (Zeitraum behalten)",
-              fr: "Effacer les filtres (garder les dates)", it: "Azzera filtri (mantieni date)",
-            })[getActiveLanguage()]}</button>}
-          {accountId && canManage && showStatus && eventsDepartmentId === departmentId && !isLoading && !loadError &&
-            <StaffingFilterPresets today={today} key={presetKey} storageKey={presetKey} available={presetAvailable} apply={applyPreset}
-              current={{ period: filter, from: filter === "range" ? range.from : "", to: filter === "range" ? range.to : "",
-                role: activeRole, category: roleCategoryFilter, responsible: responsibleFilter, status: activeStatus,
-                staffing: isChurchToolsRosterFilter(staffingFilter) && !allowRosterReview ? "all" : staffingFilter, showHidden: showHiddenStaffingColumns }} />}
-          {visibleRosterIds.length > visibleMarked && <button className="button button-secondary" type="button"
-            onClick={() => changeVisibleMarks(true)}>{markVisible} ({visibleRosterIds.length - visibleMarked})</button>}
-          {visibleMarked > 0 && <button className="button button-secondary" type="button"
-            onClick={() => changeVisibleMarks(false)}>{unmarkVisible} ({visibleMarked})</button>}
-          {comparisonAvailable && !isLoading && !loadError && eventsDepartmentId === departmentId && outsideCount > 0 &&
-            <small role="status">{outsideLabel} · {outsideCount}</small>}
-          {comparisonAvailable && staffingComparison.marked.size > 0 && <>
-            {canManage && !isLoading && !loadError && eventsDepartmentId === departmentId && csrfToken &&
-              <MarkedEventCancellation visibleIds={visibleRosterIds} key={JSON.stringify([departmentId, ...markedStaffingEventIds])}
-                events={events.filter(item => staffingComparison.marked.has(item.id))}
-                departmentId={departmentId} csrfToken={csrfToken} onCancelled={(ids, cancelledAt, reason) => {
-                  const cancelled = new Set(ids);
-                  setEvents(current => current.map(item => {
-                    if (cancelled.has(item.id)) return { ...item, cancelledAt, cancellationReason: reason, sharedAgendaSourceId: undefined };
-                    return item.sharedAgendaSourceId && cancelled.has(item.sharedAgendaSourceId) ? { ...item, sharedAgendaSourceId: undefined } : item;
-                  }));
-                  setScheduleRevision(current => current + 1);
-                  setStaffingComparison(current => ({
-                    marked: new Set([...current.marked].filter(id => !cancelled.has(id))), onlyMarked: false,
-                  }));
-                  onNotice(`Cancelled ${ids.length} gatherings.`);
+          <div className="event-toolbar-navigation">
+            <div className="schedule-view-toggle" role="group" aria-label={translate("events.scheduleView")}>
+              <button className={scheduleView === "list" ? "is-active" : ""} type="button" aria-pressed={scheduleView === "list"} onClick={() => setScheduleView("list")}>{translate("events.listView")}</button>
+              <button className={scheduleView === "month" ? "is-active" : ""} type="button" aria-pressed={scheduleView === "month"} onClick={() => setScheduleView("month")}>{translate("events.monthView")}</button>
+              <button className={scheduleView === "attendance" ? "is-active" : ""} type="button" aria-pressed={scheduleView === "attendance"} onClick={() => setScheduleView("attendance")}>{translate("events.attendanceReport")}</button>
+              {canManage && <button className={scheduleView === "roster" ? "is-active" : ""} type="button" aria-pressed={scheduleView === "roster"} onClick={() => setScheduleView("roster")}>Roster matrix</button>}
+              {canManage && <button className={scheduleView === "workload" ? "is-active" : ""} type="button" aria-pressed={scheduleView === "workload"} onClick={() => setScheduleView("workload")}>Workload</button>}
+            </div>
+            <div className="event-toolbar-dates">
+              {scheduleView !== "attendance" && <div className="filter-tabs" role="tablist" aria-label={translate("events.filterSchedule")}>
+                <button className={filter === "upcoming" ? "filter-tab filter-tab-active" : "filter-tab"} type="button" role="tab" aria-selected={filter === "upcoming"} onClick={() => setFilter("upcoming")}>{translate("events.upcomingTab")} <span>{upcomingEvents.length}</span></button>
+                <button className={filter === "all" ? "filter-tab filter-tab-active" : "filter-tab"} type="button" role="tab" aria-selected={filter === "all"} onClick={() => setFilter("all")}>{translate("events.allTab")} <span>{events.length}</span></button>
+                <button className={filter === "past" ? "filter-tab filter-tab-active" : "filter-tab"} type="button" role="tab" aria-selected={filter === "past"} onClick={() => setFilter("past")}>{translate("events.pastTab")} <span>{events.filter((event) => event.eventDate < today).length}</span></button>
+                <button type="button" role="tab" className={filter === "range" ? "filter-tab filter-tab-active" : "filter-tab"}
+                  aria-selected={filter === "range"} onClick={() => {
+                    setFilter("range");
+                    setCalendarMonth((range.from || range.to || today).slice(0, 7));
+                  }}>{rangeLabel()}</button>
+              </div>}
+              {scheduleView !== "attendance" && filter === "range" && <EventDateRangeControls today={today} range={range}
+                onChange={next => {
+                  setCustomRange(next);
+                  setCalendarMonth((next.from || next.to || today).slice(0, 7));
                 }} />}
-            {canManage && canViewChurchToolsAttachments && csrfToken && eventsDepartmentId === departmentId &&
-              <MarkedStaffingRefresh key={departmentId}
-                onOpenPositions={(event, trigger, update) => {
-                  reviewTrigger.current = { eventId: event.id, trigger, update,
-                    fallback: trigger.closest("details")?.querySelector("summary") ?? null };
-                  setRoleJump({ id: event.id });
-                  setDetailsEvent(event);
-                }}
-                events={events.filter(event => staffingComparison.marked.has(event.id))}
-                departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} onRefreshed={signal => loadEvents(signal, true)} />}
-            <button className="button button-secondary" type="button"
-              onClick={() => setStaffingComparison(current => ({ ...current, onlyMarked: !current.onlyMarked }))}>
-              {translate(comparingStaffing ? "events.showAllStaffingEvents" : "events.showMarkedStaffingEvents").replace("{count}", String(staffingComparison.marked.size))}
-            </button>
-            <button className="button button-secondary" type="button" onClick={() => setStaffingComparison({ marked: new Set(), onlyMarked: false })}>
-              {translate("events.clearStaffingComparison")}
-            </button>
-            {canEmailStaff && eventsDepartmentId === departmentId && !isLoading && !loadError && (
-              markedMailEvents.length !== markedStaffingEventIds.length || markedMailEvents.length > 10
-                ? <small role="status">{translate("events.markedMailLimit")}</small>
-                : canEmailAssignedStaff(markedMailEvents, contacts)
-                  ? <button type="button" className="button button-secondary" onClick={() => {
-                    setRosterMail({ department: departmentId, ids: markedMailEvents.map(item => item.id), matches: dutyPositionMatches });
-                    setDetailsEvent(markedMailEvents[0]);
-                  }}><Mail size={15} />{translate("events.markedMail")} ({markedMailEvents.length})</button>
-                  : <small role="status">{translate("events.markedMailEmpty")}</small>
-            )}
-          </>}
-          {canManage && comparisonAvailable && eventsDepartmentId === departmentId && markedStaffingEventIds.length > 0 &&
-            <MarkedAvailabilityReview key={departmentId + ":" + markedStaffingEventIds.join(",")} marked={staffingComparison.marked}
-              schedule={events} departmentId={departmentId} onOpenSlot={openRosterSlot} onReload={signal => loadEvents(signal, true)} t={translateEventText} />}
-          {canManage && comparisonAvailable && eventsDepartmentId === departmentId && markedStaffingEventIds.length >= 2 &&
-            <MultiEventStaffing qualifications={volunteerQualifications} schedule={events} onOpenSlot={openRosterSlot} key={departmentId + ":" + markedStaffingEventIds.join(",")} eventIds={markedStaffingEventIds}
-              markedEvents={events.filter(item => staffingComparison.marked.has(item.id))}
-              roles={staffingRoleCatalog.roles} contacts={contacts} groups={staffingGroups} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText}
-              onApplied={(result, keepSelection) => {
-                if (!keepSelection) setStaffingComparison({ marked: new Set(), onlyMarked: false });
-                onNotice(translate("events.multiStaffApplied").replace("{applied}", String(result.applied)).replace("{skipped}", String(result.skipped)));
-                void loadEvents();
-              }} />}
-          {eventsDepartmentId === departmentId && <button className="button button-secondary" type="button" onClick={() => setDutyPreferencesOpen(true)}>{translateEventText("My duty preferences")}</button>}
-          {onOpenAbsenceConflicts && <button className="button button-secondary" type="button" onClick={() => onOpenAbsenceConflicts()}>Absence conflicts</button>}
-          {showMyDuties && scheduleView === "list" && <OwnDutyExports rows={ownDutyRows} departmentLocation={departmentLocation} pendingOnly={showMyRequests} onNotice={onNotice} />}
-          {canManage && scheduleView === "list" && <><button className="button button-secondary" type="button" onClick={downloadStaffingReport} disabled={!hasReportRows}><Download size={15} />Export staffing</button><button className="button button-secondary" type="button" onClick={printStaffingReport} disabled={!hasReportRows}><Printer size={15} />Print staffing</button></>}
+              {showStatus && hasScheduleFilters && <button type="button" className="button button-secondary event-clear-filters"
+                onClick={clearScheduleFilters}>{({
+                  en: "Clear filters (keep dates)", de: "Filter löschen (Zeitraum behalten)",
+                  fr: "Effacer les filtres (garder les dates)", it: "Azzera filtri (mantieni date)",
+                })[getActiveLanguage()]}</button>}
+            </div>
+          </div>
+          <div className="event-toolbar-main">
+            <div className="search-field"><Search size={17} /><input aria-label={translate("events.searchLabel")} placeholder={translate("events.searchPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)} /></div>
+            {scheduleView !== "attendance" && scheduleView !== "workload" && <div className="event-duty-quick-filters" role="group" aria-label={scheduleUi.personal}>
+              {(["all", "mine", "requested"] as const).map(mode => <button key={mode} type="button" className="button button-secondary" aria-pressed={staffingFilter === mode} onClick={() => setStaffingFilter(mode)}>{scheduleUi[mode]}</button>)}
+            </div>}
+          </div>
+          <div className="event-toolbar-disclosures">
+            <details className="event-schedule-disclosure">
+              <summary><SlidersHorizontal size={16} /><span>{scheduleUi.filters}</span>{hasScheduleFilters && <small>{scheduleUi.active}</small>}<ChevronDown size={15} /></summary>
+              <div className="event-advanced-filters">
+                {showStatus && <label className="event-role-category-filter">{statusLabel}
+                  <select value={eventStatus} onChange={event => setEventStatus(event.target.value)}>
+                    <option value="">{allStatuses}</option><option value="scheduled">{scheduledLabel}</option>
+                    <option value="cancelled">{cancelledLabel}</option>
+                  </select>
+                </label>}
+                {reviewControl}
+                {canManage && (scheduleView === "list" || scheduleView === "month" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Role category<select aria-label="Filter duty roster by role category" value={roleCategoryFilter} onChange={(event) => { if (isChurchToolsRosterFilter(staffingFilter)) setStaffingFilter("all"); setRoleCategoryFilter(event.target.value); setExactRole(""); }}><option value="">All role categories</option>{roleCategoryOptions.map(({ key, name }) => <option key={key} value={key}>{name}</option>)}{hasUncategorizedRoles && <option value={UNCATEGORIZED_ROLE_FILTER}>Uncategorized</option>}</select></label>}
+                <EventCalendarFilter index={calendarIndex} value={calendarFilter} onChange={setCalendarFilter} />
+                <AppointmentTagFilter index={calendarIndex} calendar={calendarFilter} value={appointmentTags} onChange={setAppointmentTags} />
+                {calendarIndexFailed && <span role="status">{translate("events.calendarFilterUnavailable")}</span>}
+                {roleView && roleOptions.size > 0 && <label className="event-role-category-filter">
+                  {({ en: "Staff role", de: "Dienst", fr: "Rôle", it: "Ruolo" })[getActiveLanguage()]}
+                  <select value={activeRole} onChange={event => setExactRole(event.target.value)}>
+                    <option value="">{({ en: "All roles", de: "Alle Dienste", fr: "Tous les rôles", it: "Tutti i ruoli" })[getActiveLanguage()]}</option>
+                    {[...roleGroups].map(([key, group]) => <option key={key} value={key}>{group.label}</option>)}
+                    {[...roleOptions].sort((a, b) => a[1].localeCompare(b[1])).map(([key, name]) =>
+                      <option key={key} value={key}>{name}</option>)}
+                  </select>
+                </label>}
+                {(scheduleView === "list" || scheduleView === "month" || scheduleView === "roster") && <label className="event-role-category-filter">Staffing<select value={(!canManage && staffingFilter in teamStaffingFilters) || (isChurchToolsRosterFilter(staffingFilter) && !allowRosterReview) ? "all" : staffingFilter} onChange={(event) => {
+                  if (isChurchToolsRosterFilter(event.target.value)) { setRoleCategoryFilter(""); setExactRole(""); }
+                  setStaffingFilter(event.target.value as typeof staffingFilter);
+                }}><option value="all">All roles</option><option value="mine">My assignments</option><option value="requested">My pending requests</option>{allowRosterReview && <><option value="emptyChurchTools">{emptyRosterLabel}</option><option value="missingPreaching">{missingPreachingLabel}</option></>}{canManage && Object.entries(staffingFilterLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>}
+                {hasHiddenStaffingCategories && !roleCategoryFilter && (scheduleView === "list" || scheduleView === "month" || scheduleView === "roster") && !showMyDuties && <button className="button button-secondary" type="button" aria-pressed={showHiddenStaffingColumns} onClick={() => setShowHiddenStaffingColumns(current => !current)}>{translateEventText("Show hidden staffing categories")}</button>}
+                {columnOptions.length > 0 && !roleCategoryFilter && !showMyDuties && (scheduleView === "list" || scheduleView === "roster") &&
+                  <StaffingColumnPreferences options={columnOptions} preferences={staffingColumnPreferences} t={translateEventText}
+                    onSaved={() => setShowHiddenStaffingColumns(false)} />}
+                {canManage && (scheduleView === "list" || scheduleView === "month" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Responsible person<select value={responsibleFilter} onChange={(change) => setResponsibleFilter(change.target.value)}><option value="">Anyone</option>{responsibilityFilters.map(([value, label]) => <option key={value} value={value}>{label}</option>)}{responsibleContacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.firstName} {contact.lastName}</option>)}</select></label>}
+                {accountId && canManage && showStatus && eventsDepartmentId === departmentId && !isLoading && !loadError &&
+                  <StaffingFilterPresets today={today} key={presetKey} storageKey={presetKey} available={presetAvailable} apply={applyPreset}
+                    current={{ period: filter, from: filter === "range" ? range.from : "", to: filter === "range" ? range.to : "",
+                      role: activeRole, category: roleCategoryFilter, responsible: responsibleFilter, status: activeStatus,
+                      staffing: isChurchToolsRosterFilter(staffingFilter) && !allowRosterReview ? "all" : staffingFilter, showHidden: showHiddenStaffingColumns }} />}
+              </div>
+            </details>
+            {comparisonAvailable && <details className="event-schedule-disclosure" open={staffingComparison.marked.size > 0 || undefined}>
+              <summary><ClipboardList size={16} /><span>{scheduleUi.tools}</span>{staffingComparison.marked.size > 0 && <small>{staffingComparison.marked.size}</small>}<ChevronDown size={15} /></summary>
+              <div className="event-advanced-filters">
+                {visibleRosterIds.length > visibleMarked && <button className="button button-secondary" type="button"
+                  onClick={() => changeVisibleMarks(true)}>{markVisible} ({visibleRosterIds.length - visibleMarked})</button>}
+                {visibleMarked > 0 && <button className="button button-secondary" type="button"
+                  onClick={() => changeVisibleMarks(false)}>{unmarkVisible} ({visibleMarked})</button>}
+                {comparisonAvailable && !isLoading && !loadError && eventsDepartmentId === departmentId && outsideCount > 0 &&
+                  <small role="status">{outsideLabel} · {outsideCount}</small>}
+                {comparisonAvailable && staffingComparison.marked.size > 0 && <>
+                  {canManage && !isLoading && !loadError && eventsDepartmentId === departmentId && csrfToken &&
+                    <MarkedEventCancellation visibleIds={visibleRosterIds} key={JSON.stringify([departmentId, ...markedStaffingEventIds])}
+                      events={events.filter(item => staffingComparison.marked.has(item.id))}
+                      departmentId={departmentId} csrfToken={csrfToken} onCancelled={(ids, cancelledAt, reason) => {
+                        const cancelled = new Set(ids);
+                        setEvents(current => current.map(item => {
+                          if (cancelled.has(item.id)) return { ...item, cancelledAt, cancellationReason: reason, sharedAgendaSourceId: undefined };
+                          return item.sharedAgendaSourceId && cancelled.has(item.sharedAgendaSourceId) ? { ...item, sharedAgendaSourceId: undefined } : item;
+                        }));
+                        setScheduleRevision(current => current + 1);
+                        setStaffingComparison(current => ({
+                          marked: new Set([...current.marked].filter(id => !cancelled.has(id))), onlyMarked: false,
+                        }));
+                        onNotice(`Cancelled ${ids.length} gatherings.`);
+                      }} />}
+                  {canManage && canViewChurchToolsAttachments && csrfToken && eventsDepartmentId === departmentId &&
+                    <MarkedStaffingRefresh key={departmentId}
+                      onOpenPositions={(event, trigger, update) => {
+                        reviewTrigger.current = { eventId: event.id, trigger, update,
+                          fallback: trigger.closest("details")?.querySelector("summary") ?? null };
+                        setRoleJump({ id: event.id });
+                        setDetailsEvent(event);
+                      }}
+                      events={events.filter(event => staffingComparison.marked.has(event.id))}
+                      departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} onRefreshed={signal => loadEvents(signal, true)} />}
+                  <button className="button button-secondary" type="button"
+                    onClick={() => setStaffingComparison(current => ({ ...current, onlyMarked: !current.onlyMarked }))}>
+                    {translate(comparingStaffing ? "events.showAllStaffingEvents" : "events.showMarkedStaffingEvents").replace("{count}", String(staffingComparison.marked.size))}
+                  </button>
+                  <button className="button button-secondary" type="button" onClick={() => setStaffingComparison({ marked: new Set(), onlyMarked: false })}>
+                    {translate("events.clearStaffingComparison")}
+                  </button>
+                  {canEmailStaff && eventsDepartmentId === departmentId && !isLoading && !loadError && (
+                    markedMailEvents.length !== markedStaffingEventIds.length || markedMailEvents.length > 10
+                      ? <small role="status">{translate("events.markedMailLimit")}</small>
+                      : canEmailAssignedStaff(markedMailEvents, contacts)
+                        ? <button type="button" className="button button-secondary" onClick={() => {
+                          setRosterMail({ department: departmentId, ids: markedMailEvents.map(item => item.id), matches: dutyPositionMatches });
+                          setDetailsEvent(markedMailEvents[0]);
+                        }}><Mail size={15} />{translate("events.markedMail")} ({markedMailEvents.length})</button>
+                        : <small role="status">{translate("events.markedMailEmpty")}</small>
+                  )}
+                </>}
+                {canManage && comparisonAvailable && eventsDepartmentId === departmentId && markedStaffingEventIds.length > 0 &&
+                  <MarkedAvailabilityReview key={departmentId + ":" + markedStaffingEventIds.join(",")} marked={staffingComparison.marked}
+                    schedule={events} departmentId={departmentId} onOpenSlot={openRosterSlot} onReload={signal => loadEvents(signal, true)} t={translateEventText} />}
+                {canManage && comparisonAvailable && eventsDepartmentId === departmentId && markedStaffingEventIds.length >= 2 &&
+                  <MultiEventStaffing qualifications={volunteerQualifications} schedule={events} onOpenSlot={openRosterSlot} key={departmentId + ":" + markedStaffingEventIds.join(",")} eventIds={markedStaffingEventIds}
+                    markedEvents={events.filter(item => staffingComparison.marked.has(item.id))}
+                    roles={staffingRoleCatalog.roles} contacts={contacts} groups={staffingGroups} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText}
+                    onApplied={(result, keepSelection) => {
+                      if (!keepSelection) setStaffingComparison({ marked: new Set(), onlyMarked: false });
+                      onNotice(translate("events.multiStaffApplied").replace("{applied}", String(result.applied)).replace("{skipped}", String(result.skipped)));
+                      void loadEvents();
+                    }} />}
+                {showMyDuties && scheduleView === "list" && <OwnDutyExports rows={ownDutyRows} departmentLocation={departmentLocation} pendingOnly={showMyRequests} onNotice={onNotice} />}
+                {canManage && scheduleView === "list" && <><button className="button button-secondary" type="button" onClick={downloadStaffingReport} disabled={!hasReportRows}><Download size={15} />Export staffing</button><button className="button button-secondary" type="button" onClick={printStaffingReport} disabled={!hasReportRows}><Printer size={15} />Print staffing</button></>}
+              </div>
+            </details>}
+          </div>
         </div>
 
 
@@ -2538,19 +2582,33 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
 
           {monthAbsences.failed && <p role="status">{translate("events.ownAbsencesUnavailable")}</p>}
           {calendarEventCount === 0 && <p className="empty-state schedule-calendar-empty">{translate("events.emptyMonth")}</p>}
-        </div> : <div className="table-scroll"><table className="people-table event-table"><thead><tr><th>{translate("events.date")}</th><th>{translate("events.gathering")}</th><th>{translate("events.time")}</th><th>{translate("events.location")}</th><th>{translate("events.type")}</th><th><span className="sr-only">{translate("events.actions")}</span></th></tr></thead><tbody>
+        </div> : <div className="table-scroll"><table className="people-table event-table event-schedule-list"><thead><tr><th>{translate("events.date")}</th><th>{translate("events.gathering")}</th><th>{translate("events.time")}</th><th>{translate("events.location")}</th><th>{translate("events.type")}</th><th><span className="sr-only">{translate("events.actions")}</span></th></tr></thead><tbody>
           {dutyRosterEvents.map((event) => {
             const date = formatShortDate(event.eventDate);
             const responsible = responsiblePeople(event, staffNames, unavailableLabel);
             const visiblePositions = orderStaffingPositions(event.positions ?? []).filter(({ position }) => dutyPositionMatches(position));
-            return <tr key={event.id} className="event-clickable-row" onClick={(clickEvent) => { if (clickEvent.target instanceof Element && clickEvent.target.closest("button, a, input, select, textarea, label")) return; setDetailsEvent(event); }}><td><div className="event-date-badge"><strong>{date.day}</strong><span>{date.month}</span></div></td><td><div className="event-name-cell"><button className="event-name-trigger" type="button" onClick={() => setDetailsEvent(event)}>{event.title}</button>{responsible.length > 0 && <small className="event-responsible-people">{translateEventText("Responsible")} · <ServicePlanPeople people={responsible} openPerson={onOpenStaffProfile} /></small>}<CompareStaffingEvent event={event} checked={staffingComparison.marked.has(event.id)} onToggle={toggleStaffingEvent} />{event.cancelledAt && <small className="event-cancelled-badge">Cancelled · {event.cancellationReason}</small>}{event.seriesId && <small className="event-series-badge"><Repeat2 size={11} />{translate("events.recurring")}</small>}{event.importedFrom && <small>{translate("events.importedReadOnly")}</small>}{Boolean(event.pastorNames?.length) && <small>Pastor · <span data-no-translate>{event.pastorNames?.join(", ")}</span></small>}{preachingNames(event) && <small>{preachingLabel} · <span data-no-translate>{preachingNames(event)}</span></small>}{event.description && <small>{event.description}</small>}<small className="event-attendance-summary">{event.attendanceRecordedAt ? translate("events.attendance").replace("{adults}", String(event.attendanceAdults ?? 0)).replace("{children}", String(event.attendanceChildren ?? 0)) : translate("events.attendanceNotRecorded")}</small>{(event.registrationEnabled || (canManage && (event.registrationCount ?? 0) > 0)) && <small className="event-registration-summary">{translate("events.registration").replace("{count}", String(event.registrationCount ?? 0))}{event.registrationCapacity ? ` / ${event.registrationCapacity}` : ` ${translate("events.registered")}`}{eventRegistrationCapacityLabel(event)}</small>}{Boolean(event.positions?.length) && <div className="event-position-list">{visiblePositions.map(({ position, index }) => { const person = contacts.find((contact) => contact.id === position.contactId); const responseLabel = position.responseStatus === "accepted" ? translate("events.accepted") : position.responseStatus === "declined" ? translate("events.declined") : position.contactId || position.responseStatus === "pending" ? translate("events.awaitingResponse") : translate("events.unassigned"); return <div className="event-position-row" key={index} title={position.staffingRoleDescription}><small><button type="button" className="staffing-person-link" data-no-translate
+            const assignedPositions = visiblePositions.filter(({ position }) => position.contactId || staffingLabel(position)).length;
+            const expandStaffing = showMyDuties || Boolean(activeRole || roleCategoryFilter || teamFilter) || visiblePositions.some(({ position }) => position.canRespond);
+            return <tr key={event.id} className="event-clickable-row" onClick={(clickEvent) => { if (clickEvent.target instanceof Element && clickEvent.target.closest("button, a, input, select, textarea, label, details")) return; setDetailsEvent(event); }}><td><div className="event-date-badge"><strong>{date.day}</strong><span>{date.month}</span></div></td><td><div className="event-name-cell"><div className="event-row-title"><button className="event-name-trigger" type="button" onClick={() => setDetailsEvent(event)}>{event.title}</button><CompareStaffingEvent event={event} checked={staffingComparison.marked.has(event.id)} onToggle={toggleStaffingEvent} /></div>{responsible.length > 0 && <small className="event-responsible-people">{translateEventText("Responsible")} · <ServicePlanPeople people={responsible} openPerson={onOpenStaffProfile} /></small>}{event.cancelledAt && <small className="event-cancelled-badge">Cancelled · {event.cancellationReason}</small>}{event.seriesId && <small className="event-series-badge"><Repeat2 size={11} />{translate("events.recurring")}</small>}{event.importedFrom && <small>{translate("events.importedReadOnly")}</small>}{Boolean(event.pastorNames?.length) && <small>Pastor · <span data-no-translate>{event.pastorNames?.join(", ")}</span></small>}{preachingNames(event) && <small>{preachingLabel} · <span data-no-translate>{preachingNames(event)}</span></small>}{event.description && <small>{event.description}</small>}<small className="event-attendance-summary">{event.attendanceRecordedAt ? translate("events.attendance").replace("{adults}", String(event.attendanceAdults ?? 0)).replace("{children}", String(event.attendanceChildren ?? 0)) : translate("events.attendanceNotRecorded")}</small>{(event.registrationEnabled || (canManage && (event.registrationCount ?? 0) > 0)) && <small className="event-registration-summary">{translate("events.registration").replace("{count}", String(event.registrationCount ?? 0))}{event.registrationCapacity ? ` / ${event.registrationCapacity}` : ` ${translate("events.registered")}`}{eventRegistrationCapacityLabel(event)}</small>}{visiblePositions.length > 0 && <details className="event-row-disclosure" open={expandStaffing || undefined}><summary>{scheduleUi.staffing}<small>{assignedPositions}/{visiblePositions.length} {scheduleUi.assigned}</small><ChevronDown size={14} /></summary><div className="event-position-list">{visiblePositions.map(({ position, index }) => { const person = contacts.find((contact) => contact.id === position.contactId); const responseLabel = position.responseStatus === "accepted" ? translate("events.accepted") : position.responseStatus === "declined" ? translate("events.declined") : position.contactId || position.responseStatus === "pending" ? translate("events.awaitingResponse") : translate("events.unassigned"); return <div className="event-position-row" key={index} title={position.staffingRoleDescription}><small><button type="button" className="staffing-person-link" data-no-translate
                   aria-label={[event.title, position.category, position.name, "#" + (index + 1)].filter(Boolean).join(" · ")}
                   onClick={() => openRosterSlot(event, index)}>{position.name}</button>: <StaffingPerson person={person} position={position} openPerson={onOpenStaffProfile} /> {(position.responseStatus || position.contactId) && <> · {responseLabel}</>}</small>{canManage && <DutyReminderTime confirmedAt={position.lastConfirmedReminderEmailSentAt}
                 unansweredAt={position.lastUnansweredReminderEmailSentAt} />}{claimButton(event, position, index)}{responseUndoButton(event, position, index)}{position.canRespond && !event.cancelledAt && !event.importedFrom && !position.churchToolsManaged && <ServicePositionResponse
                 key={position.name + ":" + position.contactId} position={position}
-                onChange={(status, reason) => respondToPosition(event, index, status, position.name, reason)} />}</div>; })}</div>}{!teamFilter && <EventPositionSwapControls today={today} matchesDuty={dutyPositionMatches} event={event} rosterEvents={events} contacts={contacts} swaps={positionSwaps} onRequest={(positionIndex, targets) => requestPositionSwap(event, positionIndex, targets)} onRespond={(swap, decision) => void respondToPositionSwap(swap, decision)} categoryFilter={roleCategoryFilter} />}{(!teamFilter || teamFilter === "cover" || showUnfilledRoles) && !showMyDuties && <EventBulkRoleAssignment key={JSON.stringify([activeRole, roleCategoryFilter, teamFilter])} matchesDuty={dutyPositionMatches} event={event} rosterEvents={events} contacts={contacts} qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} categoryFilter={roleCategoryFilter} onAssigned={() => void loadEvents()} />}{Boolean(event.timePlan?.length) && <small>{translate("events.timePlan")}: {event.timePlan!.map((item) => (item.startTime ? item.startTime + " " : "") + item.title + (item.position ? ` · ${translate("events.responsiblePosition")}: ${item.position}` : "") + (item.durationMinutes !== undefined ? ` (${item.durationMinutes} ${translate("events.minuteSuffix")})` : "")).join(" → ")}</small>}{event.timePlan?.map((item, index) => { if (item.songRestricted || worshipSongsDepartment !== departmentId || eventsDepartmentId !== departmentId) return null; const song = worshipSongs.find((candidate) => candidate.id === item.songId); if (!song) return null; const arrangement = planArrangement(song, item.arrangementUnavailable ? null : item.arrangementId); const { chart, audio } = rehearsalLinks(song, arrangement); return <small className="event-song-links" key={`${event.id}-${item.songId}-${index}`}>{servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage())}{chart && <> · <a href={chart} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}{audio && <> · <a href={audio} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}</small>; })}{Boolean(event.assetIds?.length) && <small>{translate("events.assets").replace("{assets}", resources.filter((resource) => event.assetIds!.includes(resource.id)).map((resource) => resource.name).join(", "))}</small>}</div></td><td className="event-time-cell">{eventTimeLabel(event)}</td><td><span className="event-location-cell"><MapPin size={13} />{event.location}{event.room ? " · " + event.room : ""}</span></td><td><span className={`event-kind event-kind-${event.kind}`}>{eventKindLabel(event.kind)}</span></td><td><div className="event-actions">
+                onChange={(status, reason) => respondToPosition(event, index, status, position.name, reason)} />}</div>; })}</div>{!teamFilter && <EventPositionSwapControls today={today} matchesDuty={dutyPositionMatches} event={event} rosterEvents={events} contacts={contacts} swaps={positionSwaps} onRequest={(positionIndex, targets) => requestPositionSwap(event, positionIndex, targets)} onRespond={(swap, decision) => void respondToPositionSwap(swap, decision)} categoryFilter={roleCategoryFilter} />}{(!teamFilter || teamFilter === "cover" || showUnfilledRoles) && !showMyDuties && <EventBulkRoleAssignment key={JSON.stringify([activeRole, roleCategoryFilter, teamFilter])} matchesDuty={dutyPositionMatches} event={event} rosterEvents={events} contacts={contacts} qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} categoryFilter={roleCategoryFilter} onAssigned={() => void loadEvents()} />}</details>}{Boolean(event.timePlan?.length || event.assetIds?.length) && <details className="event-row-disclosure"><summary>{scheduleUi.agenda}<ChevronDown size={14} /></summary><div className="event-row-agenda">{Boolean(event.timePlan?.length) && <small>{translate("events.timePlan")}: {event.timePlan!.map((item) => (item.startTime ? item.startTime + " " : "") + item.title + (item.position ? ` · ${translate("events.responsiblePosition")}: ${item.position}` : "") + (item.durationMinutes !== undefined ? ` (${item.durationMinutes} ${translate("events.minuteSuffix")})` : "")).join(" → ")}</small>}{event.timePlan?.map((item, index) => { if (item.songRestricted || worshipSongsDepartment !== departmentId || eventsDepartmentId !== departmentId) return null; const song = worshipSongs.find((candidate) => candidate.id === item.songId); if (!song) return null; const arrangement = planArrangement(song, item.arrangementUnavailable ? null : item.arrangementId); const { chart, audio } = rehearsalLinks(song, arrangement); return <small className="event-song-links" key={`${event.id}-${item.songId}-${index}`}>{servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage())}{chart && <> · <a href={chart} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}{audio && <> · <a href={audio} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}</small>; })}{Boolean(event.assetIds?.length) && <small>{translate("events.assets").replace("{assets}", resources.filter((resource) => event.assetIds!.includes(resource.id)).map((resource) => resource.name).join(", "))}</small>}</div></details>}</div></td><td className="event-time-cell">{eventTimeLabel(event)}</td><td><span className="event-location-cell"><MapPin size={13} />{event.location}{event.room ? " · " + event.room : ""}</span></td><td><span className={`event-kind event-kind-${event.kind}`}>{eventKindLabel(event.kind)}</span></td><td><div className="event-actions">
+              <button className="event-details-button" type="button" aria-label={scheduleUi.details + " · " + event.title} onClick={() => setDetailsEvent(event)}>{scheduleUi.details}<ArrowRight size={14} /></button>
               {eventsDepartmentId === departmentId && <LiveRunSheetShortcut event={event} today={today} onOpen={openLiveRunSheet} />}
-              {canManage && !event.importedFrom && <>{event.registrationEnabled && <button className="event-action" type="button" aria-label={`${translate("events.copyRegistration")}: ${event.title}`} title={translate("events.copyRegistration")} onClick={() => void copyRegistrationLink(event)}><Link2 size={15} /></button>}<button className="event-action" type="button" aria-label={`${translate("events.checkIn")}: ${event.title}`} title={translate("events.checkIn")} onClick={() => void openCheckIns(event)}><UserCheck size={15} /></button><button className="event-action" type="button" aria-label={`${translate("events.recordAttendance")}: ${event.title}`} title={translate("events.recordAttendance")} onClick={() => openAttendance(event)}><Users size={15} /></button><button className="event-action" type="button" aria-label={translate("events.editEvent").replace("{title}", event.title)} onClick={() => openEditModal(event)}><Pencil size={15} /></button><button className="event-action event-delete-action" type="button" aria-label={translate("events.deleteEvent").replace("{title}", event.title)} onClick={() => void deleteEvent(event)}><Trash2 size={15} /></button>{event.seriesId && <button className="event-action event-series-delete" type="button" aria-label={translate("events.deleteSeriesFor").replace("{title}", event.title)} title={translate("events.deleteSeries")} onClick={() => void deleteEvent(event, true)}><Repeat2 size={15} /></button>}</>}</div></td></tr>;
+              {canManage && !event.importedFrom && <details className="event-row-actions-menu">
+                <summary>{translate("events.actions")}<ChevronDown size={14} /></summary>
+                <div className="event-row-action-buttons">
+                  {event.registrationEnabled && <button className="event-action" type="button" aria-label={translate("events.copyRegistration") + ": " + event.title} onClick={() => void copyRegistrationLink(event)}><Link2 size={15} />{translate("events.copyRegistration")}</button>}
+                  <button className="event-action" type="button" aria-label={translate("events.checkIn") + ": " + event.title} onClick={() => void openCheckIns(event)}><UserCheck size={15} />{translate("events.checkIn")}</button>
+                  <button className="event-action" type="button" aria-label={translate("events.recordAttendance") + ": " + event.title} onClick={() => openAttendance(event)}><Users size={15} />{translate("events.recordAttendance")}</button>
+                  <button className="event-action" type="button" aria-label={translate("events.editEvent").replace("{title}", event.title)} onClick={() => openEditModal(event)}><Pencil size={15} />{scheduleUi.edit}</button>
+                  <button className="event-action event-delete-action" type="button" aria-label={translate("events.deleteEvent").replace("{title}", event.title)} onClick={() => void deleteEvent(event)}><Trash2 size={15} />{scheduleUi.remove}</button>
+                  {event.seriesId && <button className="event-action event-series-delete" type="button" aria-label={translate("events.deleteSeriesFor").replace("{title}", event.title)} onClick={() => void deleteEvent(event, true)}><Repeat2 size={15} />{translate("events.deleteSeries")}</button>}
+                </div>
+              </details>}
+            </div></td></tr>;
           })}
           {dutyRosterEvents.length === 0 && <tr><td colSpan={6} className="empty-state">{isLoading ? translate("events.loading") : loadError ? translate("events.scheduleLoadFailed") : comparingStaffing ? translate("events.noMarkedStaffingEvents") : showUnfilledRoles ? "No unfilled roles match these filters." : teamFilter || roleCategoryFilter || responsibleFilter ? "No events match these staffing filters." : query ? translate("events.noSearchMatch") : filter === "past" ? translate("events.noPast") : translate("events.noSchedule")}</td></tr>}
         </tbody></table></div>}
