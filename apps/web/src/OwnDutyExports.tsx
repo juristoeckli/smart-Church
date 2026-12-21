@@ -31,7 +31,7 @@ export function personalRoleLabel(event: ServiceEvent, position: ServicePosition
   return duplicate ? position.name + " #" + (index + 1) : position.name;
 }
 
-export function buildOwnDutyRows(events: readonly ServiceEvent[], matchesPosition: (position: ServicePosition) => boolean, pendingOnly: boolean, formatTime: (event: ServiceEvent) => string): OwnDuty[] {
+export function buildOwnDutyRows(events: readonly ServiceEvent[], matchesPosition: (position: ServicePosition) => boolean, pendingOnly: boolean, formatTime: (event: ServiceEvent) => string, includeDirect = true): OwnDuty[] {
   return events.flatMap((event) => {
     if (pendingOnly && event.cancelledAt) return [];
     const plan = event.timePlan ?? [];
@@ -56,7 +56,7 @@ export function buildOwnDutyRows(events: readonly ServiceEvent[], matchesPositio
       }];
     });
     const first = duties.find(activeDuty);
-    if (!pendingOnly && first && roleCues && event.viewerAgendaContactId) {
+    if (includeDirect && !pendingOnly && first && roleCues && event.viewerAgendaContactId) {
       const linked = new Set(duties.flatMap(duty => duty.cues));
       first.direct = roleCues().map(cue => cue.label).filter(label => !linked.has(label));
     }

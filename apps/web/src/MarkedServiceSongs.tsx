@@ -107,7 +107,7 @@ export function MarkedServiceSongs({ noteView, events, catalog, eventLabel, open
   onPendingDraft?: (slots: { event: ServiceEvent; index: number }[]) => void;
   openSlot?: (event: ServiceEvent, index: number) => void;
   contacts: Contact[]; openPerson?: (id: string) => void;
-  personal?: { matches: (position: NonNullable<ServiceEvent["positions"]>[number]) => boolean; pending: boolean };
+  personal?: { matches: (position: NonNullable<ServiceEvent["positions"]>[number]) => boolean; pending: boolean; confirmed?: boolean };
   departmentId: string; localFiles: boolean; importedFiles: boolean;
   events: ServiceEvent[];
   catalog: ReadonlyMap<string, WorshipSong>;
@@ -151,7 +151,7 @@ export function MarkedServiceSongs({ noteView, events, catalog, eventLabel, open
   }>();
   for (const event of events) {
     const mine = personal && personalPlanMatcher((event.positions ?? []).filter(personal.matches),
-      personal.pending ? undefined : event.viewerAgendaContactId);
+      personal.pending || personal.confirmed ? undefined : event.viewerAgendaContactId);
     const schedule = event.isAllDay ? null : scheduleServicePlan(event.timePlan ?? [], event.startTime);
     const durations = new Map<number, number>();
     event.timePlan?.forEach((item, index) => {

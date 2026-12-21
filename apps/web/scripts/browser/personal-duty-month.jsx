@@ -188,8 +188,17 @@ async function test() {
   const full = await downloadCalendar();
   if (full.split("BEGIN:VEVENT").length !== 3 || !full.includes("Audio · Requested") || !full.includes("Band · Confirmed")
     || !full.includes("Line check") || /Private|Next gathering/.test(full)) throw Error("Wrong personal calendar");
+  filters[3].click();
+  await waitFor(() => calendar().textContent.includes("My duties (2)") && badge(".is-confirmed")?.includes("Band"));
+  if (badge(".is-requested")) throw Error("Pending duty in confirmed month");
+  exportButton().click();
+  if (!blob.content.includes("Band") || !blob.content.includes("Lighting") || /Audio|Reprise|Line check|Private/.test(blob.content))
+    throw Error("Wrong confirmed CSV " + blob.content);
+  const confirmed = await downloadCalendar();
+  if (!confirmed.includes("Band · Confirmed") || !confirmed.includes("Lighting · Confirmed") || /Audio|Reprise|Line check|Private/.test(confirmed))
+    throw Error("Wrong confirmed calendar " + confirmed);
   filters[2].click();
-  await waitFor(() => calendar().textContent.includes("My duties (1)"));
+  await waitFor(() => calendar().textContent.includes("My duties (1)") && badge(".is-requested"));
   exportButton().click();
   if (!mySongs()?.textContent.includes("Gathering × 1") || [...mySongs().querySelectorAll(".song-service-cues")].some(row => row.textContent.includes("Rehearsal"))) throw Error("Incorrect pending songs");
   const pair = calendar().querySelector(".personal-duty-overlaps");

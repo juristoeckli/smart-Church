@@ -75,11 +75,12 @@ function slotMap(rows: ReturnType<typeof timedRunSheet>, groups: ReturnType<type
   return schedule;
 }
 
-export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone, matchesPosition, pendingOnly, catalog, openSong }: {
+export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone, matchesPosition, pendingOnly, confirmedOnly, catalog, openSong }: {
   catalog?: ReadonlyMap<string, WorshipSong>;
   openSong?: (eventId: string, songId: string, version: string | null | undefined, trigger: HTMLButtonElement) => void;
   matchesPosition?: (position: ServicePosition) => boolean;
   pendingOnly?: boolean;
+  confirmedOnly?: boolean;
   events: readonly ServiceEvent[];
   formatDate: (date: string) => string;
   onOpen: (event: ServiceEvent) => void;
@@ -106,7 +107,7 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone,
     const positions = (event.positions ?? []).filter(position =>
       (!matchesPosition || matchesPosition(position)) &&
       (!pendingOnly || (position.responseStatus ?? position.sourceResponseStatus ?? "pending") === "pending"));
-    const viewer = pendingOnly ? undefined : event.viewerAgendaContactId;
+    const viewer = pendingOnly || confirmedOnly ? undefined : event.viewerAgendaContactId;
     const matchesItem = personalPlanMatcher(positions, viewer);
     const items = event.timePlan.flatMap((item, index) => matchesItem(item) ? [{ item, index }] : []);
     return items.length ? [{ event, items, positions, viewer }] : [];
