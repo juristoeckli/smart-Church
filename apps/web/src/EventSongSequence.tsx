@@ -60,6 +60,7 @@ export function EventSongSequence({ plan, viewerContactId, positions = [], songs
   timeAt: (item: ServicePlanItem, index: number) => string;
   openSong: (id: string, arrangementId?: string) => void;
 }) {
+  const [personFilter, setPersonFilter] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
   const [roleLabel, allRoles, myRoles] = roleLabels[getActiveLanguage()];
   const [search, setSearch] = useState("");
@@ -94,12 +95,23 @@ export function EventSongSequence({ plan, viewerContactId, positions = [], songs
       if (!roles.has(roleKey(role))) roles.set(roleKey(role), role);
     }
   }
+  const byPerson = new Map<string, { name: string; numbers: number[] }>();
+  if (openPerson) selections.forEach(({ assignees }, index) => {
+    for (const { id, name } of assignees) {
+      if (!id) continue;
+      const person = byPerson.get(id) ?? { name, numbers: [] as number[] };
+      person.numbers.push(index + 1);
+      byPerson.set(id, person);
+    }
+  });
+  const selectedPerson = openPerson ? personFilter : "";
   const isMine = personalPlanMatcher(positions, viewerContactId);
   const hasMine = selections.some(({ item }) => isMine(item));
   const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const entries = selections.map((entry, order) => ({
     ...entry, order, overrun: formatArrangementDuration(excess.get(entry.index)),
-  })).filter(({ item, song, arrangement, people }) => {
+  })).filter(({ item, song, arrangement, people, assignees }) => {
+    if (selectedPerson && !assignees.some(person => person.id === selectedPerson)) return false;
     if (roleFilter === "mine" && !isMine(item)) return false;
     if (roleFilter.startsWith("role:") && !effectiveServicePlanRoles(item).some(role => roleFilter === "role:" + roleKey(role))) return false;
     if (!terms.length) return true;
@@ -179,7 +191,7 @@ export function EventSongSequence({ plan, viewerContactId, positions = [], songs
     return table;
   }
   return <details id="event-detail-songs" className="event-details-section" onToggle={e => setExpanded(e.currentTarget.open)}>
-    <summary>{translate("events.agendaSongs")} ({terms.length || roleFilter ? entries.length + " / " : ""}{selections.length})</summary>
+    <summary>{translate("events.agendaSongs")} ({terms.length || roleFilter || selectedPerson ? entries.length + " / " : ""}{selections.length})</summary>
     {expanded && (roles.size > 0 || hasMine || roleFilter) && <label>{roleLabel}
       <select value={roleFilter} onChange={event => setRoleFilter(event.currentTarget.value)}>
         <option value="">{allRoles}</option>
@@ -187,6 +199,14 @@ export function EventSongSequence({ plan, viewerContactId, positions = [], songs
         {roleFilter.startsWith("role:") && !roles.has(roleFilter.slice(5)) &&
           <option disabled value={roleFilter}>{noResults}</option>}
         {Array.from(roles, ([key, name]) => <option key={key} value={"role:" + key} data-no-translate>{name}</option>)}
+      </select>
+    </label>}
+    {expanded && (byPerson.size > 0 || selectedPerson) && <label>{translate("events.responsiblePeople")}
+      <select value={selectedPerson} onChange={event => setPersonFilter(event.currentTarget.value)}>
+        <option value="">{({ en: "All people", de: "Alle Personen", fr: "Toutes les personnes", it: "Tutte le persone" })[getActiveLanguage()]}</option>
+        {selectedPerson && !byPerson.has(selectedPerson) && <option disabled value={selectedPerson}>{noResults}</option>}
+        {[...byPerson].sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([id, person]) =>
+          <option value={id} key={id} data-no-translate>{person.name} · #{person.numbers.join(", #")}</option>)}
       </select>
     </label>}
     {expanded && <input type="search" aria-label={placeholder} placeholder={placeholder}

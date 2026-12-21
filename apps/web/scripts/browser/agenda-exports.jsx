@@ -141,11 +141,21 @@ async function check() {
   profileButtons.forEach(button => button.click());
   if (openedPeople.join() !== "self,other" || !document.querySelector("ol li").textContent.includes("Name hidden in ChurchTools"))
     throw Error("Incorrect song profile links " + openedPeople);
+  personal.value = "";
+  personal.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => document.querySelectorAll("ol li").length === 2);
+  const personPicker = document.querySelectorAll("#event-detail-songs select")[1];
+  if (personPicker.options.length !== 3 || personPicker.querySelector('[value="other"]').textContent !== "Same Name · #1, #2" ||
+    personPicker.querySelector('[value="self"]').textContent !== "Same Name · #2") throw Error("Incorrect person choices");
+  personPicker.value = "self";
+  personPicker.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => document.querySelectorAll("ol li").length === 1);
+  if (document.querySelector("ol li").value !== 2) throw Error("Mixed same-name song duties");
   root.render(direct(undefined));
   await waitFor(() => !document.querySelector("details").open);
   document.querySelector("summary").click();
   await waitFor(() => document.querySelectorAll("ol li").length === 2);
-  if (document.querySelector("ol li div button")) throw Error("Unexpected profile link without navigation access");
+  if (document.querySelector("ol li div button") || document.querySelectorAll("#event-detail-songs select").length > 1) throw Error("Unexpected profile link without navigation access");
   if (document.querySelector('#event-detail-songs option[value="mine"]')) throw Error("Unlinked viewer has personal duties");
   const previousFetch = window.fetch;
   window.fetch = async url => url.includes("agenda-group-notes") ? previousFetch(url) : Response.json({ active: { mode: "running", title: "Opening block", index: 0, remainingMs: null } });
