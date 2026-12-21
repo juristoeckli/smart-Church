@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ServiceEvent } from "@smart-church/contracts";
+import { downloadServiceCsv } from "./service-exports";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage } from "./i18n";
 
@@ -113,6 +114,31 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
     entry.count++;
     roles.set(key, entry);
   }
+  const visible = selected.flatMap((event, index) => {
+    const row = results.get(event.id);
+    if (!row || (filter === "incomplete" && !row.issue)) return [];
+    const matches = row.conflicts.filter(item => (!role || roleKey(roleParts(event, item.index)) === role)
+      && (filter === "absent" ? item.absent : filter === "overlap" ? item.overlap : true));
+    if (!matches.length && (role || !row.issue || filter === "absent" || filter === "overlap")) return [];
+    return [{event, index, row, matches}];
+  });
+  const [exportLabel, ...headings] = {
+    en: ["Export results", "Date", "Time", "Event", "Team", "Role", "Position"],
+    de: ["Ergebnisse exportieren", "Datum", "Zeit", "Anlass", "Team", "Dienst", "Position"],
+    fr: ["Exporter les résultats", "Date", "Heure", "Événement", "Équipe", "Rôle", "Poste"],
+    it: ["Esporta risultati", "Data", "Ora", "Evento", "Squadra", "Ruolo", "Posizione"],
+  }[getActiveLanguage()];
+  function exportResults() {
+    const table: (string | number)[][] = [[...headings, absent, overlap, incomplete]];
+    for (const {event, row, matches} of visible) {
+      const details = [event.eventDate, event.isAllDay ? allDay : event.startTime?.slice(0, 5) ?? "", event.title];
+      const issue = row.issue ? text[row.issue] : "";
+      if (!matches.length) table.push([...details, "", "", "", "", "", issue]);
+      for (const item of matches) table.push([...details, ...roleParts(event, item.index),
+        item.index + 1, Number(item.absent), Number(item.overlap), issue]);
+    }
+    downloadServiceCsv("marked-availability.csv", table);
+  }
   return <section className="marked-availability-scan">
     <button className="button button-secondary" type="button" onClick={() => {
       if (running) { controller.current?.abort(); setRunning(false); }
@@ -137,12 +163,9 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
       <option value="">{allRoles}</option>
       {[...roles].map(([key, entry]) => <option key={key} value={key} data-no-translate>{entry.label} ({entry.count})</option>)}
     </select>}
-    <ul>{selected.map((event, index) => {
-      const row = results.get(event.id);
-      if (!row || (filter === "incomplete" && !row.issue)) return null;
-      const matches = row.conflicts.filter(item => (!role || roleKey(roleParts(event, item.index)) === role)
-        && (filter === "absent" ? item.absent : filter === "overlap" ? item.overlap : true));
-      if (!matches.length && (role || !row.issue || filter === "absent" || filter === "overlap")) return null;
+    {results.size > 0 && <button type="button" className="button button-secondary availability-csv"
+      disabled={running || !visible.length} onClick={exportResults}>{exportLabel} CSV ({visible.length})</button>}
+    <ul>{visible.map(({event, index, row, matches}) => {
       return <li key={event.id}>
         <button type="button" className="button button-quiet" onClick={() => review(index)}>
           {formatUserDate(event.eventDate)} {event.startTime?.slice(0, 5)} · <span data-no-translate>{event.title}</span>

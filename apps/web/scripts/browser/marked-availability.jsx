@@ -60,6 +60,22 @@ async function check() {
         (role && !slots[0].textContent.includes(role))) throw Error("Incorrect filter " + value);
     if (role) slots[0].click();
   }
+  async function scanCsv() {
+    const create = URL.createObjectURL;
+    const click = HTMLAnchorElement.prototype.click;
+    let report;
+    try {
+      URL.createObjectURL = blob => { report = blob; return create.call(URL, blob); };
+      HTMLAnchorElement.prototype.click = function () {
+        if (this.download !== "marked-availability.csv") throw Error("Unexpected filename");
+      };
+      panel.querySelector(".availability-csv").click();
+      return await report.text();
+    } finally {
+      URL.createObjectURL = create;
+      HTMLAnchorElement.prototype.click = click;
+    }
+  }
   const roleSelect = panel.querySelector('select[aria-label="All conflict roles"]');
   const beforeFilter = calls.length;
   roleSelect.value = [...roleSelect.options].find(o => o.textContent === "Tech · Video (1)").value;
@@ -68,8 +84,15 @@ async function check() {
   if (opened.join() !== "6,1") throw Error("Role filter lost position index");
   await choose("absent", 0);
   await choose("overlap", 1, "Video");
+  const videoCsv = await scanCsv();
+  if (videoCsv.split("\r\n").length !== 2 || !videoCsv.includes('"Service 6","Tech","Video","2","0","1"') ||
+      /Audio|Parallel|person|second|denied/.test(videoCsv)) throw Error("Wrong filtered conflict CSV " + videoCsv);
   if (calls.length !== beforeFilter) throw Error("Role filtering repeated scan");
   await choose("incomplete", 3);
+  const issuesCsv = await scanCsv();
+  if (issuesCsv.split("\r\n").length !== 4 || !issuesCsv.includes("Access denied") ||
+      !issuesCsv.includes("Roster changed") || !issuesCsv.includes("Missing linked contact") ||
+      issuesCsv.includes("Service 6")) throw Error("Wrong incomplete check CSV");
   await choose("absent", 1, "Audio");
   if (opened.join() !== "6,0") throw Error("Wrong absence position");
   await choose("overlap", 1, "Video");

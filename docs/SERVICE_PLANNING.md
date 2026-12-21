@@ -12,7 +12,7 @@ For marked events, use **Staffing gaps** to find services with the same shortage
 
 ## Review marked availability conflicts
 
-After **Check all marked events**, use **All conflict roles** to narrow the results by team and role. Each option counts conflicting duties across the scan. Combine it with the absence or simultaneous duty filter to inspect a specific position. Opening incomplete checks clears the role filter so events without usable staffing data remain visible.
+After **Check all marked events**, use **All conflict roles** to narrow the results by team and role. Each option counts conflicting duties across the scan. Combine it with the absence or simultaneous duty filter to inspect a specific position. Opening incomplete checks clears the role filter so events without usable staffing data remain visible. **Export results CSV** follows the filters and counts visible events. The file lists one row per conflicting position with 1 for a reported conflict and 0 otherwise. Incomplete checks without a matching duty have blank position and conflict fields and include the reason. Unchecked events are omitted.
 
 ## Follow a staffing role
 
