@@ -10,6 +10,10 @@ In an imported event, compare ChurchTools staffing to the saved roster. **Fewer 
 
 For marked events, use **Staffing gaps** to find services with the same shortage by category and role. The number beside each option counts positions or assignments across the compared events. The apply button counts events and updates the full roster of each matching event. Comparisons that failed are excluded from the filtered update.
 
+## Review marked availability conflicts
+
+After **Check all marked events**, use **All conflict roles** to narrow the results by team and role. Each option counts conflicting duties across the scan. Combine it with the absence or simultaneous duty filter to inspect a specific position. Opening incomplete checks clears the role filter so events without usable staffing data remain visible.
+
 ## Follow a staffing role
 
 In Services & Events, open an eligible staffing role in the roster or an event's Staffing section. Choose immediate email, a three-hour digest, or Off. The setting follows the catalog role across dates and applies once even when an event has more than one seat for that role. An email includes signed-in links to the affected events. Location email delivery and the recipient's email preference must be enabled.

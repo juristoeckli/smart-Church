@@ -7,7 +7,7 @@ const schedule = Array.from({ length: 8 }, (_, i) => ({
   id: String(i), title: "Service " + i, eventDate: "2026-12-0" + (i+1), startTime: "09:00", rosterRevision: "1",
   cancelledAt: i === 7 ? "2026-11-01" : null, positions: [{ name: "Audio", contactId: "person" }],
 }));
-schedule[6].positions.push({ name: "Video", contactId: "second" });
+schedule[6].positions.push({ name: "Video", category: "Tech", contactId: "second" });
 const marked = new Set(schedule.map(e => e.id));
 schedule.push({ ...schedule[6], id: "other", title: "Parallel", positions: [
   { name: "Audio", contactId: "other" }, { name: "Band", contactId: "second", responseStatus: "declined" },
@@ -60,6 +60,15 @@ async function check() {
         (role && !slots[0].textContent.includes(role))) throw Error("Incorrect filter " + value);
     if (role) slots[0].click();
   }
+  const roleSelect = panel.querySelector('select[aria-label="All conflict roles"]');
+  const beforeFilter = calls.length;
+  roleSelect.value = [...roleSelect.options].find(o => o.textContent === "Tech · Video (1)").value;
+  roleSelect.dispatchEvent(new Event("change", { bubbles: true }));
+  await choose("all", 1, "Video");
+  if (opened.join() !== "6,1") throw Error("Role filter lost position index");
+  await choose("absent", 0);
+  await choose("overlap", 1, "Video");
+  if (calls.length !== beforeFilter) throw Error("Role filtering repeated scan");
   await choose("incomplete", 3);
   await choose("absent", 1, "Audio");
   if (opened.join() !== "6,0") throw Error("Wrong absence position");

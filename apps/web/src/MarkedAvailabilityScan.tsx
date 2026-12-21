@@ -65,6 +65,7 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
     it: ["Tutti i risultati", "Assente", "Servizio simultaneo"],
   }[getActiveLanguage()];
   const [filter, setFilter] = useState("all");
+  const [role, setRole] = useState("");
   const controller = useRef<AbortController | null>(null);
   const [running, setRunning] = useState(false);
   const [results, setResults] = useState(new Map<string, Result>());
@@ -78,6 +79,7 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
     controller.current = request;
     setRunning(true);
     setFilter("all");
+    setRole("");
     setResults(previous => {
       const retained = new Map(previous);
       for (const event of queue) retained.delete(event.id);
@@ -96,6 +98,21 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
   }
 
   const rows = Array.from(results.values());
+  const allRoles = { en: "All conflict roles", de: "Alle Dienste mit Konflikten",
+    fr: "Tous les rôles en conflit", it: "Tutti i ruoli in conflitto" }[getActiveLanguage()];
+  const roleParts = (event: ServiceEvent, index: number) => {
+    const position = event.positions?.[index];
+    return [position?.category?.trim() ?? "", position?.name?.trim() ?? ""];
+  };
+  const roleKey = (parts: string[]) => JSON.stringify(parts.map(part => part.normalize("NFC").toLowerCase()));
+  const roles = new Map<string, { label: string; count: number }>();
+  for (const event of selected) for (const item of results.get(event.id)?.conflicts ?? []) {
+    const parts = roleParts(event, item.index);
+    const key = roleKey(parts);
+    const entry = roles.get(key) ?? { label: parts.filter(Boolean).join(" · "), count: 0 };
+    entry.count++;
+    roles.set(key, entry);
+  }
   return <section className="marked-availability-scan">
     <button className="button button-secondary" type="button" onClick={() => {
       if (running) { controller.current?.abort(); setRunning(false); }
@@ -109,18 +126,23 @@ export function MarkedAvailabilityScan({ selected, departmentId, review, onOpenS
       {" · "}{conflicts} · {rows.filter(row => row.conflicts.length).length}
       {" · "}{incomplete} · {unfinished.length}</p>}
     {results.size > 0 && <label>{last}
-      <select value={filter} onChange={event => setFilter(event.currentTarget.value)}>
+      <select value={filter} onChange={event => { setFilter(event.currentTarget.value); if (event.currentTarget.value === "incomplete") setRole(""); }}>
         <option value="all">{all}</option>
         <option value="absent">{absent} ({rows.filter(row => row.conflicts.some(item => item.absent)).length})</option>
         <option value="overlap">{overlap} ({rows.filter(row => row.conflicts.some(item => item.overlap)).length})</option>
         <option value="incomplete">{incomplete} ({unfinished.length})</option>
       </select>
     </label>}
+    {roles.size > 0 && filter !== "incomplete" && <select aria-label={allRoles} value={role} onChange={event => setRole(event.currentTarget.value)}>
+      <option value="">{allRoles}</option>
+      {[...roles].map(([key, entry]) => <option key={key} value={key} data-no-translate>{entry.label} ({entry.count})</option>)}
+    </select>}
     <ul>{selected.map((event, index) => {
       const row = results.get(event.id);
       if (!row || (filter === "incomplete" && !row.issue)) return null;
-      const matches = row.conflicts.filter(item => filter === "absent" ? item.absent : filter === "overlap" ? item.overlap : true);
-      if (!matches.length && (!row.issue || filter === "absent" || filter === "overlap")) return null;
+      const matches = row.conflicts.filter(item => (!role || roleKey(roleParts(event, item.index)) === role)
+        && (filter === "absent" ? item.absent : filter === "overlap" ? item.overlap : true));
+      if (!matches.length && (role || !row.issue || filter === "absent" || filter === "overlap")) return null;
       return <li key={event.id}>
         <button type="button" className="button button-quiet" onClick={() => review(index)}>
           {formatUserDate(event.eventDate)} {event.startTime?.slice(0, 5)} · <span data-no-translate>{event.title}</span>
