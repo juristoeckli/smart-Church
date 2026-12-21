@@ -462,6 +462,18 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
       {selected !== undefined && selected !== existing && slotLink(selected, skippedLabel)}
     </>;
   }
+  const [replacementTitle, excludeReplacements, previousAssignee, proposedAssignee] = {
+    en: ["Assignments to replace", "Exclude replacements", "Current assignment", "Proposed volunteer"],
+    de: ["Zu ersetzende Dienste", "Ersetzungen ausschließen", "Aktuelle Besetzung", "Vorgeschlagene Person"],
+    fr: ["Affectations à remplacer", "Exclure les remplacements", "Affectation actuelle", "Bénévole proposé"],
+    it: ["Incarichi da sostituire", "Escludi sostituzioni", "Incarico attuale", "Volontario proposto"],
+  }[getActiveLanguage()];
+  const candidate = availablePeople.find(person => person.id === contactId);
+  const proposed = candidate && canReview ? personName(candidate) : "";
+  const replacements = previewRows.flatMap(row => {
+    const slot = row.positions?.find(item => item.positionIndex === row.positionIndex);
+    return row.status === "ready" && slot?.occupied ? [{ row, slot }] : [];
+  });
   const needsReview = previewRows.filter(row => row.status !== "ready" || row.pendingSwaps);
   const firstVacancies = previewRows.flatMap(row => {
     if (row.status !== "choose-slot" || slots[row.eventId] !== undefined) return [];
@@ -510,7 +522,7 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
     if (!canReview || busy || review?.key !== key || !displayedRows.length) return;
     const rows = [
       [translate("events.gathering"), detailsLabel, translate("events.multiStaffRole"), translate("events.multiStaffPosition"),
-        translate("events.multiStaffResult"), reasonsLabel, swapWarnings[getActiveLanguage()]],
+        previousAssignee, proposedAssignee, translate("events.multiStaffResult"), reasonsLabel, swapWarnings[getActiveLanguage()]],
       ...displayedRows.map(row => {
         const selected = row.positions?.find(position => position.positionIndex === row.positionIndex);
         const reasons = (row.reasons ?? []).map(reason => reasonKey[reason as keyof typeof reasonKey])
@@ -518,6 +530,7 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
         return [row.title ?? translate("events.multiStaffUnavailable"), eventDetails(row),
           roleOptions.find(role => role.id === staffingRoleId)?.name ?? "",
           selected ? selected.name + " #" + (selected.positionIndex + 1) : "",
+          selected?.occupied ? assignmentLabel(selected) : "", row.status === "ready" ? proposed : "",
           translate(statusKey[row.status]), reasons, row.pendingSwaps ?? 0];
       }),
     ];
@@ -763,6 +776,16 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
       </section>}
       {review && <>
         {review.key === key && !filteredReview && <ProjectedWorkload schedule={schedule} rows={previewRows} contactId={contactId} />}
+        {review.key === key && canReview && !filteredReview && replacements.length > 0 &&
+          <section className="staffing-replacements">
+            <strong>{replacementTitle} ({replacements.length})</strong>
+            <ul>{replacements.map(({ row, slot }) => <li key={row.eventId}>
+              <span data-no-translate>{row.title} · {eventDetails(row)} · {slot.name} #{slot.positionIndex + 1}</span>
+              <div><bdi data-no-translate>{assignmentLabel(slot)}</bdi> → <bdi data-no-translate>{proposed}</bdi></div>
+            </li>)}</ul>
+            {replacements.length < included.length && <button type="button" className="button button-secondary" disabled={Boolean(busy)}
+              onClick={() => excludeReviewed(replacements.map(item => item.row))}>{excludeReplacements} ({replacements.length})</button>}
+          </section>}
         {review.key === key && !selectedReason && needsReview.length > 0 && <div className="actions">
           {firstVacancies.length > 0 && <button className="button button-secondary" type="button"
             disabled={Boolean(busy)} onClick={() => {

@@ -131,8 +131,14 @@ async function check() {
     inputs.push(input);
     const ids = input.eventIds;
     previews.push(ids.join());
+    if (previews.length === 3) return Response.json({ revision: "1", readyCount: ids.length, rows: ids.map(eventId => ({
+      ...dates[Number(eventId)], eventId, positionIndex: eventId === "0" ? 3 : 0, status: "ready",
+      positions: [{ positionIndex: eventId === "0" ? 3 : 0, name: "Audio", occupied: eventId === "0",
+        ...(eventId === "0" ? { contactName: "Former volunteer", response: "declined" } : {}) }],
+    })) });
     return Response.json({ revision: "1", readyCount: 1, rows: ids.map(eventId => ({
-      ...dates[Number(eventId)], ...(previews.length === 1 ? { endTime: "10:30" } : {}), eventId, status: previews.length === 1 || eventId === "2" ? "ready" : "ineligible",
+      ...dates[Number(eventId)], ...(previews.length === 1 ? { endTime: "10:30", positionIndex: 3,
+        positions: [{ positionIndex: 3, name: "Audio", contactName: "Former volunteer", occupied: true, response: "declined" }] } : {}), eventId, status: previews.length === 1 || eventId === "2" ? "ready" : "ineligible",
       reasons: previews.length === 1 ? [] : [["absence", "qualification"], ["qualification"], []][Number(eventId)],
     })) });
   };
@@ -243,6 +249,21 @@ async function check() {
     bulk.querySelector("form").requestSubmit();
     await until(() => bulk.querySelectorAll("tbody tr").length === expectedSlots.length);
     if (previews.length === 1 && !bulk.querySelector(".staffing-projection")?.textContent.includes("Events 2 · 0:00 h · Untimed 2 → Events 3 · 1:30 h · Untimed 2")) throw Error("Ready duty missing from projection " + bulk.querySelector(".staffing-projection")?.textContent);
+    if (previews.length === 1) {
+      const changes = bulk.querySelector(".staffing-replacements");
+      if (!changes?.textContent.includes("Former volunteer") || !changes.textContent.includes("Lee Example") ||
+          changes.querySelector("button")) throw Error("Incorrect replacement review");
+    } else if (previews.length === 3) {
+      const exclude = shortcut("Exclude replacements (1)");
+      if (!exclude) throw Error("Missing replacement exclusion");
+      exclude.click();
+      await until(() => !bulk.querySelector("tbody") && checkedDates().join() === "1");
+      if (bulk.querySelector(".staffing-replacements")) throw Error("Replacement remained after exclusion");
+      [...bulk.querySelectorAll("button")].find(button => button.textContent === "Restore" && button.closest("li")?.textContent.includes("Service 0")).click();
+      await until(() => checkedDates().join() === "0,1");
+      bulk.querySelector("form").requestSubmit();
+      await until(() => bulk.querySelectorAll("tbody tr").length === 2);
+    } else if (bulk.querySelector(".staffing-replacements")) throw Error("Stale replacement");
     const input = inputs.at(-1);
     if (input.occupied !== expectedMode || JSON.stringify(input.slotChoices.map(s => [s.eventId, s.positionIndex])) !== JSON.stringify(expectedSlots))
       throw Error("Incorrect slot choices " + JSON.stringify(input));
@@ -316,7 +337,7 @@ async function check() {
   const csv = await file.text();
   if (download !== "staffing-exceptions.csv" || !printed || csv.split("\r\n").length !== 2 ||
       output.querySelectorAll("tbody tr").length !== 1 || output.querySelector("p").textContent !== "1 / 3" ||
-      [csv, output.body.textContent].some(text => !text.includes("Service 0") || /Service [12]/.test(text)))
+      [csv, output.body.textContent].some(text => !text.includes("Current assignment") || !text.includes("Proposed volunteer") || text.includes("Lee Example") || !text.includes("Service 0") || /Service [12]/.test(text)))
     throw Error("Export did not respect exception filter");
   skip.click();
   await until(() => !bulk.querySelector("tbody"));
@@ -324,7 +345,7 @@ async function check() {
   await until(() => bulk.querySelectorAll("tbody tr").length === 2);
   if (inputs.at(-2).slotChoices.length !== 1 || inputs.at(-2).slotChoices[0].positionIndex !== 2 ||
       inputs.at(-2).slotChoices[0].eventId !== "0" || inputs.at(-1).slotChoices.length) throw Error("Incorrect retained slot choices");
-  if (previews.join("|") !== "0|0|0,1|0|0|0,1,2|1,2") throw Error("Excluded unrelated dates");
+  if (previews.join("|") !== "0|0|0,1|0,1|0|0|0,1,2|1,2") throw Error("Excluded unrelated dates");
   (await until(() => bulk.querySelector("button.button-primary:enabled"))).click();
   await until(() => kept && !bulk.querySelector("tbody"));
   if (appliedInput.expectedRevision !== "1" || appliedInput.eventIds.join() !== "1,2" ||
@@ -364,4 +385,4 @@ async function check() {
   await until(() => short.checked && long.disabled);
   document.body.textContent = "PASS marked availability";
 }
-check().catch(error => { document.body.textContent = String(error); });
+check().catch(error => { document.body.textContent = String(error).slice(0, 360); });
