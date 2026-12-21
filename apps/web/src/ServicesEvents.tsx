@@ -321,18 +321,43 @@ function EventPositionStaffNotes({ event, departmentId, canManage, csrfToken }: 
     const controller = new AbortController();
     setLoad("loading"); setNotes({}); setMessage(""); setError("");
     void fetch(`/api/events/${event.id}/position-notes`, { headers: { "x-department-id": departmentId }, signal: controller.signal })
-      .then(async (response) => ({ response, data: await response.json() as Array<{ positionIndex: number; note: string }> | { error?: string } }))
+      .then(async (response) => ({ response, data: await response.json() as Array<{ positionIndex: number; note: string; roleName?: string; category?: string }> | { error?: string } }))
       .then(({ response, data }) => {
         if (controller.signal.aborted) return;
         if (response.status === 403 && !canManage) { setLoad("ready"); return; }
         if (!response.ok || !Array.isArray(data)) throw Error();
         const roster = response.headers.get("x-roster-revision");
-        if (roster && roster !== revision) { setLoad("outdated"); return; }
+        if ((roster && roster !== revision) || data.some(item => {
+          const slot = event.positions?.[item.positionIndex];
+          return item.roleName !== undefined && (slot?.name.trim() !== item.roleName || (slot?.category?.trim() ?? "") !== item.category);
+        })) { setLoad("outdated"); return; }
         const loaded = Object.fromEntries(data.map(item => [item.positionIndex, item.note]));
         setNotes(loaded); setSaved(loaded); setLoad("ready");
       }).catch(() => { if (!controller.signal.aborted) setLoad("failed"); });
     return () => controller.abort();
   }, [departmentId, event.id, attempt, canManage, revision]);
+
+  useEffect(() => {
+    if (canManage || !event.positions?.length) return;
+    const refresh = () => {
+      setLoad("loading");
+      setAttempt(value => value + 1);
+    };
+    const unsubscribe = ["core:data:changed", "core:contacts:changed", "module:sync:changed", "module:churchtools-sync:changed"]
+      .map(topic => subscribeRealtime(topic, change => {
+        if (change.departmentId !== departmentId && change.departmentId !== "*") return;
+        const data = change.payload as { path?: string; eventId?: string } | undefined;
+        if (data?.eventId && data.eventId !== event.id) return;
+        if (topic === "core:data:changed" && typeof data?.path === "string" &&
+            !data.path.startsWith("/api/events") && !data.path.startsWith("/api/departments")) return;
+        refresh();
+      }));
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      unsubscribe.forEach(stop => stop());
+    };
+  }, [canManage, departmentId, event.id, event.positions?.length]);
 
   async function save(positionIndex: number) {
     if (stale || conflicts[positionIndex] !== undefined || !editable || !csrfToken || load !== "ready" || savingIndex !== null) return;

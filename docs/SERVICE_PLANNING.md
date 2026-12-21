@@ -4,6 +4,8 @@ Service-plan roles can have separate staff notes. These notes are stored indepen
 
 Imported ChurchTools and Elvanto event assignments remain read-only, so staff notes cannot be changed on those events. Notes are limited to 500 characters. The event dialog labels each note with the slot number, team and role. If the notes fail to load, choose **Retry loading notes**. The editor stays unavailable until the saved notes load. Saving requires the original note text and roster revision. If another planner changes the note, compare the latest text with your draft and choose **Use latest note** or **Keep my draft**. Keeping a draft requires an explicit save. If the roster changed, copy your draft and reopen the service to check the intended position. This first version does not provide separate note visibility groups, attachments, or per-item note threads.
 
+Volunteers need an active linked contact. An open volunteer view rechecks access when the window regains focus and on roster or contact updates. If the returned role or category no longer matches, reopen the updated event to read the notes. Manager drafts stay separate from these refreshes.
+
 Notes follow a saved role when the roster is reordered. Smart-Church matches the role name, category, catalog role ID and occurrence within identical slots. The note belongs to the role, so changing its volunteer transfers access to the new assignee. Removing or renaming a role detaches the note. Recreating a role does not restore detached notes. Deleting the event removes detached notes too. For older events the migration starts from the current roster and cannot reconstruct earlier role changes.
 
 ## Find missing teams in imported services

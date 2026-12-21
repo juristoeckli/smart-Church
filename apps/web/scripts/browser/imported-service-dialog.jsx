@@ -17,6 +17,7 @@ const event = {
 let writes = 0;
 let noteReads = 0;
 let savedNote;
+let memberResponse;
 const local = { ...event, id: "local", importedFrom: undefined, rosterRevision: "123.456",
   positions: [{ name: "Audio", category: "Tech" }, { name: "Audio", category: "Band" }] };
 let saved = { ...event, positions: [] };
@@ -39,6 +40,7 @@ window.fetch = async (url, options) => {
     }
     return Response.json({}, { status: 400 });
   }
+  if (url === "/api/events/local/position-notes" && memberResponse) return memberResponse();
   if (url === "/api/events/local/position-notes") return ++noteReads === 1
     ? Response.json({}, { status: 503 }) : Response.json([{ positionIndex: 1, note: "Check microphones" }]);
   if (url === "/api/events/service/position-notes") return Response.json([{ positionIndex: 0, note: "Reading" }]);
@@ -207,6 +209,22 @@ async function check() {
   save.click();
   await waitFor(() => document.querySelector(".event-staff-notes [role=status]"));
   if (savedNote !== "Test speakers" || !save.disabled || writes !== 1) throw Error("Incorrect note save");
+  memberResponse = () => Response.json([{ positionIndex: 1, roleName: "Audio", category: "Band", note: "Member note" }]);
+  root.render(<ServicesEvents key="member" accountId="member" departmentId="site" contacts={[]} canManage={false}
+    departmentLocation="Hall" departmentTimeZone="Europe/Zurich" csrfToken="test" onNotice={() => {}}
+    linkedEventNavigation={{ id: local.id, requestId: 3 }} onLinkedEventHandled={() => {}} />);
+  await waitFor(() => document.querySelector(".event-staff-note")?.innerText.includes("Member note"));
+  if (document.querySelector(".event-staff-notes textarea")) throw Error("Member note editable");
+  memberResponse = () => Response.json([{ positionIndex: 1, roleName: "Audio", category: "Tech", note: "Other team" }]);
+  window.dispatchEvent(new Event("focus"));
+  await waitFor(() => document.body.innerText.includes("roster changed before staff notes loaded"));
+  if (document.body.innerText.includes("Other team") || document.body.innerText.includes("Member note"))
+    throw Error("Member notes shown under stale categories");
+  memberResponse = () => Response.json({ error: "No access" }, { status: 403 });
+  window.dispatchEvent(new Event("focus"));
+  await tick();
+  if (document.querySelector(".event-staff-notes") || document.body.innerText.includes("roster changed before staff notes loaded"))
+    throw Error("Revoked member note access did not clear");
   document.body.textContent = "PASS imported service dialog";
 }
 check().catch(error => { document.body.textContent = String(error); });

@@ -5592,13 +5592,16 @@ app.get<{ Params: { id: string } }>("/api/events/:id/position-notes", {
   // Read the current roster, membership and notes from one PostgreSQL snapshot.
   const result = await pool.query<{
     linked: boolean; revision: string; position_index: number | null; note: string; updated_at: Date | string;
-  }>(`SELECT m.contact_id IS NOT NULL AS linked, extract(epoch FROM e.updated_at)::text AS revision,
-           n.position_index, n.note, n.updated_at
+    role_name: string; category: string;
+  }>(`SELECT person.id IS NOT NULL AS linked, extract(epoch FROM e.updated_at)::text AS revision,
+           n.position_index, n.note, n.updated_at, n.position_name AS role_name,
+           btrim(coalesce(e.positions->n.position_index->>'category','')) AS category
       FROM service_events e
       LEFT JOIN department_memberships m ON m.department_id=e.department_id AND m.user_id=$3
+      LEFT JOIN contacts person ON person.id=m.contact_id AND person.department_id=e.department_id AND person.archived_at IS NULL
       LEFT JOIN event_position_staff_notes n ON n.event_id=e.id AND n.position_index IS NOT NULL
         AND btrim(e.positions->n.position_index->>'name')=n.position_name
-        AND ($4::boolean OR e.positions->n.position_index->>'contactId'=m.contact_id::text)
+        AND ($4::boolean OR e.positions->n.position_index->>'contactId'=person.id::text)
       WHERE e.id=$1 AND e.department_id=$2 ORDER BY n.position_index`,
     [request.params.id, selectedDepartmentId, request.authenticatedUser?.id, isManager]);
   const first = result.rows[0];
@@ -5607,7 +5610,7 @@ app.get<{ Params: { id: string } }>("/api/events/:id/position-notes", {
   reply.header("Cache-Control", "no-store");
   if (isManager) reply.header("x-roster-revision", first.revision);
   return result.rows.flatMap(row => row.position_index == null ? [] : [
-    { positionIndex: row.position_index, note: row.note, updatedAt: row.updated_at },
+    { positionIndex: row.position_index, note: row.note, updatedAt: row.updated_at, roleName: row.role_name, category: row.category },
   ]);
 });
 
