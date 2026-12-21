@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { isPastorServiceRole } from "../../../packages/contracts/src/pastor-service-role.ts";
-import { rotationSelection, rotationWorkloads, matchesRosterReadiness, serviceRoleFamilies, reviewedStaffingSlot, nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, archivedRemovalScope, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+import { matchesChurchToolsRoster, isChurchToolsRosterFilter, rotationSelection, rotationWorkloads, matchesRosterReadiness, serviceRoleFamilies, reviewedStaffingSlot, nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, archivedRemovalScope, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
 
 const midnightTarget = { id: "target", eventDate: "2027-01-01", startTime: "00:00", endTime: "01:00",
   positions: [{ name: "Band", contactId: "lee", sourceResponseStatus: "accepted" }] };
@@ -201,6 +201,22 @@ const enriched = withVisiblePastors(partialPastors, partialDirectory, isPastorSe
 assert.deepEqual(enriched.pastorNames, ["Server","Pat"]);
 assert.equal(withVisiblePastors(enriched, partialDirectory, isPastorServiceRole), enriched);
 assert.deepEqual(partialPastors.pastorNames, ["Server"]);
+for (const [filter, name] of [["missingAudio","Ton / Bild"], ["missingVideo","Ton / Bild"], ["missingMusic","Band"], ["missingModeration","Moderation"]]) {
+  assert.ok(isChurchToolsRosterFilter(filter));
+  const missing = (positions, extra = {}) => matchesChurchToolsRoster(
+    { kind:"service", importedFrom:"churchtools", positions, ...extra }, filter, new Map([["p","Lee"]]), isPastorServiceRole);
+  assert.ok(missing([]));
+  assert.ok(missing([{name:"Predigt", contactId:"p"}]));
+  assert.ok(missing([{name, contactId:"p", sourceAssigneeName:"Name hidden in ChurchTools"}]));
+  assert.ok(missing([{name, contactId:"p", sourceResponseStatus:"declined"}]));
+  assert.ok(missing([{name, contactId:"unknown"}]));
+  assert.ok(!missing([{name}, {name, contactId:"p"}]));
+  assert.ok(!missing([{name, sourceAssigneeName:"Jo"}]));
+  assert.ok(!missing([], {kind:"meeting"}));
+  assert.ok(!missing([], {cancelledAt:"2026-11-01"}));
+  assert.ok(!missing([], {importedFrom:undefined}));
+}
+assert.ok(!isChurchToolsRosterFilter("constructor"));
 const missingLead = (positions, extra = {}) => missingChurchToolsPreaching(
   { kind:"service", importedFrom:"churchtools", positions, ...extra }, new Map([["p", "Pastor"]]), isPastorServiceRole);
 assert.ok(missingLead([{name:"Audio", sourceAssigneeName:"Alex"}]));

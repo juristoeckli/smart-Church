@@ -4,6 +4,10 @@ Service-plan roles can have separate staff notes. These notes are stored indepen
 
 Imported ChurchTools and Elvanto event assignments remain read-only, so staff notes cannot be changed on those events. Notes are limited to 500 characters. This first version does not provide separate note visibility groups, attachments, or per-item note threads.
 
+## Find missing teams in imported services
+
+The staffing filter can find active ChurchTools services without a visible pastor, audio volunteer, video or projection volunteer, musician or host. These filters also find services where the role was never imported. A hidden name, unresolvable contact or declined assignment does not establish visible coverage. One visible, non-declined assignment covers a team for this check. Mark the services to compare them with ChurchTools. A missing team may be intentional.
+
 ## Compare staffing before refreshing
 
 In an imported event, compare ChurchTools staffing to the saved roster. **Fewer saved positions** finds roles with more slots in ChurchTools. **Fewer saved assignments** compares occupied slots, including roles where both systems have the same number of positions. You can also isolate roles that would remain vacant or unverified after refresh. Filter counts refer to roles. Combine a filter with **Only roles needing review** to see the overlap. These filters affect the preview only. Refresh still applies to the whole event.

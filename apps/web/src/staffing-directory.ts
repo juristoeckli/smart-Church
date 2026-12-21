@@ -273,8 +273,28 @@ export function restoreConflicts(event: ScheduleDraft & { id?: string }, events:
   });
 }
 
-export function isChurchToolsRosterFilter(value: string): value is "emptyChurchTools" | "missingPreaching" {
-  return value === "emptyChurchTools" || value === "missingPreaching";
+const missingTeams = {
+  missingAudio: serviceRoleFamilies.Audio,
+  missingVideo: serviceRoleFamilies.Video,
+  missingMusic: serviceRoleFamilies.Music,
+  missingModeration: serviceRoleFamilies.Moderation,
+};
+export type ChurchToolsRosterFilter = "emptyChurchTools" | "missingPreaching" | keyof typeof missingTeams;
+
+export function isChurchToolsRosterFilter(value: string): value is ChurchToolsRosterFilter {
+  return value === "emptyChurchTools" || value === "missingPreaching" || Object.hasOwn(missingTeams, value);
+}
+
+export function matchesChurchToolsRoster(event: ServiceEvent, filter: ChurchToolsRosterFilter,
+  directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean) {
+  if (filter === "emptyChurchTools") return hasEmptyChurchToolsRoster(event);
+  if (filter === "missingPreaching") return missingChurchToolsPreaching(event, directory, isPastor);
+  if (event.cancelledAt || event.kind !== "service" || !(event.importedFrom === "churchtools" || event.churchToolsAttachmentSource)) return false;
+  return !event.positions?.some(slot => {
+    if (!missingTeams[filter](slot.name) || (slot.responseStatus ?? slot.sourceResponseStatus) === "declined") return false;
+    const label = staffingLabel(slot);
+    return !isStaffingPlaceholder(label) && Boolean(label || (slot.contactId && directory.get(slot.contactId)?.trim()));
+  });
 }
 
 export function withVisiblePastors(event: ServiceEvent, directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean) {

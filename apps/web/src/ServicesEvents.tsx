@@ -3,7 +3,7 @@ import { useTeamPreference } from "./AgendaTeamPreference";
 import { MarkedServiceSongs } from "./MarkedServiceSongs";
 import { VolunteerWorkload } from "./VolunteerWorkload";
 import { StaffingFilterPresets, type StaffingPreset } from "./StaffingFilterPresets";
-import { matchesEventRoleTarget, overlappingDuties, visibleDutySlots, conflictingVolunteerSlots, matchesRosterReadiness, type RosterReadiness, serviceRoleFamilies, isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, isChurchToolsRosterFilter, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, buildDutyCandidateContext, serviceEditTargets, archivedRemovalScope, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
+import { matchesEventRoleTarget, overlappingDuties, visibleDutySlots, conflictingVolunteerSlots, matchesRosterReadiness, type RosterReadiness, serviceRoleFamilies, isPreachingRole, nextServiceGatherings, restoreConflicts, matchesChurchToolsRoster, isChurchToolsRosterFilter, withVisiblePastors, type ChurchToolsRosterFilter, eventPreachers, buildDutyCandidateContext, serviceEditTargets, archivedRemovalScope, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 import { ResponsiblePeople, StaffingPerson, staffingPlaceholder } from "./StaffingPerson";
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
@@ -975,7 +975,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const { index: calendarIndex, failed: calendarIndexFailed } = useEventCalendarIndex(departmentId, Boolean(onOpenCalendarAppointment), calendarRefresh);
   const [staffingComparison, setStaffingComparison] = useState({ marked: new Set<string>(), onlyMarked: false });
   const [responsibleFilter, setResponsibleFilter] = useState("");
-  const [staffingFilter, setStaffingFilter] = useState<"all" | "mine" | "requested" | "myConfirmed" | "emptyChurchTools" | "missingPreaching" | TeamStaffingFilter | RosterReadiness>("all");
+  const [staffingFilter, setStaffingFilter] = useState<"all" | "mine" | "requested" | "myConfirmed" | ChurchToolsRosterFilter | TeamStaffingFilter | RosterReadiness>("all");
   const [chosenView, setChosenView] = useState<ScheduleView>(() => readScheduleView(accountId, departmentId, canManage));
   const scheduleView = allowedScheduleView(chosenView, canManage);
   const filter = scheduleView === "month" ? monthDateFilter : listDateFilter;
@@ -1469,6 +1469,12 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     fr: "Cultes ChurchTools sans pasteur ou prédicateur visible",
     it: "Culti ChurchTools senza pastore o predicatore visibile",
   }[getActiveLanguage()];
+  const missingTeamLabels = {
+    missingAudio: { en: "ChurchTools services without visible audio staff", de: "ChurchTools-Gottesdienste ohne sichtbaren Tondienst", fr: "Cultes ChurchTools sans équipe son visible", it: "Culti ChurchTools senza tecnici audio visibili" },
+    missingVideo: { en: "ChurchTools services without visible video or projection staff", de: "ChurchTools-Gottesdienste ohne sichtbaren Bild- oder Videodienst", fr: "Cultes ChurchTools sans équipe vidéo ou projection visible", it: "Culti ChurchTools senza tecnici video o proiezione visibili" },
+    missingMusic: { en: "ChurchTools services without visible musicians or band", de: "ChurchTools-Gottesdienste ohne sichtbare Musiker oder Band", fr: "Cultes ChurchTools sans musiciens ou groupe visibles", it: "Culti ChurchTools senza musicisti o gruppo visibili" },
+    missingModeration: { en: "ChurchTools services without a visible host", de: "ChurchTools-Gottesdienste ohne sichtbare Moderation", fr: "Cultes ChurchTools sans présidence visible", it: "Culti ChurchTools senza conduttore visibile" },
+  };
   const emptyRosterLabel = {
     en: "ChurchTools events without roles", de: "ChurchTools-Veranstaltungen ohne Dienste",
     fr: "Événements ChurchTools sans rôle", it: "Eventi ChurchTools senza ruoli",
@@ -1629,9 +1635,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       return { marked, onlyMarked: marked.size > 0 && current.onlyMarked };
     });
   }
-  const dutyRosterEvents = reviewRoster ? matchingResponsibleEvents.filter(staffingFilter === "missingPreaching"
-    ? event => missingChurchToolsPreaching(event, staffNames, isPastorServiceRole)
-    : hasEmptyChurchToolsRoster)
+  const dutyRosterEvents = reviewRoster ? matchingResponsibleEvents.filter(event =>
+    matchesChurchToolsRoster(event, staffingFilter, staffNames, isPastorServiceRole))
     : teamFilter === "allFilled" || teamFilter === "allConfirmed"
     ? matchingResponsibleEvents.filter(event => !event.cancelledAt && matchesRosterReadiness((event.positions ?? []).filter(matchesRole), teamFilter))
     : activeRole || roleCategoryFilter || teamFilter || showMyDuties
@@ -2863,7 +2868,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                 {(scheduleView === "list" || scheduleView === "month" || scheduleView === "roster") && <label className="event-role-category-filter">Staffing<select value={(!canManage && staffingFilter in teamStaffingFilters) || (isChurchToolsRosterFilter(staffingFilter) && !allowRosterReview) ? "all" : staffingFilter} onChange={(event) => {
                   if (isChurchToolsRosterFilter(event.target.value)) { setRoleCategoryFilter(""); setExactRole(""); }
                   setStaffingFilter(event.target.value as typeof staffingFilter);
-                }}><option value="all">All roles</option><option value="mine">My assignments</option><option value="requested">My pending requests</option><option value="myConfirmed">{scheduleUi.myConfirmed}</option>{allowRosterReview && <><option value="emptyChurchTools">{emptyRosterLabel}</option><option value="missingPreaching">{missingPreachingLabel}</option></>}{canManage && Object.entries(staffingFilterLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>}
+                }}><option value="all">All roles</option><option value="mine">My assignments</option><option value="requested">My pending requests</option><option value="myConfirmed">{scheduleUi.myConfirmed}</option>{allowRosterReview && <><option value="emptyChurchTools">{emptyRosterLabel}</option><option value="missingPreaching">{missingPreachingLabel}</option>{Object.entries(missingTeamLabels).map(([value, label]) =>
+                  <option key={value} value={value}>{label[getActiveLanguage()]}</option>)}</>}{canManage && Object.entries(staffingFilterLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>}
                 {hasHiddenStaffingCategories && !roleCategoryFilter && (scheduleView === "list" || scheduleView === "month" || scheduleView === "roster") && !showMyDuties && <button className="button button-secondary" type="button" aria-pressed={showHiddenStaffingColumns} onClick={() => setShowHiddenStaffingColumns(current => !current)}>{translateEventText("Show hidden staffing categories")}</button>}
                 {columnOptions.length > 0 && !roleCategoryFilter && !showMyDuties && (scheduleView === "list" || scheduleView === "roster") &&
                   <StaffingColumnPreferences options={columnOptions} preferences={staffingColumnPreferences} t={translateEventText}
