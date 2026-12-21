@@ -216,7 +216,13 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
     it: ["Ultimo promemoria del turno confermato", "Confermato · promemoria inviato", "Confermato · nessun promemoria visibile", "Confermato · evento importato"],
   }[getActiveLanguage()];
   const confirmedReport = ["Confirmed", "confirmedSent", "confirmedMissing", "confirmedExternal"].includes(filter);
-  const mixed = filter === "mixed";
+  const mixed = filter === "mixed" || filter === "mixedMissing";
+  const [mixedHeading, mixedMissing] = {
+    en: ["Last reminder for current status", "Pending and confirmed · no visible local reminder"],
+    de: ["Letzte Erinnerung zum aktuellen Status", "Ausstehend und bestätigt · keine lokale Erinnerung sichtbar"],
+    fr: ["Dernier rappel pour le statut actuel", "En attente et confirmés · aucun rappel local visible"],
+    it: ["Ultimo promemoria per lo stato attuale", "In attesa e confermati · nessun promemoria locale visibile"],
+  }[getActiveLanguage()];
   const [combined, selectCombined, reviewCombined] = {
     en: ["Pending and confirmed", "Select all linked duties", "Review email for selected duties"],
     de: ["Angefragt und bestätigt", "Alle verknüpften Dienste auswählen", "E-Mail für ausgewählte Dienste prüfen"],
@@ -230,7 +236,7 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
     it: ["Turni senza contatto visibile", "Esporta turni senza contatto", "Questi turni non sono selezionabili per email. Verifica le assegnazioni o contatta le persone separatamente."],
   }[getActiveLanguage()];
   const lineup = filter === "unlinked" || mixed || confirmedReport || filter === "all" || filter === "Assigned";
-  const statuses = new Map([["all", allPositions], ["mixed", combined], ["unlinked", unlinkedLabel], ["Confirmed", columns[6]], ["Assigned", columns[7]], ["Unfilled", columns[3]], ["Declined", columns[4]], ["Requested", columns[5]],
+  const statuses = new Map([["all", allPositions], ["mixed", combined], ["mixedMissing", mixedMissing], ["unlinked", unlinkedLabel], ["Confirmed", columns[6]], ["Assigned", columns[7]], ["Unfilled", columns[3]], ["Declined", columns[4]], ["Requested", columns[5]],
     ["confirmedSent", confirmedSent], ["confirmedMissing", confirmedMissing], ["confirmedExternal", confirmedExternal],
     ["sent", sent], ["missing", missing], ["external", external]]);
   const pendingReport = ["Requested", "sent", "missing", "external"].includes(filter);
@@ -253,6 +259,7 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
         if (!withoutContact) return [];
       } else if (mixed) {
         if (role.status !== "Confirmed" && role.status !== "Requested") return [];
+        if (filter === "mixedMissing" && (role.status === "Confirmed" ? confirmation !== "confirmedMissing" : reminder !== "missing")) return [];
       } else if (confirmedReport) {
         if (role.status !== "Confirmed" || (filter !== "Confirmed" && filter !== confirmation)) return [];
       } else if (pendingReport) {
@@ -280,8 +287,8 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
         roleId: roleId && activeRoleIds && !activeRoleIds.has(roleId) ? undefined : roleId,
         token: JSON.stringify([role.index, role.name, role.status, category.key, row.event.positions?.[role.index]?.staffingRoleId, row.event.positions?.[role.index]?.contactId]),
         cells: [row.date, row.time, row.event.title, row.location, category.name, role.name, role.index + 1, label, ...(lineup ? [role.assignee] : []),
-          ...(confirmedReport ? [confirmation === "confirmedSent" ? formatUserDate(role.confirmedReminderAt!, true) : statuses.get(confirmation)!] : []),
-          ...(pendingReport ? [reminder === "sent" ? formatUserDate(role.unansweredReminderAt!, true) : statuses.get(reminder)!] : []), ...(showPlan ? [cues.map(cue => cue.label).join(" | ")] : [])],
+          ...(confirmedReport || (mixed && role.status === "Confirmed") ? [confirmation === "confirmedSent" ? formatUserDate(role.confirmedReminderAt!, true) : statuses.get(confirmation)!] : []),
+          ...(pendingReport || (mixed && role.status === "Requested") ? [reminder === "sent" ? formatUserDate(role.unansweredReminderAt!, true) : statuses.get(reminder)!] : []), ...(showPlan ? [cues.map(cue => cue.label).join(" | ")] : [])],
       }];
     }))) : [];
   const [filterLabel, resetRoles, allInTeam] = {
@@ -351,7 +358,7 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
     it: ["Seleziona tutte le richieste collegate", "Persone", "Eventi", "Seleziona al massimo 10 eventi, 100 persone e 400 incarichi per email."],
   }[getActiveLanguage()];
   const selectable = renderPlanner && details.some(item => item.roleId);
-  const headings = byEvent ? [date, time, eventTitle, location, columns[0], columns[1], slot, status, ...(lineup ? [person] : []), ...(confirmedReport ? [confirmedHeading] : pendingReport ? [lastReminder] : []), ...(showPlan ? [cueHeading] : [])]
+  const headings = byEvent ? [date, time, eventTitle, location, columns[0], columns[1], slot, status, ...(lineup ? [person] : []), ...(mixed ? [mixedHeading] : confirmedReport ? [confirmedHeading] : pendingReport ? [lastReminder] : []), ...(showPlan ? [cueHeading] : [])]
     : eventTotals ? [date, time, eventTitle, location, ...columns.slice(2)] : categoryTotals ? [columns[0], rolesLabel, ...columns.slice(2)] : columns;
   const reportTitle = byEvent ? detailTitle + " · " + (statuses.get(filter) ?? columns[8]) : eventTotals ? totalsLabel : categoryTotals ? categoryLabel : title;
   const report = byEvent ? details : rows;

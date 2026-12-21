@@ -325,6 +325,20 @@ async function check() {
   bulkButton("Print selected positions").click();
   if (!reportHtml.includes("Last confirmed duty reminder") || reportHtml.includes("Late") || reportHtml.includes("Imported"))
     throw Error("Wrong confirmed reminder print");
+  requestFilter.value = "mixedMissing";
+  requestFilter.dispatchEvent(new Event("change", { bubbles: true }));
+  await pause();
+  bulkButton("Select all linked duties").click();
+  await pause();
+  bulkButton("Review email for selected duties").click();
+  if (approvedDraft.response !== "mixed" || approvedDraft.slots.length !== 3 ||
+      approvedDraft.slots.some(s => s.event.importedFrom || (s.event.id === "a" && s.index === 0)))
+    throw Error("Wrong mixed reminder selection");
+  bulkButton("Export selected positions").click();
+  const noReminderCsv = await csv.text();
+  if (!noReminderCsv.includes("Last reminder for current status") || noReminderCsv.includes("2025") ||
+      !noReminderCsv.includes("Confirmed · no visible reminder") || !noReminderCsv.includes("Pending · no local reminder recorded"))
+    throw Error("Wrong mixed reminder export " + noReminderCsv);
   requestFilter.value = "mixed";
   requestFilter.dispatchEvent(new Event("change", { bubbles: true }));
   await pause();
