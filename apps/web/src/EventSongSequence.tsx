@@ -2,8 +2,10 @@ import { WorshipFiles } from "./WorshipFiles";
 import { ChurchToolsArrangementFiles } from "./modules/churchtools-sync/ChurchToolsArrangementFiles";
 import { formatArrangementDuration } from "./WorshipArrangementDuration";
 import { useState } from "react";
-import { effectiveServicePlanRoles, personalPlanMatcher, roleKey } from "./service-plan-responsibility-ui";
-import type { ServicePlanItem, ServicePosition, WorshipSong } from "@smart-church/contracts";
+import { effectiveServicePlanRoles, personalPlanMatcher, roleKey, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
+import { ServicePlanPeople } from "./ServicePlanPeople";
+import { staffingPlaceholder } from "./StaffingPerson";
+import type { Contact, ServicePlanItem, ServicePosition, WorshipSong } from "@smart-church/contracts";
 import { downloadAgendaView, printAgendaView } from "./print-agenda-view";
 import { getActiveLanguage, translate } from "./i18n";
 import { runSheetSections, songSegmentOverruns } from "./live-run-sheet-schedule";
@@ -43,15 +45,16 @@ const songListLabels = {
   it: ["Stampa scaletta", "Esporta canti (CSV)", "Sezione", "Elemento", "Consenti i popup per stampare la scaletta."],
 };
 
-export function EventSongSequence({ plan, viewerContactId, positions = [], songs, timeAt, openSong, title, context, responsibility, departmentId, localFiles, importedFiles }: {
+export function EventSongSequence({ plan, viewerContactId, positions = [], songs, timeAt, openSong, title, context, contacts = [], openPerson, departmentId, localFiles, importedFiles }: {
   departmentId: string;
   localFiles: boolean;
   importedFiles: boolean;
-  responsibility: (item: ServicePlanItem) => string;
+  contacts?: Contact[];
+  openPerson?: (id: string) => void;
   title: string;
   context: string;
   plan: ServicePlanItem[];
-  positions?: readonly ServicePosition[];
+  positions?: ServicePosition[];
   viewerContactId?: string;
   songs: WorshipSong[];
   timeAt: (item: ServicePlanItem, index: number) => string;
@@ -75,7 +78,12 @@ export function EventSongSequence({ plan, viewerContactId, positions = [], songs
     if (!song) return [];
     const arrangement = planArrangement(song, item.arrangementUnavailable ? null : item.arrangementId);
 
-    return [{ item, index, song, arrangement, people: responsibility(item), length: formatArrangementDuration(arrangement?.durationSeconds) }];
+    const assignees = servicePlanPeople(item, positions, contacts);
+    const duties = effectiveServicePlanRoles(item).join(", ");
+    const description = servicePlanResponsibilityText(item, role =>
+      servicePlanRoleAssignees({ title: item.title, position: role }, positions, contacts).map(name => staffingPlaceholder(name) ?? name));
+    const people = [duties, assignees.map(person => staffingPlaceholder(person.name) ?? person.name).join(", "), description].filter(Boolean).join(" · ");
+    return [{ item, index, song, arrangement, people, assignees, duties, description, length: formatArrangementDuration(arrangement?.durationSeconds) }];
   });
   if (!selections.length) return null;
   const excess = songSegmentOverruns(plan, new Map(selections.map(({ index, arrangement }) =>
@@ -192,7 +200,7 @@ export function EventSongSequence({ plan, viewerContactId, positions = [], songs
       {pdfState === "failed" && <p role="alert">{failure}</p>}
       {blocked && <p role="alert">{warning}</p>}
     </div>}
-    {expanded && <ol>{entries.map(({ item, index, song, arrangement, overrun, people, length, order }) => {
+    {expanded && <ol>{entries.map(({ item, index, song, arrangement, overrun, people, assignees, duties, description, length, order }) => {
       const context = [timeAt(item, index), item.durationMinutes != null && item.durationMinutes + " " + translate("events.minuteSuffix"),
         sections.get(item), item.title !== song.title && item.title].filter(Boolean);
       const active = song.active && arrangement?.active ? arrangement : undefined;
@@ -204,7 +212,11 @@ export function EventSongSequence({ plan, viewerContactId, positions = [], songs
           disabled={item.arrangementUnavailable} onClick={() => openSong(song.id, arrangement?.id ?? item.arrangementId)}>{servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage())}</button>
         {length && <small> · {translate("events.arrangementDurationValue").replace("{duration}", length)}</small>}
         {overrun && <div><strong>{overrunLabel} {overrun}</strong></div>}
-        {people && <div data-no-translate>{people}</div>}
+        {people && <div data-no-translate>
+          {duties}{duties && assignees.length > 0 && " · "}
+          <ServicePlanPeople people={assignees} openPerson={openPerson} />
+          {description && (duties || assignees.length > 0) && " · "}{description}
+        </div>}
         {(chart || audio) && <div className="form-actions">
           {chart && <a href={chart} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a>}
           {audio && <a href={audio} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a>}

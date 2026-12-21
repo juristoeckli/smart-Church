@@ -70,7 +70,7 @@ async function check() {
       { name: "Audio", canRespond: true, sourceResponseStatus: "declined" },
       { name: "Audio", canRespond: false, responseStatus: "accepted" }]}
     songs={[timedSong]} title="Sunday" context="Church" departmentId="demo"
-    responsibility={() => ""} timeAt={() => "10:00"} openSong={() => {}} />);
+    timeAt={() => "10:00"} openSong={() => {}} />);
   await waitFor(() => document.querySelector("summary"));
   document.querySelector("summary").click();
   await waitFor(() => button("Export songs"));
@@ -118,12 +118,16 @@ async function check() {
   filterSongs("");
   chooseRole("");
   await waitFor(() => document.querySelectorAll("ol li").length === 2);
+  const openedPeople = [];
   const direct = viewerContactId => <EventSongSequence key={viewerContactId} viewerContactId={viewerContactId}
     plan={[{ ...cue, title: "Other", responsibleContactIds: ["other"] },
-      { ...cue, responsibleContactIds: ["other", "self"] },
+      { ...cue, position: "Audio", responsibleContactIds: ["other", "self", "archived"] },
       { ...cue, songRestricted: true, responsibleContactIds: ["self"] }]}
     songs={[timedSong]} title="Sunday" context="Church" departmentId="demo"
-    responsibility={() => "Same Name"} timeAt={() => "10:00"} openSong={() => {}} />;
+    contacts={["other", "self", "hidden", "declined", "archived"].map(id => ({ id, firstName: "Same", lastName: "Name", archivedAt: id === "archived" ? "2026-01-01" : undefined }))}
+    positions={[{ name: "Audio", contactId: "hidden", sourceAssigneeName: "Name hidden in ChurchTools" },
+      { name: "Audio", contactId: "declined", responseStatus: "declined" }, { name: "Audio", contactId: "self" }]}
+    openPerson={viewerContactId ? id => openedPeople.push(id) : undefined} timeAt={() => "10:00"} openSong={() => {}} />;
   root.render(direct("self"));
   await waitFor(() => !document.querySelector("details").open);
   document.querySelector("summary").click();
@@ -133,11 +137,16 @@ async function check() {
   personal.dispatchEvent(new Event("change", { bubbles: true }));
   await waitFor(() => document.querySelectorAll("ol li").length === 1);
   if (document.querySelector("ol li").value !== 2) throw Error("Direct responsibility matched a name instead of ID");
+  const profileButtons = [...document.querySelectorAll("ol li div button")];
+  profileButtons.forEach(button => button.click());
+  if (openedPeople.join() !== "self,other" || !document.querySelector("ol li").textContent.includes("Name hidden in ChurchTools"))
+    throw Error("Incorrect song profile links " + openedPeople);
   root.render(direct(undefined));
   await waitFor(() => !document.querySelector("details").open);
   document.querySelector("summary").click();
   await waitFor(() => document.querySelectorAll("ol li").length === 2);
-  if (document.querySelector("#event-detail-songs select")) throw Error("Unlinked viewer has personal duties");
+  if (document.querySelector("ol li div button")) throw Error("Unexpected profile link without navigation access");
+  if (document.querySelector('#event-detail-songs option[value="mine"]')) throw Error("Unlinked viewer has personal duties");
   const previousFetch = window.fetch;
   window.fetch = async url => url.includes("agenda-group-notes") ? previousFetch(url) : Response.json({ active: { mode: "running", title: "Opening block", index: 0, remainingMs: null } });
   root.render(<LiveRunSheet expanded event={{ id: "test", title: "Sunday", eventDate: "2099-01-01", startTime: "10:00",

@@ -2631,11 +2631,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         departmentId={departmentId} localFiles={Boolean(worshipFileAccess)} importedFiles={canViewChurchToolsArrangementFiles}
         context={[formatEventDate(detailsEvent.eventDate), eventTimeLabel(detailsEvent), departmentTimeZone, detailsEvent.location, detailsEvent.room].filter(Boolean).join(" · ")}
         plan={detailsEvent.timePlan ?? []}
-        responsibility={item => [
-          effectiveServicePlanRoles(item).join(", "),
-          servicePlanPeople(item, detailsEvent.positions ?? [], contacts).map(person => staffingPlaceholder(person.name) ?? person.name).join(", "),
-          servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, detailsEvent.positions ?? [], contacts).map(name => staffingPlaceholder(name) ?? name)),
-        ].filter(Boolean).join(" · ")}
+        contacts={contacts} openPerson={onOpenStaffProfile}
         songs={sequenceSongs} timeAt={detailsItemTime} openSong={(id, arrangementId) => openServiceSong(detailsEvent.id, id, arrangementId)} />}
       <EventPositionStaffNotes event={detailsEvent} departmentId={departmentId} canManage={canManage} />{Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle) && <section id="event-detail-agenda" tabIndex={-1} className="event-details-section"><div className="service-planning-heading"><EventAgendaTitle key={detailsEvent.id} event={detailsEvent} departmentId={departmentId} csrfToken={csrfToken}
         canRename={canManageAgenda}
