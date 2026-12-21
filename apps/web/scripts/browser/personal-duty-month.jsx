@@ -2,6 +2,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { ownDutyCalendar, buildOwnDutyRows } from "../../src/OwnDutyExports";
 import { WorshipPlanning } from "../../src/WorshipPlanning";
+import { MarkedServiceSongs } from "../../src/MarkedServiceSongs";
 import { ServicesEvents } from "../../src/ServicesEvents";
 
 const today = new Date().toISOString().slice(0, 10);
@@ -439,6 +440,31 @@ async function test() {
   document.querySelectorAll(".event-toolbar-main .event-duty-quick-filters button")[1].click();
   await waitFor(() => mySongs()?.textContent.includes("Missing report × 1"));
   if (mySongs().textContent.includes("Cancelled report")) throw Error("Cancelled personal assignment");
+  const batches = [];
+  const renderDrafts = person => root.render(<MarkedServiceSongs departmentId="site"
+    contacts={[{ id: person, firstName: "Example", lastName: person }]}
+    catalog={new Map([["hymn", { id: "hymn", title: "Song", arrangements: [] }]])}
+    openSlot={() => {}} openPerson={() => {}} eventLabel={item => item.title}
+    onPendingDraft={slots => batches.push(slots.map(slot => slot.event.id))}
+    events={Array.from({ length: 11 }, (_, i) => ({
+      ...event, id: String(i), eventDate: "2027-01-" + String(i + 1).padStart(2, "0"),
+      positions: [{ ...audio, contactId: person }], timePlan: [event.timePlan[0], event.timePlan[0]],
+    }))} />);
+  renderDrafts("first");
+  const draftButtons = () => [...document.querySelectorAll(".song-reminder-draft")];
+  await waitFor(() => draftButtons().length === 2);
+  draftButtons().forEach(button => button.click());
+  if (batches[0].join(",") !== "0,1,2,3,4,5,6,7,8,9" || batches[1].join(",") !== "10") throw Error("Incorrect draft grouping");
+  const person = document.querySelector(".marked-service-songs select");
+  person.value = "first";
+  person.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => person.value === "first");
+  renderDrafts("second");
+  await waitFor(() => person.querySelector('option[value="second"]'));
+  if (draftButtons().length || person.value !== "first") throw Error("Reassignment broadened reminder scope");
+  person.value = "";
+  person.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => draftButtons().length === 2);
   root.unmount();
   document.body.textContent = "PASS personal duty month";
 }

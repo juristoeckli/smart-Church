@@ -91,8 +91,8 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
     en: "Songs by arrangement", de: "Lieder nach Arrangement",
     fr: "Chants par arrangement", it: "Canti per arrangiamento",
   }[language];
-  const selected = people.has(personId) ? personId : "";
-  const activeIssue = [...counts.keys()].find(kind => kind === issue);
+  const selected = personId;
+  const activeIssue = issue;
   const visible = [...groups].flatMap(([key, group]) => {
     const services = [...group.services].map(([event, cues]) => [event,
       cues.filter(cue => (!selected || cue.assigned.some(person => person.id === selected))
@@ -111,32 +111,46 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
       }
     }
   }
-  const draft = [...pending].flatMap(([event, slots]) => {
+  const drafts: { event: ServiceEvent; index: number }[][] = [];
+  let eventCount = 0;
+  for (const event of events) {
+    const slots = pending.get(event);
+    if (!slots) continue;
     const eligible = pendingStaffIndexes(event, contacts);
-    return [...slots].filter(index => eligible.has(index)).map(index => ({ event, index }));
-  });
+    const indexes = [...slots].filter(index => eligible.has(index));
+    if (!indexes.length) continue;
+    if (eventCount++ % 10 === 0) drafts.push([]);
+    drafts[drafts.length - 1].push(...indexes.map(index => ({ event, index })));
+  }
   return <details className={personal ? "personal-service-songs" : "marked-service-songs"}>
     <summary>{title} ({visible.length}{(selected || activeIssue) && " / " + groups.size})</summary>
-    {people.size > 0 && <label>
+    {(people.size > 0 || selected) && <label>
       {({ en: "Responsible person", de: "Verantwortliche Person", fr: "Responsable", it: "Responsabile" })[language]}
       <select value={selected} onChange={e => setPersonId(e.target.value)}>
         <option value="">{({ en: "Everyone", de: "Alle", fr: "Tous", it: "Tutti" })[language]}</option>
+        {selected && !people.has(selected) && <option value={selected} disabled>
+          {({ en: "No matching duties", de: "Keine passenden Dienste", fr: "Aucune affectation", it: "Nessun incarico" })[language]}
+        </option>}
         {[...people].sort((a, b) => a[1].localeCompare(b[1], language)).map(([id, name]) =>
           <option key={id} value={id} data-no-translate>{name}</option>)}
       </select>
     </label>}
-    {counts.size > 0 && <label>
+    {(counts.size > 0 || activeIssue) && <label>
       {({ en: "Staffing", de: "Besetzung", fr: "Affectations", it: "Assegnazioni" })[language]}
       <select className="song-staffing-filter" value={activeIssue ?? ""} onChange={e => setIssue(e.target.value)}>
         <option value="">{({ en: "All cues", de: "Alle Ablaufpunkte", fr: "Tous les éléments", it: "Tutte le voci" })[language]}</option>
+        {activeIssue && !counts.has(activeIssue as keyof typeof labels) && <option value={activeIssue} disabled>
+          {labels[activeIssue as keyof typeof labels]} (0)
+        </option>}
         {[...counts].map(([kind, count]) => <option key={kind} value={kind}>{labels[kind]} ({count})</option>)}
       </select>
     </label>}
-    {onPendingDraft && draft.length > 0 && <button type="button" className="button button-secondary song-reminder-draft"
+    {onPendingDraft && drafts.map((draft, index) => <button key={draft[0].event.id} type="button" className="button button-secondary song-reminder-draft"
       onClick={() => onPendingDraft(draft)}>
       {({ en: "Prepare song duty reminders", de: "Erinnerungen für Lieddienste vorbereiten",
         fr: "Préparer les rappels des chants", it: "Prepara promemoria per i canti" })[language]} ({draft.length})
-    </button>}
+      {drafts.length > 1 && <bdi data-no-translate> · {index + 1}/{drafts.length} · {draft[0].event.eventDate} – {draft[draft.length - 1].event.eventDate}</bdi>}
+    </button>)}
     {visible.map(({ key, group, services }) => {
       return <div key={key} className="event-duty-quick-filters">
         <button type="button" className="staffing-person-link" disabled={group.unavailable}
