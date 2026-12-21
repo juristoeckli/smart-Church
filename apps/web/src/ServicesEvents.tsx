@@ -42,7 +42,7 @@ import { MissingRunSheetRoles } from "./MissingRunSheetRoles";
 import { scheduledRoleCues, useRunSheetStaffing } from "./RunSheetStaffing";
 import { ServicePlanPeople } from "./ServicePlanPeople";
 import { effectiveServicePlanRoles, personalPlanMatcher, servicePlanContactNames, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
-import { planArrangement, rehearsalLinks } from "./service-plan-song-details";
+import { planArrangement, rehearsalLinks, returningSongIndex } from "./service-plan-song-details";
 import { EventSongSequence } from "./EventSongSequence";
 import { EventAgendaGroupNotes, type AgendaNavigator } from "./EventAgendaGroupNotes";
 import { EventCalendarCreate } from "./EventCalendarCreate";
@@ -1095,9 +1095,9 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   }, [descriptionChanged, isModalOpen]);
   const [isWorshipLibraryOpen, setIsWorshipLibraryOpen] = useState(false);
   const [dutyPreferencesOpen, setDutyPreferencesOpen] = useState(false);
-  const [agendaSong, setAgendaSong] = useState<{ id: string; arrangementId?: string | null; returnToLive?: boolean; listTrigger?: HTMLButtonElement }>();
-  function openServiceSong(eventId: string, id: string, arrangementId?: string | null, returnToLive = false, listTrigger?: HTMLButtonElement) {
-    setAgendaSong({ id, arrangementId, returnToLive, listTrigger });
+  const [agendaSong, setAgendaSong] = useState<{ id: string; arrangementId?: string | null; returnToLive?: boolean; listTrigger?: HTMLButtonElement; cue?: NonNullable<ServiceEvent["timePlan"]>[number] }>();
+  function openServiceSong(eventId: string, id: string, arrangementId?: string | null, returnToLive = false, listTrigger?: HTMLButtonElement, cue?: NonNullable<ServiceEvent["timePlan"]>[number]) {
+    setAgendaSong({ id, arrangementId, returnToLive, listTrigger, cue });
     setWorshipAgendaEventId(eventId);
     setLiveRunSheet(undefined);
     setDetailsEvent(null);
@@ -2974,7 +2974,11 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setAgendaSong(undefined); setWorshipAgendaEventId(undefined); setAttachmentNavigation(null); setDetailsEvent(match); } }} staffingRoleCatalog={staffingRoleCatalog} departmentId={departmentId} canManage={canManage} contacts={contacts} initialTemplate={newWorshipTemplate} onClose={() => { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setAgendaSong(undefined); setWorshipAgendaEventId(undefined); if (agendaSong?.listTrigger) {
           const trigger = agendaSong.listTrigger;
           if (trigger.isConnected) trigger.focus();
-        } else if (worshipAgenda && agendaSong?.returnToLive && !worshipAgenda.cancelledAt && hasLiveRunSheet(worshipAgenda)) setLiveRunSheet({ departmentId, eventId: worshipAgenda.id }); else if (worshipAgenda) setDetailsEvent(worshipAgenda); }} onChanged={() => void refreshWorshipLibrary()} onNotice={onNotice} selectedSongId={linkedSongNavigation?.id} directorySearch={songSearchNavigation} selectedSongRequestId={linkedSongNavigation?.requestId} onSelectedSongHandled={(requestId) => onLinkedSongHandled?.(requestId)} />}
+        } else if (worshipAgenda && agendaSong?.returnToLive && !worshipAgenda.cancelledAt && hasLiveRunSheet(worshipAgenda)) setLiveRunSheet({ departmentId, eventId: worshipAgenda.id }); else if (worshipAgenda) {
+          const index = agendaSong?.cue ? returningSongIndex(worshipAgenda.timePlan ?? [], agendaSong.cue) : -1;
+          if (agendaSong && index >= 0 && !worshipAgenda.cancelledAt) openSongCue(worshipAgenda, index, agendaSong.id);
+          else setDetailsEvent(worshipAgenda);
+        } }} onChanged={() => void refreshWorshipLibrary()} onNotice={onNotice} selectedSongId={linkedSongNavigation?.id} directorySearch={songSearchNavigation} selectedSongRequestId={linkedSongNavigation?.requestId} onSelectedSongHandled={(requestId) => onLinkedSongHandled?.(requestId)} />}
 
       {liveRunSheetEvent && <LiveRunSheetDialog noteView={noteView(liveRunSheetEvent)} openSong={(id, arrangementId) => openServiceSong(liveRunSheetEvent.id, id, arrangementId, true)} songs={worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : []} openPerson={onOpenStaffProfile} key={departmentId + ":" + liveRunSheetEvent.id} event={liveRunSheetEvent}
         contacts={contacts} timeZone={departmentTimeZone} departmentId={departmentId} csrfToken={csrfToken} canManage={canManage}
@@ -3061,7 +3065,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         context={[formatEventDate(detailsEvent.eventDate), eventTimeLabel(detailsEvent), departmentTimeZone, detailsEvent.location, detailsEvent.room].filter(Boolean).join(" · ")}
         plan={detailsEvent.timePlan ?? []}
         contacts={contacts} openPerson={onOpenStaffProfile}
-        songs={sequenceSongs} timeAt={detailsItemTime} openSong={(id, arrangementId) => openServiceSong(detailsEvent.id, id, arrangementId)} />}
+        songs={sequenceSongs} timeAt={detailsItemTime} openSong={(id, arrangementId, cue) => openServiceSong(detailsEvent.id, id, arrangementId, false, undefined, cue)} />}
       <EventPositionStaffNotes event={detailsEvent} departmentId={departmentId} canManage={canManage} />{Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle) && <section id="event-detail-agenda" tabIndex={-1} className="event-details-section"><div className="service-planning-heading"><EventAgendaTitle key={detailsEvent.id} event={detailsEvent} departmentId={departmentId} csrfToken={csrfToken}
         canRename={canManageAgenda}
         onChanged={title => {
@@ -3096,7 +3100,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && Boolean(detailsEvent.timePlan?.length) &&
         <ServiceProjectionExports key={departmentId + ":" + detailsEvent.id} event={projectionEvent ?? detailsEvent} departmentId={departmentId}
           songs={worshipSongsDepartment === departmentId ? worshipSongs : []} useChurchToolsFiles={canViewChurchToolsArrangementFiles} />}
-      {!detailsEvent.cancelledAt && <LiveRunSheet noteView={noteView(detailsEvent)} openSong={(id, arrangementId) => openServiceSong(detailsEvent.id, id, arrangementId)} songs={worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : []} openPerson={onOpenStaffProfile} key={departmentId + ":" + detailsEvent.id} event={detailsEvent} contacts={contacts} timeZone={departmentTimeZone}
+      {!detailsEvent.cancelledAt && <LiveRunSheet noteView={noteView(detailsEvent)} openSong={(id, arrangementId, cue) => openServiceSong(detailsEvent.id, id, arrangementId, false, undefined, cue)} songs={worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : []} openPerson={onOpenStaffProfile} key={departmentId + ":" + detailsEvent.id} event={detailsEvent} contacts={contacts} timeZone={departmentTimeZone}
         departmentId={departmentId} csrfToken={csrfToken} canManage={canManage} />}
       {Boolean(detailsEvent.timePlan?.length) && <EventAgendaGroupNotes
         reminders={canManage && canEmailStaff && !rosterMail && !detailsEvent.cancelledAt && eventsDepartmentId === departmentId
@@ -3127,7 +3131,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           duration: item.isSectionHeading ? formatHeadingDuration(detailsHeadingDurations.get(index) ?? 0)
             : item.durationMinutes !== undefined ? `${item.durationMinutes} ${translate("events.minuteSuffix")}` : "",
           item: <><strong>{item.title}</strong>{item.notes && <small>{item.notes}</small>}{song && <small><button type="button" className="staffing-person-link" data-no-translate onClick={() => {
-            openServiceSong(detailsEvent.id, song.id, item.arrangementUnavailable ? null : arrangement?.id ?? item.arrangementId);
+            openServiceSong(detailsEvent.id, song.id, item.arrangementUnavailable ? null : arrangement?.id ?? item.arrangementId, false, undefined, item);
           }}>{songDetails}</button>
             {chart && <a className="icon-button" href={chart} target="_blank" rel="noreferrer" title={translate("events.chartLink")}
               aria-label={translate("events.chartLink") + " · " + song.title}><FileMusic size={16} /></a>}

@@ -1,4 +1,14 @@
-import type { WorshipSong, WorshipSongArrangement } from "@smart-church/contracts";
+import type { ServicePlanItem, WorshipSong, WorshipSongArrangement } from "@smart-church/contracts";
+
+export function returningSongIndex(plan: readonly ServicePlanItem[], original: ServicePlanItem) {
+  if (!original.songId || original.songRestricted || original.isSectionHeading) return -1;
+  const matching = plan.flatMap((item, index) => {
+    // Without a stable ID, refreshed copies cannot be distinguished from a reprise.
+    const sameCue = original.agendaItemId ? item.agendaItemId === original.agendaItemId : item === original;
+    return sameCue && !item.songRestricted && !item.isSectionHeading && item.songId === original.songId ? [index] : [];
+  });
+  return matching.length === 1 ? matching[0] : -1;
+}
 
 function rehearsalUrl(value?: string) {
   if (!value) return undefined;

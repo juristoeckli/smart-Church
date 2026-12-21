@@ -5,6 +5,7 @@ import { buildOwnDutyRows, ownDutyCsv, ownDutyPrintHtml } from "../../src/OwnDut
 import { EventAgendaGroupNotes } from "../../src/EventAgendaGroupNotes";
 import { SongTimingReview, servicePlanArrangementPatch, servicePlanSongPatch } from "../../src/WorshipArrangementDuration";
 import { PersonalRunSheets, LiveRunSheet } from "../../src/LiveRunSheet";
+import { returningSongIndex } from "../../src/service-plan-song-details";
 import { SongArrangementDetails } from "../../src/WorshipPlanning";
 import { EventSongSequence } from "../../src/EventSongSequence";
 import { sectionItemTotals, ServicePlanHeadingEditor } from "../../src/ServicePlanHeadingEditor";
@@ -129,9 +130,14 @@ async function check() {
   await waitFor(() => document.querySelectorAll("ol li").length === 2);
   button("Over scheduled time (1)").click();
   await waitFor(()=>document.querySelectorAll("ol li").length===1);
+  const reprise = {...cue,agendaItemId:"reprise"};
+  if (returningSongIndex([cue,{...reprise}],reprise)!==1 || returningSongIndex([{...reprise},cue],reprise)!==0 ||
+      returningSongIndex([cue],reprise)!==-1 || returningSongIndex([{...reprise,songRestricted:true}],reprise)!==-1 ||
+      returningSongIndex([{...cue},{...cue}],cue)!==-1 || returningSongIndex([{...cue},cue],cue)!==1)
+    throw Error("Song catalog return lost the exact cue");
   let catalogTarget;
   root.render(<EventSongSequence key="review" title="Sunday" context="Church" departmentId="demo"
-    timeAt={()=>"10:00"} openSong={(id,version)=>{catalogTarget={id,version};}} songs={[timedSong,{id:"new",title:"New song",active:true,arrangements:[]}]}
+    timeAt={()=>"10:00"} openSong={(id,version,item)=>{catalogTarget={id,version,item};}} songs={[timedSong,{id:"new",title:"New song",active:true,arrangements:[]}]}
     plan={[cue,{...cue,arrangementUnavailable:true},{title:"New",songId:"new"},{title:"Hidden",songId:"new",songRestricted:true}]} />);
   await waitFor(()=>!button("Export songs") && document.querySelector("summary"));
   document.querySelector("summary").click();
@@ -151,7 +157,7 @@ async function check() {
   button("Unavailable arrangement (1)").click();
   await waitFor(()=>document.querySelector("ol").textContent.includes("Selected arrangement unavailable"));
   button("Selected arrangement unavailable").click();
-  if (catalogTarget?.id !== song.id || catalogTarget.version !== null) throw Error("Missing arrangement opened the default");
+  if (catalogTarget?.id !== song.id || catalogTarget.version !== null || !catalogTarget.item.arrangementUnavailable) throw Error("Missing arrangement opened the default");
   button("Unavailable arrangement (1)").click();
   await waitFor(()=>document.querySelectorAll("ol li").length===3);
   const alternate = {...timedSong.arrangements[0],chartUrl:"https://example.test/alternate"};
