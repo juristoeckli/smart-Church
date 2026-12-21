@@ -283,6 +283,11 @@ async function test() {
       agendas.querySelectorAll("table").length !== 2 || agendas.body.textContent.includes("Hidden") ||
       !agendas.body.textContent.includes("Restricted song") || !agendas.body.textContent.includes("Line check") ||
       !agendas.body.textContent.includes("Jo Lee")) throw Error("Incorrect marked run sheets " + agendas.body.textContent.slice(0, 180));
+  document.querySelector(".marked-run-sheets-pdf").click();
+  await waitFor(() => blob?.type === "application/pdf");
+  const pdf = await blob.text();
+  if (!pdf.startsWith("%PDF-") || (pdf.match(/\/Type\s*\/Page\b/g) ?? []).length !== 2 ||
+      filename !== "run-sheets-" + today + "-to-" + next.toISOString().slice(0, 10) + ".pdf") throw Error("Invalid combined PDF");
   document.querySelector(".marked-workload").click();
   const workloadFilter = await waitFor(() => document.querySelector(".marked-workload-filter input"));
   if (!workloadFilter.checked || !workloadFilter.parentElement.textContent.includes("2/2")) throw Error("Wrong workload scope");

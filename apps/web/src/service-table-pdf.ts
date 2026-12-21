@@ -25,8 +25,7 @@ function pdfText(text: string) {
   return text.split(musicSymbols).map((part, index) => index % 2 ? { text: part, font: "NotoMusic" } : part);
 }
 
-async function serviceTablePdf({ title, context, notice, headings, widths, rows, keepRows }: ServiceTablePdfOptions) {
-  const ink = "#17251D";
+function serviceTableContent({ title, context, notice, headings, widths, rows, keepRows }: ServiceTablePdfOptions, index: number): Content[] {
   const body: TableCell[][] = [
     headings.map(text => ({ text: pdfText(text), bold: true, fillColor: "#EAF0EB" })),
     ...rows.map((row): TableCell[] => {
@@ -39,37 +38,43 @@ async function serviceTablePdf({ title, context, notice, headings, widths, rows,
       });
     }),
   ];
+  return [
+    { text: pdfText(title), pageBreak: index ? "before" : undefined, fontSize: 22, bold: true, margin: [0, 0, 0, 7] },
+    ...(context ?? []).filter(Boolean).map((text): Content => ({ text: pdfText(text), color: "#48574E", margin: [0, 0, 0, 5] })),
+    ...(notice ? [{ text: pdfText(notice), bold: true, color: "#A32E2E" }] : []),
+    {
+      margin: [0, 9, 0, 0],
+      table: { headerRows: 1, dontBreakRows: keepRows, widths: widths ?? headings.map(() => `${100 / headings.length}%`), body },
+      layout: {
+        hLineWidth: () => 0.5,
+        vLineWidth: () => 0.5,
+        hLineColor: () => "#B9C6BD",
+        vLineColor: () => "#B9C6BD",
+        paddingLeft: () => 7,
+        paddingRight: () => 7,
+        paddingTop: () => 5,
+        paddingBottom: () => 5,
+      },
+    },
+  ];
+}
+
+async function serviceTablePdf(options: ServiceTablePdfOptions | ServiceTablePdfOptions[]) {
+  const tables = Array.isArray(options) ? options : [options];
+  const ink = "#17251D";
   const document: TDocumentDefinitions = {
-    info: { title },
+    info: { title: tables.length === 1 ? tables[0].title : "Service run sheets" },
     pageSize: "A4",
     pageOrientation: "landscape",
     pageMargins: [38, 36, 38, 42],
     defaultStyle: { fontSize: 10, color: ink, lineHeight: 1.12 },
     footer: (page, pages) => ({ text: `${page} / ${pages}`, alignment: "right", fontSize: 9, color: "#48574E", margin: [38, 12, 38, 0] }),
-    content: [
-      { text: pdfText(title), fontSize: 22, bold: true, margin: [0, 0, 0, 7] },
-      ...(context ?? []).filter(Boolean).map((text): Content => ({ text: pdfText(text), color: "#48574E", margin: [0, 0, 0, 5] })),
-      ...(notice ? [{ text: pdfText(notice), bold: true, color: "#A32E2E" }] : []),
-      {
-        margin: [0, 9, 0, 0],
-        table: { headerRows: 1, dontBreakRows: keepRows, widths: widths ?? headings.map(() => `${100 / headings.length}%`), body },
-        layout: {
-          hLineWidth: () => 0.5,
-          vLineWidth: () => 0.5,
-          hLineColor: () => "#B9C6BD",
-          vLineColor: () => "#B9C6BD",
-          paddingLeft: () => 7,
-          paddingRight: () => 7,
-          paddingTop: () => 5,
-          paddingBottom: () => 5,
-        },
-      },
-    ],
+    content: tables.flatMap(serviceTableContent),
   };
   return pdfMake.createPdf(document).getBlob();
 }
 
-export async function downloadServiceTablePdf(options: ServiceTablePdfOptions, filename: string) {
+export async function downloadServiceTablePdf(options: ServiceTablePdfOptions | ServiceTablePdfOptions[], filename: string) {
   const blob = await serviceTablePdf(options);
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");

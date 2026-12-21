@@ -2240,6 +2240,19 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
 
   const markedRunSheets = canManage && !isLoading && !loadError
     ? markedScheduleEvents.filter(event => !event.cancelledAt && event.timePlan?.length) : [];
+  const [buildingRunSheets, setBuildingRunSheets] = useState(false);
+  async function downloadMarkedRunSheets() {
+    if (!markedRunSheets.length || buildingRunSheets) return;
+    setBuildingRunSheets(true);
+    try {
+      await downloadServicePlanPdf(markedRunSheets.map(runSheetPrintOptions),
+        "run-sheets-" + markedRunSheets[0].eventDate + "-to-" + markedRunSheets[markedRunSheets.length - 1].eventDate);
+    } catch {
+      onNotice("Could not download the agenda PDF.");
+    } finally {
+      setBuildingRunSheets(false);
+    }
+  }
   function printMarkedRunSheets() {
     if (markedRunSheets.length && !openServicePlanPrint(markedRunSheets.map(runSheetPrintOptions))) {
       onNotice("Allow pop-ups to print the service run sheets.");
@@ -2624,12 +2637,15 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                   </button>}
                 {canManage && !isLoading && !loadError && markedScheduleEvents.length > 0 &&
                   <MarkedFactsDownload key={departmentId + markedStaffingEventIds.join(",")} departmentId={departmentId} events={markedScheduleEvents} />}
-                {markedRunSheets.length > 0 &&
+                {markedRunSheets.length > 0 && <>
+                  <button type="button" className="button button-secondary marked-run-sheets-pdf" disabled={buildingRunSheets} onClick={downloadMarkedRunSheets}>
+                    <Download size={15} />{buildingRunSheets ? "…" : ({ en: "Marked run sheets", de: "Markierte Ablaufpläne", fr: "Déroulés sélectionnés", it: "Scalette selezionate" })[getActiveLanguage()]} · PDF ({markedRunSheets.length})
+                  </button>
                   <button type="button" className="button button-secondary marked-run-sheets" onClick={printMarkedRunSheets}>
                     <Printer size={15} />{({ en: "Print marked run sheets", de: "Markierte Ablaufpläne drucken",
                       fr: "Imprimer les déroulés sélectionnés", it: "Stampa scalette selezionate" })[getActiveLanguage()]}
                     {" "}({markedRunSheets.length}/{markedScheduleEvents.length})
-                  </button>}
+                  </button></>}
                 {canManage && markedReportEvents.length > 0 && <div className="event-duty-quick-filters marked-roster-report">
                   <span>{markedReportLabel}</span>
                   <button type="button" className="button button-secondary" onClick={() => downloadStaffingReport("marked")}>

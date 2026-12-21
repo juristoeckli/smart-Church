@@ -73,9 +73,10 @@ function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, r
 
 const agendaColumns = ["#", "Start", "Minutes", "Item", "Responsibility", "Song"];
 
-export async function downloadServicePlanPdf(options: ServicePlanPrintOptions, filename: string) {
+export async function downloadServicePlanPdf(plan: ServicePlanPrintOptions | ServicePlanPrintOptions[], filename: string) {
   const { downloadServiceTablePdf } = await import("./service-table-pdf");
-  await downloadServiceTablePdf({
+  const plans = Array.isArray(plan) ? plan : [plan];
+  await downloadServiceTablePdf(plans.map(options => ({
     title: options.title,
     context: [options.context ?? "", options.responsible ? "Responsible person: " + options.responsible : ""],
     notice: options.cancelled ? "Cancelled" : undefined,
@@ -87,7 +88,7 @@ export async function downloadServicePlanPdf(options: ServicePlanPrintOptions, f
       [row.roles, row.assignedNames, row.responsibilityText].filter(Boolean).join("\n"),
       row.songDetails,
     ] }),
-  }, filename);
+  })), filename);
 }
 
 function servicePlanSectionHtml(options: ServicePlanPrintOptions): string {
