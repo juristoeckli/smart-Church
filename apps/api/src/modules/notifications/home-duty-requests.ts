@@ -2,7 +2,7 @@ import type { Pool } from "pg";
 import { dutySwapPositionPolicySql } from "../../duty-swap-policy.js";
 
 type Assignment = { eventId: string; title: string; date: string; time: string; positionIndex: number; positionName: string; canDecline: boolean; canCommentOnConfirmation?: boolean };
-type Swap = { id: string; eventId: string; title: string; date: string; time: string; requesterName: string; sourceTitle: string; sourceDate: string; fromPositionName: string; toPositionName: string; canAccept: boolean };
+type Swap = { id: string; eventId: string; title: string; date: string; time: string; requesterName: string; sourceEventId: string; sourceTime: string; sourceTitle: string; sourceDate: string; fromPositionName: string; toPositionName: string; canAccept: boolean };
 
 const myUpcomingEvents = `SELECT event.*, person.id AS my_contact_id
   FROM department_memberships member
@@ -37,6 +37,7 @@ export async function getHomeDutyRequests(pool: Pick<Pool, "query">, departmentI
     pool.query<Swap>(
       `SELECT swap.id, event.id AS "eventId", event.title, to_char(event.event_date,'YYYY-MM-DD') AS date, to_char(event.start_time,'HH24:MI') AS time,
               concat_ws(' ', requester.first_name, requester.last_name) AS "requesterName",
+              source_event.id AS "sourceEventId", to_char(source_event.start_time,'HH24:MI') AS "sourceTime",
               source_event.title AS "sourceTitle", to_char(source_event.event_date,'YYYY-MM-DD') AS "sourceDate",
               source_event.positions->swap.from_position_index->>'name' AS "fromPositionName",
               event.positions->swap.to_position_index->>'name' AS "toPositionName",

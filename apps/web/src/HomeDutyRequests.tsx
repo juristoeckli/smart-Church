@@ -7,7 +7,7 @@ import { translate, translateFor } from "./i18n";
 import { serviceDutyLinkUrl } from "./service-plan-link";
 
 type Assignment = { eventId: string; title: string; date: string; time: string; positionIndex: number; positionName: string; canDecline?: boolean; canCommentOnConfirmation?: boolean };
-type Swap = { id: string; eventId: string; title: string; date: string; time: string; requesterName: string; sourceTitle?: string; sourceDate?: string; fromPositionName: string; toPositionName: string; canAccept?: boolean };
+type Swap = { id: string; eventId: string; title: string; date: string; time: string; requesterName: string; sourceEventId?: string; sourceTime?: string; sourceTitle?: string; sourceDate?: string; fromPositionName: string; toPositionName: string; canAccept?: boolean };
 type RecentResponse = Omit<Assignment, "canDecline"> & { undo: { id: string; expiresAt: string } };
 type DutyRequests = { assignments: Assignment[]; swaps: Swap[]; recentResponses?: RecentResponse[]; hasMore: boolean };
 
@@ -57,6 +57,8 @@ export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenS
           ? translate("events.contactManagerToDecline")
           : problem?.error ?? translate("overview.dutyResponseFailed"));
       }
+      if (swap && (await response.json().catch(() => null))?.status !== decision)
+        throw new Error(translate("overview.dutyResponseFailed"));
       setRequests((current) => current && (swap
         ? { ...current, swaps: current.swaps.filter((item) => item.id !== request.id) }
         : { ...current, assignments: current.assignments.filter((item) => item.eventId !== request.eventId || item.positionIndex !== request.positionIndex) }));
@@ -125,10 +127,16 @@ export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenS
           <div>
             {swap ? <button className="button button-secondary" type="button" onClick={() => onOpenEvent(item.eventId)}>{item.title}</button>
               : <a className="button button-secondary" href={serviceDutyLinkUrl(window.location.href, departmentId, item.eventId)}>{item.title}</a>}
-            <small>{swap ? translate("overview.dutySwapDescription").replace("{person}", item.requesterName)
-              + (item.sourceDate && item.sourceTitle && (item.sourceDate !== item.date || item.sourceTitle !== item.title)
-                ? ` · ${formatUserDate(item.sourceDate)} · ${item.sourceTitle}` : "")
-              .replace("{from}", item.fromPositionName).replace("{to}", item.toPositionName) : item.positionName}</small>
+            <small data-no-translate>{swap ? translate("overview.dutySwapDescription")
+              .replace(/\{(person|from|to)\}/g, (_, key) => key === "person" ? item.requesterName
+                : key === "from" ? item.fromPositionName : item.toPositionName) : item.positionName}</small>
+            {swap && item.sourceDate && item.sourceTitle && (item.sourceEventId
+              ? item.sourceEventId !== item.eventId && <button type="button" className="button button-secondary"
+                  onClick={() => onOpenEvent(item.sourceEventId!)} data-no-translate>
+                  {[formatUserDate(item.sourceDate), item.sourceTime, item.sourceTitle].filter(Boolean).join(" · ")}
+                </button>
+              : (item.sourceDate !== item.date || item.sourceTitle !== item.title) &&
+                <small data-no-translate>{formatUserDate(item.sourceDate)} · {item.sourceTitle}</small>)}
           </div>
           <div className="home-duty-actions">
             <button className="button button-primary" type="button" disabled={busy || Boolean(commentMode) || (swap && item.canAccept === false)}
