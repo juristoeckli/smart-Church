@@ -37,6 +37,7 @@ import { mergeModuleTranslationOverrides } from "./modules/ui-translation-overri
 import { ArrangementRepair } from "./ArrangementRepair";
 import { PlanArrangementPicker, WorshipPlanning } from "./WorshipPlanning";
 import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEditor";
+import { useRunSheetStaffing } from "./RunSheetStaffing";
 import { ServicePlanPeople } from "./ServicePlanPeople";
 import { effectiveServicePlanRoles, personalPlanMatcher, servicePlanContactNames, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { planArrangement, rehearsalLinks } from "./service-plan-song-details";
@@ -681,6 +682,7 @@ function EventSectionLinks({ facts, agenda, songs, absences }: { absences?: () =
 
 function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilter" | "directRoleIndex"> & { initialSuggestion?: { index: number; contactId: string; snapshot: ServicePosition }; csrfToken: string; onRefreshed: (report: StaffingRefreshReport) => Promise<void>; openDuties?: boolean; mayRefreshChurchToolsStaffing?: boolean; onRespondPosition: RespondToDuty;
   onOpenStaffProfile?: (id: string) => void;
+  cueStaffing: ReturnType<typeof useRunSheetStaffing>;
   roleWatches: ReturnType<typeof useEventStaffingSubscriptions>;
   renderClaim: (position: ServicePosition, index: number) => ReactNode;
   renderUndo: (position: ServicePosition, index: number) => ReactNode;
@@ -747,13 +749,19 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
       const responseLabel = response === "accepted" ? translate("events.accepted")
         : response === "declined" ? translate("events.declined")
         : response === "pending" || position.contactId ? translate("events.awaitingResponse") : "";
-      return <li key={index} id={"event-role-row-" + index} tabIndex={-1}>
+      return <li key={index} id={"event-role-row-" + index} tabIndex={-1} onKeyDown={e => {
+        if (e.key === "Escape" && e.target === e.currentTarget && props.cueStaffing.current === index) {
+          e.stopPropagation();
+          props.cueStaffing.returnToCue();
+        }
+      }}>
         <strong title={position.staffingRoleDescription}>{position.name}</strong>
         <StaffingPerson person={person} position={position} openPerson={props.onOpenStaffProfile} />
         {(position.category || responseLabel) && <small className="staffing-role-description">{[position.category, responseLabel].filter(Boolean).join(" · ")}</small>}
         {position.staffingRoleDescription && <small className="staffing-role-description">{position.staffingRoleDescription}</small>}
         {canManage && <DutyReminderTime confirmedAt={position.lastConfirmedReminderEmailSentAt}
           unansweredAt={position.lastUnansweredReminderEmailSentAt} />}
+        {props.cueStaffing.navigation(index)}
         {props.renderClaim(position, index)}
         {props.renderUndo(position, index)}
         {assignable && !position.contactId && !staffingLabel(position) && <button className="button button-secondary" type="button"
@@ -979,6 +987,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     destination?.focus({ preventScroll: true });
     destination?.scrollIntoView({ block: "center" });
   }, [roleJump, detailsEvent]);
+  const cueStaffing = useRunSheetStaffing(detailsEvent);
   const agendaNavigator = useRef<AgendaNavigator>(null);
   function openRosterSlot(event: ServiceEvent, index: number) {
     const snapshot = event.positions?.[index];
@@ -2565,7 +2574,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           t={translateEventText} />}
         {!detailsEvent.cancelledAt && (detailsEvent.canViewAttachments || (canManage && detailsEvent.canManageAttachments)) && <ServiceEventFilesPanel key={`files:${departmentId}:${detailsEvent.id}:${attachmentNavigation?.eventId === detailsEvent.id ? attachmentNavigation.requestId : 0}`} initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} canManage={Boolean(canManage && detailsEvent.canManageAttachments)} />}{detailsEvent.cancelledAt && <span className="event-cancelled-badge">Cancelled</span>}</div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}><X size={19} /></button></div><dl className="event-details-grid"><div><dt>{translate("events.date")}</dt><dd>{formatEventDate(detailsEvent.eventDate)}</dd></div><div><dt>{translate("events.time")}</dt><dd>{eventTimeLabel(detailsEvent)}</dd></div><div><dt>{translate("events.location")}</dt><dd>{detailsEvent.location}{detailsEvent.room ? ` · ${detailsEvent.room}` : ""}</dd></div>{Boolean(detailsEvent.pastorNames?.length) && <div><dt>{detailsEvent.pastorNames!.length === 1 ? "Pastor" : "Pastors"}</dt><dd data-no-translate>{detailsEvent.pastorNames?.join(", ")}</dd></div>}{preachingNames(detailsEvent) && <div><dt>{preachingLabel}</dt><dd data-no-translate>{preachingNames(detailsEvent)}</dd></div>}{responsibleName(detailsEvent) && <div><dt>Responsible person</dt><dd><ResponsiblePeople people={responsiblePeople(detailsEvent, staffNames, unavailableLabel)} openPerson={onOpenStaffProfile} /></dd></div>}</dl><EventSectionLinks absences={onOpenAbsenceConflicts && !detailsEvent.cancelledAt && eventsDepartmentId === departmentId
         ? () => onOpenAbsenceConflicts({ id: detailsEvent.id, title: detailsEvent.title, eventDate: detailsEvent.eventDate }) : undefined}
-        songs={hasSongSequence} facts={canManage} agenda={Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle)} /><EventDetailStaffing initialSuggestion={roleJump?.id === detailsEvent.id && roleJump.suggestedContactId && roleJump.target && "snapshot" in roleJump.target
+        songs={hasSongSequence} facts={canManage} agenda={Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle)} /><EventDetailStaffing cueStaffing={cueStaffing} initialSuggestion={roleJump?.id === detailsEvent.id && roleJump.suggestedContactId && roleJump.target && "snapshot" in roleJump.target
           ? { index: roleJump.target.roleNumber - 1, contactId: roleJump.suggestedContactId, snapshot: roleJump.target.snapshot } : undefined} onOpenStaffProfile={onOpenStaffProfile} roleWatches={staffingRoleWatches} key={detailsEvent.id} event={detailsEvent} rosterEvents={events} contacts={contacts}
         qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} onRefreshed={report => {
           const review = reviewTrigger.current;
@@ -2700,7 +2709,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             {audio && <a className="icon-button" href={audio} target="_blank" rel="noreferrer" title={translate("events.audioLink")}
               aria-label={translate("events.audioLink") + " · " + song.title}><Headphones size={16} /></a>}
           </small>}</>,
-          responsibility: <>{roles.length > 0 && <span>{roles.join(", ")}</span>}
+          responsibility: <>{roles.length > 0 && <span>{item.songRestricted ? roles.join(", ") : cueStaffing.links(roles)}</span>}
             {assignees.length > 0 && <small><ServicePlanPeople people={assignees} openPerson={onOpenStaffProfile} /></small>}{responsibilityText && <small>{responsibilityText}</small>}</>,
         };
       })} />}</section>}{Boolean(detailsEvent.assetIds?.length) && <p className="event-details-summary">{translate("events.assets").replace("{assets}", resources.filter((resource) => detailsEvent.assetIds!.includes(resource.id)).map((resource) => resource.name).join(", "))}</p>}<div className="form-actions"><button className="button button-secondary" type="button" onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}>{translate("events.close")}</button>{canManage && !detailsEvent.importedFrom && <button className="button button-primary" type="button" onClick={() => { const event = detailsEvent; setDetailsEvent(null); setAttachmentNavigation(null); openEditModal(event); }}><Pencil size={14} />{translate("events.editEvent").replace("{title}", detailsEvent.title)}</button>}{canManage && !detailsEvent.importedFrom && <button className="button button-secondary" type="button" onClick={() => detailsEvent.cancelledAt ? void restoreEvent(detailsEvent) : openEventCancellation(detailsEvent)}>{detailsEvent.cancelledAt ? "Restore event" : "Cancel event"}</button>}</div></section></div>}

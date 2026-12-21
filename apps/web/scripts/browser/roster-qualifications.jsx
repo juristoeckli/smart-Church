@@ -52,8 +52,8 @@ async function test() {
     if (url.includes("agenda-group-notes")) return Response.json({ ownerId: "service", canManage: false, columns: [], columnOptions: [], notes: [], importedNotes: [] });
     if (url === "/api/events") return Response.json([{ ...service, eventDate: "2099-06-01", kind: "service", isAllDay: false,
       endTime: "11:00", viewerAgendaContactId: "lee", assetIds: [], timePlan: [{ title: "Opening", isSectionHeading: true },
-        { title: "Song", songId: "music", position: "Audio", responsibleContactIds: ["lee"], durationMinutes: 3 },
-        { title: "Song", songId: "music", durationMinutes: 4 }], positions: [{ name: "Band" }, service.positions[1]] }]);
+        { title: "Song", songId: "music", position: "Audio", responsiblePositions: ["Stage"], responsibleContactIds: ["lee"], durationMinutes: 3 },
+        { title: "Song", songId: "music", durationMinutes: 4 }], positions: [{ name: "Band" }, service.positions[1], { name: "audio", staffingRoleSortOrder: 1 }] }]);
     if (url === "/api/events/volunteer-qualifications") { checks++; return Response.json(qualifications); }
     return Response.json([]);
   };
@@ -89,6 +89,24 @@ async function test() {
   if (document.querySelectorAll("tr[data-cue-index]").length !== 1 || !document.querySelector('tr[data-cue-index="1"]') ||
       !document.querySelector(".event-agenda-table-section") || ![...document.querySelectorAll("#event-detail-agenda button")].some(b => b.textContent.includes("Export my view") && !b.disabled))
     throw Error("Personal run sheet without note columns");
+  const roleLink = document.querySelector('#event-detail-agenda button[aria-label="Show staffing · Audio (2)"]');
+  if (!roleLink || document.querySelector('#event-detail-agenda button[aria-label*="Show staffing · Stage"]')) throw Error("Incorrect role links");
+  const go = async (trigger, id) => {
+    trigger.click();
+    await tick();
+    if (document.activeElement.id !== id) throw Error("Expected focus on " + id);
+  };
+  const action = text => [...document.querySelectorAll('[id^="event-role-row-"] button')].find(button => button.textContent === text);
+  await go(roleLink, "event-role-row-2");
+  await go(action("Next position"), "event-role-row-1");
+  await go(action("Previous position"), "event-role-row-2");
+  action("Back to run sheet").click();
+  await tick();
+  if (document.activeElement !== roleLink || personal.value !== "mine") throw Error("Lost cue or filter");
+  await go(roleLink, "event-role-row-2");
+  document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await tick();
+  if (document.activeElement !== roleLink || !roleLink.isConnected) throw Error("Lost cue on Escape");
   document.querySelector("#event-detail-songs summary").click();
   await tick();
   const last = [...document.querySelectorAll("#event-detail-songs button")].filter(button => button.textContent === "Show in run sheet").at(-1);
