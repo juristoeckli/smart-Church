@@ -233,6 +233,20 @@ async function weeklyLimit(value) {
   weeklyInput.dispatchEvent(new Event("input", { bubbles: true }));
   await tick();
 }
+await checkOrder(12, "descending", "Lee Example");
+document.querySelector('button[aria-label="Lee Example · Busiest week (h:mm) · 3:00"]').click();
+await tick();
+if (document.querySelectorAll(".workload-week").length !== 1 || !document.querySelector(".workload-week").open)
+  throw Error("Busiest week included a quieter week");
+click("Print workload");
+const peakRow = new DOMParser().parseFromString(report, "text/html").querySelector("tbody tr");
+if (peakRow.cells[5].textContent !== "4:00" || peakRow.cells[12].textContent !== "3:00") throw Error("Peak week print");
+click("Export workload");
+const peakCsv = await blob.text();
+if (!peakCsv.includes("Busiest week (h:mm)") || !peakCsv.includes("3:00") || !peakCsv.includes("4:00")) throw Error("Peak week CSV");
+document.querySelector('button[aria-label="Pat Example · Busiest week (h:mm) · 1:00"]').click();
+await tick();
+if (document.querySelectorAll(".workload-week").length !== 2) throw Error("Tied busiest weeks");
 await weeklyLimit("3.5");
 if (listed("Lee")) throw Error("Combined hours from separate weeks");
 await weeklyLimit("3");

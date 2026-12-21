@@ -151,7 +151,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
   const people = buildWorkload(events, contacts, matchesCategory, filters)
     .filter(person => !summary || (person.stretch.count >= Number(minimumWeeks) && person.peak >= Number(minimumDaily)
       && person.time.minutes / 60 >= lower && person.time.minutes / 60 <= upper
-      && (!weeklyMinimum || person.time.allWeeks.some(week => week.minutes / 60 >= weeklyMinimum))
+      && person.time.peakMinutes / 60 >= weeklyMinimum
       && (!unknownOnly || person.time.unknown.size > 0)));
   const [showConflicts, setShowConflicts] = useState(false);
   const [conflictTitle, conflictHelp, noConflicts] = {
@@ -213,12 +213,16 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
     it: ["Durata prevista (h:mm)", "Senza durata", "Le sovrapposizioni contano una volta. Sono esclusi gli eventi di un giorno intero e i turni senza fine precisa."],
   }[getActiveLanguage()];
   const hours = (minutes: number) => Math.floor(minutes / 60) + ":" + String(minutes % 60).padStart(2, "0");
-  const columns = summary ? [t.columns[0], dateLabel, eventLabel, peakLabel, weeksLabel, hoursLabel, unknownLabel, shareLabel + " (n=" + eventCount + ")", t.Confirmed, t.Requested, t.Assigned, t.Declined, linkTitle] : [...t.columns, linkTitle];
+  const peakWeekLabel = {
+    en: "Busiest week (h:mm)", de: "Stärkste Woche (h:mm)",
+    fr: "Semaine la plus chargée (h:mm)", it: "Settimana più intensa (h:mm)",
+  }[getActiveLanguage()];
+  const columns = summary ? [t.columns[0], dateLabel, eventLabel, peakLabel, weeksLabel, hoursLabel, unknownLabel, shareLabel + " (n=" + eventCount + ")", t.Confirmed, t.Requested, t.Assigned, t.Declined, peakWeekLabel, linkTitle] : [...t.columns, linkTitle];
   type Person = typeof people[number];
   function summaryValues(person: Person) {
     return [person.name, person.dutyDates, person.dutyEvents, person.peak, person.stretch.count,
       person.time.minutes, person.time.unknown.size, person.dutyEvents, person.confirmed,
-      person.requested, person.assigned, person.declined, links[person.link]];
+      person.requested, person.assigned, person.declined, person.time.peakMinutes, links[person.link]];
   }
   const ranked = summary ? people.map(person => ({ person, values: summaryValues(person) })).sort((a, b) => {
     const left = a.values[sort.column], right = b.values[sort.column];
@@ -226,10 +230,11 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
       ? left - right : String(left).localeCompare(String(right), getActiveLanguage(), { numeric: true });
     return sort.descending ? -difference : difference;
   }).map(row => row.person) : [];
-  const metricLabels = { ...t, peak: peakLabel, share: shareLabel, weeks: weeksLabel, hours: hoursLabel, untimed: unknownLabel };
-  type Metric = "peak" | "share" | "weeks" | "hours" | "untimed" | typeof statuses[number];
+  const metricLabels = { ...t, peak: peakLabel, peakWeek: peakWeekLabel, share: shareLabel, weeks: weeksLabel, hours: hoursLabel, untimed: unknownLabel };
+  type Metric = "peakWeek" | "peak" | "share" | "weeks" | "hours" | "untimed" | typeof statuses[number];
   const [expanded, setExpanded] = useState<{ id: string; metric: Metric }>();
   function matchesMetric(person: Person, row: Person["rows"][number], metric: Metric) {
+    if (metric === "peakWeek") return row.status !== "Declined" && person.time.peakWeeks.some(week => week.events.has(row.event.id));
     if (metric === "hours" || metric === "untimed") {
       const ids = metric === "hours" ? person.time.known : person.time.unknown;
       return row.status !== "Declined" && ids.has(row.event.id);
@@ -246,7 +251,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
       </li>)}</ul>;
   }
   function metricCell(person: Person, metric: Metric, count: number) {
-    const value = metric === "share" ? workloadShare(count, eventCount) : metric === "hours" ? hours(count) : count;
+    const value = metric === "share" ? workloadShare(count, eventCount) : metric === "hours" || metric === "peakWeek" ? hours(count) : count;
     const label = metricLabels[metric];
     const open = expanded?.id === person.id && expanded.metric === metric;
     return <td>{count ? <button type="button" className="staffing-person-link"
@@ -256,6 +261,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
   function reportRows(print: boolean) {
     if (summary) return ranked.map(person => {
       const values = summaryValues(person);
+      values[12] = hours(person.time.peakMinutes);
       values[5] = hours(person.time.minutes);
       values[7] = workloadShare(person.dutyEvents, eventCount);
       return values.map(String);
@@ -473,13 +479,14 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
           {metricCell(person, "Requested", person.requested)}
           {metricCell(person, "Assigned", person.assigned)}
           {metricCell(person, "Declined", person.declined)}
+          {metricCell(person, "peakWeek", person.time.peakMinutes)}
           <td>{links[person.link]}</td>
         </tr>
         {expanded?.id === person.id && person.rows.some(row => matchesMetric(person, row, expanded.metric))
           && <tr><td colSpan={columns.length}>
             <strong><span data-no-translate>{person.name}</span> · {metricLabels[expanded.metric]}</strong>
-            {expanded.metric === "hours" ? person.time.weeks.map(week =>
-              <details key={week.monday} className="workload-week" open={person.time.weeks.length === 1}>
+            {expanded.metric === "hours" || expanded.metric === "peakWeek" ? (expanded.metric === "peakWeek" ? person.time.peakWeeks : person.time.weeks).map((week, _, weeks) =>
+              <details key={week.monday} className="workload-week" open={weeks.length === 1}>
                 <summary>{formatUserDate(week.monday)} – {formatUserDate(week.sunday)} · {hours(week.minutes)} · {eventLabel} ({week.events.size})</summary>
                 {dutyList(person, "hours", week.events)}
               </details>) : dutyList(person, expanded.metric)}

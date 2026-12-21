@@ -130,7 +130,9 @@ export function scheduledDutyTime(events: readonly ServiceEvent[]) {
     through = Math.max(through, end);
   }
   const allWeeks = [...weeks.keys()].sort((a, b) => a - b).map(key => weeks.get(key)!);
-  return { minutes, known, unknown, weeks: allWeeks.filter(week => week.minutes > 0), allWeeks };
+  const peakMinutes = allWeeks.reduce((peak, week) => Math.max(peak, week.minutes), 0);
+  const peakWeeks = allWeeks.filter(week => peakMinutes > 0 && week.minutes === peakMinutes);
+  return { minutes, known, unknown, peakMinutes, peakWeeks, weeks: allWeeks.filter(week => week.minutes > 0), allWeeks };
 }
 
 export function workloadEvents(events: readonly ServiceEvent[], from: string, to: string,

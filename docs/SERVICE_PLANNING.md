@@ -67,6 +67,14 @@ Enable duty conflicts in the team absence calendar. The summary starts with the 
 
 Select a day or team in the summary to narrow the conflict list. **Export conflicts** and **Print conflicts** include the date, team, duty time, person, role and response. They omit absence reasons. Select **Export and print totals without names** for counts by day, team and role. Two duties for one person in the same group count as one person and two duties. A person serving in several roles appears in each role’s count.
 
+## Review weekly volunteer hours
+
+In the workload report, choose **Summarize by volunteer**. Sort by **Busiest week (h:mm)** and select a time to see every Monday–Sunday week tied for that person's highest scheduled hours. Expand a week and select an event to inspect the duty. The **Scheduled (h:mm)** column covers the entire selected period.
+
+Enter **Minimum scheduled hours in a single week** as decimal hours (for example, 2.5 for two hours and thirty minutes). The summary keeps volunteers who meet the threshold at least once. Weekly CSV and print reports include only qualifying weeks. Reset the filters to see quieter weeks again.
+
+To check the calculation, assign two simultaneous one-hour duties to one volunteer on Sunday and one hour on Monday. The total should be 2:00 and the busiest week should be 1:00, with both weeks listed. A Sunday duty continuing past midnight contributes time to each week. All-day events and duties without a usable duration appear under **Untimed events**.
+
 ## Staffing slot counts
 
 Set the number of people needed for each catalog role in an event or its reusable template. Additional slots inherit the first slot’s category, qualifications, and swap setting. Reducing a count removes unassigned slots first. Clear any additional assignments individually before reducing the count further. Run-sheet items stay linked to a role while any slot with that name remains. New recurring gatherings use the same slot counts throughout the series. When Calendar generates an event or a series from a service-plan template, the manager can adjust the role counts for that generation and keep the original template.
