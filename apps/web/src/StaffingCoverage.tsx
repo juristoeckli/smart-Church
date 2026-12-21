@@ -173,8 +173,14 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
     fr: ["En attente et confirmés", "Sélectionner tous les services liés", "Vérifier le courriel pour les services sélectionnés"],
     it: ["In attesa e confermati", "Seleziona tutti i turni collegati", "Verifica email per i turni selezionati"],
   }[getActiveLanguage()];
-  const lineup = mixed || confirmedReport || filter === "all" || filter === "Assigned";
-  const statuses = new Map([["all", allPositions], ["mixed", combined], ["Confirmed", columns[6]], ["Assigned", columns[7]], ["Unfilled", columns[3]], ["Declined", columns[4]], ["Requested", columns[5]],
+  const [unlinkedLabel, exportUnlinked, noRecipient] = {
+    en: ["Duties without a visible contact", "Export duties without contacts", "These duties cannot be selected for email. Check the assignment or follow up separately."],
+    de: ["Dienste ohne sichtbaren Kontakt", "Dienste ohne Kontakt exportieren", "Diese Dienste können nicht für E-Mails ausgewählt werden. Bitte die Einteilung prüfen oder separat nachfragen."],
+    fr: ["Services sans contact visible", "Exporter les services sans contact", "Ces services ne peuvent pas être sélectionnés pour un courriel. Vérifiez les affectations ou contactez les personnes séparément."],
+    it: ["Turni senza contatto visibile", "Esporta turni senza contatto", "Questi turni non sono selezionabili per email. Verifica le assegnazioni o contatta le persone separatamente."],
+  }[getActiveLanguage()];
+  const lineup = filter === "unlinked" || mixed || confirmedReport || filter === "all" || filter === "Assigned";
+  const statuses = new Map([["all", allPositions], ["mixed", combined], ["unlinked", unlinkedLabel], ["Confirmed", columns[6]], ["Assigned", columns[7]], ["Unfilled", columns[3]], ["Declined", columns[4]], ["Requested", columns[5]],
     ["confirmedSent", confirmedSent], ["confirmedMissing", confirmedMissing], ["confirmedExternal", confirmedExternal],
     ["sent", sent], ["missing", missing], ["external", external]]);
   const pendingReport = ["Requested", "sent", "missing", "external"].includes(filter);
@@ -184,7 +190,10 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
       if (!label) return [];
       const reminder = row.event.importedFrom ? "external" : role.unansweredReminderAt ? "sent" : "missing";
       const confirmation = row.event.importedFrom ? "confirmedExternal" : role.confirmedReminderAt ? "confirmedSent" : "confirmedMissing";
-      if (mixed) {
+      const withoutContact = !role.contactId && ["Confirmed", "Requested", "Assigned"].includes(role.status);
+      if (filter === "unlinked") {
+        if (!withoutContact) return [];
+      } else if (mixed) {
         if (role.status !== "Confirmed" && role.status !== "Requested") return [];
       } else if (confirmedReport) {
         if (role.status !== "Confirmed" || (filter !== "Confirmed" && filter !== confirmation)) return [];
@@ -195,7 +204,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
       } else if (filter !== "all" && role.status !== filter) return [];
       return [{
         event: row.event, index: role.index, status: role.status,
-        mailable: (mixed || pendingReport || confirmedReport) && Boolean(onPendingDraft && role.contactId),
+        withoutContact, mailable: (mixed || pendingReport || confirmedReport) && Boolean(onPendingDraft && role.contactId),
         assignee: role.assignee, contactId: role.contactId,
         roleId: lineup || role.status === "Requested" ? undefined : editableRole(row.event, role.index),
         token: JSON.stringify([role.index, role.name, role.status, row.event.positions?.[role.index]?.contactId]),
@@ -233,6 +242,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
     const alternative = roleChoices.get(row.roleId)?.get(row.event.id);
     return alternative?.status === "Unfilled" ? [{ from: row, to: alternative }] : [];
   });
+  const unlinked = details.filter(row => row.withoutContact);
   const mailable = details.filter(row => row.mailable);
   const canDraft = mailable.length > 0;
   const batches = pendingBatches(mailable);
@@ -257,12 +267,16 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
     fr: ["Exporter les postes sélectionnés", "Imprimer les postes sélectionnés"],
     it: ["Esporta posizioni selezionate", "Stampa posizioni selezionate"],
   }[getActiveLanguage()];
-  function exportCsv(onlySelected = false) {
-    const table = [headings, ...(onlySelected ? selected : report).map(row => row.cells)];
+  function exportCsv(scope: "report" | "selected" | "unlinked" = "report") {
+    const contactsMissing = scope === "unlinked";
+    const onlySelected = scope === "selected";
+    const table = contactsMissing
+      ? [lineup ? headings : [...headings, person], ...unlinked.map(row => lineup ? row.cells : [...row.cells, row.assignee])]
+      : [headings, ...(onlySelected ? selected : report).map(row => row.cells)];
     const text = "\uFEFF" + table.map(row => row.map(csvCell).join(",")).join("\r\n");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
-    link.download = onlySelected ? "selected-staffing-positions.csv" : byEvent ? "staffing-positions.csv" : eventTotals ? "event-coverage.csv" : categoryTotals ? "category-coverage.csv" : "staffing-coverage.csv";
+    link.download = contactsMissing || (byEvent && filter === "unlinked") ? "staffing-without-contacts.csv" : onlySelected ? "selected-staffing-positions.csv" : byEvent ? "staffing-positions.csv" : eventTotals ? "event-coverage.csv" : categoryTotals ? "category-coverage.csv" : "staffing-coverage.csv";
     document.body.append(link);
     link.click();
     link.remove();
@@ -300,8 +314,13 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
       <button type="button" className="button button-secondary" disabled={!report.length} onClick={() => exportCsv()}>{byEvent ? exportDetails : download}</button>
       <button type="button" className="button button-secondary" disabled={!report.length} onClick={() => printReport()}>{byEvent ? printDetails : print}</button>
     </div>
+    {onPendingDraft && unlinked.length > 0 && <div className="staffing-roster-tools">
+      <span role="status">{unlinkedLabel} ({unlinked.length}) · {noRecipient}</span>
+      {filter !== "unlinked" && <button type="button" className="button button-secondary"
+        onClick={() => exportCsv("unlinked")}>{exportUnlinked} ({unlinked.length})</button>}
+    </div>}
     {byEvent && (selectable || canDraft) && selected.length > 0 && <div className="staffing-roster-tools">
-      <button type="button" className="button button-secondary" onClick={() => exportCsv(true)}>{exportSelected} ({selected.length})</button>
+      <button type="button" className="button button-secondary" onClick={() => exportCsv("selected")}>{exportSelected} ({selected.length})</button>
       <button type="button" className="button button-secondary" onClick={() => printReport(true)}>{printSelected} ({selected.length})</button>
     </div>}
     {canDraft && <div className="staffing-roster-tools">

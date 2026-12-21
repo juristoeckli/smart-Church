@@ -321,6 +321,35 @@ async function check() {
   bulkButton("Review email for selected duties").click();
   if (approvedDraft.response !== "mixed" || approvedDraft.slots.length !== 4 ||
       approvedDraft.slots.map(s => s.index).join() !== "0,1,0,1") throw Error("Wrong combined roster scope");
+  bulkButton("Export duties without contacts").click();
+  const missingContacts = await csv.text();
+  if (filename !== "staffing-without-contacts.csv" || missingContacts.split("\r\n").length !== 4 ||
+      !missingContacts.includes("Sam") || missingContacts.includes("Lee Example") ||
+      coveragePanel.querySelectorAll("tbody input:checked").length !== 4) throw Error("Wrong follow-up CSV or lost draft selection");
+  const reviewEvents = [{ ...imported, positions: [
+    { name: "Band", sourceAssigneeName: "Sam" }, { name: "Video", sourceAssigneeName: "Alias", sourceResponseStatus: "pending" },
+    { ...role, sourceAssigneeName: "Name hidden in ChurchTools", sourceResponseStatus: "accepted" },
+    { name: "Vacant" }, { ...role, name: "Declined", responseStatus: "declined" }, role
+  ] }];
+  render(buildStaffingMatrix(reviewEvents, [{ id: "person", firstName: "Lee", lastName: "Example" }],
+    () => true, d => d, event => event.startTime), reviewEvents, () => { throw Error("Unexpected email"); });
+  await pause();
+  requestFilter.value = "unlinked";
+  requestFilter.dispatchEvent(new Event("change", { bubbles: true }));
+  await pause();
+  if (coveragePanel.querySelectorAll("tbody tr").length !== 3 || coveragePanel.querySelector("tbody input") ||
+      bulkButton("Review email")) throw Error("Wrong unlinked roster");
+  bulkButton("Export positions").click();
+  const unlinkedCsv = await csv.text();
+  if (!unlinkedCsv.includes("Name hidden in ChurchTools") || !unlinkedCsv.includes("Alias") || !unlinkedCsv.includes("Sam") ||
+      /Lee Example|Declined|Vacant/.test(unlinkedCsv)) throw Error("Unlinked privacy " + unlinkedCsv);
+  requestFilter.value = "Requested";
+  requestFilter.dispatchEvent(new Event("change", { bubbles: true }));
+  await pause();
+  bulkButton("Export duties without contacts").click();
+  const pendingUnlinked = await csv.text();
+  if (!pendingUnlinked.includes("Person") || !pendingUnlinked.includes("Alias") || pendingUnlinked.includes("Lee Example") ||
+      pendingUnlinked.split("\r\n").length !== 2) throw Error("Pending follow-up export");
   const opening = { name: "Audio", staffingRoleId: "sound", canEditAssignment: true, category: "Tech" };
   const declinedSlot = { ...opening, contactId: "person", responseStatus: "declined" };
   const vacancies = [{ ...early, positions: [declinedSlot, opening] }, { ...both[1], positions: [declinedSlot, opening] },
