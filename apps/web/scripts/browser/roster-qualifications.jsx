@@ -58,7 +58,7 @@ async function test() {
     return Response.json([]);
   };
   const page = canManage => root.render(<ServicesEvents departmentId="site" departmentLocation="Hall" departmentTimeZone="Europe/Zurich"
-    canManage={canManage} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example", status: "member" }]}
+    canManage={canManage} onOpenStaffProfile={() => {}} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example", status: "member" }]}
     accountId="planner" csrfToken="token" onNotice={() => {}} />);
   const roster = () => [...document.querySelectorAll("button")].find(el => el.textContent === "Roster matrix");
   page(true);
@@ -81,6 +81,8 @@ async function test() {
   await tick();
   if (document.activeElement.id !== "event-role-row-1") throw Error("Incorrect role focus " + document.activeElement.id);
   const personal = document.querySelector('#event-detail-agenda option[value="mine"]').closest("select");
+  if (personal.querySelectorAll("optgroup option").length !== 1 || !personal.querySelector('[value="person:lee"]'))
+    throw Error("Direct and role assignments should share one person");
   personal.value = "mine";
   personal.dispatchEvent(new Event("change", { bubbles: true }));
   await tick();

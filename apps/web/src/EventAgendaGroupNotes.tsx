@@ -3,14 +3,14 @@ import { teamSelection, noteChoices, viewLabels, type NoteView } from "./agenda-
 import { downloadAgendaView, downloadAgendaViewPdf, printAgendaView } from "./print-agenda-view";
 import { roleKey } from "./service-plan-responsibility-ui";
 import { Fragment, useImperativeHandle, useLayoutEffect, type Ref, useRef, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { getActiveLanguage } from "./i18n";
+import { getActiveLanguage, translate } from "./i18n";
 import { ArrowDown, ArrowUp, Pencil, Plus, X } from "lucide-react";
 
 type Column = { key: string; label: string };
 type ItemNote = { itemId: string; category: string; categoryKey?: string; note: string };
 type NotesPayload = { notes: ItemNote[]; importedNotes?: ItemNote[]; canManage: boolean; error?: string;
   columns: Column[]; columnOptions: Column[]; columnSelection: string[] | null; ownerId: string };
-type AgendaRow = { mine?: boolean; roles?: string[]; itemId?: string; section?: string; isHeading?: boolean; time: string; duration: string;
+type AgendaRow = { people?: { id: string; name: string }[]; mine?: boolean; roles?: string[]; itemId?: string; section?: string; isHeading?: boolean; time: string; duration: string;
   title: string; item: ReactNode; responsibility: ReactNode };
 type Edit = { itemId: string; key: string; baseNote: string | null; value: string; review?: boolean };
 
@@ -149,9 +149,26 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
     const key = "role:" + roleKey(role);
     if (!assignments.has(key)) assignments.set(key, role);
   }
+  const people = new Map<string, { name: string; cues: number[] }>();
+  rows.forEach((row, index) => {
+    for (const person of row.people ?? []) {
+      const key = "person:" + person.id;
+      const existing = people.get(key);
+      if (existing) existing.cues.push(index);
+      else people.set(key, { name: person.name, cues: [index] });
+    }
+  });
+  const personOptions = new Map<string, string>();
+  const byName = new Map<string, number>();
+  for (const { name } of people.values()) byName.set(name, (byName.get(name) ?? 0) + 1);
+  for (const [key, { name, cues }] of [...people].sort((a, b) => a[1].name.localeCompare(b[1].name))) {
+    const first = rows[cues[0]];
+    personOptions.set(key, byName.get(name) === 1 ? name
+      : [name, first.time, first.title, "#" + cues.map(i => i + 1).join(", #")].filter(Boolean).join(" · "));
+  }
   const filterNotes = notesOnly && choicesForView.length > 0;
   const filtered = filterNotes || Boolean(assignment);
-  const scope = [selection.label || all, assignments.get(assignment), filterNotes && withNotes].filter(Boolean).join(" · ");
+  const scope = [selection.label || all, assignments.get(assignment) ?? personOptions.get(assignment), filterNotes && withNotes].filter(Boolean).join(" · ");
   const visible = new Set<number>();
   const sectionTitles = new Map<number, string>();
   let heading: number | undefined;
@@ -166,6 +183,7 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
     if (row.section) section = row.section;
     const id = row.itemId;
     if (assignment === "mine" && !row.mine) continue;
+    if (assignment.startsWith("person:") && !row.people?.some(person => "person:" + person.id === assignment)) continue;
     if (assignment.startsWith("role:") && !row.roles?.some(role => "role:" + roleKey(role) === assignment)) continue;
     if (filterNotes && (!id || !(local.some(column => notes.has(noteKey(id, column.key)))
       || imported.some(label => importedCells.has(noteKey(id, label)))))) continue;
@@ -272,14 +290,17 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
     </details>}
     {missing && !loading && !error && !choicesForView.length && <p role="status">{unavailableTeam()}</p>}
     <div className="form-actions">
-      {(assignments.size > 0 || assignment) && <label>{responsibility}
+      {(assignments.size > 0 || personOptions.size > 0 || assignment) && <label>{responsibility}
         <select value={assignment} disabled={managingColumns} onChange={event => {
           setJump(undefined);
           setAssignment(event.target.value);
         }}>
           <option value="">{allItems}</option>
-          {assignment && !assignments.has(assignment) && <option value={assignment} disabled>{none}</option>}
+          {assignment && !assignments.has(assignment) && !personOptions.has(assignment) && <option value={assignment} disabled>{none}</option>}
           {Array.from(assignments, ([key, label]) => <option key={key} value={key} data-no-translate>{label}</option>)}
+          {personOptions.size > 0 && <optgroup label={translate("events.responsiblePeople")}>
+            {Array.from(personOptions, ([key, label]) => <option key={key} value={key} data-no-translate>{label}</option>)}
+          </optgroup>}
         </select>
       </label>}
       {choicesForView.length > 0 && <>

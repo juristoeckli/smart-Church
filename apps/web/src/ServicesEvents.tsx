@@ -2687,6 +2687,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         const assignees = servicePlanPeople(item, detailsEvent.positions ?? [], contacts);
         const responsibilityText = servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, detailsEvent.positions ?? [], contacts).map(name => staffingPlaceholder(name) ?? name));
         return { itemId: item.agendaItemId, title: item.title, section, time, isHeading: item.isSectionHeading,
+          people: canManage && onOpenStaffProfile && !item.songRestricted && !item.isSectionHeading
+            ? assignees.flatMap(({ id, name }) => id ? [{ id, name }] : []) : [],
           mine: matchesMyCue(item), roles: item.songRestricted || item.isSectionHeading ? [] : roles,
           duration: item.isSectionHeading ? formatHeadingDuration(detailsHeadingDurations.get(index) ?? 0)
             : item.durationMinutes !== undefined ? `${item.durationMinutes} ${translate("events.minuteSuffix")}` : "",

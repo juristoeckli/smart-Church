@@ -10,6 +10,7 @@ import { servicePlanPrintHtml } from "../../src/service-plan-print";
 import { agendaPdfRows } from "../../src/print-agenda-view";
 
 const rows = ["Intro", "Solo", "Finale"].map((title, index) => ({
+  people: [{ id: index === 1 ? "pat-solo" : "pat-other", name: "Pat" }],
   title, item: title, mine: index === 1, roles: [index === 2 ? "Video" : "Audio"], itemId: "item" + index, section: index === 0 ? "Opening" : undefined,
   time: "10:0" + index, duration: "1", responsibility: "Pat",
 }));
@@ -356,6 +357,14 @@ async function check() {
     assignmentPicker.value = value;
     assignmentPicker.dispatchEvent(new Event("change", { bubbles: true }));
   }
+  const options = [...assignmentPicker.querySelectorAll("optgroup option")];
+  if (options.length !== 2 || options[0].textContent === options[1].textContent) throw Error("Ambiguous personal run sheets");
+  chooseAssignment("person:pat-other");
+  await waitFor(() => button("Export my view").disabled);
+  chooseAssignment("person:pat-solo");
+  await waitFor(() => !button("Export my view").disabled);
+  button("Print my view").click();
+  if (!printed.includes("Pat · 10:01 · Solo") || printed.includes("pat-solo") || /Intro|Finale/.test(printed)) throw Error("Wrong person printed " + printed);
   chooseAssignment("role:video");
   await waitFor(() => button("Export my view").disabled && document.body.textContent.includes("No matching run-sheet items."));
   chooseAssignment("mine");
