@@ -6,7 +6,7 @@ import { matchesTeamStaffing, staffingAssignment } from "./staffing-directory";
 import { orderStaffingPositions } from "./staffing-role-display";
 import { getActiveLanguage } from "./i18n";
 
-export type CueStaffingIssue = { kind: "missing" | "unfilled" | "declined" | "awaiting"; label: string; pendingIndexes?: number[]; open?: (trigger: HTMLButtonElement) => void };
+export type CueStaffingIssue = { kind: "missing" | "unfilled" | "declined" | "awaiting"; label: string; team?: string; pendingIndexes?: number[]; open?: (trigger: HTMLButtonElement) => void };
 
 type Visit = {
   event: ServiceEvent;
@@ -105,10 +105,20 @@ export function useRunSheetStaffing(event: ServiceEvent | null, timeAt: (item: S
         continue;
       }
       for (const kind of ["unfilled", "declined", "awaiting"] as const) {
-        const matches = slots.filter(index => matchesTeamStaffing(event.positions![index], kind));
-        if (!matches.length) continue;
-        const label = name + " · #" + matches.map(index => index + 1).join(", #");
-        result.push({ kind, label, pendingIndexes: kind === "awaiting" ? matches : undefined, open: trigger => setVisit({ event, slots: matches, current: 0, trigger }) });
+        const teams = new Map<string, number[]>();
+        for (const index of slots) {
+          const slot = event.positions![index];
+          if (!matchesTeamStaffing(slot, kind)) continue;
+          const team = slot.category?.trim() ?? "";
+          const matches = teams.get(team) ?? [];
+          matches.push(index);
+          teams.set(team, matches);
+        }
+        for (const [team, matches] of teams) {
+          const label = name + " · #" + matches.map(index => index + 1).join(", #");
+          result.push({ kind, team, label, pendingIndexes: kind === "awaiting" ? matches : undefined,
+            open: trigger => setVisit({ event, slots: matches, current: 0, trigger }) });
+        }
       }
     }
     return result;

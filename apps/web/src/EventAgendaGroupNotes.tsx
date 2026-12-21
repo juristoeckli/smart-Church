@@ -179,11 +179,27 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
       fr: "Tous les problèmes d’affectation", it: "Tutti i problemi di assegnazione" }[getActiveLanguage()];
     issueOptions.set("issue:all", label + " (" + affected + ")");
   }
-  const matchesIssue = (issue: CueStaffingIssue) => assignment === "issue:all" || assignment === "issue:" + issue.kind;
+  const teamKey = (team: string) => "issue:team:" + roleKey(team);
+  const teams = new Map<string, { name: string; count: number }>();
+  for (const row of rows) {
+    const seen = new Set<string>();
+    for (const issue of row.staffingIssues ?? []) {
+      if (!issue.team) continue;
+      const key = teamKey(issue.team);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const team = teams.get(key) ?? { name: issue.team, count: 0 };
+      team.count++;
+      teams.set(key, team);
+    }
+  }
+  const matchesIssue = (issue: CueStaffingIssue) => assignment === "issue:all" || assignment === "issue:" + issue.kind
+    || Boolean(issue.team && assignment === teamKey(issue.team));
   for (const [kind, label] of Object.entries(issueLabels)) {
     const count = rows.filter(row => row.staffingIssues?.some(issue => issue.kind === kind)).length;
     if (count) issueOptions.set("issue:" + kind, label + " (" + count + ")");
   }
+  for (const [key, team] of teams) issueOptions.set(key, team.name + " (" + team.count + ")");
   const people = new Map<string, { name: string; cues: number[] }>();
   rows.forEach((row, index) => {
     for (const person of row.people ?? []) {
@@ -246,11 +262,11 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     section = undefined;
   }
 
-  if (reminders && assignment !== "mine" &&
-      (!assignment.startsWith("issue:") || assignment === "issue:all" || assignment === "issue:awaiting")) {
+  if (reminders && assignment !== "mine") {
     for (const [index, row] of rows.entries()) {
       if (row.isHeading || row.restricted || (filtered && !visible.has(index))) continue;
       for (const issue of row.staffingIssues ?? []) {
+        if (assignment.startsWith("issue:") && !matchesIssue(issue)) continue;
         for (const slot of issue.pendingIndexes ?? []) {
           const position = reminders.positions[slot];
           if (!position || !reminders.eligible.has(slot)) continue;
@@ -381,7 +397,13 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
           {assignment && !assignments.has(assignment) && !personOptions.has(assignment) && !issueOptions.has(assignment) && <option value={assignment} disabled>{none}</option>}
           {Array.from(assignments, ([key, label]) => <option key={key} value={key} data-no-translate>{label}</option>)}
           {issueOptions.size > 0 && <optgroup label={translate("events.positions")}>
-            {Array.from(issueOptions, ([key, label]) => <option key={key} value={key}>{label}</option>)}
+            {Array.from(issueOptions, ([key, label]) => !teams.has(key) && <option key={key} value={key}>{label}</option>)}
+          </optgroup>}
+          {teams.size > 0 && <optgroup label={({
+            en: "Staffing issues by team", de: "Offene Dienstfragen nach Team",
+            fr: "Problèmes d’affectation par équipe", it: "Problemi di assegnazione per squadra",
+          })[getActiveLanguage()]}>
+            {Array.from(teams.keys(), key => <option key={key} value={key} data-no-translate>{issueOptions.get(key)}</option>)}
           </optgroup>}
           {personOptions.size > 0 && <optgroup label={translate("events.responsiblePeople")}>
             {Array.from(personOptions, ([key, label]) => <option key={key} value={key} data-no-translate>{label}</option>)}
@@ -467,9 +489,9 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
           }}>
             <td>{row.time}</td><td>{row.duration}</td><th scope="row">{row.item}</th><td>{row.responsibility}
               {assignment.startsWith("issue:") && row.staffingIssues?.filter(matchesIssue)
-                .map(({ kind, open, label }) => <small key={kind + ":" + label} data-no-translate>{issueLabels[kind]} · {open
+                .map(({ kind, open, label, team }) => <small key={kind + ":" + label} data-no-translate>{issueLabels[kind]} · {open
                   ? <button type="button" className="staffing-person-link" onClick={e => open(e.currentTarget)}>{label}</button>
-                  : label}</small>)}
+                  : label}{team && " · " + team}</small>)}
             </td>
             {local.map(({ key, label }) => {
               const itemId = row.itemId;

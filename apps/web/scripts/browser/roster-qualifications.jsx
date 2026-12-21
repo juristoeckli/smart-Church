@@ -57,7 +57,7 @@ async function test() {
         { title: "Song", songId: "music", position: "Audio", responsiblePositions: ["Stage", "Band", "Video", "Guest"], responsibleContactIds: ["lee"], durationMinutes: 3 },
         { title: "Song", songId: "music", notes: "Quiet reprise", durationMinutes: 4, startTime: "10:03", responsiblePositions: ["AUDIO", "Audio"] },
         { title: "Private song", songRestricted: true, position: "Audio" }], positions: [{ name: "Band", contactId: "pat", responseStatus: "declined" }, { ...service.positions[1], category: "Stream" }, { name: "audio", category: "Hall", staffingRoleSortOrder: 1 },
-          { name: "Video", contactId: "jo", responseStatus: "pending" }, { name: "Guest", sourceAssigneeName: "Name hidden in ChurchTools" }, { name: "Lighting", category: "Stream", staffingRoleSortOrder: 1 }] }]);
+          { name: "Video", category: "Stream", contactId: "jo", responseStatus: "pending" }, { name: "Guest", sourceAssigneeName: "Name hidden in ChurchTools" }, { name: "Lighting", category: "Stream", staffingRoleSortOrder: 1 }] }]);
     if (url === "/api/events/volunteer-qualifications") { checks++; return Response.json(qualifications); }
     return Response.json([]);
   };
@@ -145,6 +145,26 @@ async function test() {
   HTMLAnchorElement.prototype.click = () => {};
   [...document.querySelectorAll("#event-detail-agenda button")].find(b => b.textContent.includes("Export my view")).click();
   const reviewCsv = await exported.text();
+  const chooseIssueTeam = async team => {
+    const option = [...personal.options].find(option => option.value.startsWith("issue:team:") && option.textContent === team);
+    if (!option) throw Error("Team option missing " + team);
+    personal.value = option.value;
+    personal.dispatchEvent(new Event("change", { bubbles: true }));
+    await tick();
+  };
+  await chooseIssueTeam("Hall (2)");
+  if (document.querySelectorAll("tr[data-cue-index]").length !== 2 ||
+      document.body.textContent.includes("Prepare reminders for visible duties") ||
+      document.querySelector('tr[data-cue-index="1"]').textContent.includes("Awaiting response · Video"))
+    throw Error("Other team duties leaked into Hall review");
+  await chooseIssueTeam("Stream (1)");
+  if (document.querySelectorAll("tr[data-cue-index]").length !== 1 ||
+      !document.body.textContent.includes("Prepare reminders for visible duties (1)"))
+    throw Error("Stream did not get its own reminder");
+  [...document.querySelectorAll("#event-detail-agenda button")].find(b => b.textContent.includes("Export my view")).click();
+  const streamCsv = await exported.text();
+  if (!streamCsv.includes("Awaiting response · Video · #4 · Stream") || /Unassigned · Audio|Declined · Band|Quiet reprise/.test(streamCsv))
+    throw Error("Incorrect team CSV " + streamCsv);
   if (!["No matching position · Stage", "Declined · Band · #1", "Awaiting response · Video · #4", "Unassigned · Audio · #3"]
       .every(label => reviewCsv.includes(label)) || /Private song|Unassigned · Guest/.test(reviewCsv))
     throw Error("Incorrect combined export " + reviewCsv);

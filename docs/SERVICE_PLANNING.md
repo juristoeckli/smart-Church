@@ -79,6 +79,8 @@ If an included event changes after preview, check the affected events and follow
 
 When a role appears more than once, use **Choose position** beside the role to jump directly to a team, slot number and visible assignee. The role button still opens the first match. Use **Previous position** and **Next position** to step through the matches. **Back to run sheet** returns to the original control with the current filter intact.
 
+In the run-sheet responsibility filter, managers can choose **Staffing issues by team**. Each team count represents distinct run-sheet entries. A shared entry can appear under several teams. The view retains the entry’s full responsibility information while limiting staffing warnings and reminder drafts to the chosen team. Roles without a matching position remain available in **All staffing issues**.
+
 ## Resolve run-sheet timing conflicts
 
 In an editable event, expand **Review timing**. Select an item to focus its duration. For a single overlap or event overrun, **Shorten** shows the proposed duration. When at least two durations can be reduced, expand **Review shorter durations for fixed starts and event end** to compare each old and new value before applying the changes to the draft.
