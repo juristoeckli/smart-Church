@@ -269,7 +269,7 @@ function ExistingDuties({ services, personId, onOpenSlot }: {
   </details>;
 }
 
-function RotationComparison({ people, targets, schedule, selected, choose, onOpenSlot, exclude, departmentId, csrfToken,
+function RotationComparison({ labels, people, targets, schedule, selected, choose, onOpenSlot, exclude, departmentId, csrfToken,
   roleId, qualifications, fixedSlots, selectMatches }: {
   roleId: string;
   qualifications: VolunteerQualification[];
@@ -278,6 +278,7 @@ function RotationComparison({ people, targets, schedule, selected, choose, onOpe
   departmentId: string; csrfToken: string;
   onOpenSlot: (event: ServiceEvent, index: number) => void;
   exclude: (ids: string[]) => void;
+  labels: ReadonlyMap<string, string>;
   people: Contact[]; targets: ServiceEvent[]; schedule: ServiceEvent[]; selected: string; choose: (id: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -364,7 +365,7 @@ function RotationComparison({ people, targets, schedule, selected, choose, onOpe
         const verified = typeof current === "object" && !current.incomplete;
         return <li key={person.id}>
         <button type="button" className="button button-secondary" aria-pressed={person.id === selected}
-          onClick={() => choose(person.id)}><bdi data-no-translate>{personName(person)}</bdi></button>
+          onClick={() => choose(person.id)}><bdi data-no-translate>{labels.get(person.id) ?? personName(person)}</bdi></button>
         {order !== "duties" && <small className="rotation-hours">
           {untimed && !minutes ? "—" : Math.floor(minutes / 60) + ":" + String(minutes % 60).padStart(2, "0") + " h"}
           {untimed > 0 && " · " + incompleteLabel + " (" + untimed + ")"}
@@ -452,13 +453,33 @@ function StaffingRotation({ dates, choose }: {
   </details>;
 }
 
-export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, coverageRoleId, fixedSlots, eventIds, markedEvents, roles, contacts, groups, departmentId, csrfToken, t, onApplied }: {
+function duplicateVolunteerLabels(people: Contact[]) {
+  const groups = new Map<string, Contact[]>();
+  for (const person of people) {
+    const key = personName(person).normalize("NFC").trim().replace(/\s+/gu, " ").toLowerCase();
+    const group = groups.get(key) ?? [];
+    group.push(person);
+    groups.set(key, group);
+  }
+  const labels = new Map<string, string>();
+  for (const [name, group] of groups) {
+    if (name && group.length === 1) continue;
+    let length = 6;
+    const limit = Math.max(...group.map(person => person.id.length));
+    while (length < limit && new Set(group.map(person => person.id.slice(0, length))).size < group.length) length++;
+    for (const person of group) labels.set(person.id, [personName(person).trim(), "#" + person.id.slice(0, length)].filter(Boolean).join(" · "));
+  }
+  return labels;
+}
+
+export function MultiEventStaffing({ openProfile, qualifications = [], schedule, onOpenSlot, coverageRoleId, fixedSlots, eventIds, markedEvents, roles, contacts, groups, departmentId, csrfToken, t, onApplied }: {
   qualifications?: VolunteerQualification[];
   schedule: ServiceEvent[];
   onOpenSlot: (event: ServiceEvent, index: number) => void;
   coverageRoleId?: string;
   fixedSlots?: Record<string, number>;
   eventIds: readonly string[];
+  openProfile?: (id: string) => void;
   markedEvents: ServiceEvent[];
   roles: readonly ServiceStaffingRole[];
   contacts: readonly Contact[];
@@ -487,6 +508,7 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
 
   const availablePeople = useMemo(() => contacts.filter(person => !person.archivedAt)
     .sort((a, b) => personName(a).localeCompare(personName(b)) || a.id.localeCompare(b.id)), [contacts]);
+  const labels = useMemo(() => duplicateVolunteerLabels(availablePeople), [availablePeople]);
   const directory = useMemo(() => staffingDirectory(contacts), [contacts]);
   const dates = useMemo(() => [...markedEvents].sort((a,b) => a.eventDate.localeCompare(b.eventDate)
     || a.startTime.localeCompare(b.startTime) || a.title.localeCompare(b.title)), [markedEvents]);
@@ -497,7 +519,7 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
   const roleOptions = roles.filter(role => !role.archivedAt);
   const groupsRequired = restrictedStaffingRoleIds([{ staffingRoleId }], roleOptions);
   const groupCandidates = useStaffingRoleCandidates(departmentId, groupsRequired);
-  const filteredPeople = availablePeople.filter(person => groupCandidates.allowed(person.id) && (person.id === contactId || personName(person).toLocaleLowerCase()
+  const filteredPeople = availablePeople.filter(person => groupCandidates.allowed(person.id) && (person.id === contactId || (labels.get(person.id) ?? personName(person)).toLocaleLowerCase()
     .includes(contactSearch.toLocaleLowerCase().trim())));
   const [exclude, restore, excludedLabel] = exclusionLabels[getActiveLanguage()];
   const [excluded, setExcluded] = useState<PreviewRow[]>([]);
@@ -611,7 +633,7 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
     it: ["Incarichi da sostituire", "Escludi sostituzioni", "Incarico attuale", "Volontario proposto"],
   }[getActiveLanguage()];
   const candidate = availablePeople.find(person => person.id === contactId);
-  const proposed = candidate && canReview ? personName(candidate) : "";
+  const proposed = candidate && canReview ? (labels.get(candidate.id) ?? personName(candidate)) : "";
   const replacements = previewRows.flatMap(row => {
     const slot = row.positions?.find(item => item.positionIndex === row.positionIndex);
     return row.status === "ready" && slot?.occupied ? [{ row, slot }] : [];
@@ -851,9 +873,14 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
             setContactId(event.currentTarget.value); clearReview();
           }}>
             <option value="">{translate("events.multiStaffChoosePerson")}</option>
-            <ServiceVolunteerOptions contacts={filteredPeople} positions={[{ staffingRoleId }]} roles={roleOptions} groups={groups} t={t} />
+            <ServiceVolunteerOptions labels={labels} contacts={filteredPeople} positions={[{ staffingRoleId }]} roles={roleOptions} groups={groups} t={t} />
           </select></label>
-          {staffingRoleId && comparisonDates.length > 0 && !groupCandidates.incomplete && <RotationComparison departmentId={departmentId} csrfToken={csrfToken}
+          {openProfile && candidate && groupCandidates.allowed(candidate.id) &&
+            <button type="button" className="staffing-person-link rotation-profile" onClick={() => openProfile(candidate.id)}>
+              {{en:"Open profile", de:"Profil öffnen", fr:"Ouvrir le profil", it:"Apri profilo"}[getActiveLanguage()]}
+              {" · "}<bdi data-no-translate>{labels.get(candidate.id) ?? personName(candidate)}</bdi>
+            </button>}
+          {staffingRoleId && comparisonDates.length > 0 && !groupCandidates.incomplete && <RotationComparison labels={labels} departmentId={departmentId} csrfToken={csrfToken}
             roleId={staffingRoleId} qualifications={qualifications} fixedSlots={fixedSlots}
             selectMatches={(id, matches) => {
               setContactId(id);

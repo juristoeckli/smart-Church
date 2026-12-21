@@ -2960,7 +2960,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                   <MarkedAvailabilityReview key={"availability:" + departmentId + ":" + markedStaffingEventIds.join(",")} marked={staffingComparison.marked}
                     schedule={events} departmentId={departmentId} onOpenSlot={openRosterSlot} onReload={signal => loadEvents(signal, true)} t={translateEventText} />}
                 {canManage && comparisonAvailable && eventsDepartmentId === departmentId && markedStaffingEventIds.length >= 2 &&
-                  <MultiEventStaffing qualifications={volunteerQualifications} schedule={events} onOpenSlot={openRosterSlot} key={departmentId + ":" + markedStaffingEventIds.join(",")} eventIds={markedStaffingEventIds}
+                  <MultiEventStaffing openProfile={onOpenStaffProfile} qualifications={volunteerQualifications} schedule={events} onOpenSlot={openRosterSlot} key={departmentId + ":" + markedStaffingEventIds.join(",")} eventIds={markedStaffingEventIds}
                     markedEvents={events.filter(item => staffingComparison.marked.has(item.id))}
                     roles={staffingRoleCatalog.roles} contacts={contacts} groups={staffingGroups} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText}
                     onApplied={(result, keepSelection) => {
@@ -2999,7 +2999,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             const role = staffingRoleCatalog.roles.find(item => !item.archivedAt && item.id.toLowerCase() === roleId);
             if (!role) return null;
             const ids = dates.map(item => item.id).sort();
-            return <MultiEventStaffing qualifications={volunteerQualifications} schedule={events} onOpenSlot={openRosterSlot} key={JSON.stringify([departmentId, roleId, fixedSlots, ...ids])} coverageRoleId={role.id} fixedSlots={fixedSlots}
+            return <MultiEventStaffing openProfile={onOpenStaffProfile} qualifications={volunteerQualifications} schedule={events} onOpenSlot={openRosterSlot} key={JSON.stringify([departmentId, roleId, fixedSlots, ...ids])} coverageRoleId={role.id} fixedSlots={fixedSlots}
               eventIds={ids} markedEvents={dates} roles={[role]} contacts={contacts} groups={staffingGroups}
               departmentId={departmentId} csrfToken={csrfToken} t={translateEventText}
               onApplied={result => {

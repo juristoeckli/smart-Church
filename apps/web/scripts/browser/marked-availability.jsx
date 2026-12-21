@@ -578,6 +578,45 @@ async function check() {
   incompleteFilter.dispatchEvent(new Event("change",{bubbles:true}));
   await until(() => incomplete.querySelectorAll("button").length === 1);
   if (incomplete.textContent.includes("Timed service")) throw Error("Timed duty in unknown durations");
+  let profile;
+  const duplicates = ["abcdef111","abcdef222"].map(id=>({id,firstName:"Chris",lastName:"Lee",email:"private@example.org"}));
+  root.render(<MultiEventStaffing key="duplicates" coverageRoleId="audio" onOpenSlot={() => {}} openProfile={id => { profile = id; }}
+    schedule={expiryDates} markedEvents={expiryDates} eventIds={expiryDates.map(event => event.id)}
+    roles={[{id:"audio",name:"Audio"}]} groups={[]} contacts={duplicates}
+    departmentId="site" csrfToken="test" t={key=>key} />);
+  const duplicatePanel = await until(() => !ranking.isConnected && document.querySelector(".event-multi-staffing"));
+  duplicatePanel.querySelector("summary").click();
+  const secondPerson = await until(() => duplicatePanel.querySelector('option[value="abcdef222"]'));
+  if (secondPerson.textContent !== "Chris Lee · #abcdef2" ||
+      duplicatePanel.querySelector('option[value="abcdef111"]').textContent !== "Chris Lee · #abcdef1")
+    throw Error("Ambiguous names in dropdown");
+  duplicatePanel.querySelector(".rotation-comparison summary").click();
+  const chooseSecond = await until(() => [...duplicatePanel.querySelectorAll(".rotation-comparison button[aria-pressed]")]
+    .find(item => item.textContent === secondPerson.textContent));
+  chooseSecond.click();
+  (await until(() => duplicatePanel.querySelector(".rotation-profile"))).click();
+  if (profile !== "abcdef222" || secondPerson.closest("select").value !== profile || duplicatePanel.textContent.includes("private@example.org"))
+    throw Error("Incorrect duplicate profile or exposed email");
+  const searchVolunteer = duplicatePanel.querySelector('input[type="search"]');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(searchVolunteer, "#abcdef2");
+  searchVolunteer.dispatchEvent(new Event("input", {bubbles:true}));
+  await until(() => !duplicatePanel.querySelector('option[value="abcdef111"]'));
+  if (!secondPerson.selected || secondPerson.textContent !== "Chris Lee · #abcdef2") throw Error("Reference changed after search");
+  const beforePreview = window.fetch;
+  let previewPerson;
+  window.fetch = async (url, options) => {
+    if (!url.endsWith("/staffing-bulk/preview")) return beforePreview(url, options);
+    previewPerson = JSON.parse(options.body).contactId;
+    return Response.json({revision:"1", readyCount:1, rows:[{
+      ...expiryDates[0], eventId:"0", positionIndex:1, status:"ready",
+      positions:[{positionIndex:1, name:"Audio", occupied:true, response:"declined", contactName:"Former volunteer"}]
+    }]});
+  };
+  duplicatePanel.querySelector("form").requestSubmit();
+  const replacements = await until(() => duplicatePanel.querySelector(".staffing-replacements"));
+  window.fetch = beforePreview;
+  if (previewPerson !== "abcdef222" || !replacements.textContent.includes("Chris Lee · #abcdef2"))
+    throw Error("Replacement preview lost contact reference");
   const series = Array.from({ length: 42 }, (_, i) => ({ ...dates[0], id: "series-" + i,
     eventDate: new Date(Date.UTC(2028, 0, i + 1)).toISOString().slice(0, 10) })).reverse();
   let changedTarget;
@@ -585,7 +624,7 @@ async function check() {
     eventIds={series.map(item => item.id)} roles={[{ id: "audio", name: "Audio" }]}
     groups={[]} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example" }]} departmentId="site" csrfToken="test" t={key => key} />);
   renderSeries(series);
-  const planner = await until(() => !ranking.isConnected && document.querySelector(".event-multi-staffing"));
+  const planner = await until(() => !duplicatePanel.isConnected && document.querySelector(".event-multi-staffing"));
   planner.querySelector("summary").click();
   (await until(() => planner.querySelector(".event-staffing-dates summary"))).click();
   const batchRequests = [];

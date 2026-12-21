@@ -3,7 +3,8 @@ import type { ServiceStaffingRole } from "./StaffingRoleCatalog";
 
 export type StaffingCandidateGroup = { id: string; name: string; memberIds: ReadonlySet<string> };
 
-export function ServiceVolunteerOptions({ contacts, positions, roles, groups, unavailableContact, t }: {
+export function ServiceVolunteerOptions({ contacts, positions, roles, groups, unavailableContact, labels, t }: {
+  labels?: ReadonlyMap<string, string>;
   contacts: readonly Contact[];
   positions: readonly Pick<ServicePosition, "staffingRoleId">[];
   roles: readonly ServiceStaffingRole[];
@@ -27,7 +28,7 @@ export function ServiceVolunteerOptions({ contacts, positions, roles, groups, un
     (matches ? suggested : others).push(contact);
   }
   const options = (people: readonly Contact[]) => people.map((person) =>
-    <option key={person.id} value={person.id}>{person.firstName} {person.lastName}</option>);
+    <option key={person.id} value={person.id}>{labels?.get(person.id) ?? <>{person.firstName} {person.lastName}</>}</option>);
   return <>
     {suggested.length > 0 && <optgroup label={t("Suggested volunteers")}>{options(suggested)}</optgroup>}
     {suggested.length > 0 && others.length > 0

@@ -100,6 +100,8 @@ Select a day, team or role in the summary to narrow the conflict list. Role coun
 
 ### Choose non-overlapping services
 
+When active volunteers share a name, the bulk planner adds a short contact reference to the name in the picker, comparison, and proposed replacement. Search by that reference or use **Open profile** if you have access. Filtering the list keeps each reference intact.
+
 **Sort volunteers** defaults to the fewest scheduling conflicts, then the fewest duties. Choose **Fewest scheduled hours** for the total across the selected months or **Lowest weekly peak** for the busiest Monday–Sunday week in that workload. Both use existing visible assignments. People with untimed events appear after fully timed schedules. Changing the order keeps the absence check if the same volunteers remain in view.
 
 Open **Existing services** under a volunteer to inspect the assignments behind the totals. Choose **Busiest weeks** to include every week tied for the highest known hours, or **Duration unknown** to find services without usable times. A role link opens the exact position in its event. Declined and concealed assignments are excluded.
