@@ -12,6 +12,8 @@ Choose **Different assignees** to find a role where the person differs even if t
 
 For marked events, use **Staffing gaps** to find services with the same shortage by category and role. The number beside each option counts positions or assignments across the compared events. The apply button counts events and updates the full roster of each matching event. Comparisons that failed are excluded from the filtered update.
 
+In Services & Events, choose **Open positions** on a marked comparison to inspect the saved roster before applying changes. A numbered **Open position** button opens the corresponding saved slot when both the category and role match. The number refers to its place in the event roster. Opening a position does not run a refresh.
+
 Use **Export visible roles (CSV)** for the filtered rows of one comparison. For marked events, **Export matching roles across events (CSV)** uses the group and staffing gap selected above the event list. It skips failed comparisons and ignores filters inside individual previews. Each row identifies the event and role and compares total, assigned, vacant and unverified slots before and after the proposed refresh. A blank count means the source did not supply it. The download contains no volunteer names and does not apply changes.
 
 ## Review assignments without a linked contact

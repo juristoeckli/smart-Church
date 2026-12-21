@@ -118,7 +118,10 @@ async function check() {
   await tick();
   if (calls.length !== 5 || calls.slice(3).some(([, method]) => method !== "GET") || reloads !== 1)
     throw Error("Retry must compare again without writing");
-  root.render(<MarkedStaffingRefresh events={[...events, { ...events[0], id: "c", title: "Unchanged event" }]}
+  const opened = [];
+  root.render(<MarkedStaffingRefresh events={[...events, { ...events[0], id: "c", title: "Unchanged event",
+    positions: [{ name: "Audio", category: "Tech" }, { name: " Audio ", category: "Band " }] }]}
+    onOpenPositions={(event, trigger, update, index) => opened.push([event.id, index])}
     departmentId="site" csrfToken="demo" t={s => s} />);
   await tick();
   button("Compare ChurchTools staffing (3)").click();
@@ -146,6 +149,13 @@ async function check() {
     gaps.dispatchEvent(new Event("change", { bubbles: true }));
     await tick();
     if (label.startsWith("Different assignees")) {
+      const position = button("Open position #2");
+      if (!position || button("Open position #1")) throw Error("Position jump must match category and role");
+      position.click();
+      button("Open positions").click();
+      await tick();
+      if (JSON.stringify(opened) !== '[["c",1],["c",null]]' || calls.length !== 8 || !button("Apply compared rosters (1)"))
+        throw Error("Inspecting a saved position changed the comparison");
       const changedRows = exportRows("Export matching roles");
       if (changedRows.length !== 1 || !changedRows[0].includes('"Band","Audio","1","1","","","1","1"') ||
           !changedRows[0].includes("Different assignees (1)")) throw Error("Equal coverage hid a replacement");

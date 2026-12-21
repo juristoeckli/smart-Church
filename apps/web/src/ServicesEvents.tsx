@@ -2932,10 +2932,11 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                       }} />}
                   {canManage && canViewChurchToolsAttachments && csrfToken && eventsDepartmentId === departmentId &&
                     <MarkedStaffingRefresh key={departmentId}
-                      onOpenPositions={(event, trigger, update) => {
+                      onOpenPositions={(event, trigger, update, index) => {
                         reviewTrigger.current = { eventId: event.id, trigger, update,
                           fallback: trigger.closest("details")?.querySelector("summary") ?? null };
-                        setRoleJump({ id: event.id });
+                        const snapshot = index === undefined ? undefined : event.positions?.[index];
+                        setRoleJump({ id: event.id, target: snapshot && index !== undefined ? { roleNumber: index + 1, snapshot } : undefined });
                         setDetailsEvent(event);
                       }}
                       events={events.filter(event => staffingComparison.marked.has(event.id))}

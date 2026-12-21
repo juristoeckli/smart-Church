@@ -223,7 +223,9 @@ export function StaffingCsv({ entries, t, batch = false }: {
   return <button type="button" className="button button-secondary" onClick={download}>{batch ? multiple : single} (CSV)</button>;
 }
 
-export function StaffingComparison({ comparison, t, eventLabel }: { eventLabel: string; comparison: Comparison; t: (key: string) => string }) {
+export function StaffingComparison({ comparison, t, eventLabel, renderPositions }: {
+  renderPositions?: (row: Comparison["roles"][number]) => React.ReactNode;
+  eventLabel: string; comparison: Comparison; t: (key: string) => string }) {
   const [issuesOnly, setIssuesOnly] = useState(false);
   const [gap, setGap] = useState("");
   const [all, fewer, fewerAssigned, vacant, unknown, scope, empty] = {
@@ -260,6 +262,7 @@ export function StaffingComparison({ comparison, t, eventLabel }: { eventLabel: 
       <tbody>{visible.map((row, i) => <tr key={i}>
         <th scope="row"><span data-no-translate>{[row.category, row.role].filter(Boolean).join(" · ")}</span>
           {staffingReviewReasons(row.reviewReasons).map(reason => <small style={{display:"block"}} key={reason}>{reason}</small>)}
+          {renderPositions?.(row)}
         </th>
         {coverageCell(row.source, row.coverage?.source)}
         {coverageCell(row.saved, row.coverage?.saved)}

@@ -19,12 +19,12 @@ const labels = {
   it: ["Aggiorna i turni ChurchTools selezionati", "Aggiorna i turni", "Ferma dopo questo evento", "Saltato", "Riprova gli eventi non riusciti", "Continua con gli eventi rimanenti", "Errore"],
 };
 
-type RosterTarget = Pick<ServiceEvent, "id" | "title" | "eventDate" | "startTime" | "cancelledAt" | "importedFrom" | "churchToolsAttachmentSource">;
+type RosterTarget = Pick<ServiceEvent, "id" | "title" | "eventDate" | "startTime" | "cancelledAt" | "importedFrom" | "churchToolsAttachmentSource" | "positions">;
 
 export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departmentId, csrfToken, t, onRefreshed, onOpenPositions, disabled, onBusy }: {
   disabled?: boolean;
   onBusy?: (busy: boolean) => void;
-  onOpenPositions?: (event: T, trigger: HTMLButtonElement, update: (report: StaffingRefreshReport) => void) => void;
+  onOpenPositions?: (event: T, trigger: HTMLButtonElement, update: (report: StaffingRefreshReport) => void, index?: number) => void;
   events: T[]; departmentId: string; csrfToken: string;
   t: (key: string) => string; onRefreshed?: (signal: AbortSignal) => Promise<void>;
 }) {
@@ -100,6 +100,11 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   const visible = gap ? groups[active].filter(event => gaps.get(gap)?.ids.has(event.id)) : groups[active];
   const ready = visible.filter(event => reports[event.id]?.comparison?.revision);
   const eventLabel = (item: T) => [item.eventDate, item.startTime, item.title].join(" · ");
+  function openPositions(event: T, trigger: HTMLButtonElement, index?: number) {
+    onOpenPositions?.(event, trigger, report => {
+      if (selected.current.has(event.id)) setReports(previous => ({ ...previous, [event.id]: { ...report, failed: false } }));
+    }, index);
+  }
   const applyLabel = { en: "Apply compared rosters", de: "Verglichene Dienstpläne übernehmen",
     fr: "Appliquer les plannings comparés", it: "Applica i turni confrontati" }[getActiveLanguage()];
   async function run(batch: T[], restart = false, compare = reviewed) {
@@ -175,11 +180,16 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
       {formatUserDate(event.eventDate)} · {event.startTime} · <span data-no-translate>{event.title}</span>
       {reports[event.id]?.comparison?.positionsChanged !== undefined &&
         <strong> · {reports[event.id].comparison?.positionsChanged ? changed : unchanged}</strong>}
-      {reports[event.id]?.comparison && <StaffingComparison eventLabel={eventLabel(event)} comparison={reports[event.id].comparison!} t={t} />}
-      {onOpenPositions && reports[event.id] && !reports[event.id].comparison && <button type="button" className="button button-quiet"
-        disabled={Boolean(progress)} onClick={e => onOpenPositions(event, e.currentTarget, report => {
-          if (selected.current.has(event.id)) setReports(previous => ({ ...previous, [event.id]: { ...report, failed: false } }));
-        })}>
+      {reports[event.id]?.comparison && <StaffingComparison eventLabel={eventLabel(event)} comparison={reports[event.id].comparison!} t={t}
+        renderPositions={onOpenPositions && (row => row.saved > 0 && event.positions?.map((slot, index) =>
+          slot.name.trim() === row.role && (slot.category?.trim() ?? "") === row.category &&
+          <button type="button" className="button button-quiet" key={index} disabled={Boolean(progress) || disabled}
+            onClick={e => openPositions(event, e.currentTarget, index)}>
+            {{en: "Open position", de: "Dienst öffnen", fr: "Voir le poste", it: "Apri ruolo"}[getActiveLanguage()]} #{index + 1}
+            <span className="sr-only" data-no-translate> · {eventLabel(event)} · {row.category} · {row.role}</span>
+          </button>))} />}
+      {onOpenPositions && reports[event.id] && <button type="button" className="button button-quiet"
+        disabled={Boolean(progress) || disabled} onClick={e => openPositions(event, e.currentTarget)}>
         {{ en: "Open positions", de: "Dienste öffnen", fr: "Voir les postes", it: "Apri ruoli" }[getActiveLanguage()]}
         <span className="sr-only" data-no-translate> · {formatUserDate(event.eventDate)} · {event.startTime} · {event.title}</span>
       </button>}
