@@ -199,7 +199,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   labels?: typeof dutyLabels.en; csrfToken: string; onSaved: () => void;
   eventId: string; headers: Record<string,string>; realtime?: ModuleContext["realtime"];
 }) {
-  const [needsAttention, setNeedsAttention] = useState(false);
+  const [teamFilter, setTeamFilter] = useState<"all" | "attention" | "claimable" | "requests">("all");
   const [claimNotice,setClaimNotice] = useState("");
   const [claiming,setClaiming] = useState<number>();
   const claimPending = useRef(false);
@@ -281,7 +281,10 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
     return terms.every(term => /^#\d+$/.test(term) ? term === "#" + (row.slot + 1) : text.includes(term));
   });
   const attention = matching.filter(row => matchesTeamStaffing(row, "cover") || matchesTeamStaffing(row, "awaiting"));
-  const shown = needsAttention ? attention : matching;
+  const claimable = matching.filter(row => row.canClaim);
+  const requests = matching.filter(row => row.canRespond && !row.churchToolsManaged && (row.responseStatus ?? "pending") === "pending");
+  const filteredTeams = { all: matching, attention, claimable, requests };
+  const shown = filteredTeams[teamFilter];
   return <details onToggle={event => {
     setOpen(event.currentTarget.open);
     if (!event.currentTarget.open) setPositions(undefined);
@@ -310,11 +313,16 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
                 setTeamSearch("");
               }
             }} />
-          <button type="button" aria-pressed={needsAttention} onClick={() => setNeedsAttention(value => !value)}>
-            {needsAttention ? labels.show : labels.attention} ({needsAttention ? matching.length : attention.length})
-          </button>
+          {(["attention", "claimable", "requests"] as const).map(filter => {
+            const active = teamFilter === filter;
+            if (filter !== "attention" && !active && (!csrfToken || !positions.some(row => filter === "claimable" ? row.canClaim : row.canRespond && !row.churchToolsManaged))) return null;
+            return <button key={filter} type="button" aria-pressed={active}
+              onClick={() => setTeamFilter(active ? "all" : filter)}>
+              {active ? labels.show : labels[filter]} ({active ? matching.length : filteredTeams[filter].length})
+            </button>;
+          })}
           <button type="button" onClick={() => setRetry(value => value+1)}>{labels.refresh}</button>
-          {!shown.length && <p role="status">{terms.length ? labels.teamNoResults : labels.done}</p>}
+          {!shown.length && <p role="status">{terms.length || teamFilter !== "attention" ? labels.teamNoResults : labels.done}</p>}
         </div>
         {shown.map(position => {
         const label = staffingLabel(position);

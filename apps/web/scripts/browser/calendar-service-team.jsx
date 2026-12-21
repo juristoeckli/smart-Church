@@ -14,12 +14,19 @@ async function waitFor(check) {
 async function test() {
   let navigation, profile, cueNavigation;
   const calls = [];
-  let directOnly = false, reassigned = false;
+  let personal = false, directOnly = false, reassigned = false;
   window.fetch = async (url, options) => {
     if (url !== "/api/events?eventId=linked" && url !== "/api/events") return Response.json([]);
     calls.push(url);
     if (options.headers["x-department-id"] !== "site")
       return Response.json({}, { status: 404 });
+    if (personal) return Response.json([{ id: "linked", positions: [
+      { name: "Guitar", staffingRoleId: "instrument", canClaim: true },
+      { name: "Keys", staffingRoleId: "keys", canClaim: false },
+      { name: "Imported", staffingRoleId: "import", canClaim: true, churchToolsManaged: true, canRespond: true },
+      { name: "Host", canRespond: true, contactId: "me", responseStatus: "pending" },
+      { name: "Sound", canRespond: true, contactId: "me", responseStatus: "accepted" },
+    ] }]);
     if (directOnly) return Response.json([{ id: "linked", title: "Service", kind: "service", eventDate: "2027-01-01",
       startTime: "10:00", endTime: "11:00", location: "Hall", assetIds: [], positions: [], viewerAgendaContactId: "me",
       timePlan: [
@@ -137,6 +144,20 @@ async function test() {
   reassigned = true;
   jump(7, cueNavigation.cueTarget);
   await waitFor(() => document.activeElement.id === "event-detail-agenda");
+  personal = true;
+  root.render(<CalendarStaffing key="personal" eventId="linked" headers={{ "x-department-id": "site" }} csrfToken="test" onSaved={() => {}} />);
+  await waitFor(() => document.querySelector("summary.church-calendar-signup-link"));
+  document.querySelector("summary.church-calendar-signup-link").click();
+  const filter = text => [...document.querySelectorAll("button")].find(b => b.textContent === text);
+  await waitFor(() => filter("Duties I can take (1)"));
+  filter("Duties I can take (1)").click();
+  await waitFor(() => !team().includes("Keys"));
+  if (!team().includes("Guitar") || team().includes("Imported")) throw Error("Wrong eligible duties");
+  filter("My pending requests (1)").click();
+  await waitFor(() => team().includes("Host"));
+  if (team().includes("Sound") || team().includes("Imported") || team().includes("Guitar")) throw Error("Wrong requests");
+  filter("Show all positions (5)").click();
+  await waitFor(() => team().includes("Keys"));
   root.unmount();
   document.body.textContent = "PASS calendar service team";
 }
