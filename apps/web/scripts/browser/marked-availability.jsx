@@ -271,6 +271,13 @@ async function check() {
   const compareButtons = await until(() => comparison.querySelectorAll("li > button[aria-pressed]").length === 2 && comparison.querySelectorAll("li > button[aria-pressed]"));
   if (!compareButtons[0].textContent.includes("Zoe") || comparison.textContent.includes("Archived") ||
       !compareButtons[1].closest("li").textContent.includes("Already on team 1")) throw Error("Incorrect workload ranking " + comparison.textContent);
+  const duties = compareButtons[1].closest("li").querySelector(".rotation-existing");
+  duties.querySelector("summary").click();
+  await until(() => duties.querySelectorAll("button").length === 3);
+  if (!duties.textContent.includes("Existing services (2)") || duties.textContent.split("Audio #1").length !== 2) throw Error("Counted a declined role");
+  [...duties.querySelectorAll("button")].find(button => button.textContent.includes("Lights #3")).click();
+  if (openedConflict?.join() !== "other-duty,2" || inputs.length) throw Error("Wrong existing workload slot");
+  duties.querySelector("summary").click();
   const volunteerPicker = bulk.querySelector('option[value="lee"]').closest("select");
   compareButtons[0].click();
   await until(() => volunteerPicker.value === "zoe");
@@ -279,7 +286,7 @@ async function check() {
   await until(() => volunteerPicker.value === "lee");
   if (!bulk.textContent.includes("Events missing from the schedule are excluded (1)")) throw Error("Missing date not reported");
   bulk.querySelector(".event-staffing-dates summary").click();
-  const conflictDetails = comparison.querySelector("li details:not(.rotation-matches):not(.rotation-absence)");
+  const conflictDetails = comparison.querySelector(".rotation-conflicts");
   conflictDetails.querySelector("summary").click();
   const existing = conflictDetails.querySelectorAll(".staffing-person-link");
   if (existing.length !== 2 || !existing[0].textContent.includes("Parallel rehearsal · Mixer #2") ||
@@ -287,7 +294,7 @@ async function check() {
   existing[0].click();
   if (openedConflict?.join() !== "other-duty,1") throw Error("Incorrect overlap target");
   conflictDetails.querySelector(".rotation-exclude").click();
-  await until(() => !comparison.querySelector("li details:not(.rotation-matches):not(.rotation-absence)"));
+  await until(() => !comparison.querySelector(".rotation-conflicts"));
   const initialDates = bulk.querySelectorAll("[data-staffing-date]");
   if (initialDates[1].checked || [...initialDates].filter(input => input.checked).length !== 6 ||
       !bulk.querySelector("[data-selection-scope]").checked || inputs.length) throw Error("Overlap exclusion affected unrelated dates");
@@ -533,7 +540,10 @@ async function check() {
     positions:[{...filled, contactId}]
   });
   const existingServices = [existingDuty("Alex","10","12:00"), existingDuty("Bea","10","11:00"),
-    existingDuty("Bea","17","11:00"), existingDuty("Cam","10",undefined)];
+    existingDuty("Bea","17","11:00"), existingDuty("Cam","10",undefined),
+    {...existingDuty("Cam","11","10:00"), title:"Private duty", positions:[
+      {...filled, contactId:"Cam", assigneeName:"Name hidden in ChurchTools"}]},
+    {...existingDuty("Cam","12","10:00"), title:"Timed service"}];
   root.render(<MultiEventStaffing key="time-ranking" coverageRoleId="audio" onOpenSlot={() => {}}
     schedule={[...expiryDates,...existingServices]} markedEvents={expiryDates} eventIds={expiryDates.map(event => event.id)}
     roles={[{id:"audio",name:"Audio"}]} groups={[]} contacts={["Alex","Bea","Cam"].map(id=>({id,firstName:id}))}
@@ -552,6 +562,22 @@ async function check() {
   sort.dispatchEvent(new Event("change",{bubbles:true}));
   await until(() => order() === "Bea,Alex,Cam");
   if (!ranking.querySelector(".rotation-hours").textContent.includes("2:00 h")) throw Error("Wrong weekly peak");
+  const breakdown = ranking.querySelector(".rotation-existing");
+  breakdown.querySelector("summary").click();
+  const scopePicker = await until(() => breakdown.querySelector("select"));
+  scopePicker.value = "peak";
+  scopePicker.dispatchEvent(new Event("change",{bubbles:true}));
+  await until(() => breakdown.querySelector("small") && breakdown.querySelectorAll("button").length === 2);
+  if (!breakdown.textContent.includes("Busiest weeks (2)")) throw Error("Missing tied weeks");
+  const incomplete = [...ranking.querySelectorAll(".rotation-existing")].at(-1);
+  incomplete.querySelector("summary").click();
+  const incompleteFilter = await until(() => incomplete.querySelector("select"));
+  if (incomplete.textContent.includes("Private duty") || !incomplete.textContent.includes("Timed service"))
+    throw Error("Incorrect visible roles");
+  incompleteFilter.value = "untimed";
+  incompleteFilter.dispatchEvent(new Event("change",{bubbles:true}));
+  await until(() => incomplete.querySelectorAll("button").length === 1);
+  if (incomplete.textContent.includes("Timed service")) throw Error("Timed duty in unknown durations");
   const series = Array.from({ length: 42 }, (_, i) => ({ ...dates[0], id: "series-" + i,
     eventDate: new Date(Date.UTC(2028, 0, i + 1)).toISOString().slice(0, 10) })).reverse();
   let changedTarget;

@@ -225,6 +225,50 @@ function RotationPicker({ existing, matches, verified, matching, selectLabel, ch
   </details>;
 }
 
+function ExistingDuties({ services, personId, onOpenSlot }: {
+  services: ServiceEvent[]; personId: string; onOpenSlot: (event: ServiceEvent, index: number) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [view, setView] = useState("all");
+  const [title, all, peak, untimed] = {
+    en: ["Existing services", "All services", "Busiest weeks", "Duration unknown"],
+    de: ["Bestehende Dienste", "Alle Dienste", "Stärkste Wochen", "Dauer unbekannt"],
+    fr: ["Services actuels", "Tous les services", "Semaines les plus chargées", "Durée inconnue"],
+    it: ["Servizi attuali", "Tutti i servizi", "Settimane più impegnative", "Durata sconosciuta"]
+  }[getActiveLanguage()];
+  if (!services.length) return null;
+  const time = open ? scheduledDutyTime(services) : undefined;
+  const weeks = time?.peakWeeks ?? [];
+  const peakIds = new Set(weeks.flatMap(week => [...week.events]));
+  const active = view === "peak" && peakIds.size ? "peak" : view === "untimed" && time?.unknown.size ? "untimed" : "all";
+  const shown = open ? services.filter(event => active === "all" ||
+    (active === "peak" ? peakIds.has(event.id) : time?.unknown.has(event.id)))
+    .sort((a,b) => a.eventDate.localeCompare(b.eventDate) || a.startTime.localeCompare(b.startTime)) : [];
+  return <details className="rotation-existing" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{title} ({services.length})</summary>
+    {time && <>
+      <label>{title}
+        <select value={active} onChange={event => setView(event.currentTarget.value)}>
+          <option value="all">{all} ({services.length})</option>
+          {!!peakIds.size && <option value="peak">{peak} ({weeks.length})</option>}
+          {!!time.unknown.size && <option value="untimed">{untimed} ({time.unknown.size})</option>}
+        </select>
+      </label>
+      {active === "peak" && <small>{weeks.map(week =>
+        formatUserDate(week.monday) + " – " + formatUserDate(week.sunday)).join(" · ")}</small>}
+      {shown.map(event => <div key={event.id}>
+        <bdi data-no-translate>{eventDetails({...event, allDay: event.isAllDay})} · {event.title}</bdi>
+        {time.unknown.has(event.id) && <small> · {untimed}</small>}
+        {visibleDutySlots(event).filter(slot => slot.contactId === personId && slot.role).map(slot =>
+          <button type="button" key={slot.roleNumber} className="staffing-person-link" data-no-translate
+            onClick={() => onOpenSlot(event, slot.roleNumber - 1)}>
+            {[slot.category, slot.role + " #" + slot.roleNumber].filter(Boolean).join(" · ")}
+          </button>)}
+      </div>)}
+    </>}
+  </details>;
+}
+
 function RotationComparison({ people, targets, schedule, selected, choose, onOpenSlot, exclude, departmentId, csrfToken,
   roleId, qualifications, fixedSlots, selectMatches }: {
   roleId: string;
@@ -334,7 +378,7 @@ function RotationComparison({ people, targets, schedule, selected, choose, onOpe
           {person.id === selected && affected.size < targets.length &&
             <button type="button" className="button button-secondary" onClick={() => exclude([...affected])}>{omit}</button>}
         </details> : typeof current === "object" && !current.incomplete && <small> · {away} (0)</small>}
-        {!!workload?.conflicts.size && <details><summary>{conflicts} ({workload.conflicts.size})</summary>
+        {!!workload?.conflicts.size && <details className="rotation-conflicts"><summary>{conflicts} ({workload.conflicts.size})</summary>
           {targets.filter(item => workload.conflicts.has(item.id)).map(item =>
             <div key={item.id}>
               <strong data-no-translate>{eventDetails({ ...item, allDay: item.isAllDay })} · {item.title}</strong>
@@ -352,6 +396,7 @@ function RotationComparison({ people, targets, schedule, selected, choose, onOpe
                 fr: "Exclure les dates en conflit", it: "Escludi date con sovrapposizioni" })[getActiveLanguage()]} ({workload.conflicts.size})
             </button>}
         </details>}
+        {workload && <ExistingDuties services={[...workload.services.values()]} personId={person.id} onOpenSlot={onOpenSlot} />}
         <RotationPicker key={JSON.stringify([roleId, ...matches.map(({ event, index }) =>
           [event.id, index, event.eventDate, event.startTime, event.endTime, event.isAllDay])])}
           existing={workload ? [...workload.services.values()] : []}
