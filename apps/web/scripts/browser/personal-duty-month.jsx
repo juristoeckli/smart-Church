@@ -20,7 +20,9 @@ window.fetch = async (url, options) => {
   if (options?.method && options.method !== "GET") throw Error("Unexpected write");
   if (url.endsWith("/service-events/calendar-index")) return Response.json({
     calendars: [{ id: "church", name: "Community" }, { id: "other", name: "Not linked" }],
-    links: [{ eventId: "current", calendarId: "church", tags: ["Célébration"] }],
+    links: [{ eventId: "current", calendarId: "church", tags: ["Célébration", "Choir"] },
+      { eventId: "parallel", calendarId: "church", tags: ["Choir"] },
+      { eventId: "parallel", calendarId: "other", tags: ["Célébration", "Private rehearsal"] }],
   });
   if (url.endsWith("/service-events/current/calendar-links")) {
     calendarReads++;
@@ -81,9 +83,26 @@ async function test() {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(search, query);
     search.dispatchEvent(new Event("input", { bubbles: true }));
   }
+  const calendars = (await waitFor(() => document.querySelector('option[value="church"]'))).closest("select");
+  const tagFilter = document.querySelector(".event-tag-filter");
+  const tag = name => [...tagFilter.querySelectorAll("label")].find(el => el.textContent.includes(name))?.querySelector("input");
+  tag("Choir").click();
+  await waitFor(() => tag("Choir").checked);
+  tag("Célébration").click();
+  const allTags = await waitFor(() => tagFilter.querySelector(".appointment-tags-all"));
+  if (document.querySelectorAll(".schedule-calendar-event").length !== 2) throw Error("Any tag lost events");
+  allTags.click();
+  await waitFor(() => document.querySelectorAll(".schedule-calendar-event").length === 1);
+  tagFilter.querySelector("button").click();
+  await waitFor(() => !tag("Choir").checked);
+  calendars.value = "church";
+  calendars.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => !tag("Private rehearsal"));
   findServices("community celebration acoustic audio");
   await waitFor(() => document.querySelectorAll(".schedule-calendar-event").length === 1 &&
     document.querySelector(".schedule-calendar-event").textContent.includes("Gathering"));
+  calendars.value = "";
+  calendars.dispatchEvent(new Event("change", { bubbles: true }));
   findServices("Hidden");
   await waitFor(() => !document.querySelector(".schedule-calendar-event"));
   findServices("");

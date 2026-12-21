@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { translate } from "./i18n";
+import { getActiveLanguage, translate } from "./i18n";
 
 type Calendar = { id: string; name: string };
 type CalendarLink = { eventId: string; calendarId: string; tags?: string[] };
@@ -61,8 +61,19 @@ export function eventMatchesCalendar(index: EventCalendarIndex | undefined, filt
   return index.eventsByCalendar.get(filter)?.has(eventId) ?? true;
 }
 
-export function eventMatchesAppointmentTags(index: EventCalendarIndex | undefined, calendar: string, selected: ReadonlySet<string>, eventId: string) {
+export function scopedTags(index: EventCalendarIndex | undefined, calendar: string, selected: ReadonlySet<string>) {
+  if (!index || !calendar) return new Set(selected);
+  return new Set([...selected].filter(key => index.tags.get(key)?.calendarEvents.has(calendar)));
+}
+
+export function eventMatchesAppointmentTags(index: EventCalendarIndex | undefined, calendar: string, selected: ReadonlySet<string>, eventId: string, requireAll = false) {
   if (!index || calendar === noVisibleCalendar || !selected.size) return true;
+  if (requireAll && selected.size > 1) {
+    const tags = [...selected].map(key => index.tags.get(key)).filter((tag): tag is TagIndex => Boolean(tag));
+    if (!tags.length) return true;
+    const calendars = index.eventsByCalendar.has(calendar) ? [calendar] : [...tags[0].calendarEvents.keys()];
+    return calendars.some(id => tags.every(tag => tag.calendarEvents.get(id)?.has(eventId)));
+  }
   let matchesAnyKnownTag = false;
   for (const key of selected) {
     const tag = index.tags.get(key);
@@ -75,7 +86,9 @@ export function eventMatchesAppointmentTags(index: EventCalendarIndex | undefine
   return !matchesAnyKnownTag;
 }
 
-export function AppointmentTagFilter({ index, calendar, value, onChange, songUsage = false }: {
+export function AppointmentTagFilter({ index, calendar, value, onChange, requireAll, setRequireAll, songUsage = false }: {
+  requireAll: boolean;
+  setRequireAll: (value: boolean) => void;
   index?: EventCalendarIndex;
   calendar: string;
   value: ReadonlySet<string>;
@@ -83,7 +96,8 @@ export function AppointmentTagFilter({ index, calendar, value, onChange, songUsa
   songUsage?: boolean;
 }) {
   if (!index?.tags.size || calendar === noVisibleCalendar) return null;
-  const options = [...index.tags].sort((a, b) => a[1].label.localeCompare(b[1].label));
+  const options = [...index.tags].filter(([, tag]) => !index.eventsByCalendar.has(calendar) || tag.calendarEvents.has(calendar)).sort((a, b) => a[1].label.localeCompare(b[1].label));
+  if (!options.length) return null;
   const selectedCount = options.filter(([key]) => value.has(key)).length;
   const label = translate(songUsage ? "events.usageAppointmentTags" : "events.appointmentTagFilter");
   return <details className="event-tag-filter">
@@ -98,7 +112,12 @@ export function AppointmentTagFilter({ index, calendar, value, onChange, songUsa
           onChange(next);
         }} />{tag.label}
       </label>)}
-      {selectedCount > 0 && <button className="button button-quiet" type="button" onClick={() => onChange(new Set())}>
+      {selectedCount > 1 && <label><input type="checkbox" className="appointment-tags-all" checked={requireAll}
+        onChange={event => setRequireAll(event.currentTarget.checked)} />
+        {({ en: "Require all tags in one calendar", de: "Alle Tags im selben Kalender erforderlich",
+          fr: "Exiger toutes les étiquettes dans un même calendrier", it: "Richiedi tutti i tag nello stesso calendario" })[getActiveLanguage()]}
+      </label>}
+      {selectedCount > 0 && <button className="button button-quiet" type="button" onClick={() => { onChange(new Set()); setRequireAll(false); }}>
         {translate("events.clearAppointmentTags")}
       </button>}
     </fieldset>

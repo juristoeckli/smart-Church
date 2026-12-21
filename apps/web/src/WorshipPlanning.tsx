@@ -13,7 +13,7 @@ import { songSourcePath, WorshipSongSources, type SongSources } from "./WorshipS
 import { SongSelectLookup } from "./modules/churchtools-sync/SongSelectLookup";
 import { ChurchToolsArrangementFiles } from "./modules/churchtools-sync/ChurchToolsArrangementFiles";
 import { formatArrangementDuration, parseArrangementDuration, servicePlanArrangementPatch, servicePlanSongPatch, SongTimingReview, UseArrangementDuration } from "./WorshipArrangementDuration";
-import { AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, type EventCalendarIndex } from "./EventCalendarFilter";
+import { scopedTags, AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, type EventCalendarIndex } from "./EventCalendarFilter";
 import { StaffingRolePicker, type ServiceStaffingRole } from "./StaffingRoleCatalog";
 import { servicePlanContactNames } from "./service-plan-responsibility-ui";
 import { MissingRunSheetRoles } from "./MissingRunSheetRoles";
@@ -394,6 +394,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
   const [usageTo, setUsageTo] = useState("");
   const [usageCalendar, setUsageCalendar] = useState("");
   const [usageAppointmentTags, setUsageAppointmentTags] = useState(() => new Set<string>());
+  const [requireAllTags, setRequireAllTags] = useState(false);
   const [usageFilter, setUsageFilter] = useState("all");
   const [usageOrder, setUsageOrder] = useState("name");
   const [expandedUsage, setExpandedUsage] = useState<string>();
@@ -415,10 +416,10 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
     const period = customUsage ? { from: usageFrom, to: usageTo, includeUpcoming: combined } : periodValue === "all" ? null : Number(periodValue);
     const events = usageCalendar || usageAppointmentTags.size ? usageEvents.filter(event =>
       eventMatchesCalendar(calendarIndex, usageCalendar, event.id)
-      && eventMatchesAppointmentTags(calendarIndex, usageCalendar, usageAppointmentTags, event.id)) : usageEvents;
+      && eventMatchesAppointmentTags(calendarIndex, usageCalendar, usageAppointmentTags, event.id, requireAllTags)) : usageEvents;
     const defaults = new Map(songs.map(song => [song.id, activeDefaultArrangementId(song)] as const));
     return buildWorshipSongUsage(events, today, period, upcoming, defaults, selection, scheduleServicePlan);
-  }, [usageEvents, songs, today, selection, periodValue, upcoming, combined, customUsage, usageFrom, usageTo, usageRangeInvalid, calendarIndex, usageCalendar, usageAppointmentTags]);
+  }, [usageEvents, songs, today, selection, periodValue, upcoming, combined, customUsage, usageFrom, usageTo, usageRangeInvalid, calendarIndex, usageCalendar, usageAppointmentTags, requireAllTags]);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -506,7 +507,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
       setTab("songs");
       setSearch(song.title);
       setCategoryFilter(""); setSongCategoryFilter(""); setTagFilter(""); setUsageFilter("all"); setUsagePeriod("all"); setUsageCalendar("");
-      setKeyFilter(""); setSourceFilter(""); setBpmFilter(""); setMeterFilter(""); setAgendaOnly(false); setUsageAppointmentTags(new Set());
+      setKeyFilter(""); setSourceFilter(""); setBpmFilter(""); setMeterFilter(""); setAgendaOnly(false); setUsageAppointmentTags(new Set()); setRequireAllTags(false);
       setSongStatus(song.active ? "active" : "archived");
       setPracticeOnly(false); setMarkedOnly(false);
       setLinkedSongId(song.id);
@@ -520,7 +521,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
     setTab("songs");
     setSearch(directorySearch.query);
     setCategoryFilter(""); setSongCategoryFilter(""); setTagFilter(""); setUsageFilter("all"); setUsagePeriod("all"); setUsageCalendar("");
-    setKeyFilter(""); setSourceFilter(""); setBpmFilter(""); setMeterFilter(""); setAgendaOnly(false); setUsageAppointmentTags(new Set());
+    setKeyFilter(""); setSourceFilter(""); setBpmFilter(""); setMeterFilter(""); setAgendaOnly(false); setUsageAppointmentTags(new Set()); setRequireAllTags(false);
     setSongStatus("active");
     setPracticeOnly(false); setMarkedOnly(false);
     setLinkedSongId("");
@@ -653,7 +654,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
   const songPageScope = JSON.stringify([
     departmentId, agendaOnly, songStatus, search, categoryFilter, songCategoryFilter, tagFilter, keyFilter, sourceFilter, bpmFilter, meterFilter,
     practiceOnly, markedOnly, usageFilter, usageOrder, usagePeriod, usageFrom, usageTo,
-    usageCalendar, [...usageAppointmentTags],
+    usageCalendar, [...usageAppointmentTags], requireAllTags,
   ]);
   const songPageCount = Math.ceil(filteredSongs.length / SONGS_PER_PAGE);
   const linkedSongIndex = linkedSongId ? filteredSongs.findIndex(song => song.id === linkedSongId) : -1;
@@ -938,8 +939,11 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
             <input type="checkbox" disabled={archivedUsage || selection === "unavailable"} checked={!archivedUsage && selection !== "unavailable" && exactUsage} onChange={event => setExactUsage(event.currentTarget.checked)} />
             {exactUsageLabels[getActiveLanguage()]}
           </label>}
-          <EventCalendarFilter index={calendarIndex} value={usageCalendar} onChange={setUsageCalendar} songUsage />
-          <AppointmentTagFilter index={calendarIndex} calendar={usageCalendar} value={usageAppointmentTags} onChange={setUsageAppointmentTags} songUsage />
+          <EventCalendarFilter index={calendarIndex} value={usageCalendar} onChange={next => {
+              setUsageCalendar(next);
+              setUsageAppointmentTags(current => scopedTags(calendarIndex, next, current));
+            }} songUsage />
+          <AppointmentTagFilter index={calendarIndex} calendar={usageCalendar} value={usageAppointmentTags} onChange={setUsageAppointmentTags} requireAll={requireAllTags} setRequireAll={setRequireAllTags} songUsage />
           <label>{translate("events.songUsagePeriod")}<select value={usagePeriod} onChange={event => {
             if (event.target.value !== "combined" && event.target.value.startsWith("next-") !== upcoming) { setUsageFrom(""); setUsageTo(""); }
             if (usageFilter === "default" && !event.target.value.startsWith("next-") && event.target.value !== "combined") setUsageFilter("all");

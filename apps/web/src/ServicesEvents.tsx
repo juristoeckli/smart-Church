@@ -46,7 +46,7 @@ import { EventSongSequence } from "./EventSongSequence";
 import { EventAgendaGroupNotes, type AgendaNavigator } from "./EventAgendaGroupNotes";
 import { EventCalendarCreate } from "./EventCalendarCreate";
 import { EventListCalendarLinks, ServiceEventCalendarLinks } from "./ServiceEventCalendarLinks";
-import { AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, useEventCalendarIndex } from "./EventCalendarFilter";
+import { scopedTags, AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, useEventCalendarIndex } from "./EventCalendarFilter";
 import { canEmailAssignedStaff, pendingStaffIndexes, ServiceStaffEmail } from "./ServiceStaffEmail";
 import { EventFactSelectionFields, useEventFactDefinitions } from "./EventFactSelectionFields";
 import { applyServiceEventDefaults } from "./ServiceEventDefaultsFields";
@@ -941,6 +941,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const [roleCategoryFilter, setRoleCategoryFilter] = useState("");
   const [calendarFilter, setCalendarFilter] = useState("");
   const [appointmentTags, setAppointmentTags] = useState(() => new Set<string>());
+  const [requireAllTags, setRequireAllTags] = useState(false);
   const [calendarRefresh, setCalendarRefresh] = useState(0);
   const { index: calendarIndex, failed: calendarIndexFailed } = useEventCalendarIndex(departmentId, Boolean(onOpenCalendarAppointment), calendarRefresh);
   const [staffingComparison, setStaffingComparison] = useState({ marked: new Set<string>(), onlyMarked: false });
@@ -1293,10 +1294,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         }),
       ]);
       return matchesFilter && matchesQuery && eventMatchesCalendar(calendarIndex, calendarFilter, event.id)
-        && eventMatchesAppointmentTags(calendarIndex, calendarFilter, appointmentTags, event.id);
+        && eventMatchesAppointmentTags(calendarIndex, calendarFilter, appointmentTags, event.id, requireAllTags);
     });
     return scheduleView !== "attendance" && filter === "past" ? filtered.reverse() : filtered;
-  }, [activeStatus, reviewIds, events, staffNames, filter, range, query, scheduleView, today, calendarIndex, calendarFilter, appointmentTags, linkedCalendarLabels, searchSongs]);
+  }, [activeStatus, reviewIds, events, staffNames, filter, range, query, scheduleView, today, calendarIndex, calendarFilter, appointmentTags, requireAllTags, linkedCalendarLabels, searchSongs]);
   const staffingCategories = new Map(staffingCategoryDirectory.categories.map(category => [category.key, category]));
   const assignedCategoryNames = useMemo(() => {
     const names = new Map<string, string>();
@@ -1455,7 +1456,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   function clearScheduleFilters() {
     setQuery("");
     setCalendarFilter("");
-    setAppointmentTags(new Set());
+    setAppointmentTags(new Set()); setRequireAllTags(false);
     clearReview();
     setEventStatus("");
     setRoleCategoryFilter("");
@@ -2515,8 +2516,11 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                 </label>}
                 {reviewControl}
                 {canManage && (scheduleView === "list" || scheduleView === "month" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Role category<select aria-label="Filter duty roster by role category" value={roleCategoryFilter} onChange={(event) => { if (isChurchToolsRosterFilter(staffingFilter)) setStaffingFilter("all"); setRoleCategoryFilter(event.target.value); setExactRole(""); }}><option value="">All role categories</option>{roleCategoryOptions.map(({ key, name }) => <option key={key} value={key}>{name}</option>)}{hasUncategorizedRoles && <option value={UNCATEGORIZED_ROLE_FILTER}>Uncategorized</option>}</select></label>}
-                <EventCalendarFilter index={calendarIndex} value={calendarFilter} onChange={setCalendarFilter} />
-                <AppointmentTagFilter index={calendarIndex} calendar={calendarFilter} value={appointmentTags} onChange={setAppointmentTags} />
+                <EventCalendarFilter index={calendarIndex} value={calendarFilter} onChange={next => {
+              setCalendarFilter(next);
+              setAppointmentTags(current => scopedTags(calendarIndex, next, current));
+            }} />
+                <AppointmentTagFilter index={calendarIndex} calendar={calendarFilter} value={appointmentTags} onChange={setAppointmentTags} requireAll={requireAllTags} setRequireAll={setRequireAllTags} />
                 {calendarIndexFailed && <span role="status">{translate("events.calendarFilterUnavailable")}</span>}
                 {roleView && roleOptions.size > 0 && <label className="event-role-category-filter">
                   {({ en: "Staff role", de: "Dienst", fr: "Rôle", it: "Ruolo" })[getActiveLanguage()]}
