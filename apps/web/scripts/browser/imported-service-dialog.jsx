@@ -52,7 +52,7 @@ window.fetch = async (url, options) => {
       { name: "Predigt", sourceAssigneeName: "Name hidden in ChurchTools", contactId: "private" },
       { name: "Predigt", sourceAssigneeName: "Declined Example", sourceResponseStatus: "declined" },
       { name: "Predigt" }, { name: "Predigt", sourceAssigneeName: "Assigned in ChurchTools (name unavailable)" }] },
-    { ...event, title: "Covered roster", id: "covered", eventDate: "2099-11-30" }]);
+    { ...event, title: "Covered roster", positions: event.positions.map((p,i) => i < 2 ? {...p, sourceResponseStatus:"pending"} : p), id: "covered", eventDate: "2099-11-30" }]);
   if (url === "/api/events/service") return Response.json(saved);
   if (url.endsWith("/empty/staffing/comparison")) return Response.json({ roles: [], sourcePositions: 0, reviewRequired: 0, revision: "b".repeat(64) });
   if (url.endsWith("/service/staffing/comparison")) return Response.json({
@@ -122,6 +122,15 @@ async function check() {
   let csv = "";
   URL.createObjectURL = blob => { csv = blob.content; return "blob:mock"; };
   HTMLAnchorElement.prototype.click = () => {};
+  filter.value = "pendingTeam";
+  filter.dispatchEvent(new Event("change", { bubbles:true }));
+  await tick();
+  const pendingSummary = document.querySelector(".service-team-review");
+  pendingSummary.open = true;
+  pendingSummary.querySelector("button").click();
+  if (pendingSummary.querySelectorAll("li").length !== 1 || !csv.includes("Covered roster") ||
+      !csv.includes("Pastor or preacher, Audio") || csv.includes("Example") || csv.includes("Music") ||
+      !csv.includes("Awaiting confirmation")) throw Error("Wrong pending team review " + csv);
   filter.value = "missingAnyTeam";
   filter.dispatchEvent(new Event("change", { bubbles: true }));
   await tick();

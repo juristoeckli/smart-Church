@@ -201,6 +201,18 @@ const enriched = withVisiblePastors(partialPastors, partialDirectory, isPastorSe
 assert.deepEqual(enriched.pastorNames, ["Server","Pat"]);
 assert.equal(withVisiblePastors(enriched, partialDirectory, isPastorServiceRole), enriched);
 assert.deepEqual(partialPastors.pastorNames, ["Server"]);
+assert.ok(isChurchToolsRosterFilter("pendingTeam"));
+for (const name of ["Predigt","Audio","Video","Band","Moderation"]) {
+  const slot = { name, sourceResponseStatus:"pending", contactId:"p" };
+  const waiting = (positions, extra = {}) => matchesChurchToolsRoster(
+    { kind:"service", importedFrom:"churchtools", positions, ...extra }, "pendingTeam", new Map([["p","Lee"]]), isPastorServiceRole);
+  assert.ok(waiting([slot]));
+  assert.ok(!waiting([slot, {name, sourceAssigneeName:"Pat", sourceResponseStatus:"accepted"}]));
+  assert.ok(!waiting([{...slot, responseStatus:"declined"}]));
+  assert.ok(!waiting([{...slot, sourceAssigneeName:"Name hidden in ChurchTools"}]));
+  assert.ok(!waiting([slot], {cancelledAt:"yesterday"}));
+  assert.ok(!waiting([slot], {importedFrom:undefined}));
+}
 for (const [filter, name] of [["missingAudio","Ton / Bild"], ["missingVideo","Ton / Bild"], ["missingMusic","Band"], ["missingModeration","Moderation"]]) {
   assert.ok(isChurchToolsRosterFilter(filter));
   const missing = (positions, extra = {}) => matchesChurchToolsRoster(

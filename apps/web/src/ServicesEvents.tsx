@@ -1622,6 +1622,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     it: "Culti ChurchTools senza pastore o predicatore visibile",
   }[getActiveLanguage()];
   const missingTeamLabels = {
+    pendingTeam: { en: "ChurchTools teams awaiting confirmation", de: "ChurchTools-Teams ohne Zusage mit offenen Anfragen", fr: "Équipes ChurchTools en attente de confirmation", it: "Squadre ChurchTools in attesa di conferma" },
     missingAnyTeam: { en: "ChurchTools services missing any team", de: "ChurchTools-Gottesdienste mit fehlenden Teams", fr: "Cultes ChurchTools avec équipes manquantes", it: "Culti ChurchTools con squadre mancanti" },
     missingAudio: { en: "ChurchTools services without visible audio staff", de: "ChurchTools-Gottesdienste ohne sichtbaren Tondienst", fr: "Cultes ChurchTools sans équipe son visible", it: "Culti ChurchTools senza tecnici audio visibili" },
     missingVideo: { en: "ChurchTools services without visible video or projection staff", de: "ChurchTools-Gottesdienste ohne sichtbaren Bild- oder Videodienst", fr: "Cultes ChurchTools sans équipe vidéo ou projection visible", it: "Culti ChurchTools senza tecnici video o proiezione visibili" },
@@ -3041,8 +3042,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                       staffing: isChurchToolsRosterFilter(staffingFilter) && !allowRosterReview ? "all" : staffingFilter, showHidden: showHiddenStaffingColumns }} />}
               </div>
             </details>
-            {reviewRoster && staffingFilter === "missingAnyTeam" && visibleRosterIds.length > 0 &&
-              <ServiceTeamReview events={scheduleView === "month" ? calendarEvents : dutyRosterEvents}
+            {reviewRoster && (staffingFilter === "missingAnyTeam" || staffingFilter === "pendingTeam") && visibleRosterIds.length > 0 &&
+              <ServiceTeamReview key={staffingFilter} pending={staffingFilter === "pendingTeam"} events={scheduleView === "month" ? calendarEvents : dutyRosterEvents}
                 directory={staffNames} openEvent={openScheduleEvent} marked={staffingComparison.marked}
                 mark={ids => changeVisibleMarks(true, ids)} />}
             {comparisonAvailable && <details className="event-schedule-disclosure" open={staffingComparison.marked.size > 0 || undefined}>

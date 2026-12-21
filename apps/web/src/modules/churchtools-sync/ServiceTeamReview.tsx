@@ -3,16 +3,17 @@ import { isPastorServiceRole, type ServiceEvent } from "@smart-church/contracts"
 import { getActiveLanguage } from "../../i18n";
 import { formatUserDate } from "../../date-format";
 import { downloadServiceCsv } from "../../service-exports";
-import { churchToolsTeamReasons, serviceTeamChecks, type MissingTeamReason } from "../../staffing-directory";
+import { teamAwaitingConfirmation, churchToolsTeamReasons, serviceTeamChecks, type MissingTeamReason } from "../../staffing-directory";
 
-export function ServiceTeamReview({ events, directory, openEvent, marked, mark }: {
+export function ServiceTeamReview({ pending, events, directory, openEvent, marked, mark }: {
+  pending: boolean;
   marked: ReadonlySet<string>;
   mark: (ids: string[]) => void;
   events: readonly ServiceEvent[];
   directory: ReadonlyMap<string, string>;
   openEvent: (event: ServiceEvent) => void;
 }) {
-  const [title, date, time, service, pastor, audio, video, music, host] = {
+  const [missingTitle, date, time, service, pastor, audio, video, music, host] = {
     en: ["Teams without visible assignments", "Date", "Time", "Service", "Pastor or preacher", "Audio", "Video or projection", "Music", "Host"],
     de: ["Teams ohne sichtbare Einteilung", "Datum", "Zeit", "Gottesdienst", "Pastor oder Predigt", "Ton", "Video oder Projektion", "Musik", "Moderation"],
     fr: ["Équipes sans affectation visible", "Date", "Heure", "Culte", "Pasteur ou prédicateur", "Son", "Vidéo ou projection", "Musique", "Présidence"],
@@ -27,12 +28,20 @@ export function ServiceTeamReview({ events, directory, openEvent, marked, mark }
   }[getActiveLanguage()];
   const reasons = { absent, vacant, declined, hidden, unknown };
   const [teams, setTeams] = useState<(typeof serviceTeamChecks)[number][]>([]);
-  const [teamPrompt, resetTeams, noMatches] = {
+  const [missingPrompt, resetTeams, noMatches] = {
     en: ["Show services missing every checked team", "Clear team filters", "No services match these team filters."],
     de: ["Gottesdienste anzeigen, bei denen alle ausgewählten Teams fehlen", "Teamfilter zurücksetzen", "Keine Gottesdienste entsprechen diesen Teamfiltern."],
     fr: ["Afficher les cultes où toutes les équipes cochées manquent", "Effacer les filtres d’équipe", "Aucun culte ne correspond à ces filtres."],
     it: ["Mostra i culti in cui mancano tutte le squadre selezionate", "Azzera filtri squadra", "Nessun culto corrisponde ai filtri."]
   }[getActiveLanguage()];
+  const [waiting, pendingPrompt, waitingDetail] = {
+    en: ["Teams with pending requests and no visible confirmation", "Require pending requests for every checked team", "Awaiting confirmation"],
+    de: ["Teams mit offenen Anfragen ohne sichtbare Zusage", "Offene Anfragen für jedes markierte Team voraussetzen", "Zusage ausstehend"],
+    fr: ["Équipes avec demandes en attente sans confirmation visible", "Exiger une demande en attente pour chaque équipe cochée", "En attente de confirmation"],
+    it: ["Squadre con richieste in sospeso senza conferma visibile", "Richiedi una domanda in sospeso per ogni squadra selezionata", "In attesa di conferma"]
+  }[getActiveLanguage()];
+  const title = pending ? waiting : missingTitle;
+  const teamPrompt = pending ? pendingPrompt : missingPrompt;
   const [reason, setReason] = useState<MissingTeamReason | "">("");
   const [all, markMatches, none] = {
     en: ["All reasons", "Mark matching services", "No services match this reason."],
@@ -43,6 +52,8 @@ export function ServiceTeamReview({ events, directory, openEvent, marked, mark }
   const entries = events.map(event => ({
     event, start: event.isAllDay ? "" : event.startTime,
     missing: serviceTeamChecks.flatMap(team => {
+      if (pending) return teamAwaitingConfirmation(event, team, directory, isPastorServiceRole)
+        ? [{ team, issues: [] as MissingTeamReason[], detail: labels[team] + " (" + waitingDetail + ")" }] : [];
       const issues = churchToolsTeamReasons(event, team, directory, isPastorServiceRole);
       return issues.length ? [{ team, issues, detail: labels[team] + " (" + issues.map(key => reasons[key]).join(", ") + ")" }] : [];
     })
@@ -57,13 +68,13 @@ export function ServiceTeamReview({ events, directory, openEvent, marked, mark }
   return <details className="event-schedule-disclosure service-team-review">
     <summary>{title} ({rows.length})</summary>
     <div className="stack">
-      <label>{why}<select value={reason} onChange={e => setReason(e.currentTarget.value as typeof reason)}>
+      {!pending && <label>{why}<select value={reason} onChange={e => setReason(e.currentTarget.value as typeof reason)}>
         <option value="">{all} ({entries.filter(row => matches(row, "").length >= minimum).length})</option>
         {(Object.keys(reasons) as MissingTeamReason[]).map(key => {
           const count = entries.filter(row => matches(row, key).length >= minimum).length;
           return <option key={key} value={key} disabled={!count}>{reasons[key]} ({count})</option>;
         })}
-      </select></label>
+      </select></label>}
       <div className="event-tag-filter"><fieldset>
         <legend>{teamPrompt}</legend>
         {serviceTeamChecks.map(team => <label key={team}>
@@ -78,7 +89,7 @@ export function ServiceTeamReview({ events, directory, openEvent, marked, mark }
         const count = rows.filter(row => row.missing.some(item => item.team === team)).length;
         return count ? labels[team] + " (" + count + ")" : "";
       }).filter(Boolean).join(" · ")}</p>
-      <button type="button" className="button button-secondary" disabled={!rows.length} onClick={() => downloadServiceCsv("service-team-review.csv", [
+      <button type="button" className="button button-secondary" disabled={!rows.length} onClick={() => downloadServiceCsv(pending ? "service-team-pending.csv" : "service-team-review.csv", [
         [date, time, service, title, why], ...rows.map(({ event, start, missing }) =>
           [event.eventDate, start, event.title, missing.map(item => labels[item.team]).join(", "), missing.map(item => item.detail).join(" · ")])
       ])}>{title} (CSV)</button>
