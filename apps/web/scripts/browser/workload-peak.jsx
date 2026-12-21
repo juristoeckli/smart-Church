@@ -15,6 +15,13 @@ const root = createRoot(document.getElementById("root"));
 root.render(<VolunteerWorkload events={events} history={events} today="2027-01-01" contacts={contacts}
   matchesCategory={position => position.name !== "Kids"} onOpenEvent={(event, target) => { opened = [event.id, target?.role]; }} onNotice={() => {}} />);
 const tick = () => new Promise(resolve => setTimeout(resolve, 100));
+async function waitForChecks(container, expected, text) {
+  for (let attempt = 0; attempt < 40; attempt++) {
+    if (checks.length >= expected && container.textContent.includes(text) && !container.textContent.includes("Checking availability")) return;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  throw Error("Availability did not settle " + checks.length + " / " + expected + " " + container.textContent);
+}
 await tick();
 const label = text => [...document.querySelectorAll("label")].find(el => el.textContent.includes(text));
 label("Summarize by volunteer").querySelector("input").click();
@@ -106,7 +113,7 @@ const previous = await blob.text();
 if (!previous.includes("Lee Example") || previous.includes("Pat Example") || !previous.includes("2026-12-01")) throw Error("Previous volunteer export");
 const vacancies = [...document.querySelectorAll("summary")].find(el => el.textContent.includes("Review matching open roles"));
 vacancies.click();
-await tick();
+await waitForChecks(vacancies.parentElement, 1, "Recorded absence · Overlapping duty");
 if (checks.length !== 1 || checks[0].join() !== "/api/events/open/staffing-availability/Lee,site" ||
     !vacancies.parentElement.textContent.includes("Recorded absence · Overlapping duty")) throw Error("Incorrect vacancy availability");
 const conflict = vacancies.parentElement.querySelector(".staffing-person-link");
@@ -140,10 +147,10 @@ await tick();
 await tick();
 const more = [...document.querySelectorAll("summary")].find(el => el.textContent.includes("Review matching open roles"));
 more.click();
-await tick();
+await waitForChecks(more.parentElement, 5, "No absence or overlap found");
 if (checks.length !== 5 || !more.parentElement.textContent.includes("No absence or overlap found")) throw Error("First availability page");
 click("Show more events (1)");
-await tick();
+await waitForChecks(more.parentElement, 6, "Availability could not be checked");
 if (checks.length !== 6 || !more.parentElement.textContent.includes("Availability could not be checked")) throw Error("Missing failed check");
 label("Hide roles with overlapping duties").querySelector("input").click();
 await tick();
@@ -152,7 +159,7 @@ await tick();
 const visible = () => more.parentElement.querySelectorAll("button[data-no-translate]").length;
 if (visible() !== 4 || checks.length !== 6) throw Error("Remote filters or duplicate lookup");
 click("Retry availability check");
-await tick();
+await waitForChecks(more.parentElement, 7, "No absence or overlap found");
 if (checks.length !== 7 || !checks.at(-1).includes("/slot-5/") || more.parentElement.textContent.includes("Availability could not be checked"))
   throw Error("Failed retry");
 click("Reset filters");

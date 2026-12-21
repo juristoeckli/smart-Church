@@ -100,6 +100,13 @@ if (warning() || new FormData(form).getAll("recurrenceOpenDuty").join() !== "203
 flushSync(() => form.querySelector(".series-open-duties button").click());
 if (!warning()) throw Error("Restored duty not checked");
 const absence = () => form.querySelector(".series-absence-review");
+async function waitForAbsence(text) {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    if (absence().textContent.includes(text)) return;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  throw Error("Timed out waiting for " + text + " in " + absence().textContent);
+}
 let request;
 window.fetch = async (url, options) => {
   if (url !== "/api/events/series-availability" || options.headers["x-department-id"] !== "site") throw Error("Wrong endpoint");
@@ -107,7 +114,7 @@ window.fetch = async (url, options) => {
   return Response.json({ incomplete: false, conflicts: [{ date: "2030-02-24", contactId: "a" }] });
 };
 absence().querySelector("button").click();
-await new Promise(resolve => setTimeout(resolve, 150));
+await waitForAbsence("Lee · Band · Audio");
 if (request.contactIds.join() !== "a" || request.dates.join() !== dates() ||
   !absence().textContent.includes("Lee · Band · Audio")) throw Error("Missing linked roles");
 const open = form.querySelector(".series-open-duties");
@@ -126,7 +133,7 @@ if (vacancies()) throw Error("Skipped date submitted");
 if (absence().querySelector('[role="status"]')) throw Error("Stale absence result");
 window.fetch = async () => Response.json({ incomplete: true, conflicts: [] });
 absence().querySelector("button").click();
-await new Promise(resolve => setTimeout(resolve, 150));
+await waitForAbsence("could not be checked");
 if (!absence().textContent.includes("could not be checked") || absence().textContent.includes("No recorded")) throw Error("Incomplete check");
 choose("");
 if (form.elements.recurrenceEndDate || dates()) throw Error("Stale recurrence");
