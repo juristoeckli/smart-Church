@@ -1,6 +1,7 @@
 import { type Ref, useImperativeHandle, useEffect, useMemo, useRef, useState } from "react";
 import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { getActiveLanguage, translate } from "./i18n";
+import { csvCell } from "./service-exports";
 import { eventSearchTerms } from "./staffing-directory";
 
 const reviewLabels = {
@@ -348,6 +349,33 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     setError("");
     setStatus("");
   }
+  const [exportLabel, recipientColumn, rolesColumn, eligibilityColumn, unavailableLabel] = {
+    en: ["Export recipient review (CSV)", "Recipient", "Roles", "Eligibility", "Cannot receive this email"],
+    de: ["Empfängerprüfung exportieren (CSV)", "Empfänger", "Dienste", "Erreichbarkeit", "E-Mail nicht zustellbar"],
+    fr: ["Exporter la vérification des destinataires (CSV)", "Destinataire", "Rôles", "Éligibilité", "Envoi impossible"],
+    it: ["Esporta verifica destinatari (CSV)", "Destinatario", "Ruoli", "Idoneità", "Invio non disponibile"],
+  }[getActiveLanguage()];
+  function recipientRoles(id: string, eventId: string) {
+    return pendingOnly
+      ? pendingByDate.get(dateKey(id, eventId))?.filter(included).map(slot =>
+        [slot.category, slot.name, "#" + (slot.index + 1)].filter(Boolean).join(" · ")).join(", ") || "—"
+      : duties.get(id)?.get(eventId)?.join(", ") ?? "";
+  }
+  function exportReview() {
+    const rows = [[byEvent, recipientColumn, rolesColumn, eligibilityColumn]];
+    for (const { item, ids, state, eligible } of coverage) {
+      if (currentCoverage && currentCoverage.value !== state) continue;
+      if (!ids.length) rows.push([eventLabel(item), "", "", noSelection]);
+      for (const id of ids) rows.push([eventLabel(item), recipientName(id), recipientRoles(id, item.id),
+        !eligible ? pendingCheck : eligible.includes(id) ? eligibleLabel : unavailableLabel]);
+    }
+    const csv = "\uFEFF" + rows.map(row => row.map(csvCell).join(",")).join("\r\n");
+    const link = document.createElement("a");
+    link.download = "staff-email-review.csv";
+    link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
   const recipientName = (id: string) => {
     const person = eligiblePeople.get(id);
     return [person?.firstName, person?.lastName].filter(Boolean).join(" ");
@@ -653,7 +681,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
           <input type="checkbox" checked={selected.includes(person.id)} disabled={personIds.length >= maxStaffRecipients && !selected.includes(person.id)}
             onChange={change => changeRecipients([person.id], change.currentTarget.checked)} /><span data-no-translate>{person.firstName} {person.lastName} · {[...matches.get(person.id)!].join(", ")}</span>
         </label>)}{recipients.length > 0 && !shown.length && <p role="status">{labels[5]}</p>}{!recipients.length && <p>No eligible staff are assigned to the selected events.</p>}</div>
-        {recipients.length > 0 && coverage.length > 1 && <details className="event-staff-email-coverage">
+        {recipients.length > 0 && coverage.length > 0 && <details className="event-staff-email-coverage">
           <summary>{byEvent} ({currentCoverage ? currentCoverage.count + " / " : ""}{coverage.length})</summary>
           <label>{byEvent}
             <select value={currentCoverage?.value ?? ""} onChange={event => setCoverageFilter(event.currentTarget.value)}>
@@ -662,6 +690,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
             </select>
           </label>
           {currentCoverage && <p role="status">{filterHelp}</p>}
+          <button type="button" className="button button-secondary staff-email-export" disabled={busy} onClick={exportReview}>{exportLabel}</button>
           <small>{dateHelp}</small>
           <ul>{coverage.map(({ item, ids, eligible, additions, removals, state }) => <li key={item.id} hidden={!!currentCoverage && currentCoverage.value !== state}>
             <strong data-no-translate>{eventLabel(item)}</strong>
@@ -686,15 +715,12 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
               <p>{chosenLabel} ({ids.length}) · {eligible ? eligible.length
                 ? eligibleLabel + " (" + eligible.length + ")" : noDelivery : pendingCheck}</p>
               <ul>{ids.map(id => <li key={id}>
-                <span data-no-translate>{recipientName(id)} · {pendingOnly
-                  ? pendingByDate.get(dateKey(id, item.id))?.filter(included).map(slot =>
-                    [slot.category, slot.name, "#" + (slot.index + 1)].filter(Boolean).join(" · ")).join(", ") || "—"
-                  : duties.get(id)?.get(item.id)?.join(", ")}</span>
+                <span data-no-translate>{recipientName(id)} · {recipientRoles(id, item.id)}</span>
                 {removals.includes(id) && <button type="button" className="button button-quiet" disabled={busy}
                   aria-label={[removeOne, recipientName(id), eventLabel(item)].join(" · ")}
                   onClick={() => changeEventRecipients(item.id, [id], false)}>{removeOne}</button>}
                 {eligible?.includes(id) && linkSummary(deliveries?.find(row => row.contactId === id), item.id)}
-                {eligible && !eligible.includes(id) && <strong> · {{ en: "Cannot receive this email", de: "E-Mail nicht zustellbar", fr: "Envoi impossible", it: "Invio non disponibile" }[getActiveLanguage()]}</strong>}
+                {eligible && !eligible.includes(id) && <strong> · {unavailableLabel}</strong>}
               </li>)}</ul>
             </>}
           </li>)}</ul>

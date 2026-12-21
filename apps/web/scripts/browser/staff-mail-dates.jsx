@@ -80,7 +80,20 @@ async function check() {
     throw Error("Wrong event coverage filter counts");
   await showCoverage("empty");
   if (rows[0].hidden || !rows[1].hidden) throw Error("Empty event filter");
+  let exported;
+  URL.createObjectURL = blob => { exported = blob; return "blob:review"; };
+  HTMLAnchorElement.prototype.click = function () {
+    if (this.download !== "staff-email-review.csv") throw Error("Unexpected export");
+  };
+  coverage.querySelector(".staff-email-export").click();
+  const emptyCsv = await exported.text();
+  if (!emptyCsv.includes("No recipients selected") || emptyCsv.includes("Second") || emptyCsv.includes("Lee")) throw Error("Empty filter leaked recipients");
   await showCoverage("partial");
+  coverage.querySelector(".staff-email-export").click();
+  const partialCsv = await exported.text();
+  if (partialCsv.split("\r\n").length !== 3 || partialCsv.includes("First") || !partialCsv.includes("Video") ||
+      !partialCsv.includes("Cannot receive this email") || !partialCsv.includes("Can receive email") || !partialCsv.includes("Pat Example"))
+    throw Error("Unexpected staff email export " + partialCsv);
   if (!rows[0].hidden || rows[1].hidden || !button("Queue email") || requests.length !== 1)
     throw Error("Review filters must not alter the mail preview");
   button("All dates for selected people shown").click();
@@ -282,6 +295,11 @@ async function check() {
   for (const [slot, expected, excluded] of [[0, "Pat", "Lee"], [1, "Lee", "Pat"]]) {
     reminderRef.current(new Set([slot]));
     await tick();
+    document.querySelector(".event-staff-email-coverage .staff-email-export").click();
+    const reminderCsv = await exported.text();
+    if (!reminderCsv.includes(expected) || reminderCsv.includes(excluded) || reminderCsv.includes("Video") ||
+        !reminderCsv.includes("Preview to check eligibility") || !reminderCsv.includes("#" + (slot + 1)))
+      throw Error("Single-event review included unrelated positions " + reminderCsv);
     const list = document.querySelector(".event-staff-email-recipients");
     if (!list?.textContent.includes(expected) || list.textContent.includes(excluded) ||
         list.querySelectorAll("input:checked").length !== 1) throw Error("Stale reminder selection " + list?.textContent);
