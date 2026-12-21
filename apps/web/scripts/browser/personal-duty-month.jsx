@@ -655,6 +655,16 @@ async function test() {
   renderDrafts("first");
   const draftButtons = () => [...document.querySelectorAll(".song-reminder-draft")];
   await waitFor(() => draftButtons().length === 2);
+  const serviceChoice = document.querySelector(".rehearsal-service");
+  serviceChoice.value = "10";
+  serviceChoice.dispatchEvent(new Event("change", { bubbles:true }));
+  await waitFor(() => draftButtons().length === 1);
+  draftButtons()[0].click();
+  if (batches.pop().join() !== "10" || !document.querySelector(".rehearsal-timing").textContent.includes("5:00"))
+    throw Error("Service filter included unrelated reminders or timing");
+  serviceChoice.value = "";
+  serviceChoice.dispatchEvent(new Event("change", { bubbles:true }));
+  await waitFor(() => draftButtons().length === 2);
   const draftMusic = document.querySelector(".marked-service-songs .song-details-filter");
   for (const label of ["Missing key (1)", "Missing tempo (1)", "Missing time signature (1)", "Incomplete details (1)"])
     if (!draftMusic.textContent.includes(label)) throw Error("Count each arrangement once " + draftMusic.textContent);
@@ -731,6 +741,12 @@ async function test() {
   const medleyFilter = document.querySelector(".marked-service-songs .song-details-filter");
   const playingTime = () => document.querySelector(".marked-service-songs .rehearsal-timing").textContent;
   if (playingTime() !== "Song cues (3) · Known playing time 7:30") throw Error("Incorrect reprise time " + playingTime());
+  const jump = document.querySelector(".rehearsal-jump");
+  if (jump.options.length !== 4 || !jump.options[2].textContent.includes("Final") || jump.textContent.includes("Hidden"))
+    throw Error("Incorrect visible cue order");
+  jump.value = "2";
+  jump.dispatchEvent(new Event("change", { bubbles: true }));
+  if (target?.[0] !== medley || target[1] !== 2) throw Error("Wrong reprise target");
   medleyFilter.value = "overrun";
   medleyFilter.dispatchEvent(new Event("change", { bubbles: true }));
   await waitFor(() => document.querySelectorAll(".song-run-sheet-cue").length === 1);

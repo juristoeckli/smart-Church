@@ -42,6 +42,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
 }) {
   const language = getActiveLanguage();
   const [personId, setPersonId] = useState("");
+  const [serviceId, setServiceId] = useState("");
   const [linkFilter, setLinkFilter] = useState("");
   const [search, setSearch] = useState("");
   const normalize = (value: string) => value.normalize("NFC").toLocaleLowerCase(language);
@@ -125,8 +126,12 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
   }[language];
   const selected = personId;
   const activeIssue = issue;
+  const serviceOptions = new Map<string, ServiceEvent>();
+  for (const group of groups.values()) for (const event of group.services.keys()) serviceOptions.set(event.id, event);
+  const orderServices = (a: ServiceEvent, b: ServiceEvent) => a.eventDate.localeCompare(b.eventDate)
+    || a.startTime.localeCompare(b.startTime) || a.id.localeCompare(b.id);
   const matching = [...groups].flatMap(([key, group]) => {
-    const services = [...group.services].map(([event, cues]) => [event,
+    const services = [...group.services].filter(([event]) => !serviceId || event.id === serviceId).map(([event, cues]) => [event,
       cues.filter(cue => (!selected || cue.assigned.some(person => person.id === selected))
         && (!activeIssue || cue.issues.some(i => i.kind === activeIssue))
         && matchesSearch(group.label, event, cue.label))] as const)
@@ -187,6 +192,13 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
   }[language];
   const occurrences = visible.flatMap(({ group, services }) => services.flatMap(([event, cues]) =>
     cues.map(cue => ({ event, cue, group }))));
+  occurrences.sort((a, b) => orderServices(a.event, b.event) || a.cue.index - b.cue.index);
+  const [allServices, missingService, jump] = {
+    en: ["All services", "Service unavailable", "Open cue in run-sheet order"],
+    de: ["Alle Anlässe", "Anlass nicht verfügbar", "Ablaufpunkt in Programmreihenfolge öffnen"],
+    fr: ["Tous les événements", "Événement indisponible", "Ouvrir dans l’ordre du déroulé"],
+    it: ["Tutti gli eventi", "Evento non disponibile", "Apri una voce in ordine di scaletta"],
+  }[language];
   const [cueCount, playingTime, unknownTime] = {
     en: ["Song cues", "Known playing time", "Duration unknown"],
     de: ["Liedeinsätze", "Bekannte Spielzeit", "Dauer unbekannt"],
@@ -206,8 +218,6 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
     unknown > 0 && unknownTime + " (" + unknown + ")",
   ].filter(Boolean).join(" · ");
   function exportRehearsal(print: boolean) {
-    occurrences.sort((a, b) => a.event.eventDate.localeCompare(b.event.eventDate)
-      || a.event.startTime.localeCompare(b.event.startTime) || a.event.id.localeCompare(b.event.id) || a.cue.index - b.cue.index);
     const rows = occurrences.map(({ event, cue, group }) => [
       eventLabel(event), cue.label, group.song.title, group.fields.name ?? "", group.fields.key ?? "",
       group.fields.bpm ?? "", group.fields.meter ?? "", cue.roles,
@@ -263,7 +273,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
     drafts[drafts.length - 1].push(...indexes.map(index => ({ event, index })));
   }
   return <details className={personal ? "personal-service-songs" : "marked-service-songs"}>
-    <summary>{title} ({visible.length}{(selected || activeIssue || musicFilter || linkFilter || terms.length > 0) && " / " + groups.size})</summary>
+    <summary>{title} ({visible.length}{(selected || serviceId || activeIssue || musicFilter || linkFilter || terms.length > 0) && " / " + groups.size})</summary>
     <label>
       {{ en: "Search songs, arrangements and cues", de: "Lieder, Arrangements und Ablaufpunkte suchen",
         fr: "Rechercher des chants, versions et éléments", it: "Cerca canti, arrangiamenti e voci" }[language]}
@@ -307,6 +317,23 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
         </option>)}
       </select>
     </label>
+    {(serviceOptions.size > 1 || serviceId) && <select className="rehearsal-service" aria-label={allServices}
+      value={serviceId} onChange={e => setServiceId(e.currentTarget.value)}>
+      <option value="">{allServices}</option>
+      {serviceId && !serviceOptions.has(serviceId) && <option disabled value={serviceId}>{missingService}</option>}
+      {[...serviceOptions.values()].sort(orderServices).map(event => <option key={event.id} value={event.id} data-no-translate>
+        {eventLabel(event)}
+      </option>)}
+    </select>}
+    {occurrences.length > 0 && <select className="rehearsal-jump" aria-label={jump} value="" onChange={e => {
+      const item = occurrences[Number(e.currentTarget.value) - 1];
+      if (item) openCue(item.event, item.cue.index, item.group.song.id);
+    }}>
+      <option value="">{jump}</option>
+      {occurrences.map(({ event, cue, group }, i) => <option key={event.id + ":" + cue.index} value={i + 1} data-no-translate>
+        {eventLabel(event)} · {cue.label} · {group.song.title}
+      </option>)}
+    </select>}
     <p className="rehearsal-timing" role="status">{timing}</p>
     <button type="button" className="button button-secondary rehearsal-export" disabled={!visible.length}
       onClick={() => exportRehearsal(false)}>{exportLabel}</button>
