@@ -326,6 +326,37 @@ async function check() {
   if (filename !== "staffing-without-contacts.csv" || missingContacts.split("\r\n").length !== 4 ||
       !missingContacts.includes("Sam") || missingContacts.includes("Lee Example") ||
       coveragePanel.querySelectorAll("tbody input:checked").length !== 4) throw Error("Wrong follow-up CSV or lost draft selection");
+  const teams = [early, late].map(event => ({ ...event, positions: [
+    role, { ...role, category: "Stage" }, { ...role, name: "Video", responseStatus: "accepted" }
+  ] }));
+  render(buildStaffingMatrix(teams, [{ id: "person", firstName: "Lee", lastName: "Example" }],
+    () => true, d => d, event => event.startTime), teams, (slots, response) => { approvedDraft = { slots, response }; });
+  await pause();
+  const teamPanel = coveragePanel.querySelector(".coverage-role-filter");
+  teamPanel.open = true;
+  const techTeam = [...teamPanel.querySelectorAll("fieldset")].find(field => field.querySelector("legend").textContent === "Tech");
+  techTeam.querySelector("button").click();
+  await pause();
+  if (coveragePanel.querySelectorAll("tbody tr").length !== 4 || coveragePanel.querySelector("tbody input:checked"))
+    throw Error("Team filter included the other Audio role or preserved selections");
+  bulkButton("Select all linked duties").click();
+  await pause();
+  bulkButton("Review email for selected duties").click();
+  if (approvedDraft.slots.map(s => s.index).join() !== "0,2,0,2") throw Error("Incorrect team draft");
+  techTeam.querySelector("input").click();
+  await pause();
+  bulkButton("Export positions").click();
+  const techCsv = await csv.text();
+  if (techCsv.includes("Audio") || !techCsv.includes("Video") || techCsv.split("\r\n").length !== 3 ||
+      coveragePanel.querySelector("tbody input:checked")) throw Error("Incorrect filtered role CSV");
+  bulkButton("Print positions").click();
+  if (reportHtml.includes("Audio") || !reportHtml.includes("Video")) throw Error("Incorrect role print");
+  techTeam.querySelector("input:checked").click();
+  await pause();
+  if (!bulkButton("Export positions").disabled || bulkButton("Review email")) throw Error("Clearing last role expanded scope");
+  bulkButton("Show all roles").click();
+  await pause();
+  if (coveragePanel.querySelectorAll("tbody tr").length !== 6) throw Error("Did not reset team filter");
   const reviewEvents = [{ ...imported, positions: [
     { name: "Band", sourceAssigneeName: "Sam" }, { name: "Video", sourceAssigneeName: "Alias", sourceResponseStatus: "pending" },
     { ...role, sourceAssigneeName: "Name hidden in ChurchTools", sourceResponseStatus: "accepted" },

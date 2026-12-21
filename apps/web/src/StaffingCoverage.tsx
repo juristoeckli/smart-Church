@@ -138,6 +138,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
   const [choices, setChoices] = useState(new Map<string, string>());
   const [byEvent, setByEvent] = useState(false);
   const [filter, setFilter] = useState("gaps");
+  const [roleFilter, setRoleFilter] = useState<Set<string> | null>(null);
   const [eventTotals, setEventTotals] = useState(false);
   const totalsLabel = { en: "Coverage by event", de: "Besetzung pro Anlass", fr: "Couverture par événement", it: "Copertura per evento" }[getActiveLanguage()];
   const [categoryTotals, setCategoryTotals] = useState(false);
@@ -184,7 +185,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
     ["confirmedSent", confirmedSent], ["confirmedMissing", confirmedMissing], ["confirmedExternal", confirmedExternal],
     ["sent", sent], ["missing", missing], ["external", external]]);
   const pendingReport = ["Requested", "sent", "missing", "external"].includes(filter);
-  const details = byEvent ? matrix.rows.flatMap(row => row.event.cancelledAt ? [] : matrix.categories.flatMap(category =>
+  const matching = byEvent ? matrix.rows.flatMap(row => row.event.cancelledAt ? [] : matrix.categories.flatMap(category =>
     (row.roles.get(category.key) ?? []).flatMap(role => {
       const label = statuses.get(role.status);
       if (!label) return [];
@@ -204,6 +205,8 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
       } else if (filter !== "all" && role.status !== filter) return [];
       return [{
         event: row.event, index: role.index, status: role.status,
+        roleKey: JSON.stringify([category.key, role.name.trim().normalize("NFC").toLowerCase()]),
+        categoryKey: category.key, roleName: role.name,
         withoutContact, mailable: (mixed || pendingReport || confirmedReport) && Boolean(onPendingDraft && role.contactId),
         assignee: role.assignee, contactId: role.contactId,
         roleId: lineup || role.status === "Requested" ? undefined : editableRole(row.event, role.index),
@@ -213,6 +216,25 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
           ...(pendingReport ? [reminder === "sent" ? formatUserDate(role.unansweredReminderAt!, true) : statuses.get(reminder)!] : [])],
       }];
     }))) : [];
+  const [filterLabel, resetRoles, allInTeam] = {
+    en: ["Filter by team and role", "Show all roles", "Select team"],
+    de: ["Nach Team und Dienst filtern", "Alle Dienste anzeigen", "Team auswählen"],
+    fr: ["Filtrer par équipe et rôle", "Afficher tous les rôles", "Sélectionner l’équipe"],
+    it: ["Filtra per squadra e ruolo", "Mostra tutti i ruoli", "Seleziona squadra"],
+  }[getActiveLanguage()];
+  const teams = new Map<string, Map<string, { name: string; count: number }>>();
+  for (const item of matching) {
+    const roles = teams.get(item.categoryKey) ?? new Map<string, { name: string; count: number }>();
+    const role = roles.get(item.roleKey) ?? { name: item.roleName, count: 0 };
+    role.count++;
+    roles.set(item.roleKey, role);
+    teams.set(item.categoryKey, roles);
+  }
+  const details = roleFilter ? matching.filter(item => roleFilter.has(item.roleKey)) : matching;
+  function changeRoles(next: Set<string> | null) {
+    setChoices(new Map());
+    setRoleFilter(next);
+  }
   const [choose, hint, clear] = {
     en: ["Select", "Select one position per event for the same role in at least two events to preview assignments.", "Clear selection"],
     de: ["Auswählen", "Für die Vorschau denselben Dienst in mindestens zwei Anlässen wählen. Pro Anlass einen Platz auswählen.", "Auswahl löschen"],
@@ -307,10 +329,32 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner, 
       <label><input type="checkbox" checked={categoryTotals} onChange={e => {
         setByEvent(false); setEventTotals(false); setCategoryTotals(e.target.checked); setExpanded(new Set()); setChoices(new Map());
       }} /> {categoryLabel}</label>
-      {byEvent && <label>{status}<select value={filter} onChange={e => { setFilter(e.target.value); setChoices(new Map()); }}>
+      {byEvent && <label>{status}<select value={filter} onChange={e => { setFilter(e.target.value); changeRoles(null); }}>
         <option value="gaps">{columns[8]}</option>
         {[...statuses].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>}
+      {byEvent && (teams.size > 0 || roleFilter !== null) && <details className="coverage-role-filter">
+        <summary>{filterLabel} ({details.length}/{matching.length})</summary>
+        <button type="button" className="button button-secondary" disabled={!roleFilter}
+          onClick={() => changeRoles(null)}>{resetRoles}</button>
+        {matrix.categories.map(category => {
+          const roles = teams.get(category.key);
+          if (!roles) return null;
+          return <fieldset key={category.key}>
+            <legend data-no-translate>{category.name}</legend>
+            <button className="button button-secondary" type="button"
+              onClick={() => changeRoles(new Set([...(roleFilter ?? []), ...roles.keys()]))}>{allInTeam}</button>
+            {[...roles].map(([key, role]) => <label key={key}>
+              <input type="checkbox" checked={roleFilter?.has(key) ?? false} onChange={event => {
+                const next = new Set(roleFilter);
+                if (event.target.checked) next.add(key);
+                else next.delete(key);
+                changeRoles(next);
+              }} /> <bdi data-no-translate>{role.name}</bdi> ({role.count})
+            </label>)}
+          </fieldset>;
+        })}
+      </details>}
       <button type="button" className="button button-secondary" disabled={!report.length} onClick={() => exportCsv()}>{byEvent ? exportDetails : download}</button>
       <button type="button" className="button button-secondary" disabled={!report.length} onClick={() => printReport()}>{byEvent ? printDetails : print}</button>
     </div>
