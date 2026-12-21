@@ -387,10 +387,34 @@ async function check() {
     eventDate: new Date(Date.UTC(2028, 0, i + 1)).toISOString().slice(0, 10) })).reverse();
   root.render(<MultiEventStaffing key="batches" qualifications={[]} schedule={series} markedEvents={series}
     eventIds={series.map(item => item.id)} roles={[{ id: "audio", name: "Audio" }]}
-    groups={[]} contacts={[]} departmentId="site" csrfToken="test" t={key => key} />);
+    groups={[]} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example" }]} departmentId="site" csrfToken="test" t={key => key} />);
   const planner = await until(() => !expiry.isConnected && document.querySelector(".event-multi-staffing"));
   planner.querySelector("summary").click();
   (await until(() => planner.querySelector(".event-staffing-dates summary"))).click();
+  const batchRequests = [];
+  window.fetch = async (url, options) => {
+    const input = JSON.parse(options.body);
+    batchRequests.push({ url, ...input });
+    return Response.json({ revision: "batch", readyCount: input.eventIds.length, rows: input.eventIds.map(eventId => ({
+      ...series.find(item => item.id === eventId), eventId, positionIndex: 2, status: "ready",
+      positions: [{ positionIndex: 2, name: "Audio", occupied: false }],
+    })) });
+  };
+  for (const value of ["audio", "lee"]) {
+    const select = await until(() => planner.querySelector('option[value="' + value + '"]')?.closest("select"));
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await delay(10);
+  }
+  const previewBatch = async expected => {
+    if (planner.querySelector("tbody")) throw Error("Old preview still visible");
+    planner.querySelector("form").requestSubmit();
+    await until(() => planner.querySelectorAll("tbody tr").length === expected.length);
+    const request = batchRequests.at(-1);
+    if (!request.url.endsWith("/staffing-bulk/preview") || request.contactId !== "lee" ||
+        request.eventIds.length !== expected.length || expected.some(id => !request.eventIds.includes(id)))
+      throw Error("Batch preview included unexpected dates");
+  };
   const boxes = () => [...planner.querySelectorAll("[data-staffing-date]")];
   boxes()[1].click();
   await until(() => !boxes()[1].checked);
@@ -398,12 +422,20 @@ async function check() {
   parts()[0].click();
   await until(() => boxes().filter(item => item.checked).length === 40);
   if (boxes()[1].checked || boxes()[41].checked || !boxes()[40].checked) throw Error("Incorrect first batch");
+  await previewBatch(series.slice(1).filter(item => item.id !== "series-1").map(item => item.id));
   parts()[1].click();
   await until(() => boxes().filter(item => item.checked).length === 1);
   if (!boxes()[41].checked) throw Error("Lost final date");
+  const omitted = planner.querySelector(".staffing-excluded-dates");
+  if (!omitted || omitted.open || !omitted.querySelector("summary").textContent.includes("(41)"))
+    throw Error("Long exclusion list obscures batch review");
+  omitted.querySelector("summary").click();
+  if (omitted.querySelectorAll("li button").length !== 41) throw Error("Missing individual restore controls");
+  await previewBatch(["series-41"]);
   parts()[2].click();
   await until(() => boxes().filter(item => item.checked).length === 41);
-  if (boxes()[1].checked) throw Error("Restored an excluded date");
+  if (boxes()[1].checked || planner.querySelector("tbody") || batchRequests.length !== 2 ||
+      !planner.querySelector('button[type="submit"]').disabled) throw Error("Invalid restored batch selection");
   document.body.textContent = "PASS marked availability";
 }
 check().catch(error => { document.body.textContent = String(error).slice(0, 360); });

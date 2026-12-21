@@ -788,8 +788,8 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
         <button className="button button-secondary" type="submit" disabled={!canReview || Boolean(busy)}>{translate("events.multiStaffPreview")}</button>
       </form>
       {error && <p role="alert" className="user-access-feedback user-access-feedback-error">{error}</p>}
-      {excluded.length > 0 && <section>
-        <strong>{excludedLabel} ({excluded.length})</strong>
+      {excluded.length > 0 && <details className="staffing-excluded-dates" open={excluded.length <= 10}>
+        <summary>{excludedLabel} ({excluded.length})</summary>
         <ul>{excluded.map(row => <li key={row.eventId}>
           <span data-no-translate>{row.title} · {eventDetails(row)}</span>{" "}
           <button className="button button-quiet" type="button" disabled={Boolean(busy)}
@@ -798,7 +798,7 @@ export function MultiEventStaffing({ qualifications = [], schedule, onOpenSlot, 
               setExcluded(current => current.filter(item => item.eventId !== row.eventId));
             }}>{restore}</button>
         </li>)}</ul>
-      </section>}
+      </details>}
       {review && <>
         {review.key === key && !filteredReview && <ProjectedWorkload schedule={schedule} rows={previewRows} contactId={contactId} />}
         {review.key === key && canReview && !filteredReview && replacements.length > 0 &&
