@@ -64,7 +64,7 @@ export function registerCalendarBookingDecisions(app: FastifyInstance, context: 
            JOIN church_calendar_resource_links link ON link.resource_booking_id=booking.id
            JOIN bookable_resources resource ON resource.id=booking.resource_id AND resource.department_id=booking.department_id
           WHERE booking.id=$1 AND booking.department_id=$2 AND link.appointment_id=$3 AND link.occurrence_start=$4::timestamp
-            AND NOT booking.is_intake_request
+            AND NOT booking.is_intake_request AND booking.source_system IS NULL
             AND NOT EXISTS (SELECT 1 FROM church_calendar_resource_links other WHERE other.resource_booking_id=booking.id
               AND (other.appointment_id<>link.appointment_id OR other.occurrence_start IS DISTINCT FROM link.occurrence_start))
           FOR SHARE OF resource`, [bookingId, departmentId, id, original],

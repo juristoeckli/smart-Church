@@ -649,6 +649,9 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
     ...row,
     requester_actor_id: row.requester_actor_id ?? row.requested_by ?? null,
     requester_actor_name: row.requester_actor_name ?? null,
+    source_system: row.source_system ?? null,
+    source_instance_url: row.source_instance_url ?? null,
+    source_id: row.source_id ?? null,
   }));
   return { ...snapshot, tables, ...(confidentiality ? { confidentiality } : {}), ...(privacyConsent ? { privacyConsent } : {}), ...(guardianSupport ? { guardianSupport } : {}) };
 }

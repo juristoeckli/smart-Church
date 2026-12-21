@@ -47,6 +47,8 @@ async function waitFor(find) {
   }
   throw Error("Control missing " + find + " " + document.body.innerText.slice(-200));
 }
+const listView = await waitFor(() => [...document.querySelectorAll("button")].find(button => button.textContent === "List"));
+listView.click();
 let roleSelect = await waitFor(() => document.querySelector('option[value="Audio"]')?.parentElement);
 const toolbar = document.querySelector('.event-toolbar');
 const filters = roleSelect.closest('details');

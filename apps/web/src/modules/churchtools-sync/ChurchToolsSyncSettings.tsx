@@ -206,8 +206,9 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false, onO
 
   async function runSync() {
     setStaffingResult(undefined);
-    const result = await request<{ staffing?: StaffingSyncSummary }>("/api/modules/sync/churchtools/run", "POST");
+    const result = await request<{ staffing?: StaffingSyncSummary; bookings?: number }>("/api/modules/sync/churchtools/run", "POST");
     if (currentDepartment.current === departmentId && result.staffing) setStaffingResult({ departmentId, summary: result.staffing });
+    return result.bookings;
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -224,15 +225,15 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false, onO
         setFeedback(statusLabels.pausedSaved);
         return;
       }
-      await runSync();
-      setFeedback(t("ChurchTools connection saved and the first sync is complete.")); await load();
+      const bookings = await runSync();
+      setFeedback(t("ChurchTools connection saved and the first sync is complete.") + (bookings === undefined ? "" : ` · ${t("Resource bookings")}: ${bookings}`)); await load();
     } catch (reason) { setError(reason instanceof Error ? t(reason.message) : t("Could not save ChurchTools settings.")); await load(); }
     finally { setBusy(false); setChangingConnection(current => current === departmentId ? undefined : current); }
   }
 
   async function syncNow() {
     setBusy(true); setFeedback(""); setError("");
-    try { await runSync(); setFeedback(t("ChurchTools data synced.")); await load(); }
+    try { const bookings = await runSync(); setFeedback(t("ChurchTools data synced.") + (bookings === undefined ? "" : ` · ${t("Resource bookings")}: ${bookings}`)); await load(); }
     catch (reason) { setError(reason instanceof Error ? t(reason.message) : t("Sync failed.")); await load(); }
     finally { setBusy(false); }
   }

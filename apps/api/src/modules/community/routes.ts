@@ -52,7 +52,7 @@ type BookableResourceRow = {
 
 type BookingRow = {
   id: string; resource_id: string; resource_name: string; requested_by: string | null; requester_name: string;
-  purpose: string; starts_at: Date | string; ends_at: Date | string; status: ResourceBooking["status"]; is_intake_request?: boolean; created_at: Date | string;
+  purpose: string; starts_at: Date | string; ends_at: Date | string; status: ResourceBooking["status"]; is_intake_request?: boolean; source_system?: string | null; created_at: Date | string;
 };
 
 function mapGroup(row: { id: string; name: string; description: string; group_type?: string | null; group_type_id?: string | null; group_type_name?: string | null; tag_ids?: string[]; category_id?: string | null; target_group_id?: string | null; age_group_ids?: string[]; status?: GroupLifecycleStatus; starts_on?: string | Date | null; ends_on?: string | Date | null; member_count: number; member_ids: string[]; member_details?: ChurchGroup["memberDetails"]; created_at: Date | string; source_system?: string | null; public_signup_enabled?: boolean; public_signup_token?: string | null }): ChurchGroup {
@@ -79,7 +79,7 @@ function mapBookableResource(row: BookableResourceRow): BookableResource & { cal
 }
 
 function mapBooking(row: BookingRow): ResourceBooking {
-  return { id: row.id, resourceId: row.resource_id, resourceName: row.resource_name, requestedBy: row.requested_by, requesterName: row.requester_name, purpose: row.purpose, startsAt: new Date(row.starts_at).toISOString(), endsAt: new Date(row.ends_at).toISOString(), status: row.status, isIntakeRequest: row.is_intake_request === true, createdAt: new Date(row.created_at).toISOString() };
+  return { id: row.id, resourceId: row.resource_id, resourceName: row.resource_name, requestedBy: row.requested_by, requesterName: row.requester_name, purpose: row.purpose, startsAt: new Date(row.starts_at).toISOString(), endsAt: new Date(row.ends_at).toISOString(), status: row.status, isIntakeRequest: row.is_intake_request === true, importedFrom: row.source_system === "churchtools" ? "churchtools" : undefined, createdAt: new Date(row.created_at).toISOString() };
 }
 
 function startWebsiteGroupsWorker(app: FastifyInstance, context: ModuleServerContext) {
@@ -1474,7 +1474,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
       if (!departmentId) return reply;
       const result = await pool!.query<BookingRow>(
         `SELECT b.id, b.resource_id, r.name AS resource_name, b.requested_by, COALESCE(u.display_name,b.requester_actor_name,'Unknown requester') AS requester_name,
-                b.purpose, b.starts_at, b.ends_at, b.status, b.is_intake_request, b.created_at
+                b.purpose, b.starts_at, b.ends_at, b.status, b.is_intake_request, b.source_system, b.created_at
            FROM resource_bookings b JOIN bookable_resources r ON r.id=b.resource_id LEFT JOIN app_users u ON u.id=b.requested_by
           WHERE b.department_id=$1 AND b.ends_at > now() - interval '30 days' AND b.starts_at < now() + interval '6 months'
             AND (b.requested_by=$2 OR can_view_bookable_resource(r.department_id,r.visibility_group_id,$2,$3))
@@ -1553,9 +1553,10 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
       const client = await pool!.connect();
       try {
         await client.query("BEGIN");
-        const existing = await client.query("SELECT resource_id, requested_by, status, is_intake_request FROM resource_bookings WHERE id=$1 AND department_id=$2 FOR UPDATE", [request.params.id, departmentId]);
+        const existing = await client.query("SELECT resource_id, requested_by, status, is_intake_request, source_system FROM resource_bookings WHERE id=$1 AND department_id=$2 FOR UPDATE", [request.params.id, departmentId]);
         const booking = existing.rows[0];
         if (!booking) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "Booking not found." }); }
+        if (booking.source_system === "churchtools") { await client.query("ROLLBACK"); return reply.code(403).send({ error: "This booking is managed by ChurchTools. Edit it there and sync again." }); }
         if (request.body.status === "cancelled") {
           if (!isAdmin && booking.requested_by !== request.authenticatedUser!.id) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "You can only cancel your own booking." }); }
           if (booking.status === "cancelled" || booking.status === "declined") { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This booking is already closed." }); }

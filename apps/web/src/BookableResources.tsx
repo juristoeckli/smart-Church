@@ -5,6 +5,7 @@ import { formatUserDate } from "./date-format";
 import { getActiveLanguage } from "./i18n";
 import { moduleTranslation } from "./module-registry";
 import { translationsForModule } from "./modules/translations";
+import { subscribeRealtime } from "./realtime";
 
 type Resource = BookableResource & { calendarRequired?: boolean; canRequestBooking?: boolean };
 type Draft = { name: string; category: BookableResource["category"]; description: string; location: string; capacity: string; requiresApproval: boolean; active: boolean };
@@ -16,6 +17,7 @@ function displayDate(value: string) { return formatUserDate(value, true); }
 export function BookableResources({ departmentId, userId, canManage, navigationTarget, onNavigationHandled }: { departmentId: string; userId: string; canManage: boolean; navigationTarget?: { id: string; requestId: number } | null; onNavigationHandled?: (requestId: number) => void }) {
   const language = getActiveLanguage();
   const t = (key: string) => moduleTranslation(resourceTranslations, language, key, key);
+  const importedBookingLabel = { en: "ChurchTools · read-only", de: "ChurchTools · schreibgeschützt", fr: "ChurchTools · lecture seule", it: "ChurchTools · sola lettura" }[language];
   const [resources, setResources] = useState<Resource[]>([]);
   const [bookings, setBookings] = useState<ResourceBooking[]>([]);
   const [selectedId, setSelectedId] = useState("");
@@ -40,12 +42,22 @@ export function BookableResources({ departmentId, userId, canManage, navigationT
       const data = await Promise.all(responses.map((response) => response.json()));
       if (!responses[0].ok || !Array.isArray(data[0])) throw new Error(data[0].error ?? t("Could not load resources."));
       if (!responses[1].ok || !Array.isArray(data[1])) throw new Error(data[1].error ?? t("Could not load bookings."));
+      if (signal?.aborted) return;
       setResources(data[0] as Resource[]); setBookings(data[1] as ResourceBooking[]);
       setSelectedId((current) => data[0].some((item: BookableResource) => item.id === current) ? current : data[0].find((item: BookableResource) => item.active)?.id ?? data[0][0]?.id ?? "");
     } catch (reason) { if (!signal?.aborted) setError(t(reason instanceof Error ? reason.message : "Could not load resources.")); }
     finally { if (!signal?.aborted) setLoading(false); }
   }
-  useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort(); }, [departmentId]);
+  useEffect(() => {
+    let controller = new AbortController();
+    void load(controller.signal);
+    const unsubscribe = subscribeRealtime("core:resources:changed", () => {
+      controller.abort();
+      controller = new AbortController();
+      void load(controller.signal);
+    });
+    return () => { controller.abort(); unsubscribe(); };
+  }, [departmentId]);
   useEffect(() => {
     setDraft(selected ? { name: selected.name, category: selected.category, description: selected.description, location: selected.location, capacity: selected.capacity ? String(selected.capacity) : "", requiresApproval: selected.requiresApproval, active: selected.active } : emptyDraft);
   }, [selectedId, selected?.name, selected?.category, selected?.description, selected?.location, selected?.capacity, selected?.requiresApproval, selected?.active]);
@@ -92,6 +104,7 @@ export function BookableResources({ departmentId, userId, canManage, navigationT
   }
 
   async function changeBooking(booking: ResourceBooking, status: "approved" | "declined" | "cancelled") {
+    if (booking.importedFrom) return;
     setError("");
     try {
       const response = await fetch("/api/resource-bookings/" + booking.id + "/status", { method: "PUT", headers: { "content-type": "application/json", "x-department-id": departmentId }, body: JSON.stringify({ status }) });
@@ -148,7 +161,7 @@ export function BookableResources({ departmentId, userId, canManage, navigationT
             </article>
           )}</div>
         </section>}
-        {selected && <section className="directory-card"><div className="directory-heading"><div><h2>{t("Bookings")}</h2><p>{t("Requests and reservations for")} {selected.name}.</p></div></div>{selectedBookings.length ? <div className="community-booking-list">{selectedBookings.map((booking) => <article className="community-booking-row" data-booking-id={booking.id} data-focused={focusedBookingId === booking.id || undefined} key={booking.id}><span className="community-resource-icon"><Clock3 size={17} /></span><div className="community-resource-title"><strong>{booking.purpose}</strong><small>{displayDate(booking.startsAt)}–{displayDate(booking.endsAt)} · {booking.requesterName}</small><span className={"community-booking-status status-" + booking.status}>{t(booking.status === "requested" ? booking.isIntakeRequest ? "Awaiting assignment" : "Requested" : booking.status === "approved" ? "Approved" : booking.status === "declined" ? "Declined" : "Cancelled")}</span></div>{canManage && booking.status === "requested" && <>{!booking.isIntakeRequest && <button className="community-row-action" aria-label={t("Approve booking")} title={t("Approve")} type="button" onClick={() => void changeBooking(booking, "approved")}><Check size={16} /></button>}<button className="community-row-action community-row-delete" aria-label={t("Decline booking")} title={t("Decline")} type="button" onClick={() => void changeBooking(booking, "declined")}><Trash2 size={15} /></button></>}{(canManage || booking.requestedBy === userId) && <button className="community-row-action" aria-label={t("Cancel booking")} title={t("Cancel")} type="button" onClick={() => void changeBooking(booking, "cancelled")}>×</button>}</article>)}</div> : <p className="community-empty">{t("No upcoming bookings.")}</p>}</section>}
+        {selected && <section className="directory-card"><div className="directory-heading"><div><h2>{t("Bookings")}</h2><p>{t("Requests and reservations for")} {selected.name}.</p></div></div>{selectedBookings.length ? <div className="community-booking-list">{selectedBookings.map((booking) => <article className="community-booking-row" data-booking-id={booking.id} data-focused={focusedBookingId === booking.id || undefined} key={booking.id}><span className="community-resource-icon"><Clock3 size={17} /></span><div className="community-resource-title"><strong>{booking.purpose}</strong><small>{displayDate(booking.startsAt)}–{displayDate(booking.endsAt)} · {booking.importedFrom ? importedBookingLabel : booking.requesterName}</small><span className={"community-booking-status status-" + booking.status}>{t(booking.status === "requested" ? booking.isIntakeRequest ? "Awaiting assignment" : "Requested" : booking.status === "approved" ? "Approved" : booking.status === "declined" ? "Declined" : "Cancelled")}</span></div>{!booking.importedFrom && canManage && booking.status === "requested" && <>{!booking.isIntakeRequest && <button className="community-row-action" aria-label={t("Approve booking")} title={t("Approve")} type="button" onClick={() => void changeBooking(booking, "approved")}><Check size={16} /></button>}<button className="community-row-action community-row-delete" aria-label={t("Decline booking")} title={t("Decline")} type="button" onClick={() => void changeBooking(booking, "declined")}><Trash2 size={15} /></button></>}{!booking.importedFrom && (canManage || booking.requestedBy === userId) && <button className="community-row-action" aria-label={t("Cancel booking")} title={t("Cancel")} type="button" onClick={() => void changeBooking(booking, "cancelled")}>×</button>}</article>)}</div> : <p className="community-empty">{t("No upcoming bookings.")}</p>}</section>}
       </div>
     </section>
     <footer className="page-footer"><span>{t("Shared spaces and tools, coordinated in one place.")}</span><span>© 2026 Smart Church</span></footer>
