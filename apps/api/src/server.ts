@@ -103,6 +103,7 @@ import { recordDutySwapNotice } from "./modules/notifications/duty-swap-notices.
 import { queuePeerDutyDecline } from "./modules/notifications/peer-duty-decline-email.js";
 import { eventStaffMailOrigin } from "./modules/notifications/event-staff-mail.js";
 import { RealtimeHub, websocketRequestProtocol } from "./realtime.js";
+import { registerMaintenanceSignal } from "./maintenance-signal.js";
 import { registerAccountSetupInvitations } from "./account-setup-invitations.js";
 import { canReadPrivateContactDetails, hasLocationPermission, readLocationGrant, registerLocationAccessPreview } from "./location-grants.js";
 import { followRuntimeLogFile, recentRuntimeLogs, recordRuntimeLog, registerRuntimeWorker, restartRuntimeWorker, runtimeWorkerDiagnostics, type RuntimeLogLevel } from "./runtime-diagnostics.js";
@@ -628,14 +629,9 @@ const realtime = new RealtimeHub(
   { revalidate: true },
 );
 
-function internalMaintenanceSignalRequest(request: FastifyRequest) {
-  const address = request.raw.socket.remoteAddress;
-  const loopback = address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
-  return loopback && request.method === "POST" && request.url === "/api/internal/maintenance/starting";
-}
+registerMaintenanceSignal(app, () => realtime.publishAll("system:maintenance", { phase: "starting" }));
 
 app.addHook("onRequest", async (request, reply) => {
-  if (internalMaintenanceSignalRequest(request)) return;
   const domainContext = { pool: pool ?? null, ready: () => databaseReady && isServerModuleEnabled("website-pages") };
   if (await serveWebsiteDomainTlsAsk(request, reply, domainContext, trustedProxyAddresses)) return;
   const domainDispatch = await routeWebsiteDomainRequest(request, reply, domainContext);
@@ -1778,12 +1774,6 @@ app.get("/api/health", async () => ({
   status: databaseReady ? "ok" : "database_unavailable",
   services: { api: "ok", database: databaseReady ? "ok" : "unavailable" },
 }));
-
-app.post("/api/internal/maintenance/starting", async (request, reply) => {
-  if (!internalMaintenanceSignalRequest(request)) return reply.code(404).send({ error: "Not found." });
-  realtime.publishAll("system:maintenance", { phase: "starting" });
-  return { notified: true };
-});
 
 app.get("/api/public/http-access", async (_request, reply) => {
   reply.header("Cache-Control", "no-store");
