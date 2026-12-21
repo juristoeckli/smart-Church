@@ -1,3 +1,4 @@
+import { downloadServiceCsv } from "./service-exports";
 import { AgendaTeamPicker, AgendaTeamPreference, unavailableTeam } from "./AgendaTeamPreference";
 import { teamSelection, noteChoices, viewLabels, type NoteView } from "./agenda-note-view";
 import { downloadAgendaView, downloadAgendaViewPdf, printAgendaView } from "./print-agenda-view";
@@ -298,18 +299,23 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     }
   }
 
+  const checklist: {row: AgendaRow; team: string; source: "Smart-Church" | "ChurchTools"}[] = [];
   const importedGaps = new Map<string, number>();
   let eligibleRows = 0;
   for (const [index, row] of rows.entries()) {
     const id = row.itemId;
     if (!id || row.restricted || row.isHeading || (filtered && !visible.has(index))) continue;
     eligibleRows++;
-    for (const {key} of local) {
-      if (!notes.has(noteKey(id, key))) gapsToFill.push({itemId: id, key});
+    for (const {key, label} of local) {
+      if (notes.has(noteKey(id, key))) continue;
+      gapsToFill.push({itemId: id, key});
+      checklist.push({row, team: label, source: "Smart-Church"});
     }
     for (const label of imported) {
-      if (!importedCells.get(noteKey(id, label))?.some(value => value.trim()))
+      if (!importedCells.get(noteKey(id, label))?.some(value => value.trim())) {
         importedGaps.set(label, (importedGaps.get(label) ?? 0) + 1);
+        checklist.push({row, team: label, source: "ChurchTools"});
+      }
     }
   }
   const firstGap = advance?.team ? gapsToFill.find(gap => gap.key === advance.team) : gapsToFill[0];
@@ -491,6 +497,15 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
         {imported.map(label => <li key={"import:" + label}>
           <bdi data-no-translate>{label}</bdi> · ChurchTools · {importedGaps.get(label) ?? 0}/{eligibleRows}
         </li>)}</ul>
+        {checklist.length > 0 && <button type="button" className="button button-secondary"
+          disabled={managingColumns || draftChanged}
+          onClick={() => downloadServiceCsv("missing-team-notes.csv", [
+            [t("Event"), t("Time"), t("Item"), t("Team"), t("Source")],
+            ...checklist.map(({row, team, source}) => [title, row.time, row.title, team, source])
+          ])}>
+          {{en: "Export missing notes (CSV)", de: "Fehlende Notizen exportieren (CSV)",
+            fr: "Exporter les notes manquantes (CSV)", it: "Esporta note mancanti (CSV)"}[getActiveLanguage()]}
+        </button>}
       </details>}
       {canManage && firstGap && <button type="button" className="button button-secondary"
         disabled={managingColumns || draftChanged || loading || missing || Boolean(error)}

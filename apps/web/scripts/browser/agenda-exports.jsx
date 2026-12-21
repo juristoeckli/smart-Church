@@ -660,6 +660,11 @@ async function check() {
     if (teamsWithGaps.length !== 2 || !teamsWithGaps[0].textContent.includes("Audio · 1/2") ||
         !teamsWithGaps[1].textContent.includes("ChurchTools · 1/2") || teamsWithGaps[1].querySelector("button"))
       throw Error("Incorrect filtered team coverage " + coverage.textContent);
+    button("Export missing notes (CSV)").click();
+    const checklist = (await blob.text()).split("\r\n");
+    if (checklist.length !== 3 || !checklist[1].endsWith('"Solo","Audio","ChurchTools"') ||
+        !checklist[2].endsWith('"Finale","Audio","Smart-Church"') ||
+        /Intro|Local mic|Imported mic|Hidden/.test(checklist.join(""))) throw Error("Wrong gap checklist " + checklist);
     teamsWithGaps[0].querySelector("button").click();
     const editor = await waitFor(()=>document.querySelector(".event-agenda-cell-editor textarea"));
     if (!editor.getAttribute("aria-label").includes("Finale") || editor.value || document.activeElement !== editor)
