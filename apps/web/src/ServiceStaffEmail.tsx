@@ -232,6 +232,9 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     return [id, [...duties.get(id)!.keys()].filter(key => !chosen || chosen.includes(key))] as const;
   }));
   // Compare only dates still in the draft. Unchecking an event is intentional.
+  const dateKey = (contactId: string, eventId: string) => JSON.stringify([contactId, eventId]);
+  const [reviewDatesByPerson, setReviewDatesByPerson] = useState(new Set<string>());
+  const reviewNodes = useRef(new Map<string, HTMLLIElement>());
   const previousDates = useRef(new Map<string, string[]>());
   const previousAvailable = useRef(new Map<string, Set<string>>());
   const previousScope = useRef({ events: new Set<string>(), reminder: Boolean(reminder), limitToRoster });
@@ -262,7 +265,12 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
       return next;
     });
     if (changed.length) setRemovedDates(true);
-    if (preserved.size) setAddedDates(true);
+    if (preserved.size) {
+      const added = [...preserved].flatMap(([id, kept]) => eventChoices.get(id)!
+        .filter(date => !kept.includes(date)).map(date => dateKey(id, date)));
+      setReviewDatesByPerson(current => new Set([...current, ...added]));
+      setAddedDates(true);
+    }
     setPreview(undefined);
   });
   const narrowerDates = shown.some(person => matchingDates.get(person.id)!.size < duties.get(person.id)!.size);
@@ -283,7 +291,6 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   }
   const needsDate = personIds.some(id => !eventChoices.get(id)?.length);
   const pendingByDate = new Map<string, typeof assignments>();
-  const dateKey = (contactId: string, eventId: string) => JSON.stringify([contactId, eventId]);
   if (scopedDuties) for (const slot of assignments) {
     const key = dateKey(slot.contactId, slot.event.id);
     const entries = pendingByDate.get(key) ?? [];
@@ -296,7 +303,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   useLayoutEffect(() => {
     const current = new Map<string, Map<string, string>>();
     const added: string[] = [];
-    let changed = false;
+    const changed = new Set<string>();
     if (scopedDuties && !reminder) for (const [id, dates] of eventChoices) {
       for (const date of dates) {
         const key = dateKey(id, date);
@@ -306,14 +313,15 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
           const identity = slotKey(slot.event, slot.index);
           slots.set(identity, slot.response);
           if (prior && !prior.has(identity)) added.push(identity);
-          if (prior && prior.get(identity) !== slot.response) changed = true;
+          if (prior && prior.get(identity) !== slot.response) changed.add(key);
         }
-        if (prior && prior.size !== slots.size) changed = true;
+        if (prior && prior.size !== slots.size) changed.add(key);
         current.set(key, slots);
       }
     }
     previousDuties.current = current;
-    if (!changed) return;
+    if (!changed.size) return;
+    setReviewDatesByPerson(previous => new Set([...previous, ...changed]));
     if (added.length) setExcludedSlots(previous => new Set([...previous, ...added]));
     setChangedDuties(true);
     setPreview(undefined);
@@ -925,7 +933,11 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
                 const label = eventLabel(selectedEvents.find(candidate => candidate.id === eventId)!);
                 const slots = pendingByDate.get(dateKey(id, eventId));
                 const showSlots = slots && (slots.length > 1 || !slots.every(included));
-                return <li key={eventId}><label>
+                return <li key={eventId} tabIndex={-1} ref={node => {
+                  const key = dateKey(id, eventId);
+                  if (node) reviewNodes.current.set(key, node);
+                  else reviewNodes.current.delete(key);
+                }}><label>
                   {(duties.get(id)!.size > 1 || dateChoices.has(id)) && <input type="checkbox"
                     aria-label={name + " · " + label} checked={dates.includes(eventId)}
                     onChange={change => {
@@ -1008,6 +1020,19 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
           fr: "Les services ou réponses ont changé. Vérifiez la sélection. Les postes nouveaux ou déplacés sont décochés.",
           it: "Incarichi o risposte modificati. Controlla la selezione. I posti nuovi o spostati sono deselezionati."
         }[getActiveLanguage()]}</p>}
+        {reviewDatesByPerson.size > 0 && <div className="staff-email-changed-dates">
+          {personIds.flatMap(id => selectedEvents.map(item => {
+            const key = dateKey(id, item.id);
+            if (!reviewDatesByPerson.has(key) || !duties.get(id)?.has(item.id)) return null;
+            return <button key={key} type="button" className="button button-quiet" data-no-translate onClick={() => {
+              const target = reviewNodes.current.get(key);
+              const details = target?.closest("details");
+              if (!target || !details) return;
+              details.open = true;
+              (target.querySelector<HTMLInputElement>("input:enabled:not(:checked)") ?? target).focus();
+            }}>{recipientName(id)} · {eventLabel(item)}</button>;
+          }))}
+        </div>}
         {removedDates && <p>{({
           en: "Some volunteers are no longer assigned on selected dates. Review their remaining dates.",
           de: "Einige Freiwillige sind an ausgewählten Terminen nicht mehr eingeteilt. Prüfe ihre übrigen Termine.",
@@ -1027,7 +1052,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
           it: "Gli incarichi sono cambiati. I destinatari senza incarico sono stati rimossi. Verifica la selezione."
         })[getActiveLanguage()]} ({removedRecipients.size})</p>}
         <button type="button" className="button button-secondary" disabled={busy}
-          onClick={() => { setRemovedRecipients(new Set()); setRemovedEvents(new Set()); setRemovedDates(false); setChangedDuties(false); setAddedDates(false); }}>
+          onClick={() => { setRemovedRecipients(new Set()); setRemovedEvents(new Set()); setRemovedDates(false); setChangedDuties(false); setAddedDates(false); setReviewDatesByPerson(new Set()); }}>
           {{en:"Selection reviewed", de:"Auswahl geprüft", fr:"Sélection vérifiée", it:"Selezione verificata"}[getActiveLanguage()]}
         </button>
       </div>}

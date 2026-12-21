@@ -290,6 +290,11 @@ async function check() {
   await refreshDates(events);
   if (firstDuty()?.checked !== false || !button("Selection reviewed") ||
       !document.querySelector('button[type="submit"]').disabled) throw Error("Additional date silently joined the draft");
+  const changedLinks = document.querySelectorAll(".staff-email-changed-dates button");
+  if (changedLinks.length !== 1 || !changedLinks[0].textContent.includes("Lee") || !changedLinks[0].textContent.includes("First"))
+    throw Error("Wrong link for newly assigned date");
+  changedLinks[0].click();
+  if (document.activeElement !== firstDuty() || firstDuty().checked) throw Error("Date review changed the draft or missed the date");
   button("Selection reviewed").click();
   await tick();
   document.querySelector('button[type="submit"]').click();
@@ -461,6 +466,10 @@ async function check() {
   if (!revisedSlot || revisedSlot.checked || !button("Selection reviewed") ||
       !document.querySelector('button[type="submit"]').disabled || button("Queue email"))
     throw Error("Changed role silently expanded the selection");
+  const dutyLink = document.querySelector(".staff-email-changed-dates button");
+  if (!dutyLink?.textContent.includes("Second")) throw Error("Missing link for new duty");
+  dutyLink.click();
+  if (document.activeElement !== revisedSlot || revisedSlot.checked) throw Error("Duty review missed the new position");
   button("Selection reviewed").click();
   await tick();
   document.querySelector('button[type="submit"]').click();
