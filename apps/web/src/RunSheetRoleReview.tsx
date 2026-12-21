@@ -8,6 +8,13 @@ import { scheduledRoleCues } from "./RunSheetStaffing";
 import { getActiveLanguage } from "./i18n";
 import type { OpenRosterCue } from "./StaffingCoverage";
 
+function localVacancyLabel() {
+  return {
+    en: "Event-only position", de: "Position nur für diesen Anlass",
+    fr: "Poste pour cet événement uniquement", it: "Posizione solo per questo evento",
+  }[getActiveLanguage()];
+}
+
 type DraftRole = { key: string; name: string; matches: ServiceStaffingRole[] };
 
 function VacancyBatch({ event, date, roles, onEdit }: {
@@ -23,6 +30,7 @@ function VacancyBatch({ event, date, roles, onEdit }: {
   }[getActiveLanguage()];
   const remaining = Math.max(0, serviceRoleSlotLimit - (event.positions?.length ?? 0));
   const vacancies = roles.flatMap(({ name, matches, key }) => {
+    if (!matches.length && choices.get(key) === "local") return [runSheetVacancy(name)];
     const entry = matches.find(option => option.id === choices.get(key));
     return entry ? [runSheetVacancy(name, entry)] : [];
   });
@@ -43,6 +51,7 @@ function VacancyBatch({ event, date, roles, onEdit }: {
         setChoices(next);
       }}>
         <option value="">{skip}</option>
+        {!row.matches.length && <option value="local">{localVacancyLabel()}</option>}
         {row.matches.map(entry => <option key={entry.id} value={entry.id} data-no-translate>
           {[entry.category, entry.name].filter(Boolean).join(" · ")}
         </option>)}
@@ -125,8 +134,8 @@ export function RunSheetRoleReview({ events, formatDate, onOpenCue, onEdit, cata
   }
   const batches = new Map<ServiceEvent, DraftRole[]>();
   for (const { event, key, name } of visible) {
-    const matches = catalogByName.get(key);
-    if (!matches?.length || event.importedFrom || name.length > 80) continue;
+    const matches = catalogByName.get(key) ?? [];
+    if (!catalogReady || event.importedFrom || name.length > 80) continue;
     const group = batches.get(event) ?? [];
     group.push({ key, name, matches });
     batches.set(event, group);
@@ -160,10 +169,11 @@ export function RunSheetRoleReview({ events, formatDate, onOpenCue, onEdit, cata
         onClick={() => onOpenCue(event, { label: cue.label, agendaItemId: cue.agendaItemId, role: name })}>{cue.label}</button></div>)}
       {event.importedFrom ? <small>{imported}</small> :
         <button type="button" className="button button-secondary" onClick={() => onEdit(event)}>{edit}</button>}
-      {!event.importedFrom && (event.positions?.length ?? 0) < serviceRoleSlotLimit && name.length <= 80 &&
-        catalogByName.get(key)?.map(entry => <button type="button" className="button button-secondary vacancy-draft" key={entry.id}
+      {!event.importedFrom && (event.positions?.length ?? 0) < serviceRoleSlotLimit && name.length <= 80 && catalogReady &&
+        (catalogByName.get(key) ?? [undefined]).map(entry => <button type="button" className="button button-secondary vacancy-draft" key={entry?.id ?? key}
           onClick={() => onEdit(event, [...(event.positions ?? []), runSheetVacancy(name, entry)])}>
-          {draftLabel} · <bdi data-no-translate>{[entry.category, entry.name].filter(Boolean).join(" · ")}</bdi>
+          {draftLabel} · {!entry && <>{localVacancyLabel()} · </>}
+          <bdi data-no-translate>{entry ? [entry.category, entry.name].filter(Boolean).join(" · ") : name}</bdi>
         </button>)}
     </li>)}</ul>
   </details>;

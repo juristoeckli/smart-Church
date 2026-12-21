@@ -661,6 +661,33 @@ async function check() {
   await pause();
   if (!batchPanel().querySelector(".button-primary").disabled || !(await selectBatch()).disabled)
     throw Error("Stale or oversized vacancy draft");
+  const localPlan = [{title:"Intro", position:"Audio", responsiblePositions:["Stage"]}, {title:"Closing", position:"stage"}];
+  const localReview = catalog => root.render(<RunSheetRoleReview key="local" catalog={catalog}
+    events={[{ ...early, positions:[], timePlan:localPlan }, { ...imported, positions:[], timePlan:localPlan }]}
+    formatDate={date=>date} onOpenCue={()=>{}} onEdit={(event, positions)=>{ edited = event.id; draftPositions = positions; }} />);
+  localReview(batchCatalog);
+  await pause();
+  const localButtons = [...document.querySelectorAll(".vacancy-draft")].filter(b => b.textContent.includes("Event-only position"));
+  if (localButtons.length !== 1 || !localButtons[0].textContent.includes("Stage")) throw Error("Incorrect local vacancy options");
+  localButtons[0].click();
+  if (edited !== early.id || JSON.stringify(draftPositions) !== '[{"name":"Stage"}]') throw Error("Unexpected local draft");
+  const localPanel = batchPanel();
+  localPanel.open = true;
+  localPanel.querySelector("button").click();
+  await pause();
+  const localSelect = localPanel.querySelector('option[value="local"]').closest("select");
+  if (localSelect.value || !localPanel.querySelector(".button-primary").textContent.includes("(1)")) throw Error("Auto-selected local role");
+  localSelect.value = "local";
+  localSelect.dispatchEvent(new Event("change", {bubbles:true}));
+  await pause();
+  localPanel.querySelector(".button-primary").click();
+  if (draftPositions.length !== 2 || draftPositions[0].staffingRoleId !== "sound" ||
+      draftPositions[1].name !== "Stage" || draftPositions[1].staffingRoleId) throw Error("Wrong mixed vacancy batch");
+  for (const state of [{loading:true}, {error:"Offline"}]) {
+    localReview({...batchCatalog, ...state});
+    await pause();
+    if (batchPanel() || document.querySelector(".vacancy-draft")) throw Error("Catalog failure offered draft");
+  }
   document.body.textContent = "PASS roster overlaps";
 }
 check().catch(error => { document.body.textContent = String(error); });

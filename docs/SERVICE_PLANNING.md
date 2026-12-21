@@ -68,7 +68,7 @@ In **Run sheet cues by role**, choose **With visible cues**. Open a timed item t
 
 **Run-sheet roles without a position** lists roles mentioned in the plan that have no matching position, even when the service has no positions yet. An existing vacant position already counts as a match. Filter by source, role and number of active catalog matches to export affected items for follow-up. Choose **Multiple active matches** to find roles that need a team decision.
 
-For local events, use **Review new vacancy** for one catalog match. For several matches, open **Prepare vacancies**, choose **Select unique matches**, then choose the team for any ambiguous names. Review the editor before saving. To verify the workflow without changing the event, cancel the editor. Imported services must be corrected at their source.
+For local events, use **Review new vacancy** for one catalog match. If the catalog has no match, choose **Event-only position** to draft a vacancy without adding a catalog role. This option requires an explicit choice in a batch. For several matches, open **Prepare vacancies**, choose **Select unique matches**, then choose the team for any ambiguous names. Review the editor before saving. To verify the workflow without changing the event, cancel the editor. Imported services must be corrected at their source.
 
 ### Export duty conflicts from the absence calendar
 
