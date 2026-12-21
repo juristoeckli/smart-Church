@@ -335,7 +335,7 @@ async function check() {
     { ...missing, title: "Next", timing: "after-service" }];
   let proposed;
   root.render(<FillSongDurations plan={shared} songs={[shortSong]}
-    onFill={() => { proposed = fillMissingSongDurations(shared, [shortSong]); }} />);
+    onFill={updated => { proposed = updated; }} />);
   await waitFor(() => button("Fill missing song durations (2)"));
   document.querySelector(".song-duration-fill summary").click();
   const previewText = document.querySelector(".song-duration-fill ul").textContent;
@@ -344,6 +344,23 @@ async function check() {
   button("Fill missing song durations").click();
   if (proposed.map(item => item.durationMinutes).join() !== "0,,7,0,3" || shared[2].durationMinutes !== undefined ||
       proposed[0] !== cue || proposed[3] !== cue) throw Error("Shared slot fill changed the wrong entries");
+  const fillBox = () => document.querySelector(".song-duration-fill");
+  fillBox().querySelectorAll("input")[1].click();
+  await waitFor(() => button("Fill missing song durations (1)"));
+  button("Fill missing song durations").click();
+  if (proposed[2].durationMinutes !== 7 || proposed[4] !== shared[4]) throw Error("Unchecked phase changed");
+  button("Clear selection").click();
+  await waitFor(() => button("Fill missing song durations (0)")?.disabled);
+  button("Select all").click();
+  await waitFor(() => button("Fill missing song durations (2)"));
+  const revised = [...shared, {...missing, title: "Added"}];
+  root.render(<FillSongDurations plan={revised} songs={[shortSong]} onFill={updated => { proposed = updated; }} />);
+  await waitFor(() => fillBox().querySelectorAll("input").length === 3);
+  if (fillBox().querySelectorAll("input")[2].checked) throw Error("New slot included automatically");
+  const changedSong = { ...shortSong, arrangements: [{ ...shortSong.arrangements[0], durationSeconds: 181 }] };
+  root.render(<FillSongDurations plan={revised} songs={[changedSong]} onFill={updated => { proposed = updated; }} />);
+  await waitFor(() => button("Fill missing song durations (0)")?.disabled);
+  if (fillBox().querySelector("input:checked")) throw Error("New durations silently accepted");
   for (const extra of [{songRestricted:true}, {arrangementUnavailable:true}, {songId:"unknown"}, {arrangementId:"deleted"}]) {
     if (fillMissingSongDurations([missing, {...cue,...extra}], [shortSong])[0] !== missing)
       throw Error("Incomplete medley received a partial duration");

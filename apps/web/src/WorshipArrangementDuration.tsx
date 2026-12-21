@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { liveSegments, type ServicePlanItem, type WorshipSong } from "@smart-church/contracts";
 import { getActiveLanguage, translate } from "./i18n";
 import { songTimingWarnings } from "./live-run-sheet-schedule";
@@ -108,20 +109,45 @@ export function SongTimingReview({ plan, songs, disabled, onExtend }: {
 export function FillSongDurations({ plan, songs, onFill }: {
   plan: ServicePlanItem[];
   songs: readonly WorshipSong[];
-  onFill: () => void;
+  onFill: (updated: ServicePlanItem[]) => void;
 }) {
+  const [selection, setSelection] = useState<Map<number, { original: ServicePlanItem; minutes?: number }>>();
   const next = fillMissingSongDurations(plan, songs);
   const changes = next.flatMap((item, index) => item !== plan[index] ? [{ item, index }] : []);
+  // After manual selection, never silently add new, moved or recalculated suggestions.
+  const chosen = new Map(changes.flatMap(({ item, index }) => {
+    const prior = selection?.get(index);
+    if (selection && (!prior || prior.original !== plan[index] || prior.minutes !== item.durationMinutes)) return [];
+    return [[index, { original: plan[index], minutes: item.durationMinutes }] as const];
+  }));
+  const [all, none] = {
+    en: ["Select all", "Clear selection"], de: ["Alle auswählen", "Auswahl löschen"],
+    fr: ["Tout sélectionner", "Effacer la sélection"], it: ["Seleziona tutto", "Annulla selezione"],
+  }[getActiveLanguage()];
   return changes.length ? <div className="song-duration-fill">
-    <button type="button" className="button button-secondary" onClick={onFill}>
-      {fillLabels[getActiveLanguage()]} ({changes.length})
+    <button type="button" className="button button-secondary" disabled={!chosen.size}
+      onClick={() => onFill(plan.map((original, index) => chosen.has(index) ? next[index] : original))}>
+      {fillLabels[getActiveLanguage()]} ({chosen.size})
     </button>
     <details>
       <summary>{({ en: "Review proposed durations", de: "Vorgeschlagene Dauern prüfen",
         fr: "Vérifier les durées proposées", it: "Verifica le durate proposte" })[getActiveLanguage()]}</summary>
-      <ul>{changes.map(({ item, index }) => <li key={index}>
+      <div className="form-actions">
+        <button type="button" className="button button-quiet" disabled={chosen.size === changes.length}
+          onClick={() => setSelection(new Map(changes.map(({ index, item }) =>
+            [index, { original: plan[index], minutes: item.durationMinutes }])))}>{all}</button>
+        <button type="button" className="button button-quiet" disabled={!chosen.size}
+          onClick={() => setSelection(new Map())}>{none}</button>
+      </div>
+      <ul>{changes.map(({ item, index }) => <li key={index}><label>
+        <input type="checkbox" checked={chosen.has(index)} onChange={event => {
+          const updated = new Map(chosen);
+          if (event.currentTarget.checked) updated.set(index, { original: plan[index], minutes: item.durationMinutes });
+          else updated.delete(index);
+          setSelection(updated);
+        }} />
         <bdi data-no-translate>#{index + 1} · {item.title}</bdi> · {item.durationMinutes} min
-      </li>)}</ul>
+      </label></li>)}</ul>
     </details>
   </div> : null;
 }

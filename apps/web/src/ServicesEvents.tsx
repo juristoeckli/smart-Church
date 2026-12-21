@@ -86,7 +86,7 @@ import { EventAgendaDelete } from "./EventAgendaDelete";
 import { useSongReviewFilter } from "./useSongReviewFilter";
 import { EventSongUsageReview } from "./EventSongUsageReview";
 import { CalendarRosterSlots, CalendarStaffing, OwnCalendarDuty } from "./OwnCalendarDuty";
-import { SongTimingReview, FillSongDurations, fillMissingSongDurations, servicePlanSongPatch, UseArrangementDuration } from "./WorshipArrangementDuration";
+import { SongTimingReview, FillSongDurations, servicePlanSongPatch, UseArrangementDuration } from "./WorshipArrangementDuration";
 import { ServiceProjectionExports } from "./ServiceProjectionExports";
 import { ownCalendarAbsenceForDate, useOwnCalendarAbsences } from "./own-calendar-absences";
 import { serviceCueLinkUrl, servicePlanLinkUrl, servicePositionLinkUrl, visiblePositionRoleId } from "./service-plan-link";
@@ -3501,7 +3501,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
               onExtend={(index, durationMinutes) => setTimePlan(current => current.map((item, i) =>
                 i === index ? { ...item, durationMinutes } : item))} />
             <FillSongDurations plan={timePlan} songs={worshipSongs}
-              onFill={() => setTimePlan(current => fillMissingSongDurations(current, worshipSongs))} /></>}
+              onFill={updated => setTimePlan(current => current === timePlan ? updated : current)} /></>}
           {!editingEvent?.importedFrom && !editingEvent?.cancelledAt && !editingEvent?.agendaStatus?.locked && timePlan.length > 0 &&
             <FillCueTimes event={{ ...draftClock, isAllDay, timePlan }} apply={times =>
               setTimePlan(current => current.map((item, index) => !item.startTime && times.has(index)
