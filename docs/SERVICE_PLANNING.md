@@ -82,7 +82,7 @@ For local events, use **Review new vacancy** for one catalog match. If the catal
 
 Enable duty conflicts in the team absence calendar. The summary starts with the current page. Choose **Duty conflicts across all pages** to load the full filtered result. Check the scope in the summary heading before exporting.
 
-Select a day or team in the summary to narrow the conflict list. **Export conflicts** and **Print conflicts** include the date, team, duty time, person, role and response. They omit absence reasons. Select **Export and print totals without names** for counts by day, team and role. Two duties for one person in the same group count as one person and two duties. A person serving in several roles appears in each role’s count.
+Select a day, team or role in the summary to narrow the conflict list. Role counts reflect the selected day and team. The same filters apply to anonymous totals. If a role has no conflicts for the new team, choose **All conflict roles** to clear the role filter. **Export conflicts** and **Print conflicts** include the date, team, duty time, person, role and response. They omit absence reasons. Select **Export and print totals without names** for counts by day, team and role. Two duties for one person in the same group count as one person and two duties. A person serving in several roles appears in each role’s count.
 
 ### Check bulk coverage before assigning
 

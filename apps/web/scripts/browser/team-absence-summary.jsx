@@ -123,8 +123,27 @@ async function test(){
   panel().querySelector(".conflict-print").click();
   if (printed.querySelectorAll("tbody tr").length !== 3 || printed.body.textContent.includes("Host") ||
       !printed.body.textContent.includes("Lights")) throw Error("Incorrect conflict print");
+  const conflictRole = panel().querySelector('select[aria-label="All conflict roles"]');
+  if (!conflictRole.querySelector('option[value="host"]').disabled || !conflictRole.textContent.includes("Lights (1)"))
+    throw Error("Role counts ignored team");
+  conflictRole.value = "lights";
+  conflictRole.dispatchEvent(new Event("change", {bubbles:true}));
+  await waitFor(()=>panel().querySelector(".conflict-csv").textContent.includes("(1)"));
+  panel().querySelector(".conflict-csv").click();
+  const onlyLights = await blob.text();
+  if (!onlyLights.includes("Lights") || /Video|Audio|Host/.test(onlyLights)) throw Error("Other duties in role CSV");
+  const anonymous = panel().querySelector('input[type="checkbox"]');
+  anonymous.click();
+  await waitFor(()=>anonymous.checked);
+  panel().querySelector(".conflict-print").click();
+  if (printed.querySelectorAll("tbody tr").length !== 1 || !printed.body.textContent.includes("Lights") ||
+      /Sam|Audio|Video|Host/.test(printed.body.textContent)) throw Error("Incorrect anonymous role print");
+  anonymous.click();
   team.value = "team:";
-  team.dispatchEvent(new Event("change", { bubbles: true }));
+  team.dispatchEvent(new Event("change", {bubbles:true}));
+  await waitFor(()=>panel().querySelector(".conflict-csv").disabled && panel().querySelector(".conflict-print").disabled);
+  conflictRole.value = "";
+  conflictRole.dispatchEvent(new Event("change", {bubbles:true}));
   await waitFor(()=>panel().querySelector(".conflict-csv").textContent.includes("(1)"));
   panel().querySelector(".conflict-csv").click();
   const ungrouped = await blob.text();

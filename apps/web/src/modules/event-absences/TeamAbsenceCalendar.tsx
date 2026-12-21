@@ -48,6 +48,7 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
   }
   const [totals, setTotals] = useState(false);
   const [reportDate, setReportDate] = useState("");
+  const [reportRole, setReportRole] = useState("");
   const [reportTeam, setReportTeam] = useState("");
   const [blocked, setBlocked] = useState(false);
   if (!data.conflicts || data.conflictsTruncated) return null;
@@ -82,7 +83,20 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
   const teamId = (name: string) => "team:" + name.normalize("NFC").toLowerCase();
   const teams = new Map(groups.map(group => [teamId(group.name), group.name || noCategory]));
   const days = new Set(groups.map(group => group.day));
-  const visible = groups.filter(group => (!reportDate || group.day === reportDate) && (!reportTeam || teamId(group.name) === reportTeam));
+  const allRoles = { en: "All conflict roles", de: "Alle Dienste mit Konflikten",
+    fr: "Tous les rôles en conflit", it: "Tutti i ruoli in conflitto" }[getActiveLanguage()];
+  const roleId = (name: string) => name.trim().normalize("NFC").toLowerCase();
+  const matching = groups.filter(group => (!reportDate || group.day === reportDate) && (!reportTeam || teamId(group.name) === reportTeam));
+  const roleOptions = new Map<string, { label: string; count: number }>();
+  for (const group of groups) for (const duty of group.duties) {
+    const id = roleId(duty.role);
+    if (!roleOptions.has(id)) roleOptions.set(id, { label: duty.role, count: 0 });
+  }
+  for (const group of matching) for (const duty of group.duties) roleOptions.get(roleId(duty.role))!.count++;
+  const visible = reportRole ? matching.flatMap(group => {
+    const duties = group.duties.filter(duty => roleId(duty.role) === reportRole);
+    return duties.length ? [{ ...group, duties }] : [];
+  }) : matching;
   const count = visible.reduce((sum, group) => sum + group.duties.length, 0);
   const [totalsLabel, peopleLabel, totalLabel] = {
     en: ["Export and print totals without names", "People", "Duties"],
@@ -96,7 +110,7 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
       ...visible.flatMap(group => {
         const roles = new Map<string, { label: string; people: Set<string>; confirmed: number; total: number }>();
         for (const duty of group.duties) {
-          const key = duty.role.trim().normalize("NFC").toLowerCase();
+          const key = roleId(duty.role);
           const entry = roles.get(key) ?? { label: duty.role, people: new Set<string>(), confirmed: 0, total: 0 };
           entry.people.add(duty.key);
           entry.total++;
@@ -129,6 +143,13 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
       <select aria-label={allTeams} value={reportTeam} onChange={e => { closePicker(); setReportTeam(e.target.value); }}>
         <option value="">{allTeams}</option>
         {[...teams].map(([id, name]) => <option key={id} value={id} data-no-translate>{name}</option>)}
+      </select>
+      <select aria-label={allRoles} value={reportRole} onChange={e => { closePicker(); setReportRole(e.currentTarget.value); }}>
+        <option value="">{allRoles}</option>
+        {reportRole && !roleOptions.has(reportRole) && <option value={reportRole} disabled>— (0)</option>}
+        {[...roleOptions].map(([id, option]) => <option key={id} value={id} disabled={!option.count} data-no-translate>
+          {option.label} ({option.count})
+        </option>)}
       </select>
       <label><input type="checkbox" checked={totals} onChange={e => setTotals(e.target.checked)} /> {totalsLabel}</label>
       <button type="button" className="button button-secondary conflict-csv" disabled={!count} onClick={() => report(false)}>{download} ({count})</button>
