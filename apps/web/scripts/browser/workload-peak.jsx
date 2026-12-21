@@ -87,7 +87,12 @@ const overnight = { ...events[0], id: "night", title: "Night shift", eventDate: 
 history.push(overnight, { ...overnight, id: "edge", title: "Adjacent", endTime: "10:00" },
   { ...overnight, id: "hidden", title: "Hidden shift", positions: [{ name: "Audio", contactId: "Lee", sourceAssigneeName: "Name hidden in ChurchTools" }] },
   { ...overnight, id: "decline", title: "Declined shift", positions: [{ name: "Audio", contactId: "Lee", responseStatus: "declined" }] });
-root.render(<VolunteerWorkload key="previous" events={[events.at(-1)]} history={history} today="2027-01-01"
+const checks = [];
+window.fetch = async (url, options) => {
+  checks.push([url, options.headers["x-department-id"]]);
+  return Response.json({ absent: true, overlap: true });
+};
+root.render(<VolunteerWorkload key="previous" departmentId="site" events={[{ ...events.at(-1), positions: [{name:"Audio"}, {name:"Audio"}] }]} history={history} today="2027-01-01"
   contacts={contacts} matchesCategory={() => true} onReviewVacancy={(event, index, id) => { opened = [event.id, index, id]; }} onOpenEvent={event => { opened = event.id; }} onNotice={() => {}} />);
 await tick();
 [...document.querySelectorAll("summary")].find(el => el.textContent.includes("Previous volunteers")).click();
@@ -102,6 +107,8 @@ if (!previous.includes("Lee Example") || previous.includes("Pat Example") || !pr
 const vacancies = [...document.querySelectorAll("summary")].find(el => el.textContent.includes("Review matching open roles"));
 vacancies.click();
 await tick();
+if (checks.length !== 1 || checks[0].join() !== "/api/events/open/staffing-availability/Lee,site" ||
+    !vacancies.parentElement.textContent.includes("Recorded absence · Overlapping duty")) throw Error("Incorrect vacancy availability");
 const conflict = vacancies.parentElement.querySelector(".staffing-person-link");
 if (!conflict?.textContent.includes("Night shift") || /Adjacent|Hidden shift|Declined shift/.test(vacancies.parentElement.textContent))
   throw Error("Wrong vacancy conflicts");
@@ -120,5 +127,23 @@ if (opened !== "past0") throw Error("Wrong previous duty");
 click("Reset filters");
 await tick();
 if (days.value || !document.body.innerText.includes("Prior 1")) throw Error("Previous filter reset");
+checks.length = 0;
+window.fetch = async url => {
+  checks.push(url);
+  return url.includes("/slot-5/") ? Response.json({}, { status: 503 }) : Response.json({ absent: false, overlap: false });
+};
+const upcoming = Array.from({length: 6}, (_, i) => ({ ...events.at(-1), id: "slot-" + i }));
+root.render(<VolunteerWorkload key="pages" departmentId="site" events={upcoming} history={history} today="2027-01-01"
+  contacts={contacts} matchesCategory={() => true} onReviewVacancy={() => {}} onOpenEvent={() => {}} onNotice={() => {}} />);
+await tick();
+[...document.querySelectorAll("summary")].find(el => el.textContent.includes("Previous volunteers")).click();
+await tick();
+const more = [...document.querySelectorAll("summary")].find(el => el.textContent.includes("Review matching open roles"));
+more.click();
+await tick();
+if (checks.length !== 5 || !more.parentElement.textContent.includes("No absence or overlap found")) throw Error("First availability page");
+click("Show more events (1)");
+await tick();
+if (checks.length !== 6 || !more.parentElement.textContent.includes("Availability could not be checked")) throw Error("Missing failed check");
 root.unmount();
 document.body.textContent = "PASS workload peak";
