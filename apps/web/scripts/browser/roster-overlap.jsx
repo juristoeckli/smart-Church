@@ -248,6 +248,32 @@ async function check() {
   const remainder = await chooseBatch(1);
   if (large.length !== 399 || remainder.length !== 2 || remainder.some(row => row.contactId !== "id-39" || row.event.id !== "dense-9"))
     throw Error("Split duties for one person on the same date");
+  const lineup = [{ ...imported, positions: [
+    { name: "Predigt", sourcePastorName: "Alex <Guest>", sourceResponseStatus: "accepted" },
+    { name: "Band", sourceAssigneeName: "=Music" }, { name: "Hidden", sourceAssigneeName: "Restricted" },
+    { name: "Video" }, { ...role, responseStatus: "declined" }, role,
+  ] }, { ...early, cancelledAt: "2026-01-01" }];
+  render(buildStaffingMatrix(lineup, [{ id: "person", firstName: "Lee", lastName: "Example" }],
+    position => position.name !== "Hidden", d => d, event => event.startTime), lineup, () => { throw Error("Unexpected draft"); });
+  await pause();
+  for (const [value, count, expected] of [["Confirmed",1,"Alex <Guest>"],["Assigned",1,"=Music"],["all",5,"Lee Example"],["gaps",2,"Video"]]) {
+    requestFilter.value = value;
+    requestFilter.dispatchEvent(new Event("change", { bubbles: true }));
+    await pause();
+    const rows = coveragePanel.querySelectorAll("tbody tr");
+    if (rows.length !== count || !coveragePanel.textContent.includes(expected) || coveragePanel.querySelector("tbody input"))
+      throw Error("Incorrect position view " + value + coveragePanel.innerText);
+    if (value !== "all") continue;
+    bulkButton("Export positions").click();
+    const exported = await csv.text();
+    if (!exported.includes("Person") || !exported.includes("'=Music") || !exported.includes("Alex <Guest>") ||
+        exported.includes("Restricted") || exported.includes("Early") || exported.split("\r\n").length !== 6)
+      throw Error("Unexpected lineup export " + exported);
+    bulkButton("Print positions").click();
+    const printed = new DOMParser().parseFromString(reportHtml, "text/html");
+    if (printed.querySelectorAll("tbody tr").length !== 5 || !printed.body.textContent.includes("Alex <Guest>") ||
+        printed.body.textContent.includes("Restricted")) throw Error("Incorrect printed lineup");
+  }
   const opening = { name: "Audio", staffingRoleId: "sound", canEditAssignment: true, category: "Tech" };
   const declinedSlot = { ...opening, contactId: "person", responseStatus: "declined" };
   const vacancies = [{ ...early, positions: [declinedSlot, opening] }, { ...both[1], positions: [declinedSlot, opening] },
