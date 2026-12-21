@@ -448,11 +448,24 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   function recipientRoles(id: string, eventId: string) {
     return scopedDuties
       ? pendingByDate.get(dateKey(id, eventId))?.filter(included).map(slot =>
-        [slot.category, slot.name, "#" + (slot.index + 1)].filter(Boolean).join(" · ")).join(", ") || "—"
+        [slot.category, slot.name, "#" + (slot.index + 1), labels[slot.response === "accepted" ? 3 : 4]].filter(Boolean).join(" · ")).join(", ") || "—"
       : duties.get(id)?.get(eventId)?.join(", ") ?? "";
   }
   const reviewDates = coverage.filter(row => !currentCoverage || row.state === currentCoverage.value);
   const unreachableCount = reviewDates.reduce((n, row) => n + (row.eligible ? row.ids.length - row.eligible.length : 0), 0);
+  const [exportDuties, categoryColumn, positionColumn, roleColumn] = {
+    en: ["Export selected duties (CSV)", "Category", "Position number", "Role"],
+    de: ["Ausgewählte Dienste exportieren (CSV)", "Kategorie", "Positionsnummer", "Dienst"],
+    fr: ["Exporter les services sélectionnés (CSV)", "Catégorie", "Numéro de poste", "Rôle"],
+    it: ["Esporta incarichi selezionati (CSV)", "Categoria", "Numero posizione", "Ruolo"]
+  }[getActiveLanguage()];
+  const dutyCount = scopedDuties ? reviewDates.reduce((total, { item, ids }) => total + ids.reduce((count, id) =>
+    count + (pendingByDate.get(dateKey(id, item.id))?.filter(included).length ?? 0), 0), 0) : 0;
+  const dutyRows = () => scopedDuties ? reviewDates.flatMap(({ item, ids, eligible }) => ids.flatMap(id =>
+    (pendingByDate.get(dateKey(id, item.id)) ?? []).filter(included).map(slot => [
+      eventLabel(item), recipientName(id), slot.category, String(slot.index + 1), slot.name,
+      labels[slot.response === "accepted" ? 3 : 4], !eligible ? pendingCheck : eligible.includes(id) ? eligibleLabel : unavailableLabel
+    ]))) : [];
   function exportReview(unreachableOnly = false) {
     const rows = [[byEvent, recipientColumn, rolesColumn, eligibilityColumn]];
     for (const { item, ids: selected, eligible } of reviewDates) {
@@ -462,9 +475,12 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
       for (const id of ids) rows.push([eventLabel(item), recipientName(id), recipientRoles(id, item.id),
         !eligible ? pendingCheck : eligible.includes(id) ? eligibleLabel : unavailableLabel]);
     }
+    downloadReview(rows, unreachableOnly ? "staff-email-follow-up.csv" : "staff-email-review.csv");
+  }
+  function downloadReview(rows: string[][], filename: string) {
     const csv = "\uFEFF" + rows.map(row => row.map(csvCell).join(",")).join("\r\n");
     const link = document.createElement("a");
-    link.download = unreachableOnly ? "staff-email-follow-up.csv" : "staff-email-review.csv";
+    link.download = filename;
     link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
@@ -807,6 +823,9 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
           </label>
           {currentCoverage && <p role="status">{filterHelp}</p>}
           <button type="button" className="button button-secondary staff-email-export" disabled={busy} onClick={() => exportReview()}>{exportLabel}</button>
+          {dutyCount > 0 && <button type="button" className="button button-secondary staff-email-duty-export" disabled={busy}
+            onClick={() => downloadReview([[byEvent, recipientColumn, categoryColumn, positionColumn, roleColumn, labels[1], eligibilityColumn], ...dutyRows()],
+              "staff-email-duties.csv")}>{exportDuties} ({dutyCount})</button>}
           {unreachableCount > 0 && <button type="button" className="button button-secondary staff-email-follow-up" disabled={busy}
             onClick={() => exportReview(true)}>
             {{ en: "Export unreachable recipients (CSV)", de: "Nicht erreichbare Empfänger exportieren (CSV)",

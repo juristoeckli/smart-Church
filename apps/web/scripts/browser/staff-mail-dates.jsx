@@ -84,7 +84,7 @@ async function check() {
   let exported;
   URL.createObjectURL = blob => { exported = blob; return "blob:review"; };
   HTMLAnchorElement.prototype.click = function () {
-    if (!["staff-email-review.csv", "staff-email-follow-up.csv"].includes(this.download)) throw Error("Unexpected export");
+    if (!["staff-email-review.csv", "staff-email-follow-up.csv", "staff-email-duties.csv"].includes(this.download)) throw Error("Unexpected export");
   };
   coverage.querySelector(".staff-email-export").click();
   const emptyCsv = await exported.text();
@@ -416,6 +416,14 @@ async function check() {
   const mixedDuties = requests.at(-1)?.eventStaff.pendingDuties;
   if (mixedDuties?.length !== 2 || mixedDuties[0].expectedResponse !== "accepted" || mixedDuties[1].expectedResponse ||
       mixedDuties.map(role => role.name).join() !== "Audio,Band") throw Error("Wrong mixed duty guard");
+  const dutyReport = async () => {
+    document.querySelector(".staff-email-duty-export").click();
+    return (await exported.text()).split("\r\n").slice(1);
+  };
+  const both = await dutyReport();
+  if (both.length !== 2 || !both[0].includes('"1","Audio","Confirmed"') ||
+      !both[1].includes('"2","Band","Awaiting response"') || /Video|@/.test(both.join()))
+    throw Error("Wrong duty report " + both);
   const dutySearch = document.querySelector('input[type="search"]');
   for (const role of ["Band","Audio"]) {
     input(dutySearch,role);
@@ -423,6 +431,9 @@ async function check() {
     button("Select matching duties only").click();
     await tick();
     if (button("Queue email")) throw Error("Duty filter retained a prior preview");
+    const report = await dutyReport();
+    if (report.length !== 1 || !report[0].includes(role) || !report[0].includes("Preview to check eligibility"))
+      throw Error("Filtered duty export included wrong selection or outdated eligibility " + report);
     document.querySelector('button[type="submit"]').click();
     await tick();
     const scoped = requests.at(-1).eventStaff.pendingDuties;
