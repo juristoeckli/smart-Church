@@ -98,10 +98,28 @@ async function check() {
   if (!csv.includes("Empty roster") || !csv.includes("No saved positions") || !csv.includes("without a visible host") ||
       csv.includes("Covered roster")) throw Error("Empty service missing in export " + csv.slice(-150));
   let printed = "";
-  window.open = () => ({ document: { open() {}, write(html) { printed += html; }, close() {} } });
+  window.open = () => ({ document: { open() {}, write(html) { printed += html; }, close() {}, getElementById() { return null; } } });
   button("Print staffing").click();
   if (!printed.includes("Empty roster") || !printed.includes("No saved positions") ||
       !printed.includes("without a visible host") || printed.includes("Covered roster")) throw Error("Incorrect printed roster");
+  button("Roster matrix").click();
+  const matrix = await waitFor(() => document.querySelector(".staffing-roster-matrix"));
+  if (!matrix.innerText.includes("Empty roster") || matrix.innerText.includes("Covered roster") ||
+      !matrix.innerText.includes("without a visible host (1)")) throw Error("Matrix lost missing host review");
+  for (const compact of [false, true]) {
+    if (compact) {
+      matrix.querySelector(".staffing-roster-tools label:last-child input").click();
+      await tick();
+    }
+    printed = "";
+    button("Print matrix").click();
+    if (!printed.includes("Empty roster") || !printed.includes("without a visible host") || printed.includes("Covered roster"))
+      throw Error("Matrix print dropped review row " + compact);
+    csv = "";
+    button("Export matrix").click();
+    if (!csv.includes("Empty roster") || !csv.includes("without a visible host") || csv.includes("Covered roster"))
+      throw Error("Matrix dropped review row " + compact);
+  }
   button("Mark visible events (1)").click();
   await tick();
   csv = "";

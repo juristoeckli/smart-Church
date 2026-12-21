@@ -16,7 +16,7 @@ type Category = { key: string; name: string };
 type Role = { contactId?: string; index: number; name: string; assignee: string; status: string; description?: string;
   confirmedReminderAt?: string; unansweredReminderAt?: string; };
 type MatrixRow = { event: ServiceEvent; date: string; time: string; location: string; preaching: string; responsible: string; people: ReturnType<typeof responsiblePeople>; roles: Map<string, Role[]> };
-export type StaffingMatrix = { categories: Category[]; rows: MatrixRow[] };
+export type StaffingMatrix = { reviewLabel?: string; categories: Category[]; rows: MatrixRow[] };
 
 export function buildStaffingMatrix(
   events: readonly ServiceEvent[],
@@ -26,6 +26,7 @@ export function buildStaffingMatrix(
   formatTime: (event: ServiceEvent) => string,
   settings: ReadonlyMap<string, { name: string; sortOrder: number }> = new Map(),
   unavailableLabel?: string,
+  reviewLabel?: string,
 ): StaffingMatrix {
   const names = staffingDirectory(contacts);
   const categories = new Map<string, string>();
@@ -44,12 +45,12 @@ export function buildStaffingMatrix(
     });
     const people = responsiblePeople(event, names, unavailableLabel);
     // ChurchTools may supply event-level names without individual service positions.
-    // Never bring back rows whose positions were excluded by the active filters.
-    if (!roles.size && (event.positions?.length || (!people.length && !event.pastorNames?.some(name => name.trim())))) return [];
+    // Reviews select whole events. Keep their rows without restoring any filtered positions.
+    if (!reviewLabel && !roles.size && (event.positions?.length || (!people.length && !event.pastorNames?.some(name => name.trim())))) return [];
     return [{ event, date: formatDate(event.eventDate), time: formatTime(event), location: [event.location, event.room].filter(Boolean).join(" · "),
       people, preaching: eventPreachers(event, names).join(", "), responsible: people.map(person => person.name).join(", "), roles }];
   });
-  return { categories: [...categories].map(([key, name]) => ({ key, name })).sort((a, b) =>
+  return { reviewLabel, categories: [...categories].map(([key, name]) => ({ key, name })).sort((a, b) =>
     (settings.get(a.key)?.sortOrder ?? 0) - (settings.get(b.key)?.sortOrder ?? 0) || a.name.localeCompare(b.name)), rows };
 }
 
@@ -73,19 +74,19 @@ function compactStatus(roles: Role[] = []) {
 export function staffingMatrixCsv(matrix: StaffingMatrix, compact = false) {
   if (compact) {
     const summary = [
-      ["Date", "Event", "Time", "Location", ...matrix.categories.map(category => category.name)],
+      ["Date", "Event", "Time", "Location", ...(matrix.reviewLabel ? ["Staffing review"] : []), ...matrix.categories.map(category => category.name)],
       ...matrix.rows.filter(row => !row.event.cancelledAt).map(row => [
-        row.event.eventDate, row.event.title, row.time, row.location,
+        row.event.eventDate, row.event.title, row.time, row.location, ...(matrix.reviewLabel ? [matrix.reviewLabel] : []),
         ...matrix.categories.map(category => compactStatus(row.roles.get(category.key))),
       ]),
     ];
     return "\uFEFF" + summary.map(row => row.map(csvCell).join(",")).join("\r\n");
   }
   const rows = [
-    ["Date", "Event", "Time", "Location", "Responsible person", "Event status", "Pastor", ...matrix.categories.map(({ name }) => `Role category · ${name}`), "Preaching" ],
+    ["Date", "Event", "Time", "Location", "Responsible person", "Event status", "Pastor", ...(matrix.reviewLabel ? ["Staffing review"] : []), ...matrix.categories.map(({ name }) => `Role category · ${name}`), "Preaching" ],
     ...matrix.rows.map(({ event, time, location, responsible, preaching, roles }) => [
       event.eventDate, event.title, time, location, responsible, event.cancelledAt ? "Cancelled" : "", event.pastorNames?.join(", ") ?? "",
-      ...matrix.categories.map(({ key }) => (roles.get(key) ?? []).map((role) => `${role.name}: ${roleSummary(role)}${role.description ? "\n  " + role.description : ""}`).join("\n")),
+      ...(matrix.reviewLabel ? [matrix.reviewLabel] : []), ...matrix.categories.map(({ key }) => (roles.get(key) ?? []).map((role) => `${role.name}: ${roleSummary(role)}${role.description ? "\n  " + role.description : ""}`).join("\n")),
       preaching,
     ]),
   ];
@@ -116,7 +117,7 @@ export function staffingMatrixPrintHtml(matrix: StaffingMatrix, location: string
     thead{display:table-header-group}tr{break-inside:avoid}th,td{text-align:left;overflow-wrap:anywhere;vertical-align:top;border:1px solid #cfd6d0;padding:6px}
     th{background:#f1f5f1}p{margin:0 0 4px}section{margin-top:14px}
     @media print{button{display:none}section+section{break-before:page}}</style></head>
-    <body><button type="button" id="print-roster">Print matrix</button><h1>Staffing roster matrix</h1><p>${printHtml(location)}</p>${tables.join("")}</body></html>`;
+    <body><button type="button" id="print-roster">Print matrix</button><h1>Staffing roster matrix</h1>${matrix.reviewLabel ? `<p>${printHtml(matrix.reviewLabel)}</p>` : ""}<p>${printHtml(location)}</p>${tables.join("")}</body></html>`;
 }
 
 export function CompareStaffingEvent({ event, checked, onToggle }: {
@@ -242,6 +243,7 @@ export function StaffingRosterMatrix({ onOpenCue, onPendingDraft, departmentId, 
 
   if (!matrix.rows.length) return <p className="empty-state">No staffed roles match these filters.</p>;
   return <section className="staffing-roster-matrix">
+    {matrix.reviewLabel && <p role="status">{matrix.reviewLabel} ({matrix.rows.length})</p>}
     <div className="staffing-roster-tools">
       <label className="event-registration-toggle"><input type="checkbox" checked={showOverlaps}
         onChange={event => setShowOverlaps(event.currentTarget.checked)} />{checkLabel}</label>

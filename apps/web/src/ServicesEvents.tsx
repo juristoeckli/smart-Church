@@ -1461,7 +1461,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     setExactRole("");
     setShowHiddenStaffingColumns(false);
   }, [departmentId]);
-  const allowRosterReview = canManage && (scheduleView === "list" || scheduleView === "month");
+  const allowRosterReview = canManage && (scheduleView === "list" || scheduleView === "month" || scheduleView === "roster");
   const reviewRoster = allowRosterReview && isChurchToolsRosterFilter(staffingFilter);
   const missingPreachingLabel = {
     en: "ChurchTools services without a visible pastor or preacher",
@@ -1655,8 +1655,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     catalog={searchSongs} openEvent={openScheduleEvent} openCue={openSongCue}
     eventLabel={event => [formatEventDate(event.eventDate), eventTimeLabel(event), event.title].join(" · ")}
     openSong={(eventId, songId, arrangementId, trigger) => openServiceSong(eventId, songId, arrangementId, false, trigger)} />;
+  const reviewLabel = reviewRoster ? staffingFilter === "emptyChurchTools" ? emptyRosterLabel
+    : staffingFilter === "missingPreaching" ? missingPreachingLabel : missingTeamLabels[staffingFilter][getActiveLanguage()] : "";
   const staffingMatrix = canManage && scheduleView === "roster" && eventsDepartmentId === departmentId
-    ? buildStaffingMatrix(dutyRosterEvents, contacts, dutyPositionMatches, formatEventDate, eventTimeLabel, staffingCategories, unavailableLabel) : null;
+    ? buildStaffingMatrix(dutyRosterEvents, contacts, dutyPositionMatches, formatEventDate, eventTimeLabel, staffingCategories, unavailableLabel, reviewLabel) : null;
   const visibleRosterIds = comparisonAvailable && !isLoading && !loadError && eventsDepartmentId === departmentId
     ? (staffingMatrix ? staffingMatrix.rows.map(row => row.event.id) : (scheduleView === "month" ? calendarEvents : dutyRosterEvents).map(event => event.id)) : [];
   const visibleMarked = visibleRosterIds.filter(id => staffingComparison.marked.has(id)).length;
@@ -2416,8 +2418,6 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
-  const reviewLabel = reviewRoster ? staffingFilter === "emptyChurchTools" ? emptyRosterLabel
-    : staffingFilter === "missingPreaching" ? missingPreachingLabel : missingTeamLabels[staffingFilter][getActiveLanguage()] : "";
   const eventOnlyStaffing = (event: ServiceEvent) => (reviewRoster && hasEmptyChurchToolsRoster(event)) || !event.positions?.length &&
     (event.pastorNames?.some(name => name.trim()) || Boolean(responsibleName(event)));
   const staffingReportEvents = canManage && !isLoading && !loadError && eventsDepartmentId === departmentId
