@@ -234,7 +234,8 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     it: ["Note mancanti per alcune squadre", "Aggiungi la prima nota locale mancante"],
   }[getActiveLanguage()];
   const teamCount = local.length + imported.length;
-  let firstGap: { itemId: string; key: string } | undefined;
+  const gapsToFill: { itemId: string; key: string }[] = [];
+  const [advance, setAdvance] = useState<{owner: string; path: string; department: string}>();
   const filterNotes = Boolean(notesOnly) && choicesForView.length > 0;
   const filtered = filterNotes || Boolean(assignment) || terms.length > 0;
   const scope = [selection.label || all, assignments.get(assignment) ?? personOptions.get(assignment) ?? issueOptions.get(assignment), filterNotes && (notesOnly === "partial" ? partialLabel : notesOnly === "with" ? withNotes : withoutNotes), terms.length > 0 && filteredLabel].filter(Boolean).join(" · ");
@@ -273,8 +274,9 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
       const gaps = emptyLocal.length + imported.filter(label =>
         !importedCells.get(noteKey(id, label))?.some(value => value.trim())).length;
       if (notesOnly === "partial" ? gaps === 0 || gaps === teamCount : (gaps < teamCount) !== (notesOnly === "with")) continue;
-      if (!firstGap && emptyLocal.length && !notes.has(noteKey(id, emptyLocal[0].key)))
-        firstGap = { itemId: id, key: emptyLocal[0].key };
+      for (const {key} of emptyLocal) {
+        if (!notes.has(noteKey(id, key))) gapsToFill.push({itemId: id, key});
+      }
     }
     if (heading !== undefined) visible.add(heading);
     if (section) sectionTitles.set(index, section);
@@ -299,7 +301,18 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     }
   }
 
-  async function save(url: string, body: Record<string, unknown>) {
+  const firstGap = gapsToFill[0];
+  const anotherGap = edit && gapsToFill.some(gap => gap.itemId !== edit.itemId || gap.key !== edit.key);
+  useEffect(() => {
+    if (!advance || working) return;
+    setAdvance(undefined);
+    if (firstGap && !edit && !missing && !error && !draftChanged && canManage &&
+        advance.owner === payload?.ownerId && advance.path === path && advance.department === departmentId) {
+      setEdit({ ...firstGap, baseNote: null, value: "" });
+    }
+  }, [advance, working, firstGap, edit, missing, error, draftChanged, canManage, payload, path, departmentId]);
+
+  async function save(url: string, body: Record<string, unknown>, nextGap = false) {
     setBusy(true);
     setError("");
     try {
@@ -317,6 +330,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
       }
       setEdit(undefined);
       await load();
+      if (nextGap && payload) setAdvance({owner: payload.ownerId, path, department: departmentId});
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save the run sheet.");
     } finally {
@@ -335,11 +349,11 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     setDraftColumns(next);
   }
 
-  function writeNote(note: string) {
+  function writeNote(note: string, nextGap = false) {
     if (!payload?.canManage || !edit || edit.review || working) return;
     void save(path + "/" + encodeURIComponent(edit.itemId), {
       category: edit.key, note, expectedNote: edit.baseNote, expectedOwnerId: payload.ownerId,
-    });
+    }, nextGap);
   }
 
   function saveNote(event: FormEvent<HTMLFormElement>) {
@@ -536,6 +550,12 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
                     aria-label={t("Note") + " · " + row.title + " · " + label}
                     onChange={change => setEdit({ ...active, value: change.target.value })} />
                   <div><button className="button button-primary" type="submit" disabled={working || active.review || active.value.trim() === (active.baseNote ?? "")}>{t("Save note")}</button>
+                    {anotherGap && !active.review && <button type="button" className="button button-secondary"
+                      disabled={working || !active.value.trim() || active.value.trim() === active.baseNote}
+                      onClick={() => writeNote(active.value, true)}>
+                      {{ en: "Save and open next gap", de: "Speichern und nächste Lücke öffnen",
+                        fr: "Enregistrer et ouvrir la prochaine case vide", it: "Salva e apri la prossima cella vuota" }[getActiveLanguage()]}
+                    </button>}
                     {!active.review && active.baseNote !== null && <button className="button button-secondary" type="button" disabled={working}
                       onClick={() => writeNote("")}>{t("Remove note")}</button>}
                     <button className="button button-secondary" type="button" disabled={working} onClick={() => { setEdit(undefined); if (active.review !== undefined) void load(); }}>{t("Cancel")}</button></div>

@@ -735,6 +735,33 @@ async function check() {
   await waitFor(() => document.activeElement.dataset.cueIndex === "0");
   document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   await waitFor(() => document.activeElement === jumps[0] && filter.querySelector("input").checked && assignmentPicker.value === "mine");
+  chooseAssignment("");
+  const without = [...document.querySelectorAll("label")].find(el => el.textContent.includes("Only items without visible team notes")).querySelector("input");
+  without.click();
+  await waitFor(()=>document.querySelectorAll("tr[data-cue-index]").length === 2 && button("Add first missing local note"));
+  button("Add first missing local note").click();
+  const first = await waitFor(()=>document.querySelector(".event-agenda-cell-editor textarea"));
+  if (!first.getAttribute("aria-label").includes("Intro")) throw Error("Wrong first missing note");
+  const writes = [];
+  window.fetch = async (url, options) => {
+    if (options.method === "PUT") {
+      writes.push([url, JSON.parse(options.body)]);
+      return Response.json({});
+    }
+    const data = await (await previousFetch(url)).json();
+    data.notes.push({itemId:"item0",category:"Audio",categoryKey:"audio",note:"Check levels"});
+    return Response.json(data);
+  };
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(first,"Check levels");
+  first.dispatchEvent(new Event("input",{bubbles:true}));
+  await waitFor(()=>button("Save and open next gap") && !button("Save and open next gap").disabled);
+  button("Save and open next gap").click();
+  const nextEditor = await waitFor(()=>!first.isConnected && document.querySelector(".event-agenda-cell-editor textarea"));
+  if (!nextEditor.getAttribute("aria-label").includes("Finale") || nextEditor.value || !without.checked ||
+      writes.length !== 1 || !writes[0][0].endsWith("/item0") || writes[0][1].expectedNote !== null ||
+      writes[0][1].note !== "Check levels" || writes[0][1].category !== "audio")
+    throw Error("Wrong next note or write scope");
+  window.fetch = previousFetch;
 }
 check().then(() => { document.body.textContent = "PASS agenda exports"; })
   .catch(error => { document.body.textContent = "FAIL " + error; });
