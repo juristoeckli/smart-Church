@@ -1,4 +1,4 @@
-import { csvCell } from "../../service-exports";
+import { downloadServiceCsv } from "../../service-exports";
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { getActiveLanguage, translate } from "../../i18n";
@@ -39,6 +39,10 @@ function ConflictSummary({ data, dates, onReview, onPosition, allLabel }: {
   data: Calendar; dates: string[]; allLabel?: string;
   onReview?: ReviewConflict;
 }) {
+  const [totals, setTotals] = useState(false);
+  const [reportDate, setReportDate] = useState("");
+  const [reportTeam, setReportTeam] = useState("");
+  const [blocked, setBlocked] = useState(false);
   if (!data.conflicts || data.conflictsTruncated) return null;
   const [heading, noCategory] = {
     en: ["Duty conflicts on this page", "No category"],
@@ -62,9 +66,69 @@ function ConflictSummary({ data, dates, onReview, onPosition, allLabel }: {
     return [...categories.values()].map(group => ({ day, ...group }));
   });
   if (!groups.length) return allLabel ? <p role="status">{allLabel} (0)</p> : null;
+  const [download, print, allDates, allTeams, allowPopup, ...columns] = {
+    en: ["Export conflicts", "Print conflicts", "All conflict dates", "All teams", "Allow pop-ups to print.", "Date", "Team", "Time", "Person", "Role", "Response"],
+    de: ["Konflikte exportieren", "Konflikte drucken", "Alle Konflikttage", "Alle Teams", "Zum Drucken Pop-ups erlauben.", "Datum", "Team", "Zeit", "Person", "Dienst", "Antwort"],
+    fr: ["Exporter les conflits", "Imprimer les conflits", "Toutes les dates", "Toutes les équipes", "Autorisez les fenêtres contextuelles pour imprimer.", "Date", "Équipe", "Heure", "Personne", "Rôle", "Réponse"],
+    it: ["Esporta conflitti", "Stampa conflitti", "Tutte le date", "Tutte le squadre", "Consenti i popup per stampare.", "Data", "Squadra", "Ora", "Persona", "Ruolo", "Risposta"],
+  }[getActiveLanguage()];
+  const teamId = (name: string) => "team:" + name.normalize("NFC").toLowerCase();
+  const teams = new Map(groups.map(group => [teamId(group.name), group.name || noCategory]));
+  const days = new Set(groups.map(group => group.day));
+  const visible = groups.filter(group => (!reportDate || group.day === reportDate) && (!reportTeam || teamId(group.name) === reportTeam));
+  const count = visible.reduce((sum, group) => sum + group.duties.length, 0);
+  const [totalsLabel, peopleLabel, totalLabel] = {
+    en: ["Export and print totals without names", "People", "Duties"],
+    de: ["Summen ohne Namen exportieren und drucken", "Personen", "Dienste"],
+    fr: ["Exporter et imprimer les totaux sans noms", "Personnes", "Services"],
+    it: ["Esporta e stampa i totali senza nomi", "Persone", "Turni"],
+  }[getActiveLanguage()];
+  function report(printing: boolean) {
+    const rows = totals ? [
+      [columns[0], columns[1], columns[4], peopleLabel, translate("events.accepted"), translate("events.awaitingResponse"), totalLabel],
+      ...visible.flatMap(group => {
+        const roles = new Map<string, { label: string; people: Set<string>; confirmed: number; total: number }>();
+        for (const duty of group.duties) {
+          const key = duty.role.trim().normalize("NFC").toLowerCase();
+          const entry = roles.get(key) ?? { label: duty.role, people: new Set<string>(), confirmed: 0, total: 0 };
+          entry.people.add(duty.key);
+          entry.total++;
+          if (duty.accepted) entry.confirmed++;
+          roles.set(key, entry);
+        }
+        return [...roles.values()].map(entry => [
+          printing ? formatUserDate(group.day) : group.day, group.name || noCategory, entry.label, String(entry.people.size),
+          String(entry.confirmed), String(entry.total - entry.confirmed), String(entry.total),
+        ]);
+      }),
+    ] : [columns, ...visible.flatMap(group => group.duties.map(duty => [
+      printing ? formatUserDate(group.day) : group.day, group.name || noCategory, duty.start ?? translate("events.allDay"),
+      duty.person, duty.role, translate(duty.accepted ? "events.accepted" : "events.awaitingResponse"),
+    ]))];
+    if (!printing) return downloadServiceCsv("duty-conflicts-" + (totals ? "totals-" : "") + (allLabel ? "all" : "page") + "-" + (reportDate || dates[0]) + ".csv", rows);
+    const popup = window.open("", "_blank", "width=1100,height=760");
+    setBlocked(!popup);
+    if (!popup) return;
+    popup.opener = null;
+    printCalendar(popup, allLabel ?? heading, rows);
+  }
   return <details className="team-calendar-summary" open={allLabel ? true : undefined}>
     <summary>{allLabel ?? heading} ({groups.reduce((total, group) => total + group.duties.length, 0)})</summary>
-    {groups.map(({day, name, duties}) => {
+    <div className="form-actions">
+      <select aria-label={allDates} value={reportDate} onChange={e => setReportDate(e.target.value)}>
+        <option value="">{allDates}</option>
+        {[...days].map(day => <option key={day} value={day}>{formatUserDate(day)}</option>)}
+      </select>
+      <select aria-label={allTeams} value={reportTeam} onChange={e => setReportTeam(e.target.value)}>
+        <option value="">{allTeams}</option>
+        {[...teams].map(([id, name]) => <option key={id} value={id} data-no-translate>{name}</option>)}
+      </select>
+      <label><input type="checkbox" checked={totals} onChange={e => setTotals(e.target.checked)} /> {totalsLabel}</label>
+      <button type="button" className="button button-secondary conflict-csv" disabled={!count} onClick={() => report(false)}>{download} ({count})</button>
+      <button type="button" className="button button-secondary conflict-print" disabled={!count} onClick={() => report(true)}>{print} ({count})</button>
+    </div>
+    {blocked && <span role="alert">{allowPopup}</span>}
+    {visible.map(({day, name, duties}) => {
       const accepted = duties.filter(duty => duty.accepted).length;
       return <details key={JSON.stringify([day,name])}>
         <summary>{formatUserDate(day)} · <span data-no-translate>{name || noCategory}</span> · {translate("events.accepted")} ({accepted}) · {translate("events.awaitingResponse")} ({duties.length - accepted})</summary>
@@ -242,11 +306,7 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
         return;
       }
       if (popup) return printCalendar(popup, t.title, lines);
-      const link = document.createElement("a");
-      link.download = "team-absences-" + dates[0] + "-" + dates[dates.length - 1] + ".csv";
-      link.href = URL.createObjectURL(new Blob(["\uFEFF" + lines.map(row => row.map(csvCell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      downloadServiceCsv("team-absences-" + dates[0] + "-" + dates[dates.length - 1] + ".csv", lines);
     } catch {
       popup?.close();
       if (!controller.signal.aborted) setError(true);

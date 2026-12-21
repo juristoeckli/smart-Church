@@ -61,6 +61,12 @@ In **Run sheet cues by role**, choose **With visible cues**. Open a timed item t
 
 For local events, use **Review new vacancy** for one catalog match. For several matches, open **Prepare vacancies**, choose **Select unique matches**, then choose the team for any ambiguous names. Review the editor before saving. To verify the workflow without changing the event, cancel the editor. Imported services must be corrected at their source.
 
+### Export duty conflicts from the absence calendar
+
+Enable duty conflicts in the team absence calendar. The summary starts with the current page. Choose **Duty conflicts across all pages** to load the full filtered result. Check the scope in the summary heading before exporting.
+
+Select a day or team in the summary to narrow the conflict list. **Export conflicts** and **Print conflicts** include the date, team, duty time, person, role and response. They omit absence reasons. Select **Export and print totals without names** for counts by day, team and role. Two duties for one person in the same group count as one person and two duties. A person serving in several roles appears in each role’s count.
+
 ## Staffing slot counts
 
 Set the number of people needed for each catalog role in an event or its reusable template. Additional slots inherit the first slot’s category, qualifications, and swap setting. Reducing a count removes unassigned slots first. Clear any additional assignments individually before reducing the count further. Run-sheet items stay linked to a role while any slot with that name remains. New recurring gatherings use the same slot counts throughout the series. When Calendar generates an event or a series from a service-plan template, the manager can adjust the role counts for that generation and keep the original template.

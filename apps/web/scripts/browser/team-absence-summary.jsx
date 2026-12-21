@@ -1,3 +1,4 @@
+import "./text-download.mjs";
 import React from "react";
 import {createRoot} from "react-dom/client";
 import {TeamAbsenceCalendar} from "../../src/modules/event-absences/TeamAbsenceCalendar";
@@ -18,17 +19,19 @@ window.fetch=async (path, options)=>{
   });
   if(page2 && mode!=="duplicate")return Response.json({
     categories:["Tech"],hasMore:false,total:3,conflictsTruncated:mode==="truncated",
-    people:[{displayName:"Sam",categories:["Tech"],dayKeys:{[day]:"third"},absences:[{startsOn:day,endsOn:day}]}],
+    people:[{displayName:"=Sam",categories:["Tech"],dayKeys:{[day]:"third"},absences:[{startsOn:day,endsOn:day}]}],
     conflicts:{third:[{role:"Lights",category:"Tech",accepted:true,start:"11:00"}]}
   });
   return Response.json({
     total:3,categories:["Tech"], hasMore:!page2,
     people:["first","second"].map(key=>({displayName:"Alex Example",categories:["Tech"],
-      dayKeys:{[day]:key},absences:[{startsOn:day,endsOn:day}]})),
+      dayKeys:{[day]:key,...(key==="first" && path.includes("to=2027-02-07") ? {"2027-02-03":"midweek"} : {})},absences:[{startsOn:day,endsOn:day}]})),
     conflictsTruncated:false,
     conflicts:{
       first:[{role:"Audio",category:"Tech",accepted:true,start:"10:00"}],
       second:[{role:"Video",category:"tech",accepted:false,start:"10:15"},{role:"Host",category:null,accepted:true,start:null}],
+      midweek:[{role:"Keys",category:"Music",accepted:true,start:"18:00"},
+        {role:"keys",category:"Music",accepted:false,start:"19:00"}],
       unrelated:[{role:"Hidden",category:"Private",accepted:true,start:"11:00"}]
     },
   });
@@ -48,6 +51,17 @@ async function test(){
   if(panel())throw Error("Conflicts displayed without opting in");
   document.querySelector(".team-calendar input[type=checkbox]").click();
   await waitFor(panel);
+  let file, blob, printed;
+  URL.createObjectURL = data => { blob = data; return "blob:report"; };
+  HTMLAnchorElement.prototype.click = function() { file = this.download; };
+  window.open = () => {
+    const doc = document.implementation.createHTMLDocument();
+    return { document: doc, focus() {}, print() { printed = doc; } };
+  };
+  panel().querySelector(".conflict-csv").click();
+  const page = await blob.text();
+  if (!file.startsWith("duty-conflicts-page-") || page.split("\r\n").length !== 4 ||
+      /Lights|Hidden|first|second/.test(page)) throw Error("Incorrect page export " + page);
   const groups=panel().querySelectorAll("details");
   if(groups.length!==2 || !panel().querySelector("summary").textContent.includes("(3)") ||
      groups[0].querySelectorAll("button").length!==4 || panel().textContent.includes("Hidden"))throw Error("Wrong conflict grouping");
@@ -72,6 +86,33 @@ async function test(){
   if(!panel().textContent.includes("(4)") || panel().textContent.includes("Hidden"))throw Error("Wrong totals across pages");
   [...panel().querySelectorAll("button")].find(b=>b.textContent.includes("Lights")).click();
   if(target[5]!=="third"||target[6]!=="Lights")throw Error("Wrong second-page target");
+  const team = panel().querySelector('select[aria-label="All teams"]');
+  team.value = "team:tech";
+  team.dispatchEvent(new Event("change", {bubbles:true}));
+  await waitFor(()=>panel().querySelectorAll("details").length === 1);
+  panel().querySelector(".conflict-csv").click();
+  const report = await blob.text();
+  if (!file.startsWith("duty-conflicts-all-") || report.split("\r\n").length !== 4 ||
+      !report.includes("'=Sam") || !report.includes("Lights") || !report.includes("Audio") || !report.includes("Video") ||
+      /Host|Hidden|third/.test(report)) throw Error("Incorrect filtered export " + report);
+  panel().querySelector(".conflict-print").click();
+  if (printed.querySelectorAll("tbody tr").length !== 3 || printed.body.textContent.includes("Host") ||
+      !printed.body.textContent.includes("Lights")) throw Error("Incorrect conflict print");
+  team.value = "team:";
+  team.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(()=>panel().querySelector(".conflict-csv").textContent.includes("(1)"));
+  panel().querySelector(".conflict-csv").click();
+  const ungrouped = await blob.text();
+  if (!ungrouped.includes("No category") || !ungrouped.includes("Host") || ungrouped.includes("Lights"))
+    throw Error("Uncategorized duties missing " + ungrouped);
+  const openReport = window.open;
+  window.open = () => null;
+  panel().querySelector(".conflict-print").click();
+  await waitFor(()=>panel().querySelector("[role=alert]"));
+  window.open = openReport;
+  panel().querySelector(".conflict-print").click();
+  await waitFor(()=>!panel().querySelector("[role=alert]"));
+  if (printed.querySelectorAll("tbody tr").length !== 1) throw Error("Wrong print after retry");
   action("Show current page only").click();
   await waitFor(()=>all()&&!panel()?.textContent.includes("Lights"));
   mode="waiting";
@@ -89,6 +130,32 @@ async function test(){
   document.querySelector(".team-calendar nav button:last-child").click();
   await waitFor(()=>document.querySelector(".team-calendar [role=alert]"));
   if(panel())throw Error("Truncated or stale conflicts");
+  mode = "complete";
+  const range = document.querySelector(".event-absences-range select");
+  range.value = "7";
+  range.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>panel()?.textContent.includes("Keys"));
+  const dateFilter = panel().querySelector('select[aria-label="All conflict dates"]');
+  dateFilter.value = "2027-02-03";
+  dateFilter.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>panel().querySelector(".conflict-csv").textContent.includes("(2)"));
+  panel().querySelector(".conflict-csv").click();
+  const midweek = await blob.text();
+  if (!midweek.includes("Keys") || !midweek.includes("2027-02-03") || midweek.includes("Audio") ||
+      !file.includes("2027-02-03")) throw Error("Incorrect day scope " + midweek);
+  panel().querySelector('input[type="checkbox"]').click();
+  await new Promise(resolve=>setTimeout(resolve,25));
+  panel().querySelector(".conflict-csv").click();
+  const totals = await blob.text();
+  if (!file.includes("totals") || !totals.includes('"Keys","1","1","1","2"') || /Alex|midweek|18:00/.test(totals))
+    throw Error("Wrong anonymous totals " + totals);
+  panel().querySelector(".conflict-print").click();
+  if (printed.querySelectorAll("tbody tr").length !== 1 || /Alex|midweek|18:00/.test(printed.body.textContent))
+    throw Error("Names included in printed totals");
+  const otherTeam = panel().querySelector('select[aria-label="All teams"]');
+  otherTeam.value = "team:tech";
+  otherTeam.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>panel().querySelector(".conflict-csv").disabled && panel().querySelector(".conflict-print").disabled);
   root.unmount();
   document.body.textContent="PASS team absence summary";
 }
