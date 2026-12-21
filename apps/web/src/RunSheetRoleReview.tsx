@@ -71,12 +71,13 @@ function VacancyBatch({ event, label, roles, onEdit }: {
   </details>;
 }
 
-export function RunSheetRoleReview({ events, formatDate, formatTime = event => event.startTime, onOpenCue, onEdit, catalog }: {
+export function RunSheetRoleReview({ events, formatDate, formatTime = event => event.startTime, onOpenCue, onOpenSlot, onEdit, catalog }: {
   catalog: { roles: ServiceStaffingRole[]; loading: boolean; error: unknown };
   events: ServiceEvent[];
   formatDate: (date: string) => string;
   formatTime?: (event: ServiceEvent) => string;
   onOpenCue: OpenRosterCue;
+  onOpenSlot?: (event: ServiceEvent, index: number, trigger: HTMLButtonElement) => void;
   onEdit: (event: ServiceEvent, draft?: ServicePosition[]) => void;
 }) {
   const [onlyAlternatives, setOnlyAlternatives] = useState(false);
@@ -151,7 +152,12 @@ export function RunSheetRoleReview({ events, formatDate, formatTime = event => e
     const schedule = scheduledRoleCues(event);
     return [...missing].map(([key, { name }]) => {
       roles.set(key, name);
-      return { event, key, name, alternatives: existingRoleAlternatives(key, existing), cues: schedule(name) };
+      const aliases = new Set(existingRoleAlternatives(key, existing).map(roleKey));
+      const slots = aliases.size ? (event.positions ?? []).flatMap((position, index) =>
+        aliases.has(roleKey(position.name))
+          ? [{ index, label: ["#" + (index + 1), position.category?.trim(), position.name.trim()].filter(Boolean).join(" · ") }]
+          : []) : [];
+      return { event, key, name, slots, alternatives: slots.map(slot => slot.label), cues: schedule(name) };
     });
   });
   if (!rows.length) return null;
@@ -256,9 +262,14 @@ export function RunSheetRoleReview({ events, formatDate, formatTime = event => e
     {[...batches].map(([event, entries]) => entries.length > 1 && <VacancyBatch
       key={JSON.stringify([event.id, event.rosterRevision, entries.map(row => [row.key, row.alternatives, row.matches.map(match => match.id)])])}
       event={event} label={eventLabel(event)} roles={entries} onEdit={onEdit} />)}
-    <ul>{visible.map(({ event, key, name, cues, alternatives }) => <li key={JSON.stringify([event.id, key])}>
+    <ul>{visible.map(({ event, key, name, cues, slots }) => <li key={JSON.stringify([event.id, key])}>
       <strong data-no-translate>{eventLabel(event)} · {name}</strong>
-      {alternatives.length > 0 && <small> · {alternativesLabel()} · <bdi data-no-translate>{alternatives.join(", ")}</bdi></small>}
+      {slots.length > 0 && <small> · {alternativesLabel()}
+        {slots.map(slot => <span key={slot.index} data-no-translate> · {onOpenSlot
+          ? <button type="button" className="staffing-person-link existing-role-slot"
+              onClick={e => onOpenSlot(event, slot.index, e.currentTarget)}>{slot.label}</button>
+          : slot.label}</span>)}
+      </small>}
       {catalogReady && <small> · {({ none: noMatch, single: singleMatch, multiple: ambiguous })[matchType(key)]}</small>}
       {cues.map(cue => <div key={cue.index}><button type="button" className="staffing-person-link" data-no-translate
         onClick={() => onOpenCue(event, { label: cue.label, agendaItemId: cue.agendaItemId, role: name })}>{cue.label}</button></div>)}

@@ -68,7 +68,7 @@ In **Run sheet cues by role**, choose **With visible cues**. Open a timed item t
 
 **Run-sheet roles without a position** lists roles mentioned in the plan that have no matching position, even when the service has no positions yet. An existing vacant position already counts as a match. Filter by source, role and number of active catalog matches to export affected items for follow-up. Choose **Multiple active matches** to find roles that need a team decision.
 
-Choose **Possible existing positions** to check names such as Audio and Ton before creating a vacancy. The report includes these alternatives in print and CSV. **Select unique matches** skips roles with possible alternatives. In the editor, select **Include similar roles when adding vacancies** only when they are separate duties.
+Choose **Possible existing positions** to check names such as Audio and Ton before creating a vacancy. Select a numbered position to inspect its staffing. The report lists each matching position separately by team and number in print and CSV. **Select unique matches** skips roles with possible alternatives. In the editor, select **Include similar roles when adding vacancies** only when they are separate duties.
 
 Choose **Catalog team** to show only roles with an active match in that team. Match counts, vacancy suggestions and CSV exports use that team. Return to **All catalog teams** to include unmatched roles.
 

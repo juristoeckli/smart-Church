@@ -779,8 +779,9 @@ async function check() {
   await pause();
   if (batchPanel() || document.querySelector(".vacancy-draft") || !document.querySelector(".export-role-gaps").disabled)
     throw Error("Unavailable team silently expanded scope");
-  root.render(<RunSheetRoleReview key="alternatives" catalog={{roles:[...batchCatalog.roles, {id:"stage", name:"Stage"}]}}
-    events={[{...early, positions:[{name:"Ton"},{name:"Sound"}], timePlan:localPlan}]}
+  let visitedSlot;
+  root.render(<RunSheetRoleReview onOpenSlot={(event, index, trigger) => { visitedSlot = [event.id, index, trigger]; }} key="alternatives" catalog={{roles:[...batchCatalog.roles, {id:"stage", name:"Stage"}]}}
+    events={[{...early, positions:[{name:"Ton",category:"Hall"},{name:"Sound"},{name:"TON",category:"Stream",sourceAssigneeName:"Guest name"}], timePlan:localPlan}]}
     formatDate={date=>date} onOpenCue={()=>{}} onEdit={(_, draft)=>{ draftPositions=draft; }} />);
   await pause();
   const aliases = batchPanel();
@@ -788,13 +789,18 @@ async function check() {
   aliases.querySelector("button").click();
   await pause();
   aliases.querySelector(".button-primary").click();
-  if (draftPositions.length !== 3 || draftPositions[2].name !== "Stage") throw Error("Duplicate Audio vacancy suggested");
+  if (draftPositions.length !== 4 || draftPositions[3].name !== "Stage") throw Error("Duplicate Audio vacancy suggested");
   document.querySelector('.run-sheet-role-review > label input[type="checkbox"]').click();
   await pause();
   document.querySelector(".print-role-gaps").click();
   document.querySelector(".export-role-gaps").click();
+  const possibleSlots = document.querySelectorAll(".existing-role-slot");
+  if (possibleSlots.length !== 3 || possibleSlots[2].textContent !== "#3 · Stream · TON") throw Error("Lost repeated team positions");
+  possibleSlots[2].click();
+  if (visitedSlot[0] !== early.id || visitedSlot[1] !== 2 || visitedSlot[2] !== possibleSlots[2]) throw Error("Wrong alternative position");
   for (const output of [await csv.text(), reportHtml]) {
-    if (!output.includes("Possible existing positions") || !output.includes("Ton") || !output.includes("Sound") ||
+    if (output.includes("Guest name") || !output.includes("#3 · Stream · TON") || !output.includes("#1 · Hall · Ton") ||
+        !output.includes("Possible existing positions") || !output.includes("Ton") || !output.includes("Sound") ||
         output.includes("Stage")) throw Error("Wrong alternatives report " + output.slice(-200));
   }
   document.body.textContent = "PASS roster overlaps";
