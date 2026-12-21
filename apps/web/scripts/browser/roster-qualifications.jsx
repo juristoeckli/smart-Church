@@ -60,7 +60,7 @@ async function test() {
     return Response.json([]);
   };
   const page = canManage => root.render(<ServicesEvents departmentId="site" departmentLocation="Hall" departmentTimeZone="Europe/Zurich"
-    canManage={canManage} onOpenStaffProfile={() => {}} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example", status: "member" }]}
+    canManage={canManage} canEmailStaff={canManage} onOpenStaffProfile={() => {}} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example", status: "member" }, { id: "jo", firstName: "Jo", lastName: "Example" }]}
     accountId="planner" csrfToken="token" onNotice={() => {}} />);
   const roster = () => [...document.querySelectorAll("button")].find(el => el.textContent === "Roster matrix");
   page(true);
@@ -83,7 +83,7 @@ async function test() {
   await tick();
   if (document.activeElement.id !== "event-role-row-1") throw Error("Incorrect role focus " + document.activeElement.id);
   const personal = document.querySelector('#event-detail-agenda option[value="mine"]').closest("select");
-  if (personal.querySelectorAll('option[value^="person:"]').length !== 1 || !personal.querySelector('[value="person:lee"]'))
+  if (personal.querySelectorAll('option[value^="person:"]').length !== 2 || !personal.querySelector('[value="person:lee"]'))
     throw Error("Direct and role assignments should share one person");
   personal.value = "issue:all";
   personal.dispatchEvent(new Event("change", { bubbles: true }));
@@ -93,6 +93,23 @@ async function test() {
       !["No matching position · Stage", "Declined · Band · #1", "Awaiting response · Video · #4", "Unassigned · Audio · #3"]
         .every(label => affected[0].textContent.includes(label)) ||
       affected.some(row => /Private song|Unassigned · Guest/.test(row.textContent))) throw Error("Incorrect combined review");
+  const followUp = [...document.querySelectorAll("#event-detail-agenda button")].find(el =>
+    el.textContent.includes("Prepare reminders for visible duties (1)"));
+  if (!followUp || followUp.disabled) throw Error("Missing run sheet reminder");
+  followUp.click();
+  await tick();
+  const mail = document.querySelector(".event-staff-email");
+  if (!mail.open || !mail.innerText.includes("Jo Example · Video") || mail.innerText.includes("Lee Example") ||
+      !mail.querySelector(".event-staff-email-recipients input:checked")) throw Error("Wrong reminder " + mail.innerText);
+  mail.querySelector(".event-staff-email-recipients input:checked").click();
+  await tick();
+  followUp.click();
+  await tick();
+  if (!mail.querySelector(".event-staff-email-recipients input:checked")) throw Error("Did not refresh visible duties");
+  [...mail.querySelectorAll("button")].find(el => el.textContent.includes("Restore previous selection")).click();
+  await tick();
+  if (mail.querySelector(".event-staff-email-recipients input:checked")) throw Error("Lost original recipient selection");
+  mail.open = false;
   let exported;
   URL.createObjectURL = value => { exported = value; return "blob:test"; };
   HTMLAnchorElement.prototype.click = () => {};
@@ -167,6 +184,8 @@ async function test() {
   if (personal.value !== "mine" || document.querySelector('tr[data-cue-index="2"]') || !last.isConnected || last !== document.activeElement) throw Error("Escape should return to song without closing event");
   page(false);
   await tick();
+  if (document.querySelector(".event-staff-email") || document.body.textContent.includes("Prepare reminders for visible duties"))
+    throw Error("Staff reminders leaked");
   if (checks !== 1 || roster() || document.body.textContent.includes("Upcoming assignments needing qualification review")) throw Error("Manager review leaked");
   root.unmount();
   document.body.textContent = "PASS roster qualifications";

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type Ref, useImperativeHandle, useEffect, useMemo, useRef, useState } from "react";
 import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { getActiveLanguage, translate } from "./i18n";
 import { eventSearchTerms } from "./staffing-directory";
@@ -39,6 +39,12 @@ function staffAssignments(events: ServiceEvent[], matches?: (position: ServicePo
       ? [{ event, index, contactId: role.contactId, name: role.name, response: role.responseStatus ?? role.sourceResponseStatus ?? "pending", category: role.category?.trim() ?? "" }] : []));
 }
 
+export function pendingStaffIndexes(event: ServiceEvent, contacts: Contact[]) {
+  const active = new Set(contacts.filter(person => !person.archivedAt).map(person => person.id));
+  return new Set(staffAssignments([event]).filter(slot => slot.response === "pending" && active.has(slot.contactId))
+    .map(slot => slot.index));
+}
+
 function assignedStaffIds(events: ServiceEvent[]) {
   return new Set(staffAssignments(events).map(role => role.contactId));
 }
@@ -54,13 +60,14 @@ function eventLabel(event: ServiceEvent) {
   return `${event.eventDate} · ${event.title}${event.isAllDay ? " · All day" : ` · ${event.startTime}`}`;
 }
 
-export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfToken, agendaRequestId, initialEventIds, rosterMatches, pendingOnly: rosterPending, fromEditor }: {
+export function ServiceStaffEmail({ reminderRef, event, events, contacts, departmentId, csrfToken, agendaRequestId, initialEventIds, rosterMatches, pendingOnly: rosterPending, fromEditor }: {
+  reminderRef?: Ref<(slots: Set<number>) => void>;
   rosterMatches?: (position: ServicePosition, event: ServiceEvent, index: number) => boolean;
   pendingOnly?: boolean;
   event: ServiceEvent; events: ServiceEvent[]; contacts: Contact[]; departmentId: string; csrfToken: string; agendaRequestId?: number; initialEventIds?: readonly string[]; fromEditor?: boolean;
 }) {
   const [reminder, setReminder] = useState<{
-    slots: Set<string>; selected: string[]; dates: Map<string, string[]>; includeDuties: boolean;
+    filters: string[]; slots: Set<string>; selected: string[]; dates: Map<string, string[]>; includeDuties: boolean;
   }>();
   const pendingOnly = rosterPending || Boolean(reminder);
   const [selectedEventIds, setSelectedEventIds] = useState<string[]>(() => initialEventIds ? [...initialEventIds] : [event.id]);
@@ -426,6 +433,38 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     } finally { setBusy(false); }
   }
 
+  function prepareReminder(slots: Set<string>, ids: Set<string>) {
+    setReminder(previous => previous ? { ...previous, slots } : { slots, selected, dates: dateChoices, includeDuties,
+      filters: [recipientQuery, roleCategory, roleFilter, responseFilter] });
+    setRecipientQuery(""); setRoleCategory(""); setRoleFilter(""); setResponseFilter("");
+    setSelected([...ids]); setDateChoices(new Map()); setIncludeDuties(true);
+    setPreview(undefined); setStatus(""); setError("");
+  }
+  useImperativeHandle(reminderRef, () => (indices: Set<number>) => {
+    const details = composer.current;
+    if (!details) return;
+    if (!busy && !rosterPending && !rosterMatches) {
+      const slots = new Set<string>();
+      const ids = new Set<string>();
+      for (const role of assignments) {
+        if (role.event.id !== event.id || role.response !== "pending" || !indices.has(role.index) ||
+            !recipientIds.has(role.contactId) || slotKey(role.event, role.index) !== slotKey(event, role.index)) continue;
+        slots.add(slotKey(role.event, role.index));
+        ids.add(role.contactId);
+      }
+      if (ids.size && ids.size <= maxStaffRecipients) prepareReminder(slots, ids);
+      else {
+        setPreview(undefined);
+        setSelected([]);
+        setError(({ en: "Staffing changed. Review the pending duties again.", de: "Die Einteilung hat sich geändert. Offene Anfragen erneut prüfen.",
+          fr: "Les affectations ont changé. Vérifiez les demandes en attente.", it: "Le assegnazioni sono cambiate. Verifica le richieste in sospeso." })[getActiveLanguage()]);
+      }
+    }
+    details.open = true;
+    details.querySelector("summary")?.focus();
+    details.scrollIntoView({ block: "start" });
+  });
+
   if (!canCompose) return null;
   return <details className="event-details-section event-staff-email" ref={composer}>
     <summary>Email assigned staff</summary>
@@ -453,6 +492,8 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
         </div>
         <small>{selectedEventIds.length} of 10 events selected. Recipients are assigned, non-declined staff on these events.</small>
         {reminder && <button type="button" className="button button-secondary" onClick={() => {
+          const [query, category, role, response] = reminder.filters;
+          setRecipientQuery(query); setRoleCategory(category); setRoleFilter(role); setResponseFilter(response);
           setSelected(reminder.selected);
           setDateChoices(reminder.dates);
           setIncludeDuties(reminder.includeDuties);
@@ -491,11 +532,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
         </div>}
         {!pendingOnly && responseFilter === "pending" && reminderSlots.size > 0 &&
           <button type="button" className="button button-secondary" disabled={shownIds.size > maxStaffRecipients}
-            onClick={() => {
-              setReminder({ slots: reminderSlots, selected, dates: dateChoices, includeDuties });
-              setSelected([...shownIds]); setDateChoices(new Map()); setIncludeDuties(true);
-              setPreview(undefined); setStatus(""); setError("");
-            }}>
+            onClick={() => prepareReminder(reminderSlots, shownIds)}>
             {({ en: "Prepare reminders for matching duties", de: "Erinnerungen für passende Dienste vorbereiten",
               fr: "Préparer les rappels pour les services correspondants", it: "Prepara promemoria per i servizi corrispondenti" })[getActiveLanguage()]} ({reminderSlots.size})
           </button>}

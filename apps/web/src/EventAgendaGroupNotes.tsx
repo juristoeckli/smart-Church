@@ -33,7 +33,8 @@ const noteKey = (id: string, key: string) => id + ":" + key;
 
 export type AgendaNavigator = { show: (index: number, trigger: HTMLButtonElement, origin?: "staffing" | "song") => void };
 
-export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csrfToken, rows, t, title, context, noteView }: {
+export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, departmentId, csrfToken, rows, t, title, context, noteView }: {
+  reminders?: { eligible: Set<number>; prepare: (slots: Set<number>) => void };
   navigatorRef?: Ref<AgendaNavigator>;
   noteView: NoteView;
   title: string; context: string;
@@ -188,6 +189,7 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
   const filtered = filterNotes || Boolean(assignment);
   const scope = [selection.label || all, assignments.get(assignment) ?? personOptions.get(assignment) ?? issueOptions.get(assignment), filterNotes && withNotes].filter(Boolean).join(" · ");
   const visible = new Set<number>();
+  const pendingSlots = new Set<number>();
   const sectionTitles = new Map<number, string>();
   let heading: number | undefined;
   let section: string | undefined;
@@ -206,6 +208,11 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
     if (assignment.startsWith("role:") && !row.roles?.some(role => "role:" + roleKey(role) === assignment)) continue;
     if (filterNotes && (!id || !(local.some(column => notes.has(noteKey(id, column.key)))
       || imported.some(label => importedCells.has(noteKey(id, label)))))) continue;
+    if (reminders && (assignment === "issue:all" || assignment === "issue:awaiting")) {
+      for (const issue of row.staffingIssues ?? []) {
+        for (const slot of issue.pendingIndexes ?? []) if (reminders.eligible.has(slot)) pendingSlots.add(slot);
+      }
+    }
     if (heading !== undefined) visible.add(heading);
     if (section) sectionTitles.set(index, section);
     visible.add(index);
@@ -325,6 +332,12 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
           </optgroup>}
         </select>
       </label>}
+      {reminders && pendingSlots.size > 0 && <button className="button button-secondary" type="button"
+        disabled={loading || managingColumns || draftChanged || missing || Boolean(error)}
+        onClick={() => reminders.prepare(pendingSlots)}>
+        {({ en: "Prepare reminders for visible duties", de: "Erinnerungen für sichtbare Dienste vorbereiten",
+          fr: "Préparer les rappels pour les services visibles", it: "Prepara promemoria per i servizi visibili" })[getActiveLanguage()]} ({pendingSlots.size})
+      </button>}
       {choicesForView.length > 0 && <>
       <label>{view}<select value={selected} disabled={managingColumns} onChange={event => setFocus(event.target.value)}>
         {missing && <option value={focus} disabled>{unavailableTeam()}</option>}

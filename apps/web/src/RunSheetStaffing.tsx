@@ -6,7 +6,7 @@ import { matchesTeamStaffing } from "./staffing-directory";
 import { orderStaffingPositions } from "./staffing-role-display";
 import { getActiveLanguage } from "./i18n";
 
-export type CueStaffingIssue = { kind: "missing" | "unfilled" | "declined" | "awaiting"; label: string; open?: (trigger: HTMLButtonElement) => void };
+export type CueStaffingIssue = { kind: "missing" | "unfilled" | "declined" | "awaiting"; label: string; pendingIndexes?: number[]; open?: (trigger: HTMLButtonElement) => void };
 
 type Visit = {
   event: ServiceEvent;
@@ -87,7 +87,7 @@ export function useRunSheetStaffing(event: ServiceEvent | null, timeAt: (item: S
         const matches = slots.filter(index => matchesTeamStaffing(event.positions![index], kind));
         if (!matches.length) continue;
         const label = name + " · #" + matches.map(index => index + 1).join(", #");
-        result.push({ kind, label, open: trigger => setVisit({ event, slots: matches, current: 0, trigger }) });
+        result.push({ kind, label, pendingIndexes: kind === "awaiting" ? matches : undefined, open: trigger => setVisit({ event, slots: matches, current: 0, trigger }) });
       }
     }
     return result;

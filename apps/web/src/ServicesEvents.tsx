@@ -47,7 +47,7 @@ import { EventAgendaGroupNotes, type AgendaNavigator } from "./EventAgendaGroupN
 import { EventCalendarCreate } from "./EventCalendarCreate";
 import { ServiceEventCalendarLinks } from "./ServiceEventCalendarLinks";
 import { AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, useEventCalendarIndex } from "./EventCalendarFilter";
-import { canEmailAssignedStaff, ServiceStaffEmail } from "./ServiceStaffEmail";
+import { canEmailAssignedStaff, pendingStaffIndexes, ServiceStaffEmail } from "./ServiceStaffEmail";
 import { EventFactSelectionFields, useEventFactDefinitions } from "./EventFactSelectionFields";
 import { applyServiceEventDefaults } from "./ServiceEventDefaultsFields";
 import { ServiceResponsiblePeopleFields, ServiceStaffingDelegationField } from "./ServiceResponsiblePeopleFields";
@@ -990,6 +990,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     destination?.scrollIntoView({ block: "center" });
   }, [roleJump, detailsEvent]);
   const agendaNavigator = useRef<AgendaNavigator>(null);
+  const reminderComposer = useRef<(slots: Set<number>) => void>(null);
   const cueStaffing = useRunSheetStaffing(detailsEvent, detailsItemTime, (index, trigger) => agendaNavigator.current?.show(index, trigger, "staffing"));
   function openRosterSlot(event: ServiceEvent, index: number) {
     const snapshot = event.positions?.[index];
@@ -2589,7 +2590,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           setDetailsEvent((current) => current?.id === updated.id ? preservePositionResponses(updated, current, staffingRoleCatalog.roles) : current);
           onNotice("Staffing updated.");
           void loadEvents();
-        }} />{onOpenCalendarAppointment && <ServiceEventCalendarLinks key={detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id} onOpen={onOpenCalendarAppointment} onOpenSignupGroup={onOpenSignupGroup} />}{canEmailStaff && eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <ServiceStaffEmail key={departmentId + ":" + detailsEvent.id}
+        }} />{onOpenCalendarAppointment && <ServiceEventCalendarLinks key={detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id} onOpen={onOpenCalendarAppointment} onOpenSignupGroup={onOpenSignupGroup} />}{canEmailStaff && eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <ServiceStaffEmail reminderRef={reminderComposer} key={departmentId + ":" + detailsEvent.id}
         event={detailsEvent} events={events} contacts={contacts} departmentId={departmentId} csrfToken={csrfToken} agendaRequestId={staffAgendaRequestId}
         pendingOnly={rosterMail?.department === departmentId && rosterMail.ids[0] === detailsEvent.id && rosterMail.pendingOnly}
         rosterMatches={rosterMail?.department === departmentId && rosterMail.ids[0] === detailsEvent.id ? rosterMail.matches : undefined}
@@ -2682,7 +2683,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           songs={worshipSongsDepartment === departmentId ? worshipSongs : []} useChurchToolsFiles={canViewChurchToolsArrangementFiles} />}
       {!detailsEvent.cancelledAt && <LiveRunSheet noteView={noteView(detailsEvent)} openSong={(id, arrangementId) => openServiceSong(detailsEvent.id, id, arrangementId)} songs={worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : []} openPerson={onOpenStaffProfile} key={departmentId + ":" + detailsEvent.id} event={detailsEvent} contacts={contacts} timeZone={departmentTimeZone}
         departmentId={departmentId} csrfToken={csrfToken} canManage={canManage} />}
-      {Boolean(detailsEvent.timePlan?.length) && <EventAgendaGroupNotes navigatorRef={agendaNavigator} noteView={noteView(detailsEvent)} key={`${departmentId}:${detailsEvent.id}:${detailsEvent.sharedAgendaSourceId ?? ""}:${detailsEvent.cancelledAt ?? ""}:${detailsEvent.agendaStatus?.locked ? "locked" : "draft"}`}
+      {Boolean(detailsEvent.timePlan?.length) && <EventAgendaGroupNotes
+        reminders={canManage && canEmailStaff && !rosterMail && !detailsEvent.cancelledAt && eventsDepartmentId === departmentId
+          ? { eligible: pendingStaffIndexes(detailsEvent, contacts), prepare: slots => reminderComposer.current?.(slots) } : undefined}
+        navigatorRef={agendaNavigator} noteView={noteView(detailsEvent)} key={`${departmentId}:${detailsEvent.id}:${detailsEvent.sharedAgendaSourceId ?? ""}:${detailsEvent.cancelledAt ?? ""}:${detailsEvent.agendaStatus?.locked ? "locked" : "draft"}`}
         eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText}
         title={detailsEvent.agendaTitle || detailsEvent.title}
         context={[detailsEvent.cancelledAt && translateEventText("Cancelled"), detailsEvent.agendaTitle && detailsEvent.title,
