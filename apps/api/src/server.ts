@@ -5588,24 +5588,27 @@ app.get<{ Params: { id: string } }>("/api/events/:id/position-notes", {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The service plan is unavailable." });
   const selectedDepartmentId = await activeDepartmentId(request, reply);
   if (!selectedDepartmentId) return reply;
-  const event = await pool.query<{ positions: ServiceEvent["positions"] }>("SELECT positions FROM service_events WHERE id=$1 AND department_id=$2", [request.params.id, selectedDepartmentId]);
-  if (!event.rowCount) return reply.code(404).send({ error: "This gathering could not be found." });
   const isManager = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
-  let assignedContactId: string | null = null;
-  if (!isManager) {
-    const linkedContact = await pool.query<{ contact_id: string | null }>("SELECT contact_id FROM department_memberships WHERE user_id=$1 AND department_id=$2", [request.authenticatedUser?.id, selectedDepartmentId]);
-    assignedContactId = linkedContact.rows[0]?.contact_id ?? null;
-    if (!assignedContactId) return reply.code(403).send({ error: "You do not have access to these staff notes." });
-  }
-  const result = await pool.query<{ position_index: number; position_name: string; note: string; updated_at: Date | string }>(
-    "SELECT position_index,position_name,note,updated_at FROM event_position_staff_notes WHERE event_id=$1 ORDER BY position_index",
-    [request.params.id],
-  );
-  const currentRoleNames = new Map((event.rows[0].positions ?? []).map((position, index) => [index, position.name.trim()]));
-  const matchingRows = result.rows.filter((row) => currentRoleNames.get(row.position_index) === row.position_name);
-  if (isManager) return matchingRows.map((row) => ({ positionIndex: row.position_index, note: row.note, updatedAt: row.updated_at }));
-  const assignedIndexes = new Set((event.rows[0].positions ?? []).flatMap((position, index) => position.contactId === assignedContactId ? [index] : []));
-  return matchingRows.filter((row) => assignedIndexes.has(row.position_index)).map((row) => ({ positionIndex: row.position_index, note: row.note, updatedAt: row.updated_at }));
+  // Read the current roster, membership and notes from one PostgreSQL snapshot.
+  const result = await pool.query<{
+    linked: boolean; revision: string; position_index: number | null; note: string; updated_at: Date | string;
+  }>(`SELECT m.contact_id IS NOT NULL AS linked, extract(epoch FROM e.updated_at)::text AS revision,
+           n.position_index, n.note, n.updated_at
+      FROM service_events e
+      LEFT JOIN department_memberships m ON m.department_id=e.department_id AND m.user_id=$3
+      LEFT JOIN event_position_staff_notes n ON n.event_id=e.id AND n.position_index IS NOT NULL
+        AND btrim(e.positions->n.position_index->>'name')=n.position_name
+        AND ($4::boolean OR e.positions->n.position_index->>'contactId'=m.contact_id::text)
+      WHERE e.id=$1 AND e.department_id=$2 ORDER BY n.position_index`,
+    [request.params.id, selectedDepartmentId, request.authenticatedUser?.id, isManager]);
+  const first = result.rows[0];
+  if (!first) return reply.code(404).send({ error: "This gathering could not be found." });
+  if (!isManager && !first.linked) return reply.code(403).send({ error: "You do not have access to these staff notes." });
+  reply.header("Cache-Control", "no-store");
+  if (isManager) reply.header("x-roster-revision", first.revision);
+  return result.rows.flatMap(row => row.position_index == null ? [] : [
+    { positionIndex: row.position_index, note: row.note, updatedAt: row.updated_at },
+  ]);
 });
 
 app.put<{ Params: { id: string; positionIndex: string }; Body: { note: string; expectedNote: string; rosterRevision: string } }>("/api/events/:id/positions/:positionIndex/note", {

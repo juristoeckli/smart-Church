@@ -306,7 +306,7 @@ function EventPositionStaffNotes({ event, departmentId, canManage, csrfToken }: 
   event: ServiceEvent; departmentId: string; canManage: boolean; csrfToken: string;
 }) {
   const editable = canManage && event.importedFrom !== "churchtools" && event.importedFrom !== "elvanto";
-  const [load, setLoad] = useState<"loading" | "failed" | "ready">("loading");
+  const [load, setLoad] = useState<"loading" | "failed" | "ready" | "outdated">("loading");
   const [attempt, setAttempt] = useState(0);
   const [saved, setSaved] = useState<Record<number, string>>({});
   const [revision] = useState(event.rosterRevision);
@@ -326,11 +326,13 @@ function EventPositionStaffNotes({ event, departmentId, canManage, csrfToken }: 
         if (controller.signal.aborted) return;
         if (response.status === 403 && !canManage) { setLoad("ready"); return; }
         if (!response.ok || !Array.isArray(data)) throw Error();
+        const roster = response.headers.get("x-roster-revision");
+        if (roster && roster !== revision) { setLoad("outdated"); return; }
         const loaded = Object.fromEntries(data.map(item => [item.positionIndex, item.note]));
         setNotes(loaded); setSaved(loaded); setLoad("ready");
       }).catch(() => { if (!controller.signal.aborted) setLoad("failed"); });
     return () => controller.abort();
-  }, [departmentId, event.id, attempt, canManage]);
+  }, [departmentId, event.id, attempt, canManage, revision]);
 
   async function save(positionIndex: number) {
     if (stale || conflicts[positionIndex] !== undefined || !editable || !csrfToken || load !== "ready" || savingIndex !== null) return;
@@ -354,6 +356,7 @@ function EventPositionStaffNotes({ event, departmentId, canManage, csrfToken }: 
 
   if (!event.positions?.length) return null;
   if (load === "loading") return null;
+  if (load === "outdated") return <p role="alert">The roster changed before staff notes loaded. Refresh the schedule and reopen this service.</p>;
   if (load === "failed") return <section className="event-details-section event-staff-notes">
     <p role="alert">Could not load staff-only role notes.</p>
     <button type="button" className="button button-secondary" onClick={() => setAttempt(value => value + 1)}>Retry loading notes</button>
@@ -3393,7 +3396,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         plan={detailsEvent.timePlan ?? []}
         contacts={contacts} openPerson={onOpenStaffProfile}
         songs={sequenceSongs} timeAt={detailsItemTime} openSong={(id, arrangementId, cue) => openServiceSong(detailsEvent.id, id, arrangementId, false, undefined, cue)} />}
-      <EventPositionStaffNotes key={JSON.stringify([departmentId, detailsEvent.id, canManage, detailsEvent.positions?.map(slot => [slot.category, slot.name])])} csrfToken={csrfToken} event={detailsEvent} departmentId={departmentId} canManage={canManage} />{Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle) && <section id="event-detail-agenda" tabIndex={-1} className="event-details-section"><div className="service-planning-heading"><EventAgendaTitle key={detailsEvent.id} event={detailsEvent} departmentId={departmentId} csrfToken={csrfToken}
+      <EventPositionStaffNotes key={JSON.stringify([departmentId, accountId, detailsEvent.id, canManage, detailsEvent.positions?.map(slot => [slot.category, slot.name, slot.staffingRoleId, canManage ? null : slot.contactId])])} csrfToken={csrfToken} event={detailsEvent} departmentId={departmentId} canManage={canManage} />{Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle) && <section id="event-detail-agenda" tabIndex={-1} className="event-details-section"><div className="service-planning-heading"><EventAgendaTitle key={detailsEvent.id} event={detailsEvent} departmentId={departmentId} csrfToken={csrfToken}
         canRename={canManageAgenda}
         onChanged={title => {
           const update = (event: ServiceEvent) => event.id === detailsEvent.id || event.sharedAgendaSourceId === detailsEvent.id
