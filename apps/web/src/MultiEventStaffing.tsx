@@ -245,10 +245,21 @@ function RotationComparison({ people, targets, schedule, selected, choose, onOpe
     it: ["Confronta i carichi", "Servizi visibili nei mesi selezionati. Verifica assenze e qualifiche in anteprima.", "Confermati", "Richiesti", "Già in squadra", "Sovrapposizioni", "Mostra altri"],
   }[getActiveLanguage()];
   const counts = useMemo(() => expanded ? rotationWorkloads(schedule, targets) : undefined, [expanded, schedule, targets]);
+  const [order, setOrder] = useState("duties");
+  const [sortLabel, defaultLabel, hoursLabel, peakLabel, incompleteLabel] = {
+    en: ["Sort volunteers", "Fewest conflicts, then duties", "Fewest scheduled hours", "Lowest weekly peak", "Untimed events"],
+    de: ["Freiwillige sortieren", "Wenigste Konflikte, dann Dienste", "Wenigste Stunden", "Geringste Wochenhöchstzeit", "Termine ohne Zeitangabe"],
+    fr: ["Trier les bénévoles", "Moins de conflits puis de services", "Moins d’heures prévues", "Plus faible maximum hebdomadaire", "Événements sans horaire"],
+    it: ["Ordina volontari", "Meno conflitti, poi meno servizi", "Meno ore programmate", "Minore carico settimanale massimo", "Eventi senza orario"]
+  }[getActiveLanguage()];
   const rows = counts ? people.map(person => {
     const workload = counts.get(person.id);
-    return { person, workload, total: (workload?.confirmed ?? 0) + (workload?.requested ?? 0) };
-  }).sort((a, b) => (a.workload?.conflicts.size ?? 0) - (b.workload?.conflicts.size ?? 0) || a.total - b.total) : [];
+    const time = order !== "duties" && workload ? scheduledDutyTime([...workload.services.values()]) : undefined;
+    const minutes = (order === "peak" ? time?.peakMinutes : time?.minutes) ?? 0;
+    return { person, workload, minutes, untimed: time?.unknown.size ?? 0,
+      total: (workload?.confirmed ?? 0) + (workload?.requested ?? 0) };
+  }).sort((a, b) => Number(Boolean(a.untimed)) - Number(Boolean(b.untimed)) || a.minutes - b.minutes ||
+    (a.workload?.conflicts.size ?? 0) - (b.workload?.conflicts.size ?? 0) || a.total - b.total) : [];
   const [matching, selectLabel, checkFirst] = {
     en: ["Qualified slots", "Select for preview", "Check absences before selecting these slots."],
     de: ["Passende Dienste", "Für Vorschau auswählen", "Vor der Auswahl Abwesenheiten prüfen."],
@@ -257,7 +268,7 @@ function RotationComparison({ people, targets, schedule, selected, choose, onOpe
   }[getActiveLanguage()];
   const visible = rows.slice(0, limit);
   const ids = visible.map(row => row.person.id);
-  const scope = JSON.stringify([departmentId, ids, targets.map(item => [item.id, item.eventDate, item.isAllDay, item.startTime, item.endTime])]);
+  const scope = JSON.stringify([departmentId, [...ids].sort(), targets.map(item => [item.id, item.eventDate, item.isAllDay, item.startTime, item.endTime])]);
   const [check, away, partial, failure, omit] = {
     en: ["Check absences", "Absent", "Some people or times could not be checked.", "Absence check failed. Try again.", "Exclude affected services"],
     de: ["Abwesenheiten prüfen", "Abwesend", "Einige Personen oder Zeiten konnten nicht geprüft werden.", "Prüfung fehlgeschlagen. Bitte erneut versuchen.", "Betroffene Termine ausschließen"],
@@ -291,11 +302,18 @@ function RotationComparison({ people, targets, schedule, selected, choose, onOpe
     <summary>{title} ({people.length})</summary>
     {expanded && <>
       <p>{hint}</p>
+      <label>{sortLabel}
+        <select className="rotation-sort" value={order} onChange={event => setOrder(event.target.value)}>
+          <option value="duties">{defaultLabel}</option>
+          <option value="hours">{hoursLabel}</option>
+          <option value="peak">{peakLabel}</option>
+        </select>
+      </label>
       <button className="button button-secondary rotation-check" type="button" disabled={!ids.length || current === "busy"}
         onClick={() => void checkAbsences()}>{check} ({ids.length}){current === "busy" && "…"}</button>
       {current === "failed" && <p role="alert">{failure}</p>}
       {typeof current === "object" && current.incomplete && <p role="status">{partial}</p>}
-      <ul>{visible.map(({ person, workload }) => {
+      <ul>{visible.map(({ person, workload, minutes, untimed }) => {
         const affected = typeof current === "object" ? current.absent.get(person.id) : undefined;
         const matches = rotationMatches(targets, roleId, person.id, qualifications, fixedSlots,
           id => Boolean(affected?.has(id) || workload?.conflicts.has(id)));
@@ -303,6 +321,10 @@ function RotationComparison({ people, targets, schedule, selected, choose, onOpe
         return <li key={person.id}>
         <button type="button" className="button button-secondary" aria-pressed={person.id === selected}
           onClick={() => choose(person.id)}><bdi data-no-translate>{personName(person)}</bdi></button>
+        {order !== "duties" && <small className="rotation-hours">
+          {untimed && !minutes ? "—" : Math.floor(minutes / 60) + ":" + String(minutes % 60).padStart(2, "0") + " h"}
+          {untimed > 0 && " · " + incompleteLabel + " (" + untimed + ")"}
+        </small>}
         <small> {confirmed} {workload?.confirmed ?? 0} · {requestedLabel} {workload?.requested ?? 0} · {assigned} {workload?.assigned.size ?? 0}</small>
         {affected ? <details className="rotation-absence">
           <summary>{away} ({affected.size})</summary>

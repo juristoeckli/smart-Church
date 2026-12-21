@@ -100,6 +100,8 @@ Select a day, team or role in the summary to narrow the conflict list. Role coun
 
 ### Choose non-overlapping services
 
+**Sort volunteers** defaults to the fewest scheduling conflicts, then the fewest duties. Choose **Fewest scheduled hours** for the total across the selected months or **Lowest weekly peak** for the busiest Monday–Sunday week in that workload. Both use existing visible assignments. People with untimed events appear after fully timed schedules. Changing the order keeps the absence check if the same volunteers remain in view.
+
 The volunteer comparison shows scheduled hours for the checked services before preview. Expand a volunteer’s suggested dates to compare existing workload in the target months with the total after adding the checked services. Two roles at the same service count as separate duties but one event. Overlapping minutes count once. Expand a selection spanning multiple weeks to see Monday–Sunday totals. Overnight services split at the week boundary. All-day services and those with no usable end time are counted separately as unknown durations.
 
 When comparing volunteers, suggested dates cover as many compatible services as possible. If two schedules cover the same number, the suggestion favors the one with fewer declined assignments to replace. Services can start when the previous one ends. For an overlapping service, review the dates and slot numbers listed beside it. **Select this service and uncheck** replaces just those conflicts in the proposed schedule. Other checked dates stay selected. **Restore suggested dates** returns to the automatic selection. Review the selected positions before applying.

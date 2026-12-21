@@ -528,6 +528,30 @@ async function check() {
   await until(() => !target.isConnected);
   if (expiry.querySelectorAll(".selected-staffing-slot").length !== 4 || previews.length !== previewCount)
     throw Error("Excluded date retained a position or started a preview");
+  const existingDuty = (contactId, day, endTime) => ({
+    ...dates[0], id:contactId + day, eventDate:"2026-12-" + day, startTime:"09:00", endTime,
+    positions:[{...filled, contactId}]
+  });
+  const existingServices = [existingDuty("Alex","10","12:00"), existingDuty("Bea","10","11:00"),
+    existingDuty("Bea","17","11:00"), existingDuty("Cam","10",undefined)];
+  root.render(<MultiEventStaffing key="time-ranking" coverageRoleId="audio" onOpenSlot={() => {}}
+    schedule={[...expiryDates,...existingServices]} markedEvents={expiryDates} eventIds={expiryDates.map(event => event.id)}
+    roles={[{id:"audio",name:"Audio"}]} groups={[]} contacts={["Alex","Bea","Cam"].map(id=>({id,firstName:id}))}
+    departmentId="site" csrfToken="test" t={key=>key} />);
+  const ranking = await until(() => !expiry.isConnected && document.querySelector(".event-multi-staffing"));
+  ranking.querySelector("summary").click();
+  (await until(() => ranking.querySelector(".rotation-comparison summary"))).click();
+  const sort = await until(() => ranking.querySelector(".rotation-sort"));
+  const order = () => [...ranking.querySelectorAll(".rotation-comparison li > button[aria-pressed]")].map(b=>b.textContent.trim()).join();
+  sort.value = "hours";
+  sort.dispatchEvent(new Event("change",{bubbles:true}));
+  await until(() => order() === "Alex,Bea,Cam");
+  if (![...ranking.querySelectorAll(".rotation-hours")].at(-1).textContent.includes("Untimed events (1)"))
+    throw Error("Incomplete workload treated as zero");
+  sort.value = "peak";
+  sort.dispatchEvent(new Event("change",{bubbles:true}));
+  await until(() => order() === "Bea,Alex,Cam");
+  if (!ranking.querySelector(".rotation-hours").textContent.includes("2:00 h")) throw Error("Wrong weekly peak");
   const series = Array.from({ length: 42 }, (_, i) => ({ ...dates[0], id: "series-" + i,
     eventDate: new Date(Date.UTC(2028, 0, i + 1)).toISOString().slice(0, 10) })).reverse();
   let changedTarget;
@@ -535,7 +559,7 @@ async function check() {
     eventIds={series.map(item => item.id)} roles={[{ id: "audio", name: "Audio" }]}
     groups={[]} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example" }]} departmentId="site" csrfToken="test" t={key => key} />);
   renderSeries(series);
-  const planner = await until(() => !expiry.isConnected && document.querySelector(".event-multi-staffing"));
+  const planner = await until(() => !ranking.isConnected && document.querySelector(".event-multi-staffing"));
   planner.querySelector("summary").click();
   (await until(() => planner.querySelector(".event-staffing-dates summary"))).click();
   const batchRequests = [];
