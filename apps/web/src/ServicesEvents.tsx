@@ -2,7 +2,7 @@ import { ServiceRecurrence, type RepeatInterval } from "./ServiceRecurrence";
 import { useTeamPreference } from "./AgendaTeamPreference";
 import { VolunteerWorkload } from "./VolunteerWorkload";
 import { StaffingFilterPresets, type StaffingPreset } from "./StaffingFilterPresets";
-import { matchesRosterReadiness, type RosterReadiness, serviceRoleFamilies, isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, isChurchToolsRosterFilter, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, buildDutyCandidateContext, serviceEditTargets, archivedRemovalScope, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
+import { conflictingVolunteerSlots, matchesRosterReadiness, type RosterReadiness, serviceRoleFamilies, isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, isChurchToolsRosterFilter, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, buildDutyCandidateContext, serviceEditTargets, archivedRemovalScope, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 import { ResponsiblePeople, StaffingPerson, staffingPlaceholder } from "./StaffingPerson";
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
@@ -681,7 +681,7 @@ function EventSectionLinks({ facts, agenda, songs, absences }: { absences?: () =
   </nav>;
 }
 
-function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilter" | "directRoleIndex"> & { initialSuggestion?: { index: number; contactId: string; snapshot: ServicePosition }; csrfToken: string; onRefreshed: (report: StaffingRefreshReport) => Promise<void>; openDuties?: boolean; dutyNumbers?: number[]; mayRefreshChurchToolsStaffing?: boolean; onRespondPosition: RespondToDuty;
+function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilter" | "directRoleIndex"> & { initialSuggestion?: { index: number; contactId: string; snapshot: ServicePosition }; csrfToken: string; onRefreshed: (report: StaffingRefreshReport) => Promise<void>; openDuties?: boolean; dutyNumbers?: number[]; dutyWarnings?: ReactNode; mayRefreshChurchToolsStaffing?: boolean; onRespondPosition: RespondToDuty;
   onOpenStaffProfile?: (id: string) => void;
   cueStaffing: ReturnType<typeof useRunSheetStaffing>;
   roleWatches: ReturnType<typeof useEventStaffingSubscriptions>;
@@ -705,7 +705,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
     ? <EventStaffingRefresh eventId={event.id} departmentId={props.departmentId} csrfToken={props.csrfToken}
         onRefreshed={props.onRefreshed} t={translateEventText} />
     : null;
-  if (!positions.some(position => position.name)) return <>{props.openDuties && <MyDutyRequests event={event} roleItems={props.cueStaffing.items} dutyNumbers={props.dutyNumbers} onRespond={props.onRespondPosition} />}<section className="event-details-section">
+  if (!positions.some(position => position.name)) return <>{props.openDuties && <MyDutyRequests warnings={props.dutyWarnings} event={event} roleItems={props.cueStaffing.items} dutyNumbers={props.dutyNumbers} onRespond={props.onRespondPosition} />}<section className="event-details-section">
     <h3 id="event-detail-roles" tabIndex={-1}>{translate("events.positions")}</h3>
     <p>{event.importedFrom === "churchtools" ? "No staffing positions were imported from ChurchTools for this event." : "No staffing positions are recorded for this event."}</p>
     {staffingRefresh}
@@ -741,7 +741,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
     }
     setRoleIndex(index);
   }
-  return <>{props.openDuties && <MyDutyRequests event={event} roleItems={props.cueStaffing.items} dutyNumbers={props.dutyNumbers} onRespond={props.onRespondPosition} />}<section className="event-details-section">
+  return <>{props.openDuties && <MyDutyRequests warnings={props.dutyWarnings} event={event} roleItems={props.cueStaffing.items} dutyNumbers={props.dutyNumbers} onRespond={props.onRespondPosition} />}<section className="event-details-section">
     <h3 id="event-detail-roles" tabIndex={-1}>{translate("events.positions")}</h3>
     <ul>{orderStaffingPositions(positions).map(({ position, index }) => {
       if (!position.name) return null;
@@ -795,7 +795,8 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
   </section></>;
 }
 
-function MyDutyRequests({ event, onRespond, dutyNumbers, roleItems }: {
+function MyDutyRequests({ event, onRespond, dutyNumbers, roleItems, warnings }: {
+  warnings?: ReactNode;
   event: ServiceEvent;
   onRespond: RespondToDuty;
   dutyNumbers?: number[];
@@ -825,6 +826,7 @@ function MyDutyRequests({ event, onRespond, dutyNumbers, roleItems }: {
   }
   return <section ref={sectionRef} tabIndex={-1} className="event-details-section event-my-duty-requests" aria-labelledby="event-my-duty-requests-title">
     <h3 id="event-my-duty-requests-title">My duty requests</h3>
+    {requests.length > 0 && warnings}
     {linked.size > 0 && requests.length > 0 && <p>{verify}</p>}
     {unavailable && <p role="status">{stale}</p>}
     {requests.length ? <ul>{requests.map(({ position, positionIndex }) => {
@@ -1518,6 +1520,27 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     && event.positions?.some(position => position.canRespond && (position.responseStatus ?? position.sourceResponseStatus) !== "declined"
       && (!showMyDuties || dutyPositionMatches(position)));
   const conflictingDuties = calendarEvents.filter(hasPersonalConflict);
+  const dutyEvent = detailsEvent && dutyLink?.id === detailsEvent.id && eventsDepartmentId === departmentId ? detailsEvent : null;
+  const dutyMonth = dutyEvent?.eventDate.slice(0, 7);
+  const useCalendarAvailability = scheduleView === "month" && dutyMonth === calendarMonth;
+  const linkedAbsences = useOwnCalendarAbsences(departmentId, Boolean(dutyMonth && !useCalendarAvailability),
+    absenceRevision, dutyMonth ?? "", eventRecords);
+  const availability = useCalendarAvailability ? monthAbsences : linkedAbsences;
+  const dutyPerson = dutyEvent?.positions?.find(slot => slot.canRespond && slot.responseStatus === "pending")?.contactId;
+  const overlaps = dutyEvent && dutyPerson ? conflictingVolunteerSlots(dutyEvent, events, dutyPerson)
+    .filter(({ event, slot }) => event.positions?.[slot.roleNumber - 1]?.canRespond) : [];
+  const dutyWarnings = dutyEvent && <>
+    {availability.loading && <p role="status">{translateEventText("Checking volunteer availability…")}</p>}
+    {availability.failed && <p role="status">{translate("events.ownAbsencesUnavailable")}</p>}
+    {availability.conflicts.has(dutyEvent.id) && <p role="status" className="user-access-feedback">{absenceConflictLabel}</p>}
+    {overlaps.length > 0 && <div role="status" className="user-access-feedback">
+      <strong>{({ en: "Overlaps my other duties", de: "Überschneidung mit meinen anderen Diensten",
+        fr: "Chevauchement avec mes autres services", it: "Sovrapposizione con altri miei servizi" })[getActiveLanguage()]}</strong>
+      {overlaps.map(({ event, slot }) => <div key={event.id + ":" + slot.roleNumber} data-no-translate>
+        {formatEventDate(event.eventDate)} · {eventTimeLabel(event)} · {event.title} · {slot.role} #{slot.roleNumber}
+      </div>)}
+    </div>}
+  </>;
   function openCalendarDuty(event: ServiceEvent) {
     const pending = (showMyDuties || hasPersonalConflict(event)) && !event.cancelledAt && !event.importedFrom && event.positions?.some(position =>
       position.canRespond && (!showMyDuties || dutyPositionMatches(position)) && !position.churchToolsManaged && position.responseStatus === "pending");
@@ -2682,7 +2705,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           t={translateEventText} />}
         {!detailsEvent.cancelledAt && (detailsEvent.canViewAttachments || (canManage && detailsEvent.canManageAttachments)) && <ServiceEventFilesPanel key={`files:${departmentId}:${detailsEvent.id}:${attachmentNavigation?.eventId === detailsEvent.id ? attachmentNavigation.requestId : 0}`} initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} canManage={Boolean(canManage && detailsEvent.canManageAttachments)} />}{detailsEvent.cancelledAt && <span className="event-cancelled-badge">Cancelled</span>}</div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}><X size={19} /></button></div><dl className="event-details-grid"><div><dt>{translate("events.date")}</dt><dd>{formatEventDate(detailsEvent.eventDate)}</dd></div><div><dt>{translate("events.time")}</dt><dd>{eventTimeLabel(detailsEvent)}</dd></div><div><dt>{translate("events.location")}</dt><dd>{detailsEvent.location}{detailsEvent.room ? ` · ${detailsEvent.room}` : ""}</dd></div>{Boolean(detailsEvent.pastorNames?.length) && <div><dt>{detailsEvent.pastorNames!.length === 1 ? "Pastor" : "Pastors"}</dt><dd data-no-translate>{detailsEvent.pastorNames?.join(", ")}</dd></div>}{preachingNames(detailsEvent) && <div><dt>{preachingLabel}</dt><dd data-no-translate>{preachingNames(detailsEvent)}</dd></div>}{responsibleName(detailsEvent) && <div><dt>Responsible person</dt><dd><ResponsiblePeople people={responsiblePeople(detailsEvent, staffNames, unavailableLabel)} openPerson={onOpenStaffProfile} /></dd></div>}</dl><EventSectionLinks absences={onOpenAbsenceConflicts && !detailsEvent.cancelledAt && eventsDepartmentId === departmentId
         ? () => onOpenAbsenceConflicts({ id: detailsEvent.id, title: detailsEvent.title, eventDate: detailsEvent.eventDate }) : undefined}
-        songs={hasSongSequence} facts={canManage} agenda={Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle)} /><EventDetailStaffing cueStaffing={cueStaffing} initialSuggestion={roleJump?.id === detailsEvent.id && roleJump.suggestedContactId && roleJump.target && "snapshot" in roleJump.target
+        songs={hasSongSequence} facts={canManage} agenda={Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle)} /><EventDetailStaffing dutyWarnings={dutyWarnings} cueStaffing={cueStaffing} initialSuggestion={roleJump?.id === detailsEvent.id && roleJump.suggestedContactId && roleJump.target && "snapshot" in roleJump.target
           ? { index: roleJump.target.roleNumber - 1, contactId: roleJump.suggestedContactId, snapshot: roleJump.target.snapshot } : undefined} onOpenStaffProfile={onOpenStaffProfile} roleWatches={staffingRoleWatches} key={detailsEvent.id} event={detailsEvent} rosterEvents={events} contacts={contacts}
         qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} onRefreshed={report => {
           const review = reviewTrigger.current;

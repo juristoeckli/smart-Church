@@ -74,6 +74,8 @@ async function test() {
   (await waitFor(() => calendar().querySelector(".personal-duty-conflicts summary"))).click();
   calendar().querySelector(".personal-duty-conflicts button").click();
   await waitFor(() => document.querySelector(".event-my-duty-requests")?.textContent.includes("Audio"));
+  if (!document.querySelector(".event-my-duty-requests").textContent.includes("Overlaps my absence"))
+    throw Error("Missing absence warning at response time");
   root.unmount();
   document.body.textContent = "PASS personal duty month";
 }

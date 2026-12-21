@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 type Absence = { startsOn: string; endsOn: string; startsAtUtc?: string; endsAtUtc?: string };
-type AbsenceResult = { rows: Absence[]; failed: boolean; conflicts: ReadonlySet<string> };
+type AbsenceResult = { loading?: boolean; rows: Absence[]; failed: boolean; conflicts: ReadonlySet<string> };
 const empty: AbsenceResult = { rows: [], failed: false, conflicts: new Set() };
 
 export function ownCalendarAbsenceForDate(rows: Absence[], date: string) {
@@ -27,5 +27,5 @@ export function useOwnCalendarAbsences(departmentId: string, enabled: boolean, r
     });
     return () => controller.abort();
   }, [departmentId, enabled, revision, month, records]);
-  return enabled && state?.departmentId === departmentId && state.revision === revision && state.month === month && state.records === records ? state : empty;
+  return enabled && state?.departmentId === departmentId && state.revision === revision && state.month === month && state.records === records ? state : enabled ? { ...empty, loading: true } : empty;
 }
