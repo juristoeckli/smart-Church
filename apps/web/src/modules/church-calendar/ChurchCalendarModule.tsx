@@ -1282,9 +1282,9 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       ...(eventRegistrationEnabled ? { registrationEnabled: true, registrationCapacity } : {}),
       ...(choices.canSelectPeople && staffAssignments.length ? { staffAssignments } : {}) };
     try {
-      const preview = await api<{ planned: number; originalStartAt?: string; occurrence?: { date: string; startTime: string; allDay: boolean } | null; staffingSlotCount?: number; alreadyLinked: number; skippedCancelled: number }>(`/api/modules/church-calendar/appointments/${editing.appointmentId}/service-events`, { method: "POST", headers: mutationHeaders, body: JSON.stringify({ ...body, preview: true }) });
+      const preview = await api<{ planned: number; originalStartAt?: string; schedule?: string; occurrence?: { date: string; startTime: string; endTime: string | null; allDay: boolean } | null; staffingSlotCount?: number; alreadyLinked: number; skippedCancelled: number }>(`/api/modules/church-calendar/appointments/${editing.appointmentId}/service-events`, { method: "POST", headers: mutationHeaders, body: JSON.stringify({ ...body, preview: true }) });
       if (single && (preview.originalStartAt !== (originalStartAt?.length === 16 ? originalStartAt + ":00" : originalStartAt) ||
-          preview.planned > 1 || (preview.planned === 1 && !preview.occurrence))) {
+          preview.planned > 1 || (preview.planned === 1 && (!preview.occurrence || !preview.schedule)))) {
         throw new Error("Could not verify the selected occurrence. No events were created.");
       }
       if (preview.planned === 0) {
@@ -1296,9 +1296,9 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       const assignmentSummary = staffAssignments.length ? ` ${staffAssignments.length} role assignments will be copied to each event.` : "";
       const registrationSummary = eventRegistrationEnabled ? (registrationCapacity ? ` Each event will have public registration with ${registrationCapacity} places and a waitlist.` : " Each event will have public registration without a capacity limit.") : "";
       if (!window.confirm(single && preview.occurrence
-        ? `Create one ${eventKind} event on ${preview.occurrence.date} ${preview.occurrence.allDay ? "(all day)" : preview.occurrence.startTime} using “${templateName}”?${staffingSummary}${assignmentSummary}${registrationSummary}`
+        ? `Create one ${eventKind} event on ${preview.occurrence.date} ${preview.occurrence.allDay ? "(all day)" : [preview.occurrence.startTime, preview.occurrence.endTime].filter(Boolean).join("–")} using “${templateName}”?${staffingSummary}${assignmentSummary}${registrationSummary}`
         : `Preview: create ${preview.planned} ${eventKind} events using “${templateName}” through ${eventGenerationThrough}?${staffingSummary}${assignmentSummary}${registrationSummary} ${preview.alreadyLinked} already-linked and ${preview.skippedCancelled} cancelled occurrences will be skipped.`)) return;
-      const result = await api<{ created: number; alreadyLinked: number; skippedCancelled: number }>(`/api/modules/church-calendar/appointments/${editing.appointmentId}/service-events`, { method: "POST", headers: mutationHeaders, body: JSON.stringify(body) });
+      const result = await api<{ created: number; alreadyLinked: number; skippedCancelled: number }>(`/api/modules/church-calendar/appointments/${editing.appointmentId}/service-events`, { method: "POST", headers: mutationHeaders, body: JSON.stringify(single ? { ...body, expectedSchedule: preview.schedule } : body) });
       setNotice(`${result.created} service events created; ${result.alreadyLinked} already-linked occurrences and ${result.skippedCancelled} cancelled occurrences skipped.`);
       await load();
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not generate service events."); }

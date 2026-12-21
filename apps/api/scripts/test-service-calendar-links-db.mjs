@@ -355,8 +355,8 @@ try {
     await db.query(`INSERT INTO church_calendar_appointment_exceptions(appointment_id,original_start,cancelled,overrides) VALUES
       ($1,'2026-12-02 10:00',true,'{}'),($1,'2026-12-03 10:00',false,'{"startsAt":"2026-12-04T12:00","endsAt":"2026-12-04T13:00"}')`,[seriesId]);
     await db.query("INSERT INTO church_calendar_extra_dates VALUES($1,'2026-12-03 15:00','2026-12-03 16:00')",[seriesId]);
-    const generate = (originalStartAt,preview=true) => calendarApp.inject({method:"POST",url:base+"appointments/"+seriesId+"/service-events",
-      payload:{originalStartAt,throughDate:originalStartAt?.slice(0,10) ?? "2026-12-03",templateId,kind:"service",preview}});
+    const generate = (originalStartAt,preview=true,expectedSchedule) => calendarApp.inject({method:"POST",url:base+"appointments/"+seriesId+"/service-events",
+      payload:{originalStartAt,expectedSchedule,throughDate:originalStartAt?.slice(0,10) ?? "2026-12-03",templateId,kind:"service",preview}});
     const selected="2026-12-03T10:00:00";
     const one=await generate(selected);
     assert.equal(one.statusCode,200,one.body);
@@ -366,7 +366,12 @@ try {
     assert.equal((await generate("2026-12-02T10:00")).json().skippedCancelled,1);
     assert.equal((await generate("2026-12-03T11:00",false)).statusCode,400);
     assert.equal((await generate("2026-12-03T15:00")).json().occurrence.startTime,"15:00");
-    const applied=await generate(selected,false);
+    assert.equal((await generate(selected,false)).statusCode,409);
+    await db.query(`UPDATE church_calendar_appointment_exceptions SET overrides=overrides || '{"endsAt":"2026-12-04T13:30"}' WHERE appointment_id=$1 AND NOT cancelled`,[seriesId]);
+    assert.equal((await generate(selected,false,one.json().schedule)).statusCode,409);
+    const refreshed=(await generate(selected)).json();
+    assert.equal(refreshed.occurrence.endTime,"13:30");
+    const applied=await generate(selected,false,refreshed.schedule);
     assert.equal(applied.statusCode,200,applied.body);
     assert.equal(applied.json().created,1);
     assert.equal((await generate(selected,false)).json().alreadyLinked,1);

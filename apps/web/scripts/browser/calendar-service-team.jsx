@@ -3,7 +3,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { ServicesEvents } from "../../src/ServicesEvents";
 import { dutyLabels } from "../../src/modules/church-calendar/duty-labels";
-import { CalendarStaffing, ScheduleReview, matchesLinkedSchedule } from "../../src/modules/church-calendar/ChurchCalendarModule";
+import { ChurchCalendarModule, CalendarStaffing, ScheduleReview, matchesLinkedSchedule } from "../../src/modules/church-calendar/ChurchCalendarModule";
 
 async function waitFor(check) {
   for (let i = 0; i < 80; i++) {
@@ -257,6 +257,41 @@ async function test() {
   await waitFor(() => warnings() === "Different start time,Different start time,Different date");
   showLinks({cancelledAt: "2098-12-30"});
   await waitFor(() => warnings() === Array(4).fill("Service cancelled").join());
+  const day = new Date().toISOString().slice(0,10);
+  const original = day + "T08:00:00", moved = day + "T11:00:00", end = day + "T12:00:00";
+  const generation = [], confirmations = [];
+  let approve = false;
+  window.confirm = message => { confirmations.push(message); return approve; };
+  window.fetch = async (url, options) => {
+    if (url.endsWith("/calendars")) return Response.json([{id:"public",name:"Community",scope:"community",color:"#112233",canManage:true,defaultServicePlanTemplateId:"plan"}]);
+    if (url.endsWith("/choices")) return Response.json({groups:[],signupGroups:[],events:[],resourceBookings:[],canSelectPeople:false,
+      servicePlanTemplates:[{id:"plan",name:"Sunday",positions:[{name:"Audio"}]}]});
+    if (url.includes("/appointments?")) return Response.json([{appointmentId:"series",calendarId:"public",calendarScope:"community",
+      calendarName:"Community",calendarColor:"#112233",title:"Moved worship",originalOccurrenceStartAt:original,occurrenceStartAt:moved,
+      occurrenceEndAt:end,seriesStartsAt:original,seriesEndsAt:end,startsAt:moved,endsAt:end,displayStartsAt:moved,displayEndsAt:end,
+      recurrence:{frequency:"daily",interval:1},timeZone:"UTC",canManage:true,tags:[],resourceBookings:[],description:"",place:"Hall",url:"",subtitle:""}]);
+    if (url.endsWith("/appointments/series/service-events")) {
+      const body = JSON.parse(options.body);
+      generation.push(body);
+      return Response.json({planned:1,originalStartAt:original,schedule:"confirmed-time",occurrence:{date:day,startTime:"11:00",endTime:"12:00"},alreadyLinked:0,skippedCancelled:0,created:1});
+    }
+    return Response.json([]);
+  };
+  root.render(<ChurchCalendarModule departmentId="dept" accountId="me" csrfToken="test" department={{timeZone:"UTC"}}
+    language="en" canManageSite state="" onStateChange={()=>{}} />);
+  const findButton = label => [...document.querySelectorAll("button")].find(item=>item.textContent.includes(label));
+  await waitFor(()=>findButton("Moved worship"));
+  findButton("Moved worship").click();
+  const single = () => findButton("Preview this occurrence only");
+  await waitFor(()=>single() && !single().disabled);
+  single().click();
+  await waitFor(()=>confirmations.length && !single().disabled);
+  if (generation.length !== 1 || !generation[0].preview || !confirmations[0].includes("11:00–12:00")) throw Error("Unexpected preview " + confirmations);
+  approve = true;
+  single().click();
+  await waitFor(()=>generation.length === 3);
+  if (generation[2].preview || generation[2].expectedSchedule !== "confirmed-time" || generation.some(body=>body.originalStartAt !== original || body.templateId !== "plan" || body.throughDate !== day))
+    throw Error("Wrong occurrence request " + JSON.stringify(generation));
   root.unmount();
   document.body.textContent = "PASS calendar service team";
 }

@@ -1601,9 +1601,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     finally { client.release(); }
   });
 
-  app.post<{ Params: { id: string }; Body: { originalStartAt?: string; throughDate: string; templateId: string; kind: "service" | "meeting" | "community" | "other"; preview?: boolean; registrationEnabled?: boolean; registrationCapacity?: number; roleSlotCounts?: StaffingRoleSlotCount[]; staffAssignments?: Array<{ positionIndex: number; positionName: string; contactId: string; expectedStaffingRoleId?: string | null }> } }>("/api/modules/church-calendar/appointments/:id/service-events", { schema: {
+  app.post<{ Params: { id: string }; Body: { originalStartAt?: string; expectedSchedule?: string; throughDate: string; templateId: string; kind: "service" | "meeting" | "community" | "other"; preview?: boolean; registrationEnabled?: boolean; registrationCapacity?: number; roleSlotCounts?: StaffingRoleSlotCount[]; staffAssignments?: Array<{ positionIndex: number; positionName: string; contactId: string; expectedStaffingRoleId?: string | null }> } }>("/api/modules/church-calendar/appointments/:id/service-events", { schema: {
     params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
-    body: { type: "object", additionalProperties: false, required: ["throughDate", "templateId", "kind"], properties: { originalStartAt: { type: "string", minLength: 16, maxLength: 19 }, throughDate: { type: "string", format: "date" }, templateId: { type: "string", format: "uuid" }, kind: { type: "string", enum: ["service", "meeting", "community", "other"] }, preview: { type: "boolean" }, registrationEnabled: { type: "boolean" }, registrationCapacity: { type: "integer", minimum: 1, maximum: 100000 }, roleSlotCounts: roleSlotCountsSchema, staffAssignments: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["positionIndex", "positionName", "contactId"], properties: { positionIndex: { type: "integer", minimum: 0, maximum: 39 }, positionName: { type: "string", minLength: 1, maxLength: 80 }, contactId: { type: "string", format: "uuid" }, expectedStaffingRoleId: { type: ["string", "null"], format: "uuid" } } } } } },
+    body: { type: "object", additionalProperties: false, required: ["throughDate", "templateId", "kind"], properties: { originalStartAt: { type: "string", minLength: 16, maxLength: 19 }, expectedSchedule: { type: "string", maxLength: 100 }, throughDate: { type: "string", format: "date" }, templateId: { type: "string", format: "uuid" }, kind: { type: "string", enum: ["service", "meeting", "community", "other"] }, preview: { type: "boolean" }, registrationEnabled: { type: "boolean" }, registrationCapacity: { type: "integer", minimum: 1, maximum: 100000 }, roleSlotCounts: roleSlotCountsSchema, staffAssignments: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["positionIndex", "positionName", "contactId"], properties: { positionIndex: { type: "integer", minimum: 0, maximum: 39 }, positionName: { type: "string", minLength: 1, maxLength: 80 }, contactId: { type: "string", format: "uuid" }, expectedStaffingRoleId: { type: ["string", "null"], format: "uuid" } } } } } },
   } }, async (request, reply) => {
     if (!context.pool || !context.isDatabaseReady()) return unavailable(reply);
     if (!context.validateMutation(request, reply)) return reply;
@@ -1741,6 +1741,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         if (endTime <= startTime) { await client.query("ROLLBACK"); return responseError(reply, 400, "The appointment duration is not valid for a service event."); }
         planned.push({ original, date, startTime, endTime, allDay });
       }
+      const selected = single && planned[0];
+      const schedule = selected ? JSON.stringify([selected.original, selected.date, selected.startTime, selected.endTime, selected.allDay]) : undefined;
+      if (!request.body.preview && ((schedule && schedule !== request.body.expectedSchedule) || (!single && request.body.expectedSchedule))) {
+        await client.query("ROLLBACK");
+        return responseError(reply, 409, "The appointment schedule changed. Preview the occurrence again.");
+      }
       const latestDate = planned.reduce((latest, occurrence) => occurrence.date > latest ? occurrence.date : latest, "");
       for (const [index, contactId] of assignmentsByIndex) {
         const role = positions[index];
@@ -1755,7 +1761,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (request.body.preview) {
         await client.query("ROLLBACK");
         return { preview: true, occurrences: starts.length, planned: planned.length,
-          ...(single ? { originalStartAt: single, occurrence: planned[0] ?? null } : {}), staffingSlotCount: positions.length,
+          ...(single ? { originalStartAt: single, schedule, occurrence: planned[0] ?? null } : {}), staffingSlotCount: positions.length,
           alreadyLinked: starts.filter((start) => Boolean(effectiveLink(start))).length, skippedCancelled: starts.filter((start) => Boolean(byStart.get(start)?.cancelled)).length, throughDate };
       }
       let created = 0;
