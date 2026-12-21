@@ -132,7 +132,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
         columnOptions: [], canManage: false, columnSelection: null, ownerId: eventId };
       setPayload(next);
       const current = (next.columnSelection ?? next.columns.map(column => column.key)).slice(0, maximumColumns);
-      const keep = conflict && next.canManage && next.ownerId === conflict.owner && next.columnOptions.length > 0
+      const keep = conflict && next.canManage && next.ownerId === conflict.owner
         && JSON.stringify(current) !== JSON.stringify(conflict.draft);
       setReviewColumns(Boolean(keep));
       setDraftColumns(keep ? conflict.draft : current);
@@ -163,6 +163,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
   const columns = payload?.columns ?? [];
   const options = payload?.columnOptions ?? [];
   const labels = new Map(options.map(column => [column.key, column.label]));
+  const unavailableColumns = draftColumns.filter(key => !labels.has(key));
   const choices = options.filter(option => !draftColumns.includes(option.key));
   const saved = (payload?.columnSelection ?? columns.map(column => column.key)).slice(0, maximumColumns);
   const draftChanged = saved.length !== draftColumns.length || saved.some((key, index) => draftColumns[index] !== key);
@@ -446,7 +447,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     }[getActiveLanguage()]}</p>}
     {error && !edit && <p role="alert" className="event-agenda-notes-error">{t(error)} <button className="button button-secondary"
       type="button" disabled={working} onClick={() => { setEdit(undefined); void load(); }}>{t("Reload run sheet")}</button></p>}
-    {canManage && options.length > 0 && <details className="event-agenda-column-settings">
+    {canManage && (options.length > 0 || payload.columnSelection !== null || draftChanged) && <details className="event-agenda-column-settings">
       <summary>{t("Set run-sheet columns")}</summary>
       {payload.ownerId !== eventId && <p>{t("Column changes apply to every event using this shared run sheet.")}</p>}
       {reviewColumns && draftChanged && <div role="alert" className="agenda-column-conflict">
@@ -459,6 +460,19 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
         <p>{payload.columnSelection === null && t("Show columns with notes automatically")} {saved.map(key => labels.get(key) ?? key).join(" → ") || "—"}</p>
         <button type="button" className="button button-secondary" disabled={managingColumns}
           onClick={() => setReviewColumns(false)}>{t("Continue with my draft")}</button>
+      </div>}
+      {unavailableColumns.length > 0 && <div role="alert" className="agenda-unavailable-columns">
+        <p>{{
+          en: "Remove unavailable staffing categories before saving this order.",
+          de: "Entferne nicht verfügbare Dienstkategorien, bevor du diese Reihenfolge speicherst.",
+          fr: "Retirez les catégories indisponibles avant d’enregistrer cet ordre.",
+          it: "Rimuovi le categorie non disponibili prima di salvare questo ordine."
+        }[getActiveLanguage()]} {unavailableColumns.join(", ")}</p>
+        <button type="button" className="button button-secondary" disabled={managingColumns}
+          onClick={() => setDraftColumns(current => current.filter(key => labels.has(key)))}>{{
+            en: "Remove unavailable columns", de: "Nicht verfügbare Spalten entfernen",
+            fr: "Retirer les colonnes indisponibles", it: "Rimuovi le colonne non disponibili"
+          }[getActiveLanguage()]}</button>
       </div>}
       {draftColumns.length > 0 && <ol className="event-agenda-column-order">{draftColumns.map((key, index) => {
         const label = labels.get(key) ?? key;
@@ -480,7 +494,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
           onClick={() => { setDraftColumns(current => [...current, addColumn]); setAddColumn(""); }}><Plus size={14} />{t("Add column")}</button>
       </div>}
       <div className="event-agenda-column-actions">
-        <button className="button button-primary" type="button" disabled={managingColumns || !draftChanged || reviewColumns || draftColumns.some(key => !labels.has(key))}
+        <button className="button button-primary" type="button" disabled={managingColumns || !draftChanged || reviewColumns || unavailableColumns.length > 0}
           onClick={() => saveColumns(draftColumns)}>{t("Save columns")}</button>
         {draftChanged && <button className="button button-secondary" type="button" disabled={managingColumns}
           onClick={() => { setDraftColumns(saved); setReviewColumns(false); setAddColumn(""); }}>{t("Discard column changes")}</button>}

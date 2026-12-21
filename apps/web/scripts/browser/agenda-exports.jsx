@@ -885,6 +885,34 @@ async function check() {
   await waitFor(() => saves.length === 2 && !button("Discard column changes"));
   if (saves[0].expectedColumns !== null || JSON.stringify(saves[1].expectedColumns) !== '["video"]' ||
       saves[1].columns.length || saves[1].expectedOwnerId !== "service") throw Error("Wrong reviewed column revision");
+  for (const key of ["video", "audio"]) {
+    const picker = await waitFor(() => document.querySelector(".event-agenda-column-picker select"));
+    picker.value = key;
+    picker.dispatchEvent(new Event("change", {bubbles:true}));
+    await waitFor(() => !button("Add column").disabled);
+    button("Add column").click();
+    await waitFor(() => document.querySelectorAll(".event-agenda-column-order li").length === (key === "video" ? 1 : 2));
+  }
+  window.fetch = async (url, opts) => {
+    if (opts.method === "PUT") {
+      saves.push(JSON.parse(opts.body));
+      return saves.length === 3 ? Response.json({}, {status:409}) : Response.json({});
+    }
+    return Response.json({ownerId:"service", canManage:true, notes:[], columnOptions:columns,
+      columnSelection:saves.length === 3 ? [] : ["audio"], columns:saves.length === 3 ? [] : columns});
+  };
+  button("Save columns").click();
+  const unavailable = await waitFor(() => document.querySelector(".agenda-unavailable-columns"));
+  if (!unavailable.textContent.includes("video")) throw Error("Missing unavailable category");
+  button("Continue with my draft").click();
+  await waitFor(() => !document.querySelector(".agenda-column-conflict"));
+  if (!button("Save columns").disabled) throw Error("Unavailable category can still be saved");
+  button("Remove unavailable columns").click();
+  await waitFor(() => !button("Save columns").disabled);
+  if (saves.length !== 3) throw Error("Cleanup wrote without review");
+  button("Save columns").click();
+  await waitFor(() => saves.length === 4 && !button("Discard column changes"));
+  if (JSON.stringify(saves[3].columns) !== '["audio"]') throw Error("Cleanup lost a valid category");
   }
 }
 check().then(() => { document.body.textContent = "PASS agenda exports"; })
