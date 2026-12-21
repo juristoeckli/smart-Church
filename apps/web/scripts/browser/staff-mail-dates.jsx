@@ -183,6 +183,42 @@ async function check() {
   await tick();
   if(requests.at(-1).eventStaff.sampleContactId!=="Lee" || requests.at(-1).personIds.length!==2 ||
       !document.body.textContent.includes("Sample for Lee")) throw Error("Wrong sample or changed recipients");
+  const twins = contacts.map(person => ({...person,firstName:"Chris",lastName:"Smith",email:"private@example.org"}));
+  root.render(<ServiceStaffEmail key="duplicates" event={events[1]} events={events}
+    contacts={twins} initialEventIds={["Second"]} departmentId="site" csrfToken="" />);
+  await tick();
+  const recipientList = document.querySelector(".event-staff-email-recipients");
+  if (!recipientList.textContent.includes("Chris Smith · #Lee") || !recipientList.textContent.includes("Chris Smith · #Pat"))
+    throw Error("Ambiguous mail recipients");
+  const refSearch = document.querySelector('input[type="search"]');
+  for (const id of ["Lee","Pat"]) {
+    input(refSearch, "#" + id);
+    await tick();
+    const box = recipientList.querySelector("input");
+    if (recipientList.querySelectorAll("input").length !== 1 || !recipientList.textContent.includes("#"+id))
+      throw Error("Reference search included a different volunteer");
+    if (!box.checked) box.click();
+    await tick();
+  }
+  for (const field of document.querySelectorAll("input[required],textarea[required]")) input(field,"Test");
+  await tick();
+  document.querySelector('button[type="submit"]').click();
+  await tick();
+  const payload = requests.at(-1);
+  if (payload.personIds.slice().sort().join() !== "Lee,Pat" || /#Lee|#Pat|private@example/.test(JSON.stringify(payload)) ||
+      !document.body.textContent.includes("Sample for Chris Smith · #Pat"))
+    throw Error("Duplicate recipient preview mismatch");
+  const sample = document.querySelector('section[aria-label="Email preview"] option[value="Lee"]').parentElement;
+  if (!sample.textContent.includes("#Lee") || !sample.textContent.includes("#Pat")) throw Error("Ambiguous sample options");
+  sample.value = "Lee";
+  sample.dispatchEvent(new Event("change",{bubbles:true}));
+  await tick();
+  if (requests.at(-1).eventStaff.sampleContactId !== "Lee" || !document.body.textContent.includes("Sample for Chris Smith · #Lee"))
+    throw Error("Sample did not switch to the selected contact");
+  document.querySelector(".event-staff-email-coverage .staff-email-export").click();
+  const duplicateReport = await exported.text();
+  if (!duplicateReport.includes("Chris Smith · #Lee") || !duplicateReport.includes("Chris Smith · #Pat") ||
+      duplicateReport.includes("private@example")) throw Error("Ambiguous duplicate report");
   reviewContents=false;
   const team = Array.from({ length: 101 }, (_, i) => ({ id: String(i), firstName: "Person" + i, lastName: "Example" }));
   const series = [[0, 40], [40, 80], [80, 100], [100, 101], [0, 1]].map(([from, to], index) => ({

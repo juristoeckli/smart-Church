@@ -1,3 +1,4 @@
+import { duplicateVolunteerLabels } from "./ServiceVolunteerOptions";
 import { type Ref, useImperativeHandle, useEffect, useMemo, useRef, useState } from "react";
 import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { getActiveLanguage, translate } from "./i18n";
@@ -114,6 +115,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
 
+  const volunteerLabels = useMemo(() => duplicateVolunteerLabels(contacts), [contacts]);
   const activeEvents = useMemo(() => events.filter((candidate) => !candidate.cancelledAt)
     .sort((left, right) => left.eventDate.localeCompare(right.eventDate) || left.startTime.localeCompare(right.startTime)), [events]);
   const availableEvents = activeEvents.some((candidate) => candidate.id === event.id)
@@ -173,7 +175,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     if ((effectiveCategory && categoryKey(role.category) !== effectiveCategory)
       || (effectiveRole && categoryKey(role.name.trim()) !== effectiveRole)
       || (responseFilter && role.response !== responseFilter)) continue;
-    const text = eventSearchTerms([person.firstName, person.lastName, role.name, role.category,
+    const text = eventSearchTerms([volunteerLabels.get(person.id) ?? [person.firstName, person.lastName].join(" "), role.name, role.category,
       eventLabel(role.event), role.event.eventDate.split("-").reverse().join(".")].join(" ")).join(" ");
     if (!terms.every(term => text.includes(term))) continue;
     if (canRemind(role.event, role.index)) {
@@ -394,7 +396,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   }
   const recipientName = (id: string) => {
     const person = eligiblePeople.get(id);
-    return [person?.firstName, person?.lastName].filter(Boolean).join(" ");
+    return person ? volunteerLabels.get(id) ?? [person.firstName, person.lastName].filter(Boolean).join(" ") : "";
   };
 
   useEffect(() => {
@@ -695,7 +697,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
         })[getActiveLanguage()]}</small>}
         <div className="event-staff-email-recipients">{shown.map((person) => <label key={person.id}>
           <input type="checkbox" checked={selected.includes(person.id)} disabled={personIds.length >= maxStaffRecipients && !selected.includes(person.id)}
-            onChange={change => changeRecipients([person.id], change.currentTarget.checked)} /><span data-no-translate>{person.firstName} {person.lastName} · {[...matches.get(person.id)!].join(", ")}</span>
+            onChange={change => changeRecipients([person.id], change.currentTarget.checked)} /><span data-no-translate>{recipientName(person.id)} · {[...matches.get(person.id)!].join(", ")}</span>
         </label>)}{recipients.length > 0 && !shown.length && <p role="status">{labels[5]}</p>}{!recipients.length && <p>No eligible staff are assigned to the selected events.</p>}</div>
         {recipients.length > 0 && coverage.length > 0 && <details className="event-staff-email-coverage">
           <summary>{byEvent} ({currentCoverage ? currentCoverage.count + " / " : ""}{coverage.length})</summary>
@@ -749,8 +751,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
         {personIds.length > 0 && <details className="event-staff-email-review">
           <summary>{review} ({personIds.length})</summary>
           <ul>{personIds.map(id => {
-            const person = eligiblePeople.get(id)!;
-            const name = [person.firstName, person.lastName].filter(Boolean).join(" ");
+            const name = recipientName(id);
             return <li key={id}>
               <strong data-no-translate>{name}</strong>
               {!shownIds.has(id) && <small> · {outside}</small>}
