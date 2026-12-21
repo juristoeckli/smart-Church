@@ -83,7 +83,7 @@ async function check() {
   let exported;
   URL.createObjectURL = blob => { exported = blob; return "blob:review"; };
   HTMLAnchorElement.prototype.click = function () {
-    if (this.download !== "staff-email-review.csv") throw Error("Unexpected export");
+    if (!["staff-email-review.csv", "staff-email-follow-up.csv"].includes(this.download)) throw Error("Unexpected export");
   };
   coverage.querySelector(".staff-email-export").click();
   const emptyCsv = await exported.text();
@@ -94,12 +94,16 @@ async function check() {
   if (partialCsv.split("\r\n").length !== 3 || partialCsv.includes("First") || !partialCsv.includes("Video") ||
       !partialCsv.includes("Cannot receive this email") || !partialCsv.includes("Can receive email") || !partialCsv.includes("Pat Example"))
     throw Error("Unexpected staff email export " + partialCsv);
+  coverage.querySelector(".staff-email-follow-up").click();
+  const followUp = await exported.text();
+  if (followUp.split("\r\n").length !== 2 || !followUp.includes("Pat Example") || followUp.includes("Lee") ||
+      !followUp.includes("Audio") || followUp.includes("First")) throw Error("Wrong follow-up list");
   if (!rows[0].hidden || rows[1].hidden || !button("Queue email") || requests.length !== 1)
     throw Error("Review filters must not alter the mail preview");
   button("All dates for selected people shown").click();
   await tick();
   if (button("Queue email") || requests.length !== 1) throw Error("Date changes must discard the old preview");
-  if (coverageFilter.value || !coverageFilter.textContent.includes("Eligibility unchecked (2)") || [...rows].some(row=>row.hidden))
+  if (coverage.querySelector(".staff-email-follow-up") || coverageFilter.value || !coverageFilter.textContent.includes("Eligibility unchecked (2)") || [...rows].some(row=>row.hidden))
     throw Error("Invalidated preview still filtered by eligibility");
   if (coverage.innerText.includes("Songs (3)") || coverage.innerText.includes("Run sheet included") || coverage.innerText.includes("Cannot receive this email") || coverage.innerText.includes("No recipients selected") ||
       !coverage.innerText.includes("Preview to check eligibility")) throw Error("Stale event eligibility");

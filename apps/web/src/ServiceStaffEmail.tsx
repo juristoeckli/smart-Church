@@ -361,17 +361,20 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
         [slot.category, slot.name, "#" + (slot.index + 1)].filter(Boolean).join(" · ")).join(", ") || "—"
       : duties.get(id)?.get(eventId)?.join(", ") ?? "";
   }
-  function exportReview() {
+  const reviewDates = coverage.filter(row => !currentCoverage || row.state === currentCoverage.value);
+  const unreachableCount = reviewDates.reduce((n, row) => n + (row.eligible ? row.ids.length - row.eligible.length : 0), 0);
+  function exportReview(unreachableOnly = false) {
     const rows = [[byEvent, recipientColumn, rolesColumn, eligibilityColumn]];
-    for (const { item, ids, state, eligible } of coverage) {
-      if (currentCoverage && currentCoverage.value !== state) continue;
+    for (const { item, ids: selected, eligible } of reviewDates) {
+      const ids = unreachableOnly ? selected.filter(id => eligible && !eligible.includes(id)) : selected;
+      if (unreachableOnly && !ids.length) continue;
       if (!ids.length) rows.push([eventLabel(item), "", "", noSelection]);
       for (const id of ids) rows.push([eventLabel(item), recipientName(id), recipientRoles(id, item.id),
         !eligible ? pendingCheck : eligible.includes(id) ? eligibleLabel : unavailableLabel]);
     }
     const csv = "\uFEFF" + rows.map(row => row.map(csvCell).join(",")).join("\r\n");
     const link = document.createElement("a");
-    link.download = "staff-email-review.csv";
+    link.download = unreachableOnly ? "staff-email-follow-up.csv" : "staff-email-review.csv";
     link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
@@ -690,7 +693,12 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
             </select>
           </label>
           {currentCoverage && <p role="status">{filterHelp}</p>}
-          <button type="button" className="button button-secondary staff-email-export" disabled={busy} onClick={exportReview}>{exportLabel}</button>
+          <button type="button" className="button button-secondary staff-email-export" disabled={busy} onClick={() => exportReview()}>{exportLabel}</button>
+          {unreachableCount > 0 && <button type="button" className="button button-secondary staff-email-follow-up" disabled={busy}
+            onClick={() => exportReview(true)}>
+            {{ en: "Export unreachable recipients (CSV)", de: "Nicht erreichbare Empfänger exportieren (CSV)",
+              fr: "Exporter les destinataires injoignables (CSV)", it: "Esporta destinatari non raggiungibili (CSV)" }[getActiveLanguage()]} ({unreachableCount})
+          </button>}
           <small>{dateHelp}</small>
           <ul>{coverage.map(({ item, ids, eligible, additions, removals, state }) => <li key={item.id} hidden={!!currentCoverage && currentCoverage.value !== state}>
             <strong data-no-translate>{eventLabel(item)}</strong>
