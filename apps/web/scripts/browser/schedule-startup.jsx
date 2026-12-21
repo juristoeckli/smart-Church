@@ -1,8 +1,18 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
+import { missingCueTimes } from "../../src/RunSheetTimingReview";
 import { ServicesEvents } from "../../src/ServicesEvents";
 
+const timeline = { startTime: "23:45", endTime: "00:45", timePlan: [
+  { durationMinutes: 15 }, { isSectionHeading: true }, { songId: "song", durationMinutes: 0 },
+  {}, { durationMinutes: 5 }, { startTime: "00:20", durationMinutes: 10 }, { durationMinutes: 20 }, {},
+] };
+const filled = [...missingCueTimes(timeline)];
+if (JSON.stringify(filled) !== JSON.stringify([[0,"23:45"],[2,"00:00"],[3,"00:00"],[6,"00:30"]])) throw Error("Overnight schedule " + JSON.stringify(filled));
+if (missingCueTimes({ ...timeline, isAllDay: true }).size ||
+    missingCueTimes({ ...timeline, timePlan: [{ timing: "service" }] }).size ||
+    missingCueTimes({ ...timeline, timePlan: [{ songRestricted: true }, {}] }).size) throw Error("Ineligible plan");
 const requests = [];
 let submitted;
 const dateParts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date()).map(({ type, value }) => [type, value]));
@@ -65,6 +75,13 @@ setTimeout(() => {
     fill(row.querySelector('[type="time"]'), time);
     fill(row.querySelector("[data-plan-duration]"), "10");
   }
+  const start = form.querySelector(".service-timeplan-row input[type=time]");
+  fill(start, "");
+  const preview = form.querySelector(".run-sheet-fill-times");
+  if (!preview?.textContent.includes("10:00 · Welcome") || preview.textContent.includes("Message") || start.value) throw Error("Incorrect draft preview");
+  preview.open = true;
+  flushSync(() => preview.querySelector("button").click());
+  if (start.value !== "10:00" || submitted || form.querySelector(".run-sheet-fill-times")) throw Error("Failed draft fill");
   const timing = form.querySelector(".run-sheet-timing");
   if (!timing?.textContent.includes("Overlap · 3 min")) throw Error("Missing draft overlap");
   timing.open = true;
@@ -88,7 +105,7 @@ setTimeout(() => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(moved, to);
   flushSync(() => moved.dispatchEvent(new Event("input", { bubbles: true })));
   form.requestSubmit();
-  if (submitted?.timePlan?.[0]?.durationMinutes !== 7 || submitted?.recurrence?.interval !== "weekly" ||
+  if (submitted?.timePlan?.[0]?.startTime !== "10:00" || submitted.timePlan[1].startTime !== "10:07" || submitted.timePlan[0].durationMinutes !== 7 || submitted?.recurrence?.interval !== "weekly" ||
       submitted.recurrence.movedDates?.[0]?.from !== from || submitted.recurrence.movedDates?.[0]?.to !== to ||
       submitted.recurrence.excludedDates?.join() !== skip.value ||
       submitted.recurrence.endDate !== form.elements.recurrenceEndDate.value)

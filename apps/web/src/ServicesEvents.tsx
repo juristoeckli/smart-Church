@@ -44,7 +44,7 @@ import { ServicePlanPeople } from "./ServicePlanPeople";
 import { effectiveServicePlanRoles, personalPlanMatcher, servicePlanContactNames, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { planArrangement, rehearsalLinks, returningSongIndex } from "./service-plan-song-details";
 import { EventSongSequence } from "./EventSongSequence";
-import { RunSheetTimingReview } from "./RunSheetTimingReview";
+import { FillCueTimes, RunSheetTimingReview } from "./RunSheetTimingReview";
 import { EventAgendaGroupNotes, type AgendaNavigator } from "./EventAgendaGroupNotes";
 import { EventCalendarCreate } from "./EventCalendarCreate";
 import { ScheduleIssueReport } from "./ScheduleIssueReport";
@@ -3385,6 +3385,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                 i === index ? { ...item, durationMinutes } : item))} />
             <FillSongDurations plan={timePlan} songs={worshipSongs}
               onFill={() => setTimePlan(current => fillMissingSongDurations(current, worshipSongs))} /></>}
+          {!editingEvent?.importedFrom && !editingEvent?.cancelledAt && !editingEvent?.agendaStatus?.locked && timePlan.length > 0 &&
+            <FillCueTimes event={{ ...draftClock, isAllDay, timePlan }} apply={times =>
+              setTimePlan(current => current.map((item, index) => !item.startTime && times.has(index)
+                ? { ...item, startTime: times.get(index) } : item))} />}
           {timePlan.length > 0 && <RunSheetTimingReview event={{ ...draftClock, isAllDay, timePlan }}
             show={(index, trigger) => {
               const field = trigger.form?.querySelector<HTMLInputElement>(`[data-plan-duration="${index}"]`);

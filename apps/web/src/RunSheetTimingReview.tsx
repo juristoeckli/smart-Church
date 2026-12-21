@@ -11,14 +11,63 @@ const labels = {
 type Schedule = Pick<ServiceEvent, "timePlan" | "startTime" | "endTime" | "isAllDay">;
 type Warning = { kind: 1 | 2 | 3; minutes: number; indices: number[]; fit?: number };
 
+function clockMinutes(time?: string | null) {
+  return time && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)
+    ? Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) : NaN;
+}
+
+export function missingCueTimes(event: Schedule) {
+  const times = new Map<number, string>();
+  const plan = event.timePlan ?? [];
+  if (event.isAllDay || plan.some(item => item.timing || item.sourceOffsetMinutes !== undefined)) return times;
+  const start = clockMinutes(event.startTime);
+  const finish = clockMinutes(event.endTime);
+  const overnight = finish < start;
+  let next = start;
+  for (const [index, item] of plan.entries()) {
+    if (item.isSectionHeading) continue;
+    if (item.songRestricted) { next = NaN; continue; }
+    if (item.startTime) {
+      const fixed = clockMinutes(item.startTime);
+      next = overnight && fixed <= finish ? fixed + 1440 : fixed;
+    } else if (Number.isFinite(next)) {
+      // Only fill a time that the saved event can interpret on the same day as the preview.
+      const clock = next % 1440;
+      if (next === clock + (overnight && clock <= finish ? 1440 : 0)) {
+        times.set(index, String(Math.floor(clock / 60)).padStart(2, "0") + ":" + String(clock % 60).padStart(2, "0"));
+      }
+    }
+    const duration = item.durationMinutes;
+    if (!isZeroDurationSong(item)) next = duration && duration > 0 ? next + duration : NaN;
+  }
+  return times;
+}
+
+export function FillCueTimes({ event, apply }: { event: Schedule; apply: (times: Map<number, string>) => void }) {
+  const times = missingCueTimes(event);
+  if (!times.size) return null;
+  const [title, hint, action] = {
+    en: ["Fill missing start times", "Existing times stay fixed. A missing duration stops calculation until the next fixed start.", "Apply to draft"],
+    de: ["Fehlende Startzeiten ergänzen", "Bestehende Zeiten bleiben fest. Ohne Dauer geht es erst beim nächsten festen Start weiter.", "Auf Entwurf anwenden"],
+    fr: ["Compléter les heures de début", "Les heures existantes restent fixes. Sans durée, le calcul reprend au prochain début fixe.", "Appliquer au brouillon"],
+    it: ["Completa gli orari di inizio", "Gli orari esistenti restano fissi. Senza durata, il calcolo riprende al prossimo orario fisso.", "Applica alla bozza"],
+  }[getActiveLanguage()];
+  return <details className="run-sheet-fill-times">
+    <summary>{title} ({times.size})</summary>
+    <p>{hint}</p>
+    <ul>{[...times].map(([index, time]) => <li key={index} data-no-translate>
+      #{index + 1} · {time} · {event.timePlan?.[index].title}
+    </li>)}</ul>
+    <button type="button" className="button button-secondary" onClick={() => apply(times)}>{action}</button>
+  </details>;
+}
+
 export function timingWarnings(event: Schedule) {
   const result: Warning[] = [];
   const plan = event.timePlan ?? [];
   if (event.isAllDay || !plan.length) return result;
-  const minutes = (time?: string | null) => time && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)
-    ? Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) : NaN;
-  const start = minutes(event.startTime);
-  const finish = minutes(event.endTime);
+  const start = clockMinutes(event.startTime);
+  const finish = clockMinutes(event.endTime);
   const end = finish < start ? finish + 1440 : finish;
   let previous: { index: number; end: number } | undefined;
   for (const row of timedRunSheet(event)) {
