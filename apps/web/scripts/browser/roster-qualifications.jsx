@@ -67,6 +67,13 @@ async function test() {
   const roster = () => [...document.querySelectorAll("button")].find(el => el.textContent === "Roster matrix");
   page(true);
   await tick();
+  document.querySelector(".schedule-view-toggle button").click();
+  await tick();
+  const cuePreview = [...document.querySelectorAll(".event-preview-cue")].find(row => row.textContent.includes("Stage"));
+  const profileLabels = [...cuePreview.querySelectorAll("button")].map(button => button.textContent);
+  if (profileLabels.length !== 3 || !["Lee Example", "Jo Example", "Sam Example"].every(name => profileLabels.includes(name)) ||
+      cuePreview.textContent.includes("pat") || !cuePreview.textContent.includes("Name hidden in ChurchTools"))
+    throw Error("Wrong preview assignments " + cuePreview.textContent);
   roster().click();
   await tick();
   const summary = [...document.querySelectorAll("summary")].find(el => el.textContent.includes("Upcoming assignments needing qualification review (1)"));

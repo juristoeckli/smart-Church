@@ -229,6 +229,7 @@ async function test() {
   if (!mySongs()?.textContent.includes("Next gathering × 1")) throw Error("List did not include next month's pending song");
   if (calendarReads || !linked.textContent.includes("Community") || linked.textContent.includes("Not linked"))
     throw Error("Wrong linked calendar or eager appointment fetch");
+  if (preview.querySelector("button") || preview.textContent.includes("singer")) throw Error("Unavailable profile exposed");
   const issuePicker = document.querySelector('option[value="changed"]').closest("select");
   issuePicker.value = "time";
   issuePicker.dispatchEvent(new Event("change", { bubbles: true }));
@@ -319,6 +320,16 @@ async function test() {
   document.querySelectorAll(".schedule-view-toggle button")[0].click();
   const listExport = await waitFor(() => [...document.querySelectorAll("button")].find(button =>
     button.textContent.trim() === "Export staffing" && !button.disabled));
+  const plannerPreview = [...document.querySelectorAll(".event-row-agenda > small")].find(el =>
+    el.textContent.includes("Line check") && el.querySelector(".event-preview-cue button"));
+  const previewCues = plannerPreview?.querySelectorAll(".event-preview-cue");
+  if (!previewCues?.[0].textContent.includes("Jo Lee") || previewCues[1].querySelector("button") ||
+      !previewCues[2]?.textContent.includes("Jo Lee, Kim Song")) throw Error("Missing cue assignments " + plannerPreview?.textContent);
+  plannerPreview.closest("details").open = true;
+  [...previewCues[2].querySelectorAll("button")].find(button => button.textContent === "Kim Song").click();
+  if (openedPerson !== "singer" || document.querySelector("#event-detail-agenda")) throw Error("Incorrect preview profile navigation");
+  openedPerson = undefined;
+  plannerPreview.closest("details").open = false;
   listExport.click();
   if (filename !== "event-staffing.csv" || !blob.content.includes("Lighting") || !blob.content.includes("Band") ||
       !blob.content.includes("Next gathering")) throw Error("Incorrect list export");
