@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <script>try{const p=localStorage.getItem("smart-church-theme-preference");const old=localStorage.getItem("smart-church-theme");const systemDark=window.matchMedia?.("(prefers-color-scheme: dark)")?.matches===true;document.documentElement.dataset.theme=p==="dark"?"dark":p==="light"?"light":p==="system"?(systemDark?"dark":"light"):old==="dark"?"dark":systemDark?"dark":"light"}catch{document.documentElement.dataset.theme=window.matchMedia?.("(prefers-color-scheme: dark)")?.matches===true?"dark":"light"}</script>
+  <title>Wartungsarbeiten · Smart-Church</title>
+  <style>
+    :root{color-scheme:light;--page:#f5f7f4;--glow:#e9f2eb;--ink:#25332a;--card:#fff;--line:#dfe6df;--shadow:#17291b12;--muted:#526156;--accent:#286c4b;--notice:#f0f5ef;--notice-ink:#25332a}
+    :root[data-theme="dark"]{color-scheme:dark;--page:#191b23;--glow:#302a3a;--ink:#f0eef6;--card:#20232d;--line:#353845;--shadow:#0005;--muted:#aaa8bc;--accent:#c6b7e5;--notice:#302a3a;--notice-ink:#ded9eb}
+    @media(prefers-color-scheme:dark){:root:not([data-theme]){color-scheme:dark;--page:#191b23;--glow:#302a3a;--ink:#f0eef6;--card:#20232d;--line:#353845;--shadow:#0005;--muted:#aaa8bc;--accent:#c6b7e5;--notice:#302a3a;--notice-ink:#ded9eb}}
+    .auth-page{box-sizing:border-box;margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:16px;background:radial-gradient(ellipse at 16% 10%,var(--glow) 0,transparent 42%),var(--page);color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;position:relative;isolation:isolate;overflow:hidden}
+    .card{position:relative;z-index:2;box-sizing:border-box;width:min(92vw,560px);padding:clamp(24px,5vw,40px);border:1px solid var(--line);border-radius:16px;background:var(--card);box-shadow:0 16px 48px var(--shadow)}
+    h1{margin:0 0 14px;font-size:clamp(27px,5vw,38px);line-height:1.15}p{margin:10px 0;color:var(--muted)}.mark{display:inline-block;margin-bottom:22px;color:var(--accent);font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}.notice{margin-top:24px;padding:14px 16px;border-radius:10px;background:var(--notice);color:var(--notice-ink);font-size:14px}
+    {{LOGIN_BACKDROP_CSS}}
+    .auth-book{aspect-ratio:1285/1224;background:url("{{BIBLE_IMAGE}}") center/contain no-repeat}
+    @media(prefers-reduced-motion:reduce){.auth-cross,.auth-dove,.auth-dove-wing,.auth-book,.auth-word{animation:none}}
+  </style>
+</head>
+<body class="auth-page">
+  {{LOGIN_BACKDROP_MARKUP}}
+  <main class="card"><span class="mark">Smart-Church</span><h1>Wartungsarbeiten</h1><p>Smart-Church wird gerade aktualisiert und ist kurzzeitig nicht verfügbar.</p><div class="notice">Bitte laden Sie diese Seite in einigen Minuten erneut. · Please try again in a few minutes.</div></main>
+</body>
+</html>

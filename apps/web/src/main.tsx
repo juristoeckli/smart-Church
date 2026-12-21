@@ -3,11 +3,14 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { AccountSetupPage } from "./AccountSetupInvitation";
 import { LegalDocuments } from "./LegalDocuments";
+import { installMaintenanceResponseHandler } from "./maintenance";
 import "./styles.css";
 import "./events.css";
 import "./dark-mode.css";
 import "./auth.css";
 import "./community.css";
+
+installMaintenanceResponseHandler();
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

@@ -1,3 +1,5 @@
+import { redirectToMaintenance } from "./maintenance";
+
 export type RealtimeEvent = { topic: string; departmentId: string; payload?: unknown };
 export type RealtimeListener = (event: RealtimeEvent) => void;
 
@@ -6,6 +8,7 @@ let enabled = false;
 let departmentId = "";
 let socket: WebSocket | null = null;
 let reconnectTimer: number | null = null;
+let maintenanceTimer: number | null = null;
 let reconnectAttempt = 0;
 let generation = 0;
 
@@ -13,21 +16,31 @@ function dispatch(event: RealtimeEvent) {
   for (const listener of listeners.get(event.topic) ?? []) listener(event);
 }
 
-async function redirectIfMaintenanceIsActive(connectionGeneration: number) {
+async function checkMaintenance(connectionGeneration: number) {
+  if (!enabled || connectionGeneration !== generation || isRealtimeConnected()) return;
   try {
     const response = await fetch("/api/health", {
       cache: "no-store",
       credentials: "same-origin",
       headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(4_000),
     });
-    if (enabled && connectionGeneration === generation && response.headers.get("X-Smart-Church-Maintenance") === "1") {
-      window.location.replace(window.location.href);
-      return true;
+    if (enabled && connectionGeneration === generation && response.status === 503 && response.headers.get("X-Smart-Church-Maintenance") === "1") {
+      redirectToMaintenance();
+      return;
     }
   } catch {
-    // A transient network failure should only trigger the normal WebSocket reconnect.
+    // Continue checking while the WebSocket is unavailable.
   }
-  return false;
+  scheduleMaintenanceCheck(connectionGeneration);
+}
+
+function scheduleMaintenanceCheck(connectionGeneration: number, delay = 5_000) {
+  if (!enabled || connectionGeneration !== generation || isRealtimeConnected() || maintenanceTimer !== null) return;
+  maintenanceTimer = window.setTimeout(() => {
+    maintenanceTimer = null;
+    void checkMaintenance(connectionGeneration);
+  }, delay);
 }
 
 function scheduleReconnect(connectionGeneration: number) {
@@ -49,6 +62,8 @@ function openSocket(connectionGeneration: number) {
   connection.onopen = () => {
     if (connectionGeneration !== generation) { connection.close(); return; }
     reconnectAttempt = 0;
+    if (maintenanceTimer !== null) window.clearTimeout(maintenanceTimer);
+    maintenanceTimer = null;
   };
   connection.onmessage = (message) => {
     if (connectionGeneration !== generation || typeof message.data !== "string") return;
@@ -56,7 +71,7 @@ function openSocket(connectionGeneration: number) {
       const event = JSON.parse(message.data) as RealtimeEvent;
       if (event && typeof event.topic === "string" && (event.departmentId === departmentId || event.departmentId === "*")) {
         if (event.topic === "system:maintenance") {
-          window.location.replace(window.location.href);
+          redirectToMaintenance();
           return;
         }
         dispatch(event);
@@ -67,9 +82,8 @@ function openSocket(connectionGeneration: number) {
     if (socket === connection) socket = null;
     if (!enabled || connectionGeneration !== generation) return;
     dispatch({topic:"realtime:disconnected",departmentId});
-    void redirectIfMaintenanceIsActive(connectionGeneration).then((redirecting) => {
-      if (!redirecting) scheduleReconnect(connectionGeneration);
-    });
+    scheduleMaintenanceCheck(connectionGeneration, 0);
+    scheduleReconnect(connectionGeneration);
   };
   connection.onerror = () => connection.close();
 }
@@ -83,10 +97,15 @@ export function configureRealtime(nextDepartmentId: string, shouldConnect: boole
   reconnectAttempt = 0;
   if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
   reconnectTimer = null;
+  if (maintenanceTimer !== null) window.clearTimeout(maintenanceTimer);
+  maintenanceTimer = null;
   const previous = socket;
   socket = null;
   previous?.close();
-  if (enabled) openSocket(generation);
+  if (enabled) {
+    openSocket(generation);
+    scheduleMaintenanceCheck(generation);
+  }
 }
 
 export function subscribeRealtime(topic: string, listener: RealtimeListener) {
