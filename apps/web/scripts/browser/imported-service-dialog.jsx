@@ -1,4 +1,5 @@
 import React from "react";
+import "./text-download.mjs";
 import { createRoot } from "react-dom/client";
 import { ServicesEvents } from "../../src/ServicesEvents";
 
@@ -25,8 +26,11 @@ window.fetch = async (url, options) => {
     }
     return Response.json({}, { status: 400 });
   }
-  if (url === "/api/events") return Response.json([saved]);
+  if (url === "/api/events") return Response.json([saved,
+    { ...event, title: "Empty roster", id: "empty", eventDate: "2099-11-29", positions: [] },
+    { ...event, title: "Covered roster", id: "covered", eventDate: "2099-11-30" }]);
   if (url === "/api/events/service") return Response.json(saved);
+  if (url.endsWith("/empty/staffing/comparison")) return Response.json({ roles: [], sourcePositions: 0, reviewRequired: 0, revision: "b".repeat(64) });
   if (url.endsWith("/service/staffing/comparison")) return Response.json({
     roles: event.positions.map(slot => ({ category: slot.category, role: slot.name, saved: saved.positions.length ? 1 : 0, source: 1, proposed: 1 })),
     sourcePositions: 5, savedPositions: saved.positions.length, proposedPositions: 5, revision: "a".repeat(64),
@@ -79,6 +83,34 @@ async function check() {
   escape();
   await tick();
   if (jump.isConnected || writes !== 1) throw Error("Dialog remained open or inspection wrote data");
+  (await waitFor(() => [...document.querySelectorAll("button")].find(el => el.textContent === "List"))).click();
+  const filter = await waitFor(() => document.querySelector('option[value="missingAudio"]')?.parentElement);
+  for (const team of ["Audio","Video","Music","Moderation"]) {
+    filter.value = "missing" + team;
+    filter.dispatchEvent(new Event("change", { bubbles: true }));
+    await tick();
+    if (!button("Mark visible events (1)")) throw Error("Expected one gap for " + team + document.body.innerText.slice(-160));
+  }
+  let csv = "";
+  URL.createObjectURL = blob => { csv = blob.content; return "blob:mock"; };
+  HTMLAnchorElement.prototype.click = () => {};
+  button("Export staffing").click();
+  if (!csv.includes("Empty roster") || !csv.includes("No saved positions") || !csv.includes("without a visible host") ||
+      csv.includes("Covered roster")) throw Error("Empty service missing in export " + csv.slice(-150));
+  let printed = "";
+  window.open = () => ({ document: { open() {}, write(html) { printed += html; }, close() {} } });
+  button("Print staffing").click();
+  if (!printed.includes("Empty roster") || !printed.includes("No saved positions") ||
+      !printed.includes("without a visible host") || printed.includes("Covered roster")) throw Error("Incorrect printed roster");
+  button("Mark visible events (1)").click();
+  await tick();
+  csv = "";
+  document.querySelector(".marked-roster-report button").click();
+  if (!csv.includes("Empty roster") || csv.includes("Covered roster")) throw Error("Incorrect marked CSV");
+  const compareMarked = await waitFor(() => button("Compare ChurchTools staffing (1)"));
+  compareMarked.click();
+  await waitFor(() => document.querySelector('option[value="empty"]'));
+  if (writes !== 1) throw Error("Review changed roster");
   document.body.textContent = "PASS imported service dialog";
 }
 check().catch(error => { document.body.textContent = String(error); });
