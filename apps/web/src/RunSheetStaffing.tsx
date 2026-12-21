@@ -2,8 +2,11 @@ import { Fragment, useLayoutEffect, useState } from "react";
 import type { ServiceEvent, ServicePlanItem } from "@smart-church/contracts";
 import { runSheetSections } from "./live-run-sheet-schedule";
 import { effectiveServicePlanRoles, roleKey } from "./service-plan-responsibility-ui";
+import { matchesTeamStaffing } from "./staffing-directory";
 import { orderStaffingPositions } from "./staffing-role-display";
 import { getActiveLanguage } from "./i18n";
+
+export type CueStaffingIssue = { kind: "missing" | "unfilled" | "declined" | "awaiting"; label: string; open?: (trigger: HTMLButtonElement) => void };
 
 type Visit = {
   event: ServiceEvent;
@@ -71,6 +74,25 @@ export function useRunSheetStaffing(event: ServiceEvent | null, timeAt: (item: S
     </details>;
   }
 
+  function issues(roles: string[]) {
+    const result: CueStaffingIssue[] = [];
+    if (!event || event.cancelledAt) return result;
+    for (const name of roles) {
+      const slots = slotsByRole.get(roleKey(name));
+      if (!slots) {
+        result.push({ kind: "missing", label: name });
+        continue;
+      }
+      for (const kind of ["unfilled", "declined", "awaiting"] as const) {
+        const matches = slots.filter(index => matchesTeamStaffing(event.positions![index], kind));
+        if (!matches.length) continue;
+        const label = name + " · #" + matches.map(index => index + 1).join(", #");
+        result.push({ kind, label, open: trigger => setVisit({ event, slots: matches, current: 0, trigger }) });
+      }
+    }
+    return result;
+  }
+
   function links(roles: string[]) {
     return roles.map((name, index) => {
       const key = roleKey(name);
@@ -104,5 +126,5 @@ export function useRunSheetStaffing(event: ServiceEvent | null, timeAt: (item: S
       <button type="button" className="button button-secondary" onClick={returnToCue}>{back}</button>
     </div>;
   }
-  return { items, links, navigation, returnToCue, current: active?.slots[active.current] };
+  return { issues, items, links, navigation, returnToCue, current: active?.slots[active.current] };
 }

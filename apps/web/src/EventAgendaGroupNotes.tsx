@@ -1,6 +1,7 @@
 import { AgendaTeamPicker, AgendaTeamPreference, unavailableTeam } from "./AgendaTeamPreference";
 import { teamSelection, noteChoices, viewLabels, type NoteView } from "./agenda-note-view";
 import { downloadAgendaView, downloadAgendaViewPdf, printAgendaView } from "./print-agenda-view";
+import type { CueStaffingIssue } from "./RunSheetStaffing";
 import { roleKey } from "./service-plan-responsibility-ui";
 import { Fragment, useImperativeHandle, useLayoutEffect, type Ref, useRef, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { getActiveLanguage, translate } from "./i18n";
@@ -10,7 +11,8 @@ type Column = { key: string; label: string };
 type ItemNote = { itemId: string; category: string; categoryKey?: string; note: string };
 type NotesPayload = { notes: ItemNote[]; importedNotes?: ItemNote[]; canManage: boolean; error?: string;
   columns: Column[]; columnOptions: Column[]; columnSelection: string[] | null; ownerId: string };
-type AgendaRow = { people?: { id: string; name: string }[]; mine?: boolean; roles?: string[]; itemId?: string; section?: string; isHeading?: boolean; time: string; duration: string;
+type AgendaRow = {
+  staffingIssues?: CueStaffingIssue[]; people?: { id: string; name: string }[]; mine?: boolean; roles?: string[]; itemId?: string; section?: string; isHeading?: boolean; time: string; duration: string;
   title: string; item: ReactNode; responsibility: ReactNode };
 type Edit = { itemId: string; key: string; baseNote: string | null; value: string; review?: boolean };
 
@@ -149,6 +151,15 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
     const key = "role:" + roleKey(role);
     if (!assignments.has(key)) assignments.set(key, role);
   }
+  const issueLabels = {
+    missing: ({ en: "No matching position", de: "Keine passende Position", fr: "Aucun poste correspondant", it: "Nessuna posizione corrispondente" })[getActiveLanguage()],
+    unfilled: translate("events.unassigned"), declined: translate("events.declined"), awaiting: translate("events.awaitingResponse"),
+  };
+  const issueOptions = new Map<string, string>();
+  for (const [kind, label] of Object.entries(issueLabels)) {
+    const count = rows.filter(row => row.staffingIssues?.some(issue => issue.kind === kind)).length;
+    if (count) issueOptions.set("issue:" + kind, label + " (" + count + ")");
+  }
   const people = new Map<string, { name: string; cues: number[] }>();
   rows.forEach((row, index) => {
     for (const person of row.people ?? []) {
@@ -168,7 +179,7 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
   }
   const filterNotes = notesOnly && choicesForView.length > 0;
   const filtered = filterNotes || Boolean(assignment);
-  const scope = [selection.label || all, assignments.get(assignment) ?? personOptions.get(assignment), filterNotes && withNotes].filter(Boolean).join(" · ");
+  const scope = [selection.label || all, assignments.get(assignment) ?? personOptions.get(assignment) ?? issueOptions.get(assignment), filterNotes && withNotes].filter(Boolean).join(" · ");
   const visible = new Set<number>();
   const sectionTitles = new Map<number, string>();
   let heading: number | undefined;
@@ -183,6 +194,7 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
     if (row.section) section = row.section;
     const id = row.itemId;
     if (assignment === "mine" && !row.mine) continue;
+    if (assignment.startsWith("issue:") && !row.staffingIssues?.some(issue => assignment === "issue:" + issue.kind)) continue;
     if (assignment.startsWith("person:") && !row.people?.some(person => "person:" + person.id === assignment)) continue;
     if (assignment.startsWith("role:") && !row.roles?.some(role => "role:" + roleKey(role) === assignment)) continue;
     if (filterNotes && (!id || !(local.some(column => notes.has(noteKey(id, column.key)))
@@ -296,8 +308,11 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
           setAssignment(event.target.value);
         }}>
           <option value="">{allItems}</option>
-          {assignment && !assignments.has(assignment) && !personOptions.has(assignment) && <option value={assignment} disabled>{none}</option>}
+          {assignment && !assignments.has(assignment) && !personOptions.has(assignment) && !issueOptions.has(assignment) && <option value={assignment} disabled>{none}</option>}
           {Array.from(assignments, ([key, label]) => <option key={key} value={key} data-no-translate>{label}</option>)}
+          {issueOptions.size > 0 && <optgroup label={translate("events.positions")}>
+            {Array.from(issueOptions, ([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </optgroup>}
           {personOptions.size > 0 && <optgroup label={translate("events.responsiblePeople")}>
             {Array.from(personOptions, ([key, label]) => <option key={key} value={key} data-no-translate>{label}</option>)}
           </optgroup>}
@@ -368,7 +383,12 @@ export function EventAgendaGroupNotes({ navigatorRef, eventId, departmentId, csr
               returnToSource();
             }
           }}>
-            <td>{row.time}</td><td>{row.duration}</td><th scope="row">{row.item}</th><td>{row.responsibility}</td>
+            <td>{row.time}</td><td>{row.duration}</td><th scope="row">{row.item}</th><td>{row.responsibility}
+              {assignment.startsWith("issue:") && row.staffingIssues?.filter(issue => assignment === "issue:" + issue.kind)
+                .map(({ kind, open, label }) => <small key={label} data-no-translate>{issueLabels[kind]} · {open
+                  ? <button type="button" className="staffing-person-link" onClick={e => open(e.currentTarget)}>{label}</button>
+                  : label}</small>)}
+            </td>
             {local.map(({ key, label }) => {
               const itemId = row.itemId;
               const note = itemId ? notes.get(noteKey(itemId, key)) : undefined;

@@ -52,9 +52,10 @@ async function test() {
     if (url.includes("agenda-group-notes")) return Response.json({ ownerId: "service", canManage: false, columns: [], columnOptions: [], notes: [], importedNotes: [] });
     if (url === "/api/events") return Response.json([{ ...service, eventDate: "2099-06-01", kind: "service", isAllDay: false,
       endTime: "11:00", viewerAgendaContactId: "lee", assetIds: [], timePlan: [{ title: "Opening", isSectionHeading: true },
-        { title: "Song", songId: "music", position: "Audio", responsiblePositions: ["Stage"], responsibleContactIds: ["lee"], durationMinutes: 3 },
+        { title: "Song", songId: "music", position: "Audio", responsiblePositions: ["Stage", "Band", "Video", "Guest"], responsibleContactIds: ["lee"], durationMinutes: 3 },
         { title: "Song", songId: "music", durationMinutes: 4, startTime: "10:03", responsiblePositions: ["AUDIO", "Audio"] },
-        { title: "Private song", songRestricted: true, position: "Audio" }], positions: [{ name: "Band" }, service.positions[1], { name: "audio", staffingRoleSortOrder: 1 }] }]);
+        { title: "Private song", songRestricted: true, position: "Audio" }], positions: [{ name: "Band", contactId: "pat", responseStatus: "declined" }, service.positions[1], { name: "audio", staffingRoleSortOrder: 1 },
+          { name: "Video", contactId: "jo", responseStatus: "pending" }, { name: "Guest", sourceAssigneeName: "Name hidden in ChurchTools" }, { name: "Lighting" }] }]);
     if (url === "/api/events/volunteer-qualifications") { checks++; return Response.json(qualifications); }
     return Response.json([]);
   };
@@ -82,8 +83,26 @@ async function test() {
   await tick();
   if (document.activeElement.id !== "event-role-row-1") throw Error("Incorrect role focus " + document.activeElement.id);
   const personal = document.querySelector('#event-detail-agenda option[value="mine"]').closest("select");
-  if (personal.querySelectorAll("optgroup option").length !== 1 || !personal.querySelector('[value="person:lee"]'))
+  if (personal.querySelectorAll('option[value^="person:"]').length !== 1 || !personal.querySelector('[value="person:lee"]'))
     throw Error("Direct and role assignments should share one person");
+  for (const [kind, count, label] of [["missing", 1, "No matching position · Stage"], ["declined", 1, "Declined · Band · #1"],
+    ["awaiting", 1, "Awaiting response · Video · #4"], ["unfilled", 2, "Unassigned · Audio · #3"]]) {
+    personal.value = "issue:" + kind;
+    personal.dispatchEvent(new Event("change", { bubbles: true }));
+    await tick();
+    const cues = [...document.querySelectorAll("tr[data-cue-index]")];
+    if (cues.length !== count || !cues.every(row => row.textContent.toLowerCase().includes(label.toLowerCase())) ||
+        !personal.selectedOptions[0].textContent.endsWith("(" + count + ")") || cues.some(row => row.textContent.includes("Unassigned · Guest")))
+      throw Error("Incorrect staffing review " + kind + " " + cues.map(row => row.textContent).join(" / "));
+  }
+  if (!document.querySelector('tr[data-cue-index="2"]').textContent.includes("AUDIO · #3")) throw Error("Lost original role spelling");
+  const vacant = [...document.querySelectorAll("tr[data-cue-index] button")].find(b => b.textContent === "Audio · #3");
+  vacant.click();
+  await tick();
+  if (document.activeElement.id !== "event-role-row-2") throw Error("Incorrect vacancy jump");
+  document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await tick();
+  if (document.activeElement !== vacant) throw Error("Lost vacancy filter");
   personal.value = "mine";
   personal.dispatchEvent(new Event("change", { bubbles: true }));
   await tick();
@@ -109,7 +128,7 @@ async function test() {
   await tick();
   if (document.activeElement !== roleLink || !roleLink.isConnected) throw Error("Lost cue on Escape");
   const cueList = document.querySelector("#event-role-row-2 details.staffing-role-description");
-  if (!cueList || document.querySelector("#event-role-row-0 details.staffing-role-description") ||
+  if (!cueList || document.querySelector("#event-role-row-5 details.staffing-role-description") ||
       cueList.querySelectorAll("button").length !== 2 || cueList.textContent.includes("Private song")) throw Error("Wrong role cues");
   cueList.querySelector("summary").click();
   const cue = cueList.querySelectorAll("button")[1];

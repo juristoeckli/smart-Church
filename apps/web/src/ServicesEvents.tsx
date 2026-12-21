@@ -2699,6 +2699,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         return { itemId: item.agendaItemId, title: item.title, section, time, isHeading: item.isSectionHeading,
           people: canManage && onOpenStaffProfile && !item.songRestricted && !item.isSectionHeading
             ? assignees.flatMap(({ id, name }) => id ? [{ id, name }] : []) : [],
+          staffingIssues: canManage && !item.songRestricted && !item.isSectionHeading ? cueStaffing.issues(roles) : [],
           mine: matchesMyCue(item), roles: item.songRestricted || item.isSectionHeading ? [] : roles,
           duration: item.isSectionHeading ? formatHeadingDuration(detailsHeadingDurations.get(index) ?? 0)
             : item.durationMinutes !== undefined ? `${item.durationMinutes} ${translate("events.minuteSuffix")}` : "",
