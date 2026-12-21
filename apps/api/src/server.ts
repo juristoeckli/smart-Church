@@ -4273,6 +4273,7 @@ app.post<{ Params: { id: string }; Body: { reason: string; scope?: "single" | "f
       selectedEvents: { type: "array", minItems: 2, maxItems: 50, items: {
         type: "object", additionalProperties: false, required: ["id", "title", "eventDate", "startTime"],
         properties: { id: { type: "string", format: "uuid" }, title: { type: "string" },
+          rosterRevision: { type: "string", minLength: 1, maxLength: 64 },
           eventDate: { type: "string", format: "date" }, startTime: { type: "string", pattern: "^[0-9]{2}:[0-9]{2}$" } },
       } },
     } },

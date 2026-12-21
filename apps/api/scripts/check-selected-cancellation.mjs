@@ -11,11 +11,17 @@ export async function checkSelectedCancellation(db) {
   await db.query("BEGIN");
   try {
     await db.query(`CREATE TEMP TABLE service_events(id uuid, department_id uuid, title text,
-      event_date date, start_time time, source_system text, cancelled_at timestamptz)`);
+      event_date date, start_time time, source_system text, cancelled_at timestamptz, updated_at timestamptz DEFAULT now())`);
     for (const row of events) await db.query("INSERT INTO service_events VALUES ($1,$2,$3,$4,$5,NULL,NULL)",
       [row.id, department, row.title, row.eventDate, row.startTime]);
     const lock = rows => lockSelectedCancellations(db, department, a.id, rows);
     assert.deepEqual(await lock([b,a]), [a.id,b.id].sort());
+    const { rows: reviewed } = await db.query(`SELECT id,title,event_date::text AS "eventDate",
+      left(start_time::text,5) AS "startTime", extract(epoch FROM updated_at)::text AS "rosterRevision"
+      FROM service_events WHERE id IN ($1,$2)`, [a.id,b.id]);
+    assert.deepEqual(await lock(reviewed), [a.id,b.id].sort());
+    await db.query("UPDATE service_events SET updated_at=updated_at+interval '1 microsecond' WHERE id=$1", [b.id]);
+    assert.equal(await lock(reviewed), null);
     for (const selection of [undefined, [a], [b,c], [a,a], [a,{...a,id:a.id.toUpperCase()}],
       [a,{...b,title:"Changed"}], [a,{...b,startTime:"08:00"}], [a,{...b,eventDate:"2027-04-10"}],
       [a,{...b,id:randomUUID()}]]) assert.equal(await lock(selection), null);

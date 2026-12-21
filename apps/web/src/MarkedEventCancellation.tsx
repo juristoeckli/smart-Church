@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ServiceEvent } from "@smart-church/contracts";
 import { getActiveLanguage, translate } from "./i18n";
+import { staffingAssignment } from "./staffing-directory";
 import { formatUserDate } from "./date-format";
 
 const labels = {
@@ -10,9 +11,11 @@ const labels = {
   it: ["Annulla eventi selezionati", "Saranno annullate solo le date selezionate. Il motivo sarà incluso negli avvisi.", "Eventi importati o già annullati ignorati", "Motivo", "Conferma annullamento", "Seleziona al massimo 50 eventi idonei.", "Annullamento non riuscito. Aggiorna il calendario prima di riprovare."],
 };
 
-type Target = Pick<ServiceEvent, "id" | "title" | "eventDate" | "startTime">;
+type Target = Pick<ServiceEvent, "id" | "title" | "eventDate" | "startTime" | "rosterRevision">;
 
-export function MarkedEventCancellation({ events, visibleIds, departmentId, csrfToken, onCancelled }: {
+export function MarkedEventCancellation({ events, directory, swaps, visibleIds, departmentId, csrfToken, onCancelled }: {
+  directory: ReadonlyMap<string, string>;
+  swaps: readonly { id: string; event_id: string; target_event_id: string; status: string }[];
   visibleIds: readonly string[];
   events: ServiceEvent[]; departmentId: string; csrfToken: string;
   onCancelled: (ids: string[], cancelledAt: string, reason: string) => void;
@@ -42,6 +45,23 @@ export function MarkedEventCancellation({ events, visibleIds, departmentId, csrf
   const [title, warning, skipped, reasonLabel, confirm, limit, failure] = labels[getActiveLanguage()];
   if (!preview.length && eligible.length < 2) return null;
 
+  const [impact, linked, swapLabel, omit, hint] = {
+    en: ["Visible assignments", "Linked volunteers", "Visible pending swaps", "Uncheck dates with pending swaps", "This is a roster preview. Notice recipients may differ."],
+    de: ["Sichtbare Dienste", "Verknüpfte Mitarbeitende", "Sichtbare offene Tauschanfragen", "Termine mit offenen Tauschanfragen abwählen", "Dienstplanvorschau. Die Empfänger der Nachricht können abweichen."],
+    fr: ["Affectations visibles", "Bénévoles liés", "Échanges en attente visibles", "Décocher les dates avec échanges en attente", "Aperçu du planning. Les destinataires peuvent différer."],
+    it: ["Incarichi visibili", "Volontari collegati", "Scambi in sospeso visibili", "Deseleziona date con scambi in sospeso", "Anteprima dei turni. I destinatari possono essere diversi."],
+  }[getActiveLanguage()];
+  const affected = preview.length ? eligible.filter(event => checked.has(event.id)) : [];
+  const duties = affected.flatMap(event => (event.positions ?? []).flatMap(position => {
+    if (!position.name.trim()) return [];
+    const assignment = staffingAssignment(position, directory);
+    return assignment.assignee && assignment.status !== "Declined"
+      ? [{ event, role: position.name, ...assignment }] : [];
+  }));
+  const volunteers = new Set(duties.flatMap(duty => duty.contactId ? [duty.contactId] : []));
+  const pending = preview.length ? swaps.filter(swap => swap.status === "pending" &&
+    (checked.has(swap.event_id) || checked.has(swap.target_event_id))) : [];
+  const swapDates = new Set(pending.flatMap(swap => [swap.event_id, swap.target_event_id]).filter(id => checked.has(id)));
   async function submit() {
     if (busy || !reason.trim() || invalid) return;
     setBusy(true);
@@ -69,7 +89,7 @@ export function MarkedEventCancellation({ events, visibleIds, departmentId, csrf
       setError("");
       setReason("");
       setChecked(new Set(eligible.filter(item => visible.has(item.id)).map(item => item.id)));
-      setPreview(eligible.map(({ id, title, eventDate, startTime }) => ({ id, title, eventDate, startTime }))
+      setPreview(eligible.map(({ id, title, eventDate, startTime, rosterRevision }) => ({ id, title, eventDate, startTime, rosterRevision }))
         .sort((a, b) => a.eventDate.localeCompare(b.eventDate) || a.startTime.localeCompare(b.startTime)));
     }}>{title} ({eligible.length})</button>
     {preview.length > 0 && <dialog ref={dialog} className="modal" aria-labelledby="marked-cancel-title"
@@ -86,9 +106,22 @@ export function MarkedEventCancellation({ events, visibleIds, departmentId, csrf
           setError("");
         }} />
           <span data-no-translate>{formatUserDate(item.eventDate)} · {item.startTime} · {item.title}</span>
+          {swapDates.has(item.id) && <strong> · {swapLabel}</strong>}
           {!visible.has(item.id) && <strong> · {outside}</strong>}
         </label>
       </li>)}</ol>
+      <details className="cancellation-impact">
+        <summary>{impact} ({duties.length}) · {linked} ({volunteers.size}){pending.length > 0 && <> · {swapLabel} ({new Set(pending.map(swap => swap.id)).size})</>}</summary>
+        <p>{hint}</p>
+        <ul>{duties.map(({ event, role, assignee, status }, index) => <li key={index}>
+          <span data-no-translate>{formatUserDate(event.eventDate)} · {event.title} · {role} · {assignee}</span>
+          {status === "Confirmed" ? " · " + translate("events.accepted") : status === "Requested" ? " · " + translate("events.awaitingResponse") : ""}
+        </li>)}</ul>
+      </details>
+      {swapDates.size > 0 && <button type="button" className="button button-secondary" disabled={busy}
+        onClick={() => { setChecked(new Set([...checked].filter(id => !swapDates.has(id)))); setError(""); }}>
+        {omit} ({swapDates.size})
+      </button>}
       {invalid && <p role="status">{selected.length < 2 ? minimum : limit}</p>}
       <form onSubmit={event => { event.preventDefault(); void submit(); }}>
         <label>{reasonLabel}<textarea required maxLength={1000} rows={3} disabled={busy} value={reason} onChange={event => setReason(event.target.value)} /></label>

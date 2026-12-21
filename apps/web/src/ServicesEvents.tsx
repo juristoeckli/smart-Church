@@ -2795,7 +2795,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                 </div>}
                 {comparisonAvailable && staffingComparison.marked.size > 0 && <>
                   {canManage && !isLoading && !loadError && eventsDepartmentId === departmentId && csrfToken &&
-                    <MarkedEventCancellation visibleIds={visibleRosterIds} key={JSON.stringify([departmentId, ...markedStaffingEventIds])}
+                    <MarkedEventCancellation directory={staffNames} swaps={positionSwaps} visibleIds={visibleRosterIds} key={JSON.stringify([departmentId, ...markedStaffingEventIds])}
                       events={events.filter(item => staffingComparison.marked.has(item.id))}
                       departmentId={departmentId} csrfToken={csrfToken} onCancelled={(ids, cancelledAt, reason) => {
                         const cancelled = new Set(ids);

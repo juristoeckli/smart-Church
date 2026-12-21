@@ -2,6 +2,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { missingCueTimes } from "../../src/RunSheetTimingReview";
+import { MarkedEventCancellation } from "../../src/MarkedEventCancellation";
 import { ServicesEvents } from "../../src/ServicesEvents";
 
 const timeline = { startTime: "23:45", endTime: "00:45", timePlan: [
@@ -110,6 +111,40 @@ setTimeout(() => {
       submitted.recurrence.excludedDates?.join() !== skip.value ||
       submitted.recurrence.endDate !== form.elements.recurrenceEndDate.value)
     throw Error("Missing recurrence in event submission " + JSON.stringify(submitted) + form.querySelector(":invalid")?.name);
+  const marked = ["a", "b", "c", "d", "outside", "imported"].map((id, i) => ({
+    ...gathering(id, id, today), rosterRevision: "100." + i, importedFrom: i === 5 ? "churchtools" : undefined,
+    positions: [{ name: "Audio", contactId: "lee", responseStatus: "accepted" },
+      { name: "Declined", contactId: "pat", responseStatus: "declined" },
+      { name: "", contactId: "pat" }, { name: "Vacant" }],
+  }));
+  flushSync(() => root.render(<MarkedEventCancellation directory={new Map([["lee","Lee"],["pat","Pat"]])}
+    swaps={[{ id:"one", event_id:"a", target_event_id:"c", status:"pending" },
+      { id:"old", event_id:"b", target_event_id:"d", status:"accepted" }]}
+    events={marked} visibleIds={["a","b","c","d","imported"]} departmentId="site" csrfToken="test" onCancelled={() => {}} />));
+  flushSync(() => document.querySelector("#root button").click());
+  const dialog = document.querySelector("dialog[open]");
+  const impact = dialog.querySelector(".cancellation-impact");
+  if (!impact.textContent.includes("Visible assignments (4) · Linked volunteers (1) · Visible pending swaps (1)") ||
+      /Pat|Vacant|outside|imported/.test(impact.textContent)) throw Error("Wrong cancellation impact");
+  const omit = [...dialog.querySelectorAll("button")].find(el => el.textContent.includes("Uncheck dates with pending swaps (2)"));
+  flushSync(() => omit.click());
+  if (impact.querySelectorAll("li").length !== 2 || impact.textContent.includes("pending swaps") ||
+      [...dialog.querySelectorAll("input[type=checkbox]")].map(input => Number(input.checked)).join("") !== "01010" ||
+      requests.some(path => path.endsWith("/cancel"))) throw Error("Unsafe cancellation selection");
+  let cancellation;
+  window.fetch = async (url, options) => {
+    cancellation = JSON.parse(options.body);
+    return Response.json({ error: "Review again" }, { status: 409 });
+  };
+  fillReason();
+  function fillReason() {
+    const reason = dialog.querySelector("textarea");
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(reason, "Weather");
+    flushSync(() => reason.dispatchEvent(new Event("input", { bubbles: true })));
+  }
+  dialog.querySelector("form").requestSubmit();
+  if (cancellation?.selectedEvents.map(item => item.id + ":" + item.rosterRevision).join() !== "b:100.1,d:100.3" ||
+      JSON.stringify(cancellation).includes("Lee")) throw Error("Incorrect cancellation snapshot");
   root.unmount();
   document.body.textContent = "PASS schedule startup";
 }, 300);

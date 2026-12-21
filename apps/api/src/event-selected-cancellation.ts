@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 
-export type SelectedCancellationEvent = { id: string; title: string; eventDate: string; startTime: string };
+export type SelectedCancellationEvent = { id: string; title: string; eventDate: string; startTime: string; rosterRevision?: string };
 
 // Called in the lifecycle transaction. Take all locks in the same order, then compare
 // the locked records with what the planner actually reviewed before writing anything.
@@ -10,13 +10,15 @@ export async function lockSelectedCancellations(client: PoolClient, departmentId
   const expected = new Map(selection.map(event => [event.id.toLowerCase(), event]));
   if (expected.size !== selection.length || !expected.has(anchor.toLowerCase())) return null;
   const { rows } = await client.query<SelectedCancellationEvent>(
-    `SELECT id,title,event_date::text AS "eventDate",left(start_time::text,5) AS "startTime"
+    `SELECT id,title,event_date::text AS "eventDate",left(start_time::text,5) AS "startTime",
+            extract(epoch FROM updated_at)::text AS "rosterRevision"
        FROM service_events
       WHERE department_id=$1 AND id=ANY($2::uuid[]) AND source_system IS NULL AND cancelled_at IS NULL
       ORDER BY id FOR UPDATE`, [departmentId, [...expected.keys()]]);
   if (rows.length !== expected.size || rows.some(row => {
     const event = expected.get(row.id);
-    return !event || row.title !== event.title || row.eventDate !== event.eventDate || row.startTime !== event.startTime;
+    return !event || row.title !== event.title || row.eventDate !== event.eventDate || row.startTime !== event.startTime ||
+      (event.rosterRevision !== undefined && event.rosterRevision !== row.rosterRevision);
   })) return null;
   return rows.map(row => row.id);
 }
