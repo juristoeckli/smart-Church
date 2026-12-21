@@ -67,6 +67,19 @@ export function staffingLabel(position: ServicePosition) {
   return labels.find(isStaffingPlaceholder) || labels.find(Boolean);
 }
 
+export function matchesEventRoleTarget(event: ServiceEvent, target: import("./module-registry").EventRoleTarget) {
+  const slot = event.positions?.[target.roleNumber - 1];
+  if (!slot || slot.contactId !== target.contactId || slot.name !== target.role ||
+      (target.staffingRoleId !== undefined && (slot.staffingRoleId ?? null) !== target.staffingRoleId) ||
+      (target.assignmentLabel !== undefined && (staffingLabel(slot) ?? null) !== target.assignmentLabel)) return false;
+  const expected = target.conflict;
+  if (!expected) return true;
+  return !event.cancelledAt && event.eventDate === expected.eventDate &&
+    (event.isAllDay ? null : event.startTime?.slice(0, 5) ?? null) === expected.start &&
+    (slot.category?.trim() ?? "") === expected.category &&
+    (slot.responseStatus ?? slot.sourceResponseStatus ?? "pending") === expected.response;
+}
+
 export function staffingAssignment(position: ServicePosition, directory: ReadonlyMap<string, string>) {
   const label = staffingLabel(position);
   const hidden = isStaffingPlaceholder(label);

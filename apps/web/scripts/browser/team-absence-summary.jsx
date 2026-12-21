@@ -1,5 +1,6 @@
 import "./text-download.mjs";
 import React from "react";
+import { matchesEventRoleTarget } from "../../src/staffing-directory";
 import {createRoot} from "react-dom/client";
 import {TeamAbsenceCalendar} from "../../src/modules/event-absences/TeamAbsenceCalendar";
 
@@ -10,7 +11,7 @@ window.fetch=async (path, options)=>{
   if(path.includes("role-conflicts?")){
     const query=new URL(path,location.href).searchParams;
     if(query.get("dayKey")!=="second" || query.get("role")!=="Video" || query.get("response")!=="pending")throw Error("Wrong query");
-    const row={eventId:"service",role:"Video",category:"tech",startTime:"10:15",roleNumber:4,contactId:"alex",responseStatus:"pending"};
+    const row={eventId:"service",eventDate:day,role:"Video",category:"tech",startTime:"10:15",roleNumber:4,contactId:"alex",responseStatus:"pending"};
     if (mode==="choose" || mode==="same") {
       const full={...row,eventTitle:"Worship",eventDate:day,room:"Hall",reason:"Private reason"};
       return Response.json([full,{...full,eventId:"other",...(mode==="choose"?{room:"Chapel",roleNumber:6}:{})}],
@@ -86,6 +87,16 @@ async function test(){
   picker().querySelectorAll("button")[1].click();
   await waitFor(()=>opened && !picker());
   if(opened[0]!=="other" || opened[1].roleNumber!==6 || opened[1].contactId!=="alex")throw Error("Wrong conflict choice");
+  const slot={name:"Video",category:"tech",contactId:"alex",sourceResponseStatus:"pending"};
+  const service={eventDate:day,startTime:"10:15:00",positions:[null,null,null,null,null,slot]};
+  if(!matchesEventRoleTarget(service,opened[1]))throw Error("Matching position rejected");
+  for(const change of [{category:"Stage"},{responseStatus:"accepted"},{contactId:"other"},{name:"Audio"}]){
+    if(matchesEventRoleTarget({...service,positions:[...service.positions.slice(0,5),{...slot,...change}]},opened[1]))
+      throw Error("Stale conflict followed");
+  }
+  for(const change of [{cancelledAt:day},{eventDate:"2027-02-02"},{startTime:"11:00"},{isAllDay:true}]){
+    if(matchesEventRoleTarget({...service,...change},opened[1]))throw Error("Stale event followed");
+  }
   for(mode of ["ambiguous","paged","same"]){
   opened=target=null;
   jump.click();

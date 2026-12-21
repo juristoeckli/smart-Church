@@ -18,7 +18,9 @@ export type CheckInAppointmentNavigation = CheckInAppointmentTarget & { accountI
 export type DirectorySearchNavigation = { query: string; requestId: number; onHandled: (requestId: number) => void };
 
 export type EventCueTarget = { role?: string; agendaItemId?: string; label: string };
-export type EventRoleTarget = { roleNumber: number; role: string; contactId?: string; staffingRoleId?: string | null; assignmentLabel?: string | null };
+export type EventRoleTarget = {
+  conflict?: { category: string; response: string; eventDate: string; start: string | null };
+  roleNumber: number; role: string; contactId?: string; staffingRoleId?: string | null; assignmentLabel?: string | null };
 
 export interface ModuleContext {
   staffProfileIds?: ReadonlySet<string>;

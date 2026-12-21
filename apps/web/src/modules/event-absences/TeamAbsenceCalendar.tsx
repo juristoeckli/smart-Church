@@ -238,13 +238,15 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
           const options = matches.map(row => ({
             label: [formatUserDate(row.eventDate), row.startTime ?? translate("events.allDay"), row.eventTitle,
               row.location, row.room, role + " #" + row.roleNumber].filter(Boolean).join(" · "),
-            open: () => onOpenEventRole?.(row.eventId, { roleNumber: row.roleNumber, role, contactId: row.contactId }),
+            open: () => onOpenEventRole?.(row.eventId, { roleNumber: row.roleNumber, role, contactId: row.contactId,
+              conflict: { category, response, eventDate: row.eventDate, start } }),
           }));
           if (new Set(options.map(option => option.label)).size === options.length) return options;
         }
         const match = matches[0];
-        if (matches.length === 1 && match.eventId && match.contactId && Number.isInteger(match.roleNumber) && match.roleNumber > 0) {
-          onOpenEventRole?.(match.eventId, { roleNumber: match.roleNumber, role, contactId: match.contactId });
+        if (matches.length === 1 && match.eventId && match.eventDate && match.contactId && Number.isInteger(match.roleNumber) && match.roleNumber > 0) {
+          onOpenEventRole?.(match.eventId, { roleNumber: match.roleNumber, role, contactId: match.contactId,
+            conflict: { category, response, eventDate: match.eventDate, start } });
           return;
         }
       }
