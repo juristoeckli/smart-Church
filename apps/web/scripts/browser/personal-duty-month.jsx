@@ -279,6 +279,12 @@ async function test() {
   document.querySelector(".marked-facts-export").click();
   await waitFor(() => filename === "marked-event-facts-" + today + "-to-" + next.toISOString().slice(0, 10) + ".csv");
   if (factsParams.get("eventIds") !== "current,other" || factsParams.get("includeEmpty") !== "true") throw Error("Wrong facts selection");
+  document.querySelector(".marked-facts-empty").click();
+  await waitFor(() => !document.querySelector(".marked-facts-empty").checked);
+  filename = "";
+  document.querySelector(".marked-facts-export").click();
+  await waitFor(() => filename.startsWith("marked-event-facts-"));
+  if (factsParams.has("includeEmpty") || factsParams.get("eventIds") !== "current,other") throw Error("Empty facts filter lost selection");
   const [exportMarked, printMarked] = document.querySelectorAll(".marked-roster-report button");
   exportMarked.click();
   if (filename !== "event-staffing-marked.csv" || !blob.content.includes("Next gathering") ||

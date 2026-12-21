@@ -91,6 +91,23 @@ try {
   assert.equal(marked.body.trim().split(/\r?\n/).length, 2);
   assert.ok(marked.body.includes(ids[2]));
   assert.match(marked.body, /123\.45.*CHF/);
+  const outside = randomUUID(), empty = randomUUID(), custom = randomUUID();
+  await db.query(`INSERT INTO service_events(id,department_id,event_date,recorded_facts,title) VALUES
+    ($1,$2,'2024-02-14','{"visitors":99}','Other location'),($3,$4,'2024-02-12',NULL,'Missing facts')`,
+    [outside, randomUUID(), empty, department]);
+  await db.query("INSERT INTO service_event_fact_definitions(id,department_id,kind,label,unit) VALUES ($1,$2,'number','Meals','plates')", [custom, department]);
+  await db.query("UPDATE service_events SET recorded_facts=recorded_facts || $1::jsonb WHERE id=$2",
+    [{ custom: { [custom]: "87" } }, ids[2]]);
+  const boundary = [ids[2], outside, empty, ids[3], ...Array.from({length: 96}, () => randomUUID())];
+  for (const includeEmpty of [true, false]) {
+    const result = await app.inject(markedUrl + encodeURIComponent(boundary.join(",")) + "&includeEmpty=" + includeEmpty);
+    assert.equal(result.statusCode, 200, result.body);
+    assert.equal(result.body.trim().split(/\r?\n/).length, includeEmpty ? 3 : 2);
+    assert.equal(result.body.includes(empty), includeEmpty);
+    assert.ok(!result.body.includes(outside) && !result.body.includes(ids[3]));
+    assert.match(result.body, /Meals \(plates\)/);
+    assert.match(result.body, /CHF.*87/);
+  }
   await checkExport(calendar + "&eventIds=" + [ids[2], ids[0]].join(","), [0]);
   await checkExport(privateId, []);
   await checkExport(calendar + "," + privateId, [1, 0]);

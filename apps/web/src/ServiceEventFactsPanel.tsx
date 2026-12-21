@@ -145,6 +145,7 @@ export function MarkedFactsDownload({ departmentId, events }: {
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [includeEmpty, setIncludeEmpty] = useState(true);
   const selected = events.filter(event => !event.cancelledAt);
   if (!selected.length) return null;
   const [label, limit] = {
@@ -158,12 +159,17 @@ export function MarkedFactsDownload({ departmentId, events }: {
     setError("");
     try {
       const dates = selected.map(event => event.eventDate).sort();
-      await downloadEventFacts(departmentId, dates[0], dates[dates.length - 1], [], false, false, true, selected.map(event => event.id));
+      await downloadEventFacts(departmentId, dates[0], dates[dates.length - 1], [], false, false, includeEmpty, selected.map(event => event.id));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not export event facts.");
     } finally { setBusy(false); }
   }
   return <>
+    <label className="event-registration-toggle">
+      <input type="checkbox" className="marked-facts-empty" checked={includeEmpty} disabled={busy}
+        onChange={event => setIncludeEmpty(event.currentTarget.checked)} />
+      <span>{translate("events.exportFactsIncludeEmpty")}</span>
+    </label>
     <button className="button button-secondary marked-facts-export" type="button" disabled={busy || selected.length > 100} onClick={download}>
       {busy ? "…" : label} · CSV ({selected.length})
     </button>
