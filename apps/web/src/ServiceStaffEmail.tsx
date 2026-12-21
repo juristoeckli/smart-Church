@@ -158,6 +158,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   const eligiblePeople = new Map(recipients.map(person => [person.id, person]));
   const [review, remove, outside] = reviewLabels[getActiveLanguage()];
   const duties = new Map<string, Map<string, string[]>>();
+  const matchingSlots = new Set<string>();
   const matchingDates = new Map<string, Set<string>>();
   const matches = new Map<string, Set<string>>();
   const reminderSlots = new Set<string>();
@@ -182,6 +183,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
       reminderSlots.add(slotKey(role.event, role.index));
       reminderIds.add(role.contactId);
     }
+    if (scopedDuties) matchingSlots.add(slotKey(role.event, role.index));
     const dates = matchingDates.get(person.id) ?? new Set<string>();
     dates.add(role.event.id);
     matchingDates.set(person.id, dates);
@@ -271,6 +273,23 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     pendingByDate.set(key, entries);
   }
   const included = (slot: typeof assignments[number]) => !excludedSlots.has(slotKey(slot.event, slot.index));
+  const canNarrowDuties = scopedDuties && assignments.some(slot =>
+    matchingDates.get(slot.contactId)?.has(slot.event.id) &&
+    matchingSlots.has(slotKey(slot.event, slot.index)) !== included(slot));
+  function selectMatchingDuties() {
+    if (busy || selectionWouldExceedLimit || !canNarrowDuties) return;
+    selectMatchingDates();
+    setExcludedSlots(current => {
+      const next = new Set(current);
+      for (const slot of assignments) {
+        if (!matchingDates.get(slot.contactId)?.has(slot.event.id)) continue;
+        const key = slotKey(slot.event, slot.index);
+        if (matchingSlots.has(key)) next.delete(key);
+        else next.add(key);
+      }
+      return next;
+    });
+  }
   const needsDuty = scopedDuties && personIds.some(id => eventChoices.get(id)?.some(eventId =>
     !pendingByDate.get(dateKey(id, eventId))?.some(included)));
   const pendingDuties = scopedDuties ? assignments.filter(included).flatMap(({ event, index, contactId, name, response, category }) =>
@@ -729,6 +748,19 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
             onClick={() => changeRecipients(shownIds, true)}>{translate("events.staffMailSelectShown")}</button>
           <button className="button button-secondary" type="button" disabled={!personIds.some(id => shownIds.has(id))}
             onClick={() => changeRecipients(shownIds, false)}>{translate("events.staffMailClearShown")}</button>
+          {canNarrowDuties && <>
+            <button className="button button-secondary" type="button" disabled={busy || selectionWouldExceedLimit}
+              onClick={selectMatchingDuties}>{{
+                en: "Select matching duties only", de: "Nur passende Dienste auswählen",
+                fr: "Sélectionner uniquement les services correspondants", it: "Seleziona solo gli incarichi corrispondenti"
+              }[getActiveLanguage()]}</button>
+            <small>{{
+              en: "Select visible recipients and only their matching dates and duties. Other recipients stay unchanged.",
+              de: "Sichtbare Empfänger mit passenden Terminen und Diensten auswählen. Andere Empfänger bleiben unverändert.",
+              fr: "Sélectionner les destinataires visibles avec les dates et services correspondants. Les autres choix restent inchangés.",
+              it: "Seleziona i destinatari visibili con date e incarichi corrispondenti. Gli altri destinatari restano invariati."
+            }[getActiveLanguage()]}</small>
+          </>}
           {narrowerDates && <>
             <button className="button button-secondary" type="button" disabled={busy || selectionWouldExceedLimit}
               onClick={selectMatchingDates}>{onlyDates}</button>

@@ -416,6 +416,19 @@ async function check() {
   const mixedDuties = requests.at(-1)?.eventStaff.pendingDuties;
   if (mixedDuties?.length !== 2 || mixedDuties[0].expectedResponse !== "accepted" || mixedDuties[1].expectedResponse ||
       mixedDuties.map(role => role.name).join() !== "Audio,Band") throw Error("Wrong mixed duty guard");
+  const dutySearch = document.querySelector('input[type="search"]');
+  for (const role of ["Band","Audio"]) {
+    input(dutySearch,role);
+    await tick();
+    button("Select matching duties only").click();
+    await tick();
+    if (button("Queue email")) throw Error("Duty filter retained a prior preview");
+    document.querySelector('button[type="submit"]').click();
+    await tick();
+    const scoped = requests.at(-1).eventStaff.pendingDuties;
+    if (scoped.length !== 1 || scoped[0].name !== role || scoped[0].index !== (role === "Audio" ? 0 : 1) ||
+        scoped[0].expectedResponse !== (role === "Audio" ? "accepted" : undefined)) throw Error("Wrong same-date role selection " + role);
+  }
   const duplicate = { ...events[1], positions: [...events[1].positions, { name: "Band", contactId: "Lee" }] };
   root.render(<ServiceStaffEmail key="separate" event={duplicate} events={[duplicate, events[0]]} contacts={contacts}
     pendingOnly initialEventIds={["Second", "First"]} rosterMatches={position => position.contactId === "Lee"}

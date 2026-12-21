@@ -90,6 +90,7 @@ In the event list and roster matrix, managers can mark several events and assign
 
 Open **Services & Events**, select **Roster**, then expand **Role coverage** and choose **Positions by event**. Counts cover visible positions in the current event list. Cancelled services are excluded.
 
+- For duty emails, **Select matching duties only** selects visible people on matching dates and limits their duties to those matching the filters. If someone covers Audio and Band on Sunday, filter for Band to include just that assignment. Other recipients retain their selections.
 - Filtering keeps earlier selections. When selected staff are both inside and outside the current filters, **Remove recipients outside filters** keeps only the selected people shown and preserves their chosen dates. Preview again before queuing the email.
 - Choose **Pending and confirmed** to prepare one update for both groups. The last reminder column follows each duty’s current status. A request reminder sent before confirmation does not count as a confirmed-duty reminder. Choose **Pending and confirmed · no visible local reminder** to exclude imported events and duties with a visible reminder for the current status. Check the selection before sending because reminder history can be hidden by permissions.
 - Under **Filter by team and role**, select whole teams or individual roles. Audio in two different teams can be selected separately. Changing the filter clears the prior selection. If you remove the last role, choose **Show all roles** to restore the list.
