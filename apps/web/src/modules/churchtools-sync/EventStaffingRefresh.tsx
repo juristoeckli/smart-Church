@@ -198,7 +198,17 @@ export async function compareStaffing(eventId: string, departmentId: string, sig
   return result;
 }
 
-export const staffingGapKinds = ["positions", "assignments", "vacant", "unverified", ...staffingReasonKeys] as const;
+export function responseChangeLabels() {
+  const [moreAccepted, fewerAccepted, morePending, fewerPending] = {
+    en: ["More acceptances after refresh", "Fewer acceptances after refresh", "More pending after refresh", "Fewer pending after refresh"],
+    de: ["Mehr Zusagen nach Aktualisierung", "Weniger Zusagen nach Aktualisierung", "Mehr offene Anfragen nach Aktualisierung", "Weniger offene Anfragen nach Aktualisierung"],
+    fr: ["Plus de confirmations après actualisation", "Moins de confirmations après actualisation", "Plus de demandes en attente après actualisation", "Moins de demandes en attente après actualisation"],
+    it: ["Più conferme dopo l’aggiornamento", "Meno conferme dopo l’aggiornamento", "Più richieste in sospeso dopo l’aggiornamento", "Meno richieste in sospeso dopo l’aggiornamento"]
+  }[getActiveLanguage()];
+  return { moreAccepted, fewerAccepted, morePending, fewerPending };
+}
+
+export const staffingGapKinds = ["positions", "assignments", "vacant", "unverified", "moreAccepted", "fewerAccepted", "morePending", "fewerPending", ...staffingReasonKeys] as const;
 
 export function staffingGapCount(row: Comparison["roles"][number], kind: typeof staffingGapKinds[number]) {
   if (kind === "positions") return Math.max(0, row.source - row.saved);
@@ -208,6 +218,13 @@ export function staffingGapCount(row: Comparison["roles"][number], kind: typeof 
     return source == null || saved == null ? 0 : Math.max(0, source - saved);
   }
   if (kind === "vacant" || kind === "unverified") return row.coverage?.proposed?.[kind] ?? 0;
+  if (kind === "moreAccepted" || kind === "fewerAccepted" || kind === "morePending" || kind === "fewerPending") {
+    const field = kind === "moreAccepted" || kind === "fewerAccepted" ? "accepted" : "pending";
+    const saved = row.coverage?.saved?.[field];
+    const proposed = row.coverage?.proposed?.[field];
+    if (saved == null || proposed == null) return 0;
+    return Math.max(0, kind.startsWith("more") ? proposed - saved : saved - proposed);
+  }
   const count = row.reviewReasons?.[kind];
   return count && Number.isInteger(count) && count > 0 ? count : 0;
 }
@@ -253,7 +270,7 @@ export function StaffingComparison({ comparison, t, eventLabel, positions, onPos
     fr: ["Tous les rôles", "Moins de postes enregistrés", "Moins d’affectations enregistrées", "Vacants après actualisation", "Non vérifiés après actualisation", "L’actualisation concerne tout l’événement.", "Aucun rôle correspondant."],
     it: ["Tutti i ruoli", "Meno posti salvati", "Meno incarichi salvati", "Vacanti dopo l’aggiornamento", "Non verificati dopo l’aggiornamento", "L’aggiornamento riguarda l’intero evento.", "Nessun ruolo corrispondente."],
   }[getActiveLanguage()];
-  const labels = { ...staffingReasonLabels(), positions: fewer, assignments: fewerAssigned, vacant, unverified: unknown };
+  const labels = { ...responseChangeLabels(), ...staffingReasonLabels(), positions: fewer, assignments: fewerAssigned, vacant, unverified: unknown };
   const filters = staffingGapKinds.map(id => ({
     id, label: labels[id], rows: comparison.roles.filter(row => staffingGapCount(row, id) > 0),
   })).filter(filter => filter.rows.length);

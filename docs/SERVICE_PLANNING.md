@@ -18,7 +18,7 @@ The staffing filter can find active ChurchTools services without a visible pasto
 
 ## Compare staffing before refreshing
 
-The comparison and its CSV break down pending and accepted ChurchTools responses for each role in the source, saved roster and projected roster. Counts include identifiable assignments with an explicit source response. An assignment can have no recorded response. These counts exclude concealed or unresolved names and do not include local replies.
+The comparison and its CSV break down pending and accepted ChurchTools responses for each role in the source, saved roster and projected roster. Counts include identifiable assignments with an explicit source response. An assignment can have no recorded response. These counts exclude concealed or unresolved names and do not include local replies. Filter a single preview or marked services by increases or decreases in acceptances or pending requests. The filters compare saved and projected totals for each role. Two people exchanging statuses can leave totals unchanged. Older comparisons without counts are excluded from these filters.
 
 In an imported event, compare ChurchTools staffing to the saved roster. **Fewer saved positions** finds roles with more slots in ChurchTools. **Fewer saved assignments** compares occupied slots, including roles where both systems have the same number of positions. You can also isolate roles that would remain vacant or unverified after refresh. Filter counts refer to roles. Combine a filter with **Only roles needing review** to see the overlap. These filters affect the preview only. Refresh still applies to the whole event.
 

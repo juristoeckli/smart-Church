@@ -3,7 +3,7 @@ import type { ServiceEvent } from "@smart-church/contracts";
 import { getActiveLanguage } from "../../i18n";
 import { formatUserDate } from "../../date-format";
 import { staffingReasonLabels } from "./staffing-review";
-import { staffingGapCount, staffingGapKinds, compareStaffing, StaffingCsv, StaffingComparison, type Comparison, refreshEventStaffing, type StaffingRefreshReport } from "./EventStaffingRefresh";
+import { responseChangeLabels, staffingGapCount, staffingGapKinds, compareStaffing, StaffingCsv, StaffingComparison, type Comparison, refreshEventStaffing, type StaffingRefreshReport } from "./EventStaffingRefresh";
 
 const resultLabels = {
   en: ["Staffing results", "All events", "Needs review", "Not checked", "Checked", "Recheck events needing review"],
@@ -84,7 +84,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     fr: ["Écarts de planning", "Moins de postes enregistrés", "Moins d’affectations enregistrées", "Vacants après actualisation", "Non vérifiés après actualisation", "La mise à jour concerne tout le planning de l’événement."],
     it: ["Differenze nei turni", "Meno posti salvati", "Meno incarichi salvati", "Vacanti dopo l’aggiornamento", "Non verificati dopo l’aggiornamento", "L’aggiornamento riguarda tutti i turni dell’evento."],
   }[getActiveLanguage()];
-  const gapLabels = { ...staffingReasonLabels(), positions, assignments, vacant, unverified };
+  const gapLabels = { ...responseChangeLabels(), ...staffingReasonLabels(), positions, assignments, vacant, unverified };
   const gaps = new Map<string, { label: string; count: number; ids: Set<string> }>();
   for (const event of groups[active]) {
     for (const row of reports[event.id]?.comparison?.roles ?? []) {

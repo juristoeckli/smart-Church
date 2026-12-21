@@ -17,7 +17,9 @@ window.fetch = async (url, options = {}) => {
   return Response.json({
     revision: "a".repeat(64), positionsChanged: !url.includes("/c/staffing/"), reopened: url.includes("/a/staffing/") ? 1 : 0,
     roles: [
-      { role: "Predigt", category: "Programm", source: 2, saved: 1, proposed: 2, reviewReasons: { assigneeChanged: 1 } },
+      { role: "Predigt", category: "Programm", source: 2, saved: 1, proposed: 2, coverage: url.includes("/c/staffing/") ? undefined : {
+          source: { pending:0, accepted:1 }, saved: { pending:1, accepted:0 }, proposed: { pending:0, accepted:1 }
+        }, reviewReasons: { assigneeChanged: 1 } },
       { role: "Audio", category: url.includes("/c/staffing/") ? "Band" : "Tech", source: 1, saved: 1, proposed: 1,
         reviewReasons: url.includes("/c/staffing/") ? { assigneeChanged: 1 } : undefined,
         coverage: { source: { assigned: 1, pending: 1, accepted: 0 }, saved: url.includes("/c/staffing/") ? { assigned: 1 } : { vacant: 1, assigned: 0 }, proposed: url.includes("/c/staffing/") ? { unverified: 1 } : { vacant: 1 } } },
@@ -59,13 +61,18 @@ async function check() {
   document.querySelector("input[type=checkbox]").click();
   await tick();
   if (rows().length !== 1 || document.querySelector("tfoot") ||
-      rows()[0].textContent !== "Programm · PredigtDifferent assignees (1)212")
+      rows()[0].textContent !== "Programm · PredigtDifferent assignees (1)21 Accepted11 Pending21 Accepted")
     throw Error("Review filter must show the affected role, reason and counts only");
   const roleGap = document.querySelector(".staffing-role-gap");
   async function chooseGap(value) {
     roleGap.value = value;
     roleGap.dispatchEvent(new Event("change", {bubbles:true}));
     await tick();
+  }
+  for (const key of ["moreAccepted","fewerPending"]) {
+    await chooseGap(key);
+    if (roleGap.value !== key || rows().length !== 1 || !rows()[0].textContent.includes("Predigt") ||
+        exportRows("Export visible roles").some(row => row.includes("Audio"))) throw Error("Response change filter " + key);
   }
   await chooseGap("assigneeChanged");
   if (roleGap.value !== "assigneeChanged" || rows().length !== 1 || !rows()[0].textContent.includes("Predigt"))
@@ -138,6 +145,13 @@ async function check() {
   const gaps = document.querySelectorAll("select")[1];
   const pastor = [...gaps.options].find(option => option.textContent === "Fewer saved positions · Programm · Predigt (2)");
   if (!pastor) throw Error("Missing combined pastor shortage");
+  const increase = [...gaps.options].find(option => option.textContent === "More acceptances after refresh · Programm · Predigt (1)");
+  if (!increase) throw Error("Missing projected response change");
+  gaps.value = increase.value;
+  gaps.dispatchEvent(new Event("change", { bubbles: true }));
+  await tick();
+  const responseCsv = exportRows("Export matching roles");
+  if (responseCsv.length !== 1 || !responseCsv[0].includes("Predigt")) throw Error("Counted unknown responses as changes");
   gaps.value = pastor.value;
   gaps.dispatchEvent(new Event("change", { bubbles: true }));
   await tick();
