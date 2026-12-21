@@ -39,6 +39,11 @@ await hours("Minimum", "3");
 if (!document.querySelector('[role="alert"]') || listed("Pat")) throw Error("Invalid range");
 await hours("Maximum", "3");
 if (!listed("Lee") || listed("Pat")) throw Error("Inclusive hours or overlap counting");
+document.querySelector('button[aria-label*="Lee Example · Scheduled"]').click();
+await tick();
+const week = document.querySelector(".workload-week");
+if (!week?.open || !week.querySelector("summary").textContent.includes("3:00 · Events (5)") ||
+    week.querySelectorAll("li").length !== 6 || week.textContent.includes("Event 5")) throw Error("Weekly hours breakdown");
 const unknown = label("Only volunteers with untimed events").querySelector("input");
 unknown.click();
 await tick();
@@ -57,6 +62,14 @@ const duties = [...document.querySelectorAll("tbody li button")];
 if (duties.length !== 5 || duties.some(el => /Event [45]/.test(el.textContent))) throw Error("Incorrect peak dates");
 duties.find(el => el.textContent === "Event 3").click();
 if (opened.join() !== "3,Audio") throw Error("Wrong duty target");
+// Avoid native file reads racing the headless browser's virtual clock.
+window.Blob = class extends Blob {
+  constructor(parts, options) {
+    super(parts, options);
+    if (parts.every(part => typeof part === "string")) this.content = parts.join("");
+  }
+  async text() { return this.content ?? super.text(); }
+};
 let blob, report;
 URL.createObjectURL = data => { blob = data; return "blob:workload"; };
 HTMLAnchorElement.prototype.click = () => {};

@@ -229,8 +229,8 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
     if (metric === "weeks") return row.status !== "Declined" && person.stretch.dates.has(row.event.eventDate);
     return metric === "share" ? row.status !== "Declined" : row.status === metric;
   }
-  function dutyList(person: Person, metric?: Metric) {
-    const rows = metric ? person.rows.filter(row => matchesMetric(person, row, metric)) : person.rows;
+  function dutyList(person: Person, metric?: Metric, weekEvents?: Set<string>) {
+    const rows = metric ? person.rows.filter(row => (!weekEvents || weekEvents.has(row.event.id)) && matchesMetric(person, row, metric)) : person.rows;
     return <ul>{rows.map(({ event, role, category, status, index }) => <li key={event.id + ":" + index}>
         <button type="button" className="button button-secondary" data-no-translate onClick={() => onOpenEvent(event, person.contactId ? { contactId: person.contactId, role, roleNumber: index + 1 } : undefined)}>{event.title}</button>
         <span>{formatUserDate(event.eventDate)}{metric === "hours" && " · " + event.startTime.slice(0, 5) + "–" + event.endTime?.slice(0, 5)} · <span data-no-translate>{category && category + " · "}{role}</span> · {t[status]}</span>
@@ -443,7 +443,11 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
         {expanded?.id === person.id && person.rows.some(row => matchesMetric(person, row, expanded.metric))
           && <tr><td colSpan={columns.length}>
             <strong><span data-no-translate>{person.name}</span> · {metricLabels[expanded.metric]}</strong>
-            {dutyList(person, expanded.metric)}
+            {expanded.metric === "hours" ? person.time.weeks.map(week =>
+              <details key={week.monday} className="workload-week" open={person.time.weeks.length === 1}>
+                <summary>{formatUserDate(week.monday)} – {formatUserDate(week.sunday)} · {hours(week.minutes)} · {eventLabel} ({week.events.size})</summary>
+                {dutyList(person, "hours", week.events)}
+              </details>) : dutyList(person, expanded.metric)}
           </td></tr>}
         </Fragment>)}</tbody>
       </table>

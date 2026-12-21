@@ -10,6 +10,11 @@ const time = scheduledDutyTime([
   { ...shift("cancelled", "10:00", "20:00"), cancelledAt: "2026-03-20" },
 ]);
 assert.equal(time.minutes, 225);
+assert.deepEqual(time.weeks.map(w => [w.monday, w.sunday, w.minutes, [...w.events]]), [
+  ["2026-03-23", "2026-03-29", 105, ["second", "night", "nested"]],
+  ["2026-03-30", "2026-04-05", 120, ["night", "next"]],
+]);
+assert.equal(scheduledDutyTime([shift("midnight", "23:00", "00:00")]).weeks.length, 1);
 assert.deepEqual([...time.unknown], ["open", "zero", "day"]);
 assert.equal(time.known.size, 4);
 const stretch = consecutiveDutyWeeks(["2026-01-12", "2025-12-28", "2026-01-19", "2026-01-18", "2025-12-29", "2026-01-12"]);
