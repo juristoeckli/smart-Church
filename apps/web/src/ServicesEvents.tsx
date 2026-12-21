@@ -2277,12 +2277,18 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
-  async function copyServicePlanLink(eventId: string) {
+  const [copyEventLabel, eventCopied, eventCopyFailed] = {
+    en: ["Copy event link", "Event link copied.", "Could not copy the event link."],
+    de: ["Terminlink kopieren", "Terminlink kopiert.", "Terminlink konnte nicht kopiert werden."],
+    fr: ["Copier le lien de l’événement", "Lien de l’événement copié.", "Impossible de copier le lien de l’événement."],
+    it: ["Copia link evento", "Link evento copiato.", "Impossibile copiare il link dell’evento."],
+  }[getActiveLanguage()];
+  async function copyServicePlanLink(eventId: string, eventOnly = false) {
     try {
       await navigator.clipboard.writeText(servicePlanLinkUrl(window.location.href, departmentId, eventId));
-      onNotice("Service plan link copied.");
+      onNotice(eventOnly ? eventCopied : "Service plan link copied.");
     } catch {
-      onNotice("Could not copy the service plan link.");
+      onNotice(eventOnly ? eventCopyFailed : "Could not copy the service plan link.");
     }
   }
 
@@ -2983,7 +2989,12 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       {liveRunSheetEvent && <LiveRunSheetDialog noteView={noteView(liveRunSheetEvent)} openSong={(id, arrangementId) => openServiceSong(liveRunSheetEvent.id, id, arrangementId, true)} songs={worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : []} openPerson={onOpenStaffProfile} key={departmentId + ":" + liveRunSheetEvent.id} event={liveRunSheetEvent}
         contacts={contacts} timeZone={departmentTimeZone} departmentId={departmentId} csrfToken={csrfToken} canManage={canManage}
         onClose={() => setLiveRunSheet(undefined)} />}
-      {detailsEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setDetailsEvent(null); setAttachmentNavigation(null); } }}><section className="modal event-details-modal" role="dialog" aria-modal="true" aria-labelledby="event-details-title"><div className="modal-heading"><div><span className={`event-kind event-kind-${detailsEvent.kind}`}>{eventKindLabel(detailsEvent.kind)}</span><h2 id="event-details-title">{detailsEvent.title}</h2>{!detailsEvent.cancelledAt && (detailsEvent.churchToolsSavedAttachmentSource ||
+      {detailsEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setDetailsEvent(null); setAttachmentNavigation(null); } }}><section className="modal event-details-modal" role="dialog" aria-modal="true" aria-labelledby="event-details-title"><div className="modal-heading"><div><span className={`event-kind event-kind-${detailsEvent.kind}`}>{eventKindLabel(detailsEvent.kind)}</span><h2 id="event-details-title">{detailsEvent.title}</h2>
+        {eventsDepartmentId === departmentId && !detailsEvent.timePlan?.length &&
+          <button className="button button-quiet" type="button" onClick={() => void copyServicePlanLink(detailsEvent.id, true)}>
+            <Link2 size={15} />{copyEventLabel}
+          </button>}
+        {!detailsEvent.cancelledAt && (detailsEvent.churchToolsSavedAttachmentSource ||
           (canViewChurchToolsAttachments && (detailsEvent.importedFrom === "churchtools" || detailsEvent.churchToolsAttachmentSource))) && <ChurchToolsEventAttachments
           key={`churchtools-files:${departmentId}:${detailsEvent.id}:${attachmentNavigation?.eventId === detailsEvent.id ? attachmentNavigation.requestId : 0}`}
           initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id}

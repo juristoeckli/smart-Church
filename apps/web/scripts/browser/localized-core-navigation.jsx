@@ -19,7 +19,7 @@ window.fetch = async (input, options) => {
     if (preference.dateTimeFormat) dateTimeFormat = preference.dateTimeFormat;
     return Response.json({ language, languageIsCustom: true, dateTimeFormat });
   }
-  if (path === "/api/events" && location.hash.endsWith("/duties/1")) return Response.json([{
+  if (path === "/api/events" && location.hash.includes("/" + eventId)) return Response.json([{
     id: eventId, title: "Linked service", eventDate: "2027-01-03", startTime: "10:00", endTime: "11:00",
     kind: "service", location: "Hall", assetIds: [], timePlan: [],
     positions: [{ name: "Audio", contactId: "me", canRespond: true, responseStatus: "pending" }],
@@ -96,13 +96,16 @@ try {
   await save(languageSection);
   await waitFor(() => languageSection.querySelector('[role="status"]')?.textContent === translateFor("en", "settings.personal.languageSaved"));
   menuPreferences.startPageId = "core:Resources";
+  let copied;
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async value => { copied = value; } } });
   const duty = "#services-events/" + department.id + "/" + eventId + "/duties/1";
   for (const [hash, target, key] of [
     [duty, duty, "nav.events"],
+    [duty.replace("/duties/1", ""), duty.replace("/duties/1", ""), "nav.events"],
     ["#services-events", "#services-events", "nav.events"],
     ["", "#resources", "nav.resources"],
   ]) {
-    window.history.replaceState(null, "", window.location.pathname + hash);
+    window.history.replaceState(null, "", window.location.pathname + (hash === duty ? "?source=mail" : "") + hash);
     root.render(<App key={"start-" + hash} />);
     await waitFor(() => document.querySelector(".brand-location")?.textContent.includes(department.location));
     await waitFor(() => location.hash === target && navButtons(key).some(button => button.getAttribute("aria-current") === "page"))
@@ -112,6 +115,17 @@ try {
       const requests = document.querySelector(".event-my-duty-requests")?.textContent ?? "";
       return requests.includes("Linked duty") && requests.includes("Audio");
     });
+    if (hash === duty) {
+      const copy = [...document.querySelectorAll(".event-details-modal button")].find(el => el.textContent === "Copy event link");
+      if (!copy) throw Error("No event link without a plan");
+      copy.click();
+      await waitFor(() => copied);
+      if (new URL(copied).hash !== duty.replace("/duties/1", "") || new URL(copied).search) throw Error("Personal link leaked");
+    }
+    if (hash === new URL(copied).hash) {
+      await waitFor(() => document.querySelector("#event-details-title")?.textContent === "Linked service");
+      if (document.querySelector(".event-my-duty-requests")) throw Error("Personal requests opened from event link");
+    }
     if (location.hash !== target) throw Error("Start page replaced " + target + " with " + location.hash);
   }
   root.unmount();
