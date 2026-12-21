@@ -17,7 +17,7 @@ window.fetch = async (url, options = {}) => {
   return Response.json({
     revision: "a".repeat(64), positionsChanged: !url.includes("/c/staffing/"), reopened: url.includes("/a/staffing/") ? 1 : 0,
     roles: [
-      { role: "Predigt", category: "Programm", source: 2, saved: 1, proposed: 2, responseChanges: 1, coverage: url.includes("/c/staffing/") ? undefined : {
+      { role: "Predigt", category: "Programm", source: 2, saved: 1, proposed: 2, responseChanges: 1, sourceAssigneeName: "Private Volunteer", coverage: url.includes("/c/staffing/") ? undefined : {
           source: { pending:0, accepted:1 }, saved: { pending:1, accepted:0 }, proposed: { pending:0, accepted:1 }
         }, reviewReasons: { assigneeChanged: 1 } },
       { role: "Audio", category: url.includes("/c/staffing/") ? "Band" : "Tech", source: 1, saved: 1, proposed: 1,
@@ -43,6 +43,7 @@ function exportRows(label) {
     URL.createObjectURL = blob => { csv = blob.content; return "blob:preview"; };
     HTMLAnchorElement.prototype.click = () => {};
     [...document.querySelectorAll("button")].find(b => b.textContent.includes(label)).click();
+    if (csv.includes("Private Volunteer") || csv.includes("sourceAssigneeName")) throw Error("Private assignment in export");
     return csv.split("\r\n").slice(1);
   } finally {
     URL.createObjectURL = create;
@@ -154,6 +155,7 @@ async function check() {
   await tick();
   const responseCsv = exportRows("Export matching roles");
   if (responseCsv.length !== 1 || !responseCsv[0].includes("Predigt")) throw Error("Counted unknown responses as changes");
+  if (!responseCsv[0].endsWith('"1","0","1","1","0","0","1"')) throw Error("Wrong response count or stage order " + responseCsv);
   gaps.value = pastor.value;
   gaps.dispatchEvent(new Event("change", { bubbles: true }));
   await tick();
