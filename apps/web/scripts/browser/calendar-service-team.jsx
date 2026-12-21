@@ -536,6 +536,7 @@ async function test() {
         signupGroupId:"private", signupGroupName:"Private group" },
       { ...saved, title:"Evening", originalOccurrenceStartAt:day+"T17:00:00", occurrenceStartAt:day+"T18:00:00",
         resourceBookings:[{id:"e", name:"Chairs", scope:"occurrence",canManageStatus:true,status:bookingDecisions.length ? "approved" : "requested",coverage:"full"}]},
+      { ...saved, title:"Late prayer", originalOccurrenceStartAt:day+"T20:00:00", occurrenceStartAt:day+"T20:00:00",resourceBookings:[] },
       { ...saved, appointmentId:"unrelated", title:"Unrelated service", linkedEventId:"other" },
     ]);
   };
@@ -555,12 +556,12 @@ async function test() {
     if (navigation.join() !== expected) throw Error("Wrong persisted link " + navigation);
   }
   const review = seriesLinks.querySelector("select");
-  if (!review.textContent.includes("No visible signup group (1)") || seriesLinks.querySelectorAll("li").length!==3)
+  if (!review.textContent.includes("No visible signup group (2)") || seriesLinks.querySelectorAll("li").length!==4)
     throw Error("Series gap review included restricted groups or skipped unlinked dates");
   for (const [value, title] of [["missingService","Evening"],["missingGroup","Evening"],["both","Saved group"],["cancelled","Later service"]]) {
     review.value=value;
     review.dispatchEvent(new Event("change",{bubbles:true}));
-    await waitFor(()=>seriesLinks.querySelectorAll("li").length===1 && seriesLinks.querySelector("li").textContent.includes(title));
+    await waitFor(()=>seriesLinks.querySelectorAll("li").length===(value.startsWith("missing") ? 2 : 1) && seriesLinks.querySelector("li").textContent.includes(title));
   }
   await switchTo("Resources");
   const comparison = document.querySelector(".booking-time-comparison");
@@ -571,9 +572,9 @@ async function test() {
   const bookings = document.querySelector(".calendar-series-bookings");
   bookings.querySelector("summary").click();
   const filterBookings = bookings.querySelector("select");
-  if (!filterBookings.textContent.includes("Pending approval (2)") || bookings.querySelectorAll("li").length!==3)
+  if (!filterBookings.textContent.includes("Pending approval (2)") || bookings.querySelectorAll("li").length!==4)
     throw Error("Count booking dates once");
-  for (const [value, expected] of [["inactive","Moved worship"],["mismatch","Moved worship"],["incomplete","Later service"]]) {
+  for (const [value, expected] of [["unbooked","Late prayer"],["inactive","Moved worship"],["mismatch","Moved worship"],["incomplete","Later service"]]) {
     filterBookings.value=value;
     filterBookings.dispatchEvent(new Event("change",{bubbles:true}));
     await waitFor(()=>bookings.querySelectorAll("li").length===1 && bookings.querySelector("li").textContent.includes(expected));

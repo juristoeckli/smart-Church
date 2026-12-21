@@ -469,14 +469,19 @@ function SeriesBookingReview({ dates, language, timeLabel, actions }: {
 }) {
   const [filter, setFilter] = useState("all");
   const [heading, all, pending, incomplete, mismatch, inactive] = {
-    en: ["Resource bookings in the loaded calendar range", "All booked dates", "Pending approval", "Incomplete or unverified coverage", "Different booking times", "Declined or cancelled"],
-    de: ["Buchungen im geladenen Kalenderzeitraum", "Alle gebuchten Termine", "Genehmigung ausstehend", "Abdeckung unvollständig oder ungeprüft", "Abweichende Buchungszeiten", "Abgelehnt oder storniert"],
-    fr: ["Réservations sur la période chargée", "Toutes les dates réservées", "En attente", "Couverture partielle ou non vérifiée", "Horaires différents", "Refusées ou annulées"],
-    it: ["Prenotazioni nel periodo caricato", "Tutte le date prenotate", "In attesa", "Copertura parziale o non verificata", "Orari diversi", "Rifiutate o annullate"],
+    en: ["Resource bookings in the loaded calendar range", "All dates", "Pending approval", "Incomplete or unverified coverage", "Different booking times", "Declined or cancelled"],
+    de: ["Buchungen im geladenen Kalenderzeitraum", "Alle Termine", "Genehmigung ausstehend", "Abdeckung unvollständig oder ungeprüft", "Abweichende Buchungszeiten", "Abgelehnt oder storniert"],
+    fr: ["Réservations sur la période chargée", "Toutes les dates", "En attente", "Couverture partielle ou non vérifiée", "Horaires différents", "Refusées ou annulées"],
+    it: ["Prenotazioni nel periodo caricato", "Tutte le date", "In attesa", "Copertura parziale o non verificata", "Orari diversi", "Rifiutate o annullate"],
   }[language];
-  const options = { all, pending, incomplete, mismatch, inactive };
+  const unbooked = {
+    en: "No visible active reservation", de: "Keine sichtbare aktive Buchung",
+    fr: "Aucune réservation active visible", it: "Nessuna prenotazione attiva visibile",
+  }[language];
+  const options = { all, unbooked, pending, incomplete, mismatch, inactive };
   const rows = dates.map(item => {
     const states = new Set(["all"]);
+    if (!item.resourceBookings?.some(row => row.status === "requested" || row.status === "approved")) states.add("unbooked");
     for (const booking of item.resourceBookings ?? []) {
       if (booking.status === "requested") states.add("pending");
       if (booking.status === "requested" || booking.status === "approved") {
@@ -492,11 +497,12 @@ function SeriesBookingReview({ dates, language, timeLabel, actions }: {
     <select aria-label={heading} value={filter} onChange={e => setFilter(e.target.value)}>
       {Object.entries(options).map(([key, label]) => <option key={key} value={key}>{label} ({rows.filter(row => row.states.has(key)).length})</option>)}
     </select>
-    <ul style={{ maxHeight: 320, overflowY: "auto" }}>{visible.map(({ item }) =>
+    <ul style={{ maxHeight: 320, overflowY: "auto" }}>{visible.map(({ item, states }) =>
       <li key={item.originalOccurrenceStartAt ?? item.occurrenceStartAt}>
         <span data-no-translate>{displayStart(item).slice(0,10)} · {timeLabel(item)} · {item.title}</span>
         {item.linkedEventCancelled && <strong> · {dutyLabels[language].cancelled}</strong>}
-        <BookingSummary bookings={item.resourceBookings ?? []} target={item.resourceWindow} actions={booking => actions(item, booking)} />
+        {states.has("unbooked") && <strong> · {unbooked}</strong>}
+        {Boolean(item.resourceBookings?.length) && <BookingSummary bookings={item.resourceBookings ?? []} target={item.resourceWindow} actions={booking => actions(item, booking)} />}
       </li>)}</ul>
   </details>;
 }
@@ -1800,7 +1806,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     && calendars.some(calendar => calendar.id === editing.calendarId && calendar.isOwner === true && calendar.canManage === true));
   const linkedResourceBookings = editedOccurrence?.resourceBookings ?? editing?.resourceBookings ?? [];
   const seriesBookings = editing?.recurrence ? appointments.filter(item =>
-    item.appointmentId === editing.appointmentId && item.calendarId === editing.calendarId && item.resourceBookings?.length)
+    item.appointmentId === editing.appointmentId && item.calendarId === editing.calendarId &&
+    (item.resourceBookings?.length || (item.canManage && department.enabledModules?.includes("resource-scheduler"))))
     .sort((a, b) => displayStart(a).localeCompare(displayStart(b))) : [];
   const sections: AppointmentSection[] = ["All", "Calendar"];
   if (!contributorDraft) sections.push("Registration", "Events");
