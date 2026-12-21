@@ -12,6 +12,9 @@ const event = { id: "current", title: "Gathering", eventDate: today, kind: "serv
   timePlan: [{ title: "Line check", startTime: "09:45", position: "Audio", durationMinutes: 10 }] };
 window.fetch = async (url, options) => {
   if (options?.method && options.method !== "GET") throw Error("Unexpected write");
+  if (url.startsWith("/api/events/volunteer-absences?month=")) return Response.json({
+    linked: true, rows: [{ startsOn: today, endsOn: today }], conflicts: ["current"],
+  });
   if (url === "/api/events") return Response.json([event,
     { ...event, id: "other", title: "Next gathering", eventDate: next.toISOString().slice(0, 10), positions: [{ ...audio, responseStatus: "accepted" }, audio] }]);
   if (url.includes("agenda-group-notes")) return Response.json({ ownerId: event.id, columns: [], columnOptions: [], notes: [], importedNotes: [] });
@@ -36,6 +39,9 @@ async function test() {
   const exportButton = () => [...calendar().querySelectorAll("button")].find(b => b.textContent.includes("Export my duties"));
   await waitFor(() => document.querySelector(".schedule-calendar-event"));
   if (exportButton()) throw Error("Unexpected personal export");
+  await waitFor(() => calendar().querySelector(".personal-duty-conflicts summary")?.textContent.includes("Overlaps my absence (1)"));
+  if (!calendar().querySelector(".schedule-calendar-event").textContent.includes("Overlaps my absence"))
+    throw Error("Missing personal conflict");
   const filters = document.querySelectorAll(".event-toolbar-main .event-duty-quick-filters button");
   filters[1].click();
   await waitFor(() => calendar().textContent.includes("My duties (2)"));
@@ -56,6 +62,7 @@ async function test() {
   move(2);
   const nextMonth = next.toISOString().slice(0, 7);
   await waitFor(() => calendar().textContent.includes(nextMonth + " · My duties (1)"));
+  if (calendar().querySelector(".personal-duty-conflicts")) throw Error("Conflict outside selected month");
   if (!calendar().querySelector(".schedule-calendar-day:not(.is-outside) .is-requested")?.textContent.includes("Audio #2"))
     throw Error("Duplicate duty lost original roster number");
   exportButton().click();
@@ -64,7 +71,8 @@ async function test() {
     throw Error("Month navigation did not refresh export");
   move(0);
   await waitFor(() => calendar().textContent.includes(today.slice(0, 7) + " · My duties (1)"));
-  calendar().querySelector(".schedule-calendar-event").click();
+  (await waitFor(() => calendar().querySelector(".personal-duty-conflicts summary"))).click();
+  calendar().querySelector(".personal-duty-conflicts button").click();
   await waitFor(() => document.querySelector(".event-my-duty-requests")?.textContent.includes("Audio"));
   root.unmount();
   document.body.textContent = "PASS personal duty month";

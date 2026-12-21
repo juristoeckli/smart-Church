@@ -1507,7 +1507,20 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     });
   }, [calendarMonth]);
   const [absenceRevision, setAbsenceRevision] = useState(0);
-  const monthAbsences = useOwnCalendarAbsences(departmentId, scheduleView === "month", absenceRevision);
+  const monthAbsences = useOwnCalendarAbsences(departmentId, scheduleView === "month" && eventsDepartmentId === departmentId,
+    absenceRevision, calendarMonth, eventRecords);
+  const absenceConflictLabel = ({ en: "Overlaps my absence", de: "Überschneidung mit meiner Abwesenheit",
+    fr: "Pendant mon absence", it: "Durante la mia assenza" })[getActiveLanguage()];
+  const hasPersonalConflict = (event: ServiceEvent) => !event.cancelledAt && monthAbsences.conflicts.has(event.id)
+    && event.positions?.some(position => position.canRespond && (position.responseStatus ?? position.sourceResponseStatus) !== "declined"
+      && (!showMyDuties || dutyPositionMatches(position)));
+  const conflictingDuties = calendarEvents.filter(hasPersonalConflict);
+  function openCalendarDuty(event: ServiceEvent) {
+    const pending = (showMyDuties || hasPersonalConflict(event)) && !event.cancelledAt && !event.importedFrom && event.positions?.some(position =>
+      position.canRespond && (!showMyDuties || dutyPositionMatches(position)) && !position.churchToolsManaged && position.responseStatus === "pending");
+    setDutyLink(pending ? { id: event.id } : null);
+    setDetailsEvent(event);
+  }
   const filteredCheckInContacts = contacts.filter((person) => `${person.firstName} ${person.lastName}`.toLocaleLowerCase().includes(checkInQuery.trim().toLocaleLowerCase()));
 
   function moveCalendarMonth(amount: number) {
@@ -2592,18 +2605,21 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           {showMyDuties && <div className="event-duty-quick-filters">
             <OwnDutyExports rows={ownDutyRows} month={calendarMonth} departmentLocation={departmentLocation} pendingOnly={showMyRequests} onNotice={onNotice} />
           </div>}
+          {conflictingDuties.length > 0 && <details className="event-schedule-disclosure personal-duty-conflicts">
+            <summary>{absenceConflictLabel} ({conflictingDuties.length})</summary>
+            <div className="event-duty-quick-filters">{conflictingDuties.map(event =>
+              <button type="button" className="button button-secondary" key={event.id} onClick={() => openCalendarDuty(event)}>
+                {formatEventDate(event.eventDate)} · {eventTimeLabel(event)} · <bdi data-no-translate>{event.title}</bdi>
+              </button>)}</div>
+          </details>}
           <div className="schedule-calendar-grid" role="grid" aria-label={translate("events.calendarDates")}><div className="schedule-calendar-weekdays" role="row">{["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05", "2024-01-06", "2024-01-07"].map((date) => { const day = new Intl.DateTimeFormat(document.documentElement.lang || "en", { weekday: "short", timeZone: "UTC" }).format(new Date(`${date}T12:00:00Z`)); return <span role="columnheader" key={date}>{day}</span>; })}</div><div className="schedule-calendar-days">{calendarDays.map((day) => {
             const dayEvents = dutyRosterEvents.filter((event) => event.eventDate === day.date);
             const absence = ownCalendarAbsenceForDate(monthAbsences.rows, day.date);
             return <article className={`schedule-calendar-day${day.inMonth ? "" : " is-outside"}${day.date === today ? " is-today" : ""}`} role="gridcell" key={day.date}><time dateTime={day.date}>{Number(day.date.slice(-2))}</time>
               {absence && <span className="schedule-calendar-absence">{translate(absence === "timed" ? "events.ownTimedAbsence" : "events.ownAllDayAbsence")}</span>}
-              {dayEvents.map((event) => <button className={`schedule-calendar-event event-kind-${event.kind}`} type="button" key={event.id} onClick={() => {
-                const pending = showMyDuties && !event.cancelledAt && !event.importedFrom && event.positions?.some(position =>
-                  dutyPositionMatches(position) && !position.churchToolsManaged && position.responseStatus === "pending");
-                setDutyLink(pending ? { id: event.id } : null);
-                setDetailsEvent(event);
-              }} title={`${eventTimeLabel(event)} · ${event.title}`}>{eventTimeLabel(event)} {event.title}
+              {dayEvents.map((event) => <button className={`schedule-calendar-event event-kind-${event.kind}`} type="button" key={event.id} onClick={() => openCalendarDuty(event)} title={`${eventTimeLabel(event)} · ${event.title}`}>{eventTimeLabel(event)} {event.title}
               {eventsDepartmentId === departmentId && <>{gatheringLeaders(event)}<OwnCalendarDuty event={event} matches={showMyDuties ? dutyPositionMatches : undefined} />
+                {hasPersonalConflict(event) && <span className="calendar-staffing is-open">{absenceConflictLabel}</span>}
                 <CalendarStaffing event={event} matches={canManage ? dutyPositionMatches : undefined} /></>}
             </button>)}</article>;
           })}</div></div>

@@ -149,6 +149,38 @@ try {
     ADD start_time time, ADD end_time time, ADD location text DEFAULT 'Central', ADD room text DEFAULT 'Chapel';
     UPDATE service_events SET event_date='2027-01-01' WHERE event_date='2027-01-18'`);
   await db.query("ALTER TABLE departments ADD enabled_modules text[]");
+  await db.query("CREATE TEMP TABLE department_memberships(department_id uuid,user_id uuid,contact_id uuid)");
+  await db.query("INSERT INTO department_memberships VALUES ($1,$2,$3)", [dept,reportMember,people[0]]);
+  const personal = Fastify();
+  personal.addHook("onRequest", async request => { request.authenticatedUser = { id: reportMember }; });
+  registerEventVolunteerAbsenceRoutes(personal,{pool:db,available:()=>true,resolveScope:async req=>req.headers.other ? other : dept});
+  const own = async (month, headers={}) => {
+    const response = await personal.inject({ url: "/api/events/volunteer-absences?month=" + month, headers });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.doesNotMatch(response.body, /illness|do not disclose/);
+    return response.json().conflicts;
+  };
+  assert.deepEqual(await own("2027-01"), [service]);
+  assert.deepEqual(await own("2027-01", {other:"yes"}), []);
+  assert.deepEqual(await own("2027-03"), []);
+  assert.equal((await personal.inject({url:"/api/events/volunteer-absences?month=2027-13"})).statusCode,400);
+  await db.query("UPDATE department_memberships SET contact_id=$1",[people[25]]);
+  const night = randomUUID();
+  await db.query(`INSERT INTO service_events(id,department_id,event_date,positions,is_all_day,start_time,end_time)
+    VALUES($1,$2,'2027-01-30',$3,false,'23:45','00:31')`,[night,dept,JSON.stringify([{name:"Band",contactId:people[25]}])]);
+  assert.deepEqual(await own("2027-01"),[night]);
+  await db.query("UPDATE service_events SET end_time='00:30' WHERE id=$1",[night]);
+  assert.deepEqual(await own("2027-01"),[]);
+  await db.query("UPDATE service_events SET end_time='00:31' WHERE id=$1",[night]);
+  await db.query("INSERT INTO event_position_responses VALUES ($1,0,$2,'declined')",[night,people[25]]);
+  assert.deepEqual(await own("2027-01"),[]);
+  await db.query("DELETE FROM event_position_responses WHERE event_id=$1",[night]);
+  await db.query("UPDATE service_events SET positions=$2 WHERE id=$1",[night,JSON.stringify([{name:"Band",contactId:people[25],churchToolsStaffingConcealed:true}])]);
+  assert.deepEqual(await own("2027-01"),[]);
+  await db.query("DELETE FROM service_events WHERE id=$1",[night]);
+  await personal.close();
+  await db.query("DROP TABLE pg_temp.department_memberships");
+  console.log("PASS scoped personal duty conflicts, timed boundaries, overnight, declined and hidden roles");
   const warnings = Fastify();
   warnings.addHook("onRequest",async request=>{request.authenticatedUser={id:reportMember};});
   registerEventVolunteerAbsenceRoutes(warnings,{pool:db,available:()=>true,validateMutation:()=>true,resolveScope:async (req,reply,manage)=>{

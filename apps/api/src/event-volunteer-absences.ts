@@ -61,16 +61,56 @@ export function registerEventVolunteerAbsenceRoutes(app: FastifyInstance, deps: 
     if (!request.authenticatedUser?.id) { reply.code(403).send({ error: "Sign in to use volunteer availability." }); return null; }
     return resolveScope(request, reply, manage);
   }
-  app.get(path, async (request, reply) => {
+  app.get<{ Querystring: { month?: string } }>(path, { schema: { querystring: {
+    type: "object", properties: { month: { type: "string", pattern: "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$" } },
+  } } }, async (request, reply) => {
     const departmentId = await scope(request, reply);
     if (!departmentId) return reply;
     const actor = request.authenticatedUser!.id;
     const [owner, timeZone] = await Promise.all([pool!.query<{ id: string }>(localPerson, [departmentId, actor]), absenceZone(pool!, departmentId)]);
     const person = owner.rows[0];
+    const month = request.query.month;
+    const conflicts: string[] = [];
+    if (person && month) {
+      if (!timeZone) return reply.code(409).send({ error: "Location time zone unavailable." });
+      const { rows: duties } = await pool!.query<{
+        id: string; date: string; all_day: boolean; start: string | null; end: string | null; team: boolean;
+      }>(`
+        SELECT e.id,e.event_date::text AS date,e.is_all_day AS all_day,
+               to_char(e.start_time,'HH24:MI:SS') AS start,to_char(e.end_time,'HH24:MI:SS') AS "end",
+               'event-absences'=ANY(site.enabled_modules) AND to_regclass('event_person_absences') IS NOT NULL AS team
+          FROM service_events e JOIN departments site ON site.id=e.department_id
+         WHERE e.department_id=$1 AND e.cancelled_at IS NULL
+           AND e.event_date >= $6::date-6 AND e.event_date < $6::date+interval '1 month 6 days'
+           AND $3::uuid=(${localPerson})
+           AND EXISTS (
+             SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(e.positions)='array' THEN e.positions ELSE '[]'::jsonb END)
+               WITH ORDINALITY position(item,ordinal)
+             LEFT JOIN event_position_responses r ON r.event_id=e.id AND r.position_index=position.ordinal-1 AND r.contact_id=$3
+             WHERE lower(position.item->>'contactId')=$3::uuid::text
+               AND ${identifiableAssignmentSql("position.item", "$4", "$5")}
+               AND COALESCE(r.status,position.item->>'sourceResponseStatus','pending') IN ('pending','accepted')
+           ) ORDER BY e.event_date,e.id`, [departmentId, actor, person.id, ...staffingPrivacyLabels, month + "-01"]);
+      if (duties.length) {
+        const windows = duties.map(duty => {
+          const window = volunteerEventWindow(duty.date, duty.all_day, duty.start, duty.end, timeZone);
+          return { id: duty.id, event_date: duty.date, event_start: duty.start, event_end: duty.end,
+            all_day: duty.all_day, starts: window.startsAtUtc, ends: window.endsAtUtc };
+        });
+        const result = await pool!.query<{ id: string }>(`
+          SELECT bounds.id FROM jsonb_to_recordset($4::jsonb)
+            AS bounds(id uuid,event_date date,event_start time,event_end time,all_day boolean,starts timestamptz,ends timestamptz)
+            CROSS JOIN (${localPerson}) person
+          WHERE person.id=$3 AND ${unavailableSql("person.id", "bounds.starts", "bounds.ends",
+            Boolean(duties[0].team && isServerModuleEnabled("event-absences")))}`,
+          [departmentId, actor, person.id, JSON.stringify(windows)]);
+        conflicts.push(...result.rows.map(row => row.id));
+      }
+    }
     const result = person ? await pool!.query<Row>(`SELECT id,${storedDates} FROM event_volunteer_absences
       WHERE department_id=$1 AND contact_id=$3 AND contact_id=(${localPerson}) ORDER BY starts_on,starts_at NULLS FIRST,ends_on,id`, [departmentId, actor, person.id]) : { rows: [] };
     return reply.header("Cache-Control", "private, no-store").send({
-      linked: !!person, timeZone, rows: result.rows.map((row) => storedAbsence(row, timeZone ?? "UTC")),
+      linked: !!person, timeZone, ...(month && { conflicts }), rows: result.rows.map((row) => storedAbsence(row, timeZone ?? "UTC")),
     });
   });
   async function mutate(request: FastifyRequest, reply: FastifyReply, id: string | undefined, input: AbsenceInput | undefined) {
