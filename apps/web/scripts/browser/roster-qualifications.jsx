@@ -72,7 +72,7 @@ async function test() {
   const cuePreview = [...document.querySelectorAll(".event-preview-cue")].find(row => row.textContent.includes("Stage"));
   if (!cuePreview.textContent.includes("#2 · 10:00 Song") ||
       !cuePreview.parentElement.textContent.includes("#3 · 10:03 Song")) throw Error("Missing computed preview times");
-  const profileLabels = [...cuePreview.querySelectorAll("button:not(.event-preview-jump)")].map(button => button.textContent);
+  const profileLabels = [...cuePreview.querySelectorAll(":scope > span:not(.event-song-links) button")].map(button => button.textContent);
   if (profileLabels.length !== 3 || !["Lee Example", "Jo Example", "Sam Example"].every(name => profileLabels.includes(name)) ||
       cuePreview.textContent.includes("pat") || !cuePreview.textContent.includes("Name hidden in ChurchTools"))
     throw Error("Wrong preview assignments " + cuePreview.textContent);

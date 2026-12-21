@@ -229,7 +229,7 @@ async function test() {
   if (!mySongs()?.textContent.includes("Next gathering × 1")) throw Error("List did not include next month's pending song");
   if (calendarReads || !linked.textContent.includes("Community") || linked.textContent.includes("Not linked"))
     throw Error("Wrong linked calendar or eager appointment fetch");
-  if (preview.querySelector("button:not(.event-preview-jump)") || preview.textContent.includes("singer")) throw Error("Unavailable profile exposed");
+  if (preview.querySelector(".event-preview-cue > span:not(.event-song-links) button") || preview.textContent.includes("singer")) throw Error("Unavailable profile exposed");
   const issuePicker = document.querySelector('option[value="changed"]').closest("select");
   issuePicker.value = "time";
   issuePicker.dispatchEvent(new Event("change", { bubbles: true }));
@@ -286,6 +286,18 @@ async function test() {
   }
   const song = await waitFor(() => document.querySelector(".event-clickable-row .event-song-links button"));
   song.closest("details").open = true;
+  const sequence = song.closest(".event-row-agenda").querySelectorAll(".event-preview-cue");
+  const repriseSong = sequence[2]?.querySelector(".event-song-links button");
+  if (sequence[0]?.querySelector(".event-song-links button") !== song ||
+      !song.getAttribute("aria-label")?.includes("#1 · Line check") || sequence[1]?.querySelector(".event-song-links") ||
+      !repriseSong?.getAttribute("aria-label")?.includes("#3 · Reprise") ||
+      sequence[2].querySelectorAll(".event-song-links a").length !== 2 ||
+      ![...sequence[2].querySelectorAll(".event-song-links a")].every(link => link.getAttribute("aria-label")?.includes("#3 · Reprise")))
+    throw Error("Misplaced rehearsal links");
+  repriseSong.click();
+  await waitFor(() => document.getElementById("worship-song-hymn"));
+  document.querySelector(".worship-footer button").click();
+  await waitFor(() => document.activeElement === repriseSong);
   if (!song.textContent.includes("Hymn · Acoustic · Key: D · 90 BPM · 6/8")) throw Error("Missing arrangement");
   song.click();
   await waitFor(() => document.getElementById("worship-song-hymn"));
@@ -345,7 +357,7 @@ async function test() {
   searchAgenda("");
   await waitFor(() => document.querySelectorAll(".event-clickable-row").length > 1);
   const plannerPreview = [...document.querySelectorAll(".event-row-agenda > small")].find(el =>
-    el.textContent.includes("Line check") && el.querySelector(".event-preview-cue button:not(.event-preview-jump)"));
+    el.textContent.includes("Line check") && el.querySelector(".event-preview-cue > span:not(.event-song-links) button"));
   const previewCues = plannerPreview?.querySelectorAll(".event-preview-cue");
   if (!previewCues?.[0].textContent.includes("Jo Lee") || previewCues[1].querySelector("button") ||
       !previewCues[2]?.textContent.includes("Jo Lee, Kim Song")) throw Error("Missing cue assignments " + plannerPreview?.textContent);

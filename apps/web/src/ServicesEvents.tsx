@@ -3123,6 +3123,12 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                   const roles = effectiveServicePlanRoles(item);
                   const people = item.isSectionHeading || item.songRestricted ? [] : servicePlanPeople(item, event.positions ?? [], contacts);
                   const time = agendaItemTime(item, previewSchedule?.[index]);
+                  const song = !item.isSectionHeading && !item.songRestricted && item.songId ? searchSongs.get(item.songId) : undefined;
+                  const version = item.arrangementUnavailable ? null : item.arrangementId;
+                  const arrangement = planArrangement(song, version);
+                  const { chart, audio } = rehearsalLinks(song, arrangement);
+                  const songLabel = song && servicePlanSongDetails(song, arrangement, version, getActiveLanguage());
+                  const context = "#" + (index + 1) + " · " + item.title;
                   const description = (time ? time + " " : "") + visiblePlanTitle(item)
                     + (roles.length ? ` · ${translate("events.responsiblePosition")}: ${roles.join(", ")}` : "")
                     + (item.durationMinutes !== undefined ? ` (${item.durationMinutes} ${translate("events.minuteSuffix")})` : "");
@@ -3133,12 +3139,17 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                       : <button type="button" className="staffing-person-link event-preview-jump" data-no-translate
                           onClick={click => openListCue(event, index, click.currentTarget)}>#{index + 1} · {description}</button>}
                     {people.length > 0 && <> · <ServicePlanPeople people={people} openPerson={onOpenStaffProfile} /></>}
+                    {song && <span className="event-song-links">
+                      <br /><button type="button" className="staffing-person-link" data-no-translate
+                        aria-label={songLabel + " · " + context}
+                        onClick={click => openServiceSong(event.id, song.id, arrangement?.id ?? version, false, click.currentTarget)}>
+                        {songLabel}
+                      </button>
+                      {chart && <> · <a href={chart} target="_blank" rel="noreferrer" aria-label={translate("events.chartLink") + " · " + context}>{translate("events.chartLink")}</a></>}
+                      {audio && <> · <a href={audio} target="_blank" rel="noreferrer" aria-label={translate("events.audioLink") + " · " + context}>{translate("events.audioLink")}</a></>}
+                    </span>}
                   </span>;
-                })}</small>}{event.timePlan?.map((item, index) => { if (item.songRestricted || worshipSongsDepartment !== departmentId || eventsDepartmentId !== departmentId) return null; const song = worshipSongs.find((candidate) => candidate.id === item.songId); if (!song) return null; const arrangement = planArrangement(song, item.arrangementUnavailable ? null : item.arrangementId); const { chart, audio } = rehearsalLinks(song, arrangement); return <small className="event-song-links" key={`${event.id}-${item.songId}-${index}`}>
-                  <button type="button" className="staffing-person-link" data-no-translate
-                    onClick={click => openServiceSong(event.id, song.id, item.arrangementUnavailable ? null : arrangement?.id ?? item.arrangementId, false, click.currentTarget)}>
-                    {servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage())}
-                  </button>{chart && <> · <a href={chart} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}{audio && <> · <a href={audio} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}</small>; })}{Boolean(event.assetIds?.length) && <small>{translate("events.assets").replace("{assets}", resources.filter((resource) => event.assetIds!.includes(resource.id)).map((resource) => resource.name).join(", "))}</small>}</div></details>}</div></td><td className="event-time-cell">{eventTimeLabel(event)}</td><td><span className="event-location-cell"><MapPin size={13} />{event.location}{event.room ? " · " + event.room : ""}</span></td><td><span className={`event-kind event-kind-${event.kind}`}>{eventKindLabel(event.kind)}</span></td><td><div className="event-actions">
+                })}</small>}{Boolean(event.assetIds?.length) && <small>{translate("events.assets").replace("{assets}", resources.filter((resource) => event.assetIds!.includes(resource.id)).map((resource) => resource.name).join(", "))}</small>}</div></details>}</div></td><td className="event-time-cell">{eventTimeLabel(event)}</td><td><span className="event-location-cell"><MapPin size={13} />{event.location}{event.room ? " · " + event.room : ""}</span></td><td><span className={`event-kind event-kind-${event.kind}`}>{eventKindLabel(event.kind)}</span></td><td><div className="event-actions">
               <button className="event-details-button" type="button" aria-label={scheduleUi.details + " · " + event.title} onClick={() => openScheduleEvent(event)}>{scheduleUi.details}<ArrowRight size={14} /></button>
               {eventsDepartmentId === departmentId && <LiveRunSheetShortcut event={event} today={today} onOpen={openLiveRunSheet} />}
               {canManage && !event.importedFrom && <details className="event-row-actions-menu">
