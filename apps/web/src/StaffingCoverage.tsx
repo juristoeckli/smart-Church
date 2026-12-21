@@ -133,10 +133,11 @@ export type PendingDraft = (slots: { event: ServiceEvent; index: number }[], res
 
 export type OpenRosterCue = (event: ServiceEvent, cue: import("./module-registry").EventCueTarget, teamFocus?: string) => void;
 
-export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, onNotice, renderPlanner, onPendingDraft }: {
+export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, onNotice, activeRoleIds, renderPlanner, onPendingDraft }: {
   departmentId: string;
   onOpenCue?: OpenRosterCue;
   onPendingDraft?: PendingDraft;
+  activeRoleIds?: ReadonlySet<string>;
   renderPlanner?: CoveragePlanner;
   matrix: StaffingMatrix; onOpenSlot: (event: ServiceEvent, index: number) => void; onNotice: (message: string) => void;
 }) {
@@ -228,13 +229,14 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
         cues = schedule(role.name);
         if ((cueFilter === "with" && !cues.length) || (cueFilter === "without" && cues.length)) return [];
       }
+      const roleId = lineup || role.status === "Requested" ? undefined : editableRole(row.event, role.index);
       return [{
         event: row.event, index: role.index, status: role.status,
         roleKey: JSON.stringify([category.key, role.name.trim().normalize("NFC").toLowerCase()]),
         categoryKey: category.key, roleName: role.name, cues,
         withoutContact, mailable: (mixed || pendingReport || confirmedReport) && Boolean(onPendingDraft && role.contactId),
         assignee: role.assignee, contactId: role.contactId,
-        roleId: lineup || role.status === "Requested" ? undefined : editableRole(row.event, role.index),
+        roleId: roleId && activeRoleIds && !activeRoleIds.has(roleId) ? undefined : roleId,
         token: JSON.stringify([role.index, role.name, role.status, category.key, row.event.positions?.[role.index]?.staffingRoleId, row.event.positions?.[role.index]?.contactId]),
         cells: [row.date, row.time, row.event.title, row.location, category.name, role.name, role.index + 1, label, ...(lineup ? [role.assignee] : []),
           ...(confirmedReport ? [confirmation === "confirmedSent" ? formatUserDate(role.confirmedReminderAt!, true) : statuses.get(confirmation)!] : []),
@@ -284,6 +286,10 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
     for (const item of items) next.set(selectionKey(item), item.token);
     setChoices(next);
   }
+  const vacancyGroups = [...roleChoices.values()].map(group =>
+    [...group.values()].filter(row => row.status === "Unfilled")
+  ).filter(group => group.length >= 2);
+  const missingVacancies = vacancyGroups.flat().filter(row => !selectedKeys.has(selectionKey(row)));
   const alternatives = selected.flatMap(row => {
     if (!row.roleId || row.status !== "Declined") return [];
     const alternative = roleChoices.get(row.roleId)?.get(row.event.id);
@@ -444,6 +450,15 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
           it: "Sostituisci i rifiuti selezionati con posti liberi per lo stesso ruolo ed evento" }[getActiveLanguage()]} ({alternatives.length})
         </button>
       </div>}
+      {vacancyGroups.length > 1 && <button type="button" className="button button-secondary coverage-add-vacancies"
+        disabled={!missingVacancies.length} onClick={() => selectVacancies(missingVacancies)}>
+        {({
+          en: "Add one vacancy per role and event for roles open at two or more events",
+          de: "Pro Dienst und Anlass einen freien Platz hinzufügen, wenn der Dienst an mindestens zwei Anlässen offen ist",
+          fr: "Ajouter une place libre par rôle et événement pour les rôles ouverts sur au moins deux événements",
+          it: "Aggiungi un posto libero per ruolo ed evento per i ruoli disponibili in almeno due eventi",
+        })[getActiveLanguage()]} ({missingVacancies.length})
+      </button>}
       <div className="staffing-roster-tools">{[...roleChoices].map(([roleId, group]) => {
         const candidates = [...group.values()];
         const first = candidates[0];

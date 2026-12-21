@@ -38,8 +38,8 @@ window.fetch = async (path, options) => {
 };
 let openedCue;
 const root = createRoot(document.getElementById("root"));
-function render(matrix, schedule, onPendingDraft, renderPlanner) {
-  root.render(<StaffingRosterMatrix onOpenCue={(event, cue, focus) => { openedCue = [event.id, cue, focus]; }} renderPlanner={renderPlanner} onPendingDraft={onPendingDraft} departmentId="dept" onReviewAbsences={origin => { reviewed = origin; }} matrix={matrix} schedule={schedule}
+function render(matrix, schedule, onPendingDraft, renderPlanner, activeRoleIds) {
+  root.render(<StaffingRosterMatrix activeRoleIds={activeRoleIds} onOpenCue={(event, cue, focus) => { openedCue = [event.id, cue, focus]; }} renderPlanner={renderPlanner} onPendingDraft={onPendingDraft} departmentId="dept" onReviewAbsences={origin => { reviewed = origin; }} matrix={matrix} schedule={schedule}
   markedEvents={new Set()} today="2026-11-20" onOpenSlot={(event, index) => { opened = [event.id, index]; }} />);
  }
 render(matrix, schedule);
@@ -483,6 +483,27 @@ async function check() {
     throw Error("Failed to switch to the same role vacancy");
   bulkButton("Export selected positions").click();
   if ((await csv.text()).includes("Declined")) throw Error("Export retained a switched decline");
+  bulkButton("Clear selection").click();
+  await pause();
+  const video = { ...opening, name: "Video", staffingRoleId: "video" };
+  const solo = { ...opening, name: "Solo", staffingRoleId: "solo" };
+  const archived = { ...opening, name: "Archived", staffingRoleId: "old" };
+  const multiple = [{ ...early, positions: [declinedSlot, opening, video, video, solo, archived] },
+    { ...both[1], positions: [opening, video, archived] }, { ...imported, positions: [opening, video, solo] }];
+  const plans = new Map();
+  render(buildStaffingMatrix(multiple, [], () => true, d => d, event => event.startTime), multiple, undefined,
+    (role, events, slots) => { plans.set(role, slots); return null; }, new Set(["sound", "video", "solo"]));
+  await pause();
+  const addRoles = coveragePanel.querySelector(".coverage-add-vacancies");
+  if (!addRoles?.textContent.includes("(4)")) throw Error("Expected two vacancies per role");
+  coveragePanel.querySelector('input[aria-label*="Video"][aria-label*="#4"]').click();
+  await pause();
+  if (!addRoles.textContent.includes("(3)")) throw Error("Repeated role already selected");
+  addRoles.click();
+  await pause();
+  if (!addRoles.disabled || plans.size !== 2 || plans.get("video")?.a !== 3 || plans.get("video")?.b !== 1 ||
+      plans.get("sound")?.a !== 1 || plans.get("sound")?.b !== 0 ||
+      coveragePanel.querySelectorAll("tbody input:checked").length !== 4) throw Error("Incorrect bulk vacancy previews");
   const plan = [
     { title: "Opening", position: "Audio", durationMinutes: 4 },
     { title: "Sermon", position: "Pastor", responsiblePositions: ["pastor"], agendaItemId: "sermon", durationMinutes: 15 },

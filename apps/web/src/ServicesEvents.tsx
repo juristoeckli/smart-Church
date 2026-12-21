@@ -2914,7 +2914,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           {!detailsEvent && <EventStaffingSubscriptions positionRoles={dutyRosterEvents.flatMap(event => (event.positions ?? []).filter(dutyPositionMatches))}
             watch={staffingRoleWatches} />}
           <RunSheetRoleReview catalog={staffingRoleCatalog} key={departmentId} events={dutyRosterEvents} formatDate={formatEventDate} onOpenCue={openRosterCue} onEdit={openEditModal} />
-          <StaffingRosterMatrix onOpenCue={openRosterCue} onPendingDraft={canEmailStaff ? preparePendingDraft : undefined} renderPlanner={(roleId, dates, fixedSlots) => {
+          <StaffingRosterMatrix activeRoleIds={new Set(staffingRoleCatalog.roles.filter(role => !role.archivedAt).map(role => role.id.toLowerCase()))}
+            onOpenCue={openRosterCue} onPendingDraft={canEmailStaff ? preparePendingDraft : undefined} renderPlanner={(roleId, dates, fixedSlots) => {
             const role = staffingRoleCatalog.roles.find(item => !item.archivedAt && item.id.toLowerCase() === roleId);
             if (!role) return null;
             const ids = dates.map(item => item.id).sort();
