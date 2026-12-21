@@ -36,7 +36,7 @@ const noteKey = (id: string, key: string) => id + ":" + key;
 export type AgendaNavigator = { show: (index: number, trigger: HTMLButtonElement | undefined, origin?: "staffing" | "song") => void };
 
 export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, departmentId, csrfToken, rows, t, title, context, noteView }: {
-  reminders?: { eligible: Set<number>; prepare: (slots: Set<number>) => void };
+  reminders?: { positions: readonly { name: string; contactId?: string }[]; eligible: Set<number>; prepare: (slots: Set<number>) => void };
   navigatorRef?: Ref<AgendaNavigator>;
   noteView: NoteView;
   title: string; context: string;
@@ -230,16 +230,27 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     if (assignment.startsWith("role:") && !row.roles?.some(role => "role:" + roleKey(role) === assignment)) continue;
     if (filterNotes && (!id || !(local.some(column => notes.has(noteKey(id, column.key)))
       || imported.some(label => importedCells.has(noteKey(id, label)))))) continue;
-    if (reminders && (assignment === "issue:all" || assignment === "issue:awaiting")) {
-      for (const issue of row.staffingIssues ?? []) {
-        for (const slot of issue.pendingIndexes ?? []) if (reminders.eligible.has(slot)) pendingSlots.add(slot);
-      }
-    }
     if (heading !== undefined) visible.add(heading);
     if (section) sectionTitles.set(index, section);
     visible.add(index);
     heading = undefined;
     section = undefined;
+  }
+
+  if (reminders && assignment !== "mine" &&
+      (!assignment.startsWith("issue:") || assignment === "issue:all" || assignment === "issue:awaiting")) {
+    for (const [index, row] of rows.entries()) {
+      if (row.isHeading || row.restricted || (filtered && !visible.has(index))) continue;
+      for (const issue of row.staffingIssues ?? []) {
+        for (const slot of issue.pendingIndexes ?? []) {
+          const position = reminders.positions[slot];
+          if (!position || !reminders.eligible.has(slot)) continue;
+          if (assignment.startsWith("role:") && assignment !== "role:" + roleKey(position.name)) continue;
+          if (assignment.startsWith("person:") && assignment !== "person:" + position.contactId) continue;
+          pendingSlots.add(slot);
+        }
+      }
+    }
   }
 
   async function save(url: string, body: Record<string, unknown>) {

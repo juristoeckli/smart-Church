@@ -3091,7 +3091,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         departmentId={departmentId} csrfToken={csrfToken} canManage={canManage} />}
       {Boolean(detailsEvent.timePlan?.length) && <EventAgendaGroupNotes
         reminders={canManage && canEmailStaff && !rosterMail && !detailsEvent.cancelledAt && eventsDepartmentId === departmentId
-          ? { eligible: pendingStaffIndexes(detailsEvent, contacts), prepare: slots => reminderComposer.current?.(slots) } : undefined}
+          ? { positions: detailsEvent.positions ?? [], eligible: pendingStaffIndexes(detailsEvent, contacts), prepare: slots => reminderComposer.current?.(slots) } : undefined}
         navigatorRef={agendaNavigator} noteView={noteView(detailsEvent)} key={`${departmentId}:${detailsEvent.id}:${detailsEvent.sharedAgendaSourceId ?? ""}:${detailsEvent.cancelledAt ?? ""}:${detailsEvent.agendaStatus?.locked ? "locked" : "draft"}`}
         eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText}
         title={detailsEvent.agendaTitle || detailsEvent.title}

@@ -93,6 +93,15 @@ async function test() {
   if (document.querySelector("tr[data-cue-index]")) throw Error("Restricted song matched search");
   cueSearch.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   await tick();
+  const reminderButton = () => [...document.querySelectorAll("#event-detail-agenda button")]
+    .find(el => el.textContent.includes("Prepare reminders for visible duties (1)"));
+  if (!reminderButton()) throw Error("Missing whole-plan reminder");
+  for (const [value, expected] of [["person:lee", false], ["person:jo", true], ["role:audio", false], ["role:video", true]]) {
+    personal.value = value;
+    personal.dispatchEvent(new Event("change", { bubbles: true }));
+    await tick();
+    if (personal.value !== value || !!reminderButton() !== expected) throw Error("Wrong reminder scope " + value);
+  }
   personal.value = "issue:all";
   personal.dispatchEvent(new Event("change", { bubbles: true }));
   await tick();

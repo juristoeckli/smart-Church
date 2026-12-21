@@ -190,6 +190,20 @@ async function check() {
   duty(3).click();
   await tick();
   if (document.body.textContent.includes("Review planned emails")) throw Error("Old preview still available");
+  const reminderRef = React.createRef();
+  root.render(<ServiceStaffEmail key="agenda" reminderRef={reminderRef} event={events[1]} events={events}
+    contacts={contacts} departmentId="site" csrfToken="" />);
+  await tick();
+  for (const [slot, expected, excluded] of [[0, "Pat", "Lee"], [1, "Lee", "Pat"]]) {
+    reminderRef.current(new Set([slot]));
+    await tick();
+    const list = document.querySelector(".event-staff-email-recipients");
+    if (!list?.textContent.includes(expected) || list.textContent.includes(excluded) ||
+        list.querySelectorAll("input:checked").length !== 1) throw Error("Stale reminder selection " + list?.textContent);
+  }
+  reminderRef.current(new Set([0, 999]));
+  await tick();
+  if (document.querySelector(".event-staff-email-recipients input:checked")) throw Error("Partial selection after roster change");
   document.body.textContent = "PASS staff mail dates";
 }
 check().catch(error => { document.body.textContent = String(error); });

@@ -459,13 +459,16 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     if (!busy && !rosterPending && !rosterMatches) {
       const slots = new Set<string>();
       const ids = new Set<string>();
-      for (const role of assignments) {
+      const activeIds = new Set(contacts.filter(person => !person.archivedAt).map(person => person.id));
+      // A previous cue selection must not narrow the next one.
+      for (const role of staffAssignments(selectedEvents)) {
         if (role.event.id !== event.id || role.response !== "pending" || !indices.has(role.index) ||
-            !recipientIds.has(role.contactId) || slotKey(role.event, role.index) !== slotKey(event, role.index)) continue;
+            !activeIds.has(role.contactId) || !event.positions?.[role.index] ||
+            slotKey(role.event, role.index) !== slotKey(event, role.index)) continue;
         slots.add(slotKey(role.event, role.index));
         ids.add(role.contactId);
       }
-      if (ids.size && ids.size <= maxStaffRecipients) prepareReminder(slots, ids);
+      if (slots.size === indices.size && ids.size && ids.size <= maxStaffRecipients) prepareReminder(slots, ids);
       else {
         setPreview(undefined);
         setSelected([]);
