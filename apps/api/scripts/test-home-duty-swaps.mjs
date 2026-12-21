@@ -40,6 +40,10 @@ try {
   assert.equal(second.hasMore, false);
   await db.query("DELETE FROM service_events WHERE id='duty-1'");
   assert.deepEqual(await offers(), [offer]);
+  await db.query(`UPDATE service_events SET positions='[{"contactId":"me","name":"Managed","churchToolsManaged":true},
+    {"contactId":"me","name":"Host","category":"Welcome"}]' WHERE id='duty-2'`);
+  const duties = (await getHomeDutyRequests(db, "site", "user")).assignments.filter(row => row.eventId === "duty-2");
+  assert.deepEqual(duties.map(d => [d.positionIndex,d.category,d.positionName]), [[1,"Welcome","Host"]]);
   await db.query("UPDATE service_events SET department_id='elsewhere' WHERE id='early'");
   assert.deepEqual(await offers(), []);
   await db.query("UPDATE service_events SET department_id='site', cancelled_at=now() WHERE id='early'");

@@ -14,7 +14,7 @@ export function servicePlanLinkFromHash(hash: string) {
   };
 }
 
-function serviceEventUrl(currentUrl: string, departmentId: string, eventId: string, destination: "" | "/attachments" | "/duties") {
+function serviceEventUrl(currentUrl: string, departmentId: string, eventId: string, destination: "" | "/attachments" | "/duties" | `/duties/${number}`) {
   const url = new URL(currentUrl);
   url.search = "";
   url.hash = "#services-events/" + departmentId + "/" + eventId + destination;
@@ -25,6 +25,7 @@ export function servicePlanLinkUrl(currentUrl: string, departmentId: string, eve
   return serviceEventUrl(currentUrl, departmentId, eventId, openAttachments ? "/attachments" : "");
 }
 
-export function serviceDutyLinkUrl(currentUrl: string, departmentId: string, eventId: string) {
-  return serviceEventUrl(currentUrl, departmentId, eventId, "/duties");
+export function serviceDutyLinkUrl(currentUrl: string, departmentId: string, eventId: string, dutyNumber?: number) {
+  return serviceEventUrl(currentUrl, departmentId, eventId,
+    dutyNumber && Number.isInteger(dutyNumber) && dutyNumber > 0 && dutyNumber <= 40 ? `/duties/${dutyNumber}` : "/duties");
 }

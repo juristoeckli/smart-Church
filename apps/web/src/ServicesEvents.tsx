@@ -810,10 +810,10 @@ function MyDutyRequests({ event, onRespond, dutyNumbers, roleItems, warnings }: 
   useEffect(() => { sectionRef.current?.focus(); }, [event.id, dutyNumbers]);
   const linked = new Set(dutyNumbers);
   const [referenced, verify, stale] = {
-    en: ["In reminder", "Check the current role before responding. Roster numbers can change.", "Some linked requests are no longer pending or available."],
-    de: ["In Erinnerung", "Prüfe vor der Antwort den aktuellen Dienst. Die Nummern können sich ändern.", "Einige verlinkte Anfragen sind nicht mehr offen oder verfügbar."],
-    fr: ["Dans le rappel", "Vérifiez le rôle avant de répondre. Les numéros peuvent changer.", "Certaines demandes ne sont plus en attente ou disponibles."],
-    it: ["Nel promemoria", "Verifica il ruolo prima di rispondere. I numeri possono cambiare.", "Alcune richieste non sono più in attesa o disponibili."],
+    en: ["Linked duty", "Check the current role before responding. Roster numbers can change.", "Some linked requests are no longer pending or available."],
+    de: ["Verlinkter Dienst", "Prüfe vor der Antwort den aktuellen Dienst. Die Nummern können sich ändern.", "Einige verlinkte Anfragen sind nicht mehr offen oder verfügbar."],
+    fr: ["Service lié", "Vérifiez le rôle avant de répondre. Les numéros peuvent changer.", "Certaines demandes ne sont plus en attente ou disponibles."],
+    it: ["Servizio collegato", "Verifica il ruolo prima di rispondere. I numeri possono cambiare.", "Alcune richieste non sono più in attesa o disponibili."],
   }[getActiveLanguage()];
   const requests = event.cancelledAt || event.importedFrom
     ? []

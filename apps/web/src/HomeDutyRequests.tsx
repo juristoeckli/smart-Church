@@ -6,7 +6,7 @@ import { formatUserDate } from "./date-format";
 import { translate, translateFor } from "./i18n";
 import { serviceDutyLinkUrl } from "./service-plan-link";
 
-type Assignment = { eventId: string; title: string; date: string; time: string; positionIndex: number; positionName: string; canDecline?: boolean; canCommentOnConfirmation?: boolean };
+type Assignment = { eventId: string; title: string; date: string; time: string; positionIndex: number; positionName: string; category?: string | null; canDecline?: boolean; canCommentOnConfirmation?: boolean };
 type Swap = { id: string; eventId: string; title: string; date: string; time: string; requesterName: string; sourceEventId?: string; sourceTime?: string; sourceTitle?: string; sourceDate?: string; fromPositionName: string; toPositionName: string; canAccept?: boolean };
 type RecentResponse = Omit<Assignment, "canDecline"> & { undo: { id: string; expiresAt: string } };
 type DutyRequests = { assignments: Assignment[]; swaps: Swap[]; recentResponses?: RecentResponse[]; hasMore: boolean };
@@ -150,10 +150,11 @@ function DutyInbox({ departmentId, csrfToken, onOpenEvent, onOpenSchedule, onRes
           <span className="community-upcoming-date">{formatUserDate(item.date)} · {item.time}</span>
           <div>
             {swap ? <button className="button button-secondary" type="button" onClick={() => onOpenEvent(item.eventId)}>{item.title}</button>
-              : <a className="button button-secondary" href={serviceDutyLinkUrl(window.location.href, departmentId, item.eventId)}>{item.title}</a>}
+              : <a className="button button-secondary" href={serviceDutyLinkUrl(window.location.href, departmentId, item.eventId, item.positionIndex + 1)}>{item.title}</a>}
             <small data-no-translate>{swap ? translate("overview.dutySwapDescription")
               .replace(/\{(person|from|to)\}/g, (_, key) => key === "person" ? item.requesterName
-                : key === "from" ? item.fromPositionName : item.toPositionName) : item.positionName}</small>
+                : key === "from" ? item.fromPositionName : item.toPositionName)
+              : [item.category, item.positionName, "#" + (item.positionIndex + 1)].filter(Boolean).join(" · ")}</small>
             {swap && item.sourceDate && item.sourceTitle && (item.sourceEventId
               ? item.sourceEventId !== item.eventId && <button type="button" className="button button-secondary"
                   onClick={() => onOpenEvent(item.sourceEventId!)} data-no-translate>

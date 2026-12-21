@@ -1,3 +1,4 @@
+import { servicePlanLinkFromHash } from "../../src/service-plan-link";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { HomeDutyRequests } from "../../src/HomeDutyRequests";
@@ -50,6 +51,17 @@ async function test() {
   await waitFor(() => button("Last service"));
   document.querySelector(".home-duty-item .button-primary").click();
   await waitFor(() => answered && button("Service") && !button("Next requests"));
+  const site = "12345678-0000-4000-8000-000000000001";
+  const eventId = "12345678-0000-4000-8000-000000000002";
+  window.fetch = async () => Response.json({ swaps: [], hasMore: false, assignments: [0, 39, 40].map(positionIndex => ({
+    eventId, date: swap.date, time: swap.time, title: "Evening", positionIndex, positionName: "Host", category: "Welcome"
+  })) });
+  root.render(<HomeDutyRequests departmentId={site} csrfToken="token" onOpenEvent={() => {}} onOpenSchedule={() => {}} />);
+  await waitFor(() => document.querySelectorAll(".home-duty-item a").length === 3);
+  const targets = [...document.querySelectorAll(".home-duty-item a")].map(a => servicePlanLinkFromHash(a.hash));
+  if (targets.some(t => !t?.openDuties || t.departmentId !== site || t.eventId !== eventId) ||
+      targets[0].dutyNumbers?.join() !== "1" || targets[1].dutyNumbers?.join() !== "40" || targets[2].dutyNumbers ||
+      !document.body.textContent.includes("Welcome · Host · #40")) throw Error("Wrong linked duty");
   root.unmount();
   document.body.textContent = "PASS home duty swaps";
 }

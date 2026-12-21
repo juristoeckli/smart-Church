@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import { dutySwapPositionPolicySql } from "../../duty-swap-policy.js";
 
-type Assignment = { eventId: string; title: string; date: string; time: string; positionIndex: number; positionName: string; canDecline: boolean; canCommentOnConfirmation?: boolean };
+type Assignment = { eventId: string; title: string; date: string; time: string; positionIndex: number; positionName: string; category: string | null; canDecline: boolean; canCommentOnConfirmation?: boolean };
 type Swap = { id: string; eventId: string; title: string; date: string; time: string; requesterName: string; sourceEventId: string; sourceTime: string; sourceTitle: string; sourceDate: string; fromPositionName: string; toPositionName: string; canAccept: boolean };
 
 const myUpcomingEvents = `SELECT event.*, person.id AS my_contact_id
@@ -16,7 +16,7 @@ export async function getHomeDutyRequests(pool: Pick<Pool, "query">, departmentI
   const { rows } = await pool.query<{ item: Assignment | Swap }>(
     `WITH assignments AS (
        SELECT event.id AS "eventId", event.title, to_char(event.event_date,'YYYY-MM-DD') AS date, to_char(event.start_time,'HH24:MI') AS time,
-              (position.number - 1)::integer AS "positionIndex", position.item->>'name' AS "positionName",
+              (position.number - 1)::integer AS "positionIndex", position.item->>'name' AS "positionName", position.item->>'category' AS category,
               COALESCE(role.self_decline_allowed,true) AS "canDecline",
               ($3::boolean AND role.archived_at IS NULL AND COALESCE(role.allow_comment_on_confirmation,false)
                 AND COALESCE(position.item->>'churchToolsManaged','false')='false'
@@ -31,6 +31,7 @@ export async function getHomeDutyRequests(pool: Pick<Pool, "query">, departmentI
          LEFT JOIN service_staffing_roles role ON role.department_id=event.department_id AND role.id::text=lower(position.item->>'staffingRoleId')
          LEFT JOIN event_position_responses response ON response.event_id=event.id AND response.position_index=position.number - 1 AND response.contact_id=event.my_contact_id
         WHERE position.item->>'contactId'=event.my_contact_id::text
+          AND COALESCE(position.item->>'churchToolsManaged','false')='false'
           AND COALESCE(response.status,position.item->>'sourceResponseStatus','pending')='pending'
      ), swaps AS (
        SELECT swap.id, event.id AS "eventId", event.title, to_char(event.event_date,'YYYY-MM-DD') AS date, to_char(event.start_time,'HH24:MI') AS time,
