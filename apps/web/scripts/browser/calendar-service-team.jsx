@@ -1,3 +1,4 @@
+import { EventListCalendarLinks } from "../../src/ServiceEventCalendarLinks";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { ServicesEvents } from "../../src/ServicesEvents";
@@ -234,6 +235,22 @@ async function test() {
     await waitFor(() => document.querySelector("output").textContent === expected);
     if (!schedule.selectedOptions[0].textContent.endsWith("(" + expected.split(",").length + ")")) throw Error("Wrong schedule count");
   }
+  let opened;
+  const originalStartAt = "2099-01-01T10:00:00";
+  window.fetch = async () => Response.json(["10:00", "11:00", "", "10:00"].map((time,i) => ({
+    appointmentId: String(i), originalStartAt, date: i === 3 ? "2099-01-02" : "2099-01-01", time, title: "Worship"
+  })));
+  const showLinks = service => root.render(<EventListCalendarLinks service={{ eventDate: "2099-01-01", startTime: "10:00:00", ...service }}
+    departmentId="site" eventId="linked" calendars={["Church"]} onOpen={target => { opened = target; }} />);
+  showLinks({});
+  await waitFor(() => document.querySelector(".event-row-calendars summary"));
+  document.querySelector(".event-row-calendars summary").click();
+  const warnings = () => [...document.querySelectorAll(".event-calendar-link-actions strong")].map(el => el.textContent).join();
+  await waitFor(() => warnings() === "Different start time,Different start time,Different date");
+  document.querySelectorAll(".event-calendar-link-actions button")[3].click();
+  if (opened.originalStartAt !== originalStartAt || opened.date !== "2099-01-02") throw Error("Wrong moved appointment");
+  showLinks({cancelledAt: "2098-12-30"});
+  await waitFor(() => warnings() === Array(4).fill("Service cancelled").join());
   root.unmount();
   document.body.textContent = "PASS calendar service team";
 }

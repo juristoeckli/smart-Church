@@ -13,7 +13,24 @@ type Link = CalendarAppointmentTarget & {
   publicSignup?: { name: string; token: string };
 };
 
+type ServiceStart = Pick<import("@smart-church/contracts").ServiceEvent, "eventDate" | "startTime" | "isAllDay" | "cancelledAt">;
+
+function startWarning(service: ServiceStart, link: Link) {
+  const [date, time, cancelled] = {
+    en: ["Different date", "Different start time", "Service cancelled"],
+    de: ["Abweichendes Datum", "Abweichende Startzeit", "Anlass abgesagt"],
+    fr: ["Date différente", "Heure de début différente", "Événement annulé"],
+    it: ["Data diversa", "Ora di inizio diversa", "Evento annullato"],
+  }[getActiveLanguage()];
+  if (service.cancelledAt) return cancelled;
+  if (service.eventDate !== link.date) return date;
+  if (link.time === undefined) return "";
+  if (service.isAllDay) return link.time ? time : "";
+  return service.startTime && service.startTime.slice(0,5) !== link.time ? time : "";
+}
+
 type CalendarLinkProps = {
+  service: ServiceStart;
   departmentId: string; eventId: string; onOpen: (target: CalendarAppointmentTarget) => void;
   onOpenSignupGroup?: (groupId: string) => void;
 };
@@ -28,7 +45,7 @@ export function EventListCalendarLinks({ calendars, ...props }: CalendarLinkProp
   </details>;
 }
 
-export function ServiceEventCalendarLinks({ departmentId, eventId, onOpen, onOpenSignupGroup, showStatus }: CalendarLinkProps & {
+export function ServiceEventCalendarLinks({ service, departmentId, eventId, onOpen, onOpenSignupGroup, showStatus }: CalendarLinkProps & {
   showStatus?: boolean;
 }) {
   const [links, setLinks] = useState<Link[]>();
@@ -59,8 +76,12 @@ export function ServiceEventCalendarLinks({ departmentId, eventId, onOpen, onOpe
   const manageGroup = translate("events.manageLinkedSignupGroup");
   const openForm = translate("events.openLinkedSignupForm");
   return <section className="event-details-section event-calendar-links" aria-label={translate("events.linkedCalendarAppointments")}>
-    {links.map(({ appointmentId, originalStartAt, date, time, calendarName, title, signupGroup, publicSignup }) =>
+    {links.map(link => {
+      const { appointmentId, originalStartAt, date, time, calendarName, title, signupGroup, publicSignup } = link;
+      const warning = startWarning(service, link);
+      return (
       <div className="event-calendar-link-actions" key={appointmentId + ":" + originalStartAt}>
+        {warning && <strong className="user-access-feedback">{warning}</strong>}
         <button className="button button-secondary" type="button"
           onClick={() => onOpen({ appointmentId, originalStartAt, date })}>
           {openCalendar} · <span data-no-translate>{[calendarName, title, formatUserDate(date), time === "" ? translate("events.allDay") : time].filter(Boolean).join(" · ")}</span>
@@ -74,7 +95,7 @@ export function ServiceEventCalendarLinks({ departmentId, eventId, onOpen, onOpe
         {signupGroup && publicSignup && onOpenSignupGroup &&
           <GroupSignupQr key={signupGroup.id + ":" + publicSignup.token} departmentId={departmentId}
             groupId={signupGroup.id} groupName={publicSignup.name} />}
-      </div>
-    )}
+      </div>);
+    })}
   </section>;
 }
