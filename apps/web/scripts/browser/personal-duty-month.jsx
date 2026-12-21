@@ -779,6 +779,35 @@ async function test() {
   if (roleDraft?.length !== 1 || roleDraft[0].index !== 1) throw Error("Reminder included another role");
   document.querySelector(".rehearsal-export").click();
   if (!blob.content.includes("Video") || /Audio|Moderation/.test(blob.content)) throw Error("Wrong rehearsal role export");
+  let reads = 0;
+  window.fetch = async (url, opts) => {
+    if (url !== "/api/events/current/agenda-group-notes" || opts.headers["x-department-id"] !== "site")
+      throw Error("Unexpected team note scope");
+    reads++;
+    return Response.json({notes:[{itemId:"lead",category:"Audio",note:"Local mix"}],
+      importedNotes:[{itemId:"lead",category:"Audio",note:"Imported mix"},{itemId:"secret",category:"Audio",note:"Hidden mix"}]});
+  };
+  root.render(<MarkedServiceSongs key="notes" departmentId="site" contacts={[]}
+    events={[{...event,timePlan:[{...event.timePlan[0],agendaItemId:"lead"},{...event.timePlan[1],agendaItemId:"secret"}]}]}
+    catalog={new Map([["hymn",{id:"hymn",title:"Song",arrangements:[{id:"live",active:true,name:"Live"}]}]])}
+    eventLabel={item=>item.title} openCue={(item,index)=>{target=[item,index];}} />);
+  await waitFor(()=>!roleFilter.isConnected);
+  document.querySelector(".marked-service-songs").open = true;
+  const notePanel = await waitFor(()=>document.querySelector(".rehearsal-team-notes"));
+  if (reads) throw Error("Loaded notes before request");
+  notePanel.open = true;
+  const team = await waitFor(()=>notePanel.querySelector("select"));
+  if (notePanel.textContent.includes("mix")) throw Error("Notes appeared before choosing team");
+  for (const [value, expected] of [["local:audio","Local mix"],["import:Audio","Imported mix"]]) {
+    team.value = value;
+    team.dispatchEvent(new Event("change",{bubbles:true}));
+    await waitFor(()=>notePanel.querySelector("p")?.textContent === expected);
+    if (notePanel.querySelectorAll("p").length !== 1) throw Error("Wrong team notes");
+  }
+  notePanel.querySelector("button").click();
+  if (target[1] !== 0) throw Error("Incorrect note target");
+  document.querySelector(".rehearsal-export").click();
+  if (blob.content.includes("mix")) throw Error("Team notes leaked into CSV");
   root.unmount();
   document.body.textContent = "PASS personal duty month";
 }

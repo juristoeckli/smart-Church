@@ -1,6 +1,7 @@
 import { songSegmentOverruns, songsWithoutScheduledMinutes, missingSlotLabels } from "./live-run-sheet-schedule";
 import { formatArrangementDuration } from "./WorshipArrangementDuration";
 import { pendingStaffIndexes } from "./ServiceStaffEmail";
+import { useLiveTeamNotes } from "./use-live-team-notes";
 import { useState } from "react";
 import { csvCell, printHtml } from "./service-exports";
 import { ServicePlanPeople } from "./ServicePlanPeople";
@@ -10,6 +11,41 @@ import { scheduleServicePlan, type Contact, type ServiceEvent, type WorshipSong 
 import { matchesTeamStaffing } from "./staffing-directory";
 import { getActiveLanguage, translate } from "./i18n";
 import { rehearsalLinks, missingDurationLabels, rehearsalSeconds, planArrangement, planSongFields, servicePlanSongDetails } from "./service-plan-song-details";
+
+function RehearsalTeamNotes({ event, departmentId, cues, openCue }: {
+  event: ServiceEvent; departmentId: string;
+  cues: { index: number; label: string; songId: string }[];
+  openCue: (event: ServiceEvent, index: number, songId: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [focus, setFocus] = useState("");
+  const notes = useLiveTeamNotes(event, departmentId, expanded, focus);
+  const [heading, choose, empty, retry] = {
+    en: ["Song team notes", "Choose a team", "No matching notes.", "Reload team notes"],
+    de: ["Teamnotizen zu Liedern", "Team wählen", "Keine passenden Notizen.", "Teamnotizen neu laden"],
+    fr: ["Notes d’équipe des chants", "Choisir une équipe", "Aucune note correspondante.", "Recharger les notes"],
+    it: ["Note della squadra per i canti", "Scegli una squadra", "Nessuna nota corrispondente.", "Ricarica le note"],
+  }[getActiveLanguage()];
+  const annotated = focus && !notes.missing ? cues.flatMap(cue => {
+    const entries = notes.forItem(event.timePlan?.[cue.index]?.agendaItemId);
+    return entries.length ? [{ cue, entries }] : [];
+  }) : [];
+  return <details className="rehearsal-team-notes" onToggle={e => setExpanded(e.currentTarget.open)}>
+    <summary>{heading}</summary>
+    {notes.unavailable && <button type="button" disabled={notes.refreshing} onClick={notes.refresh}>{retry}</button>}
+    {notes.loaded && notes.choices.length > 0 && <select aria-label={choose} value={notes.missing ? "" : focus}
+      onChange={e => setFocus(e.currentTarget.value)}>
+      <option value="">{choose}</option>
+      {notes.choices.map(team => <option key={team.id} value={team.id} data-no-translate>{team.label}</option>)}
+    </select>}
+    {notes.loaded && (!notes.choices.length || (focus && !annotated.length)) && <p role="status">{empty}</p>}
+    {annotated.map(({cue, entries}) => <div key={cue.index}>
+      <button type="button" className="button button-quiet" data-no-translate
+        onClick={() => openCue(event, cue.index, cue.songId)}>{cue.label}</button>
+      {entries.map((entry, i) => <p key={i} data-no-translate style={{whiteSpace:"pre-wrap", overflowWrap:"anywhere"}}>{entry.note}</p>)}
+    </div>)}
+  </details>;
+}
 
 function songStaffing(event: ServiceEvent, roles: string[]) {
   const issues: { kind: "missing" | "unfilled" | "declined" | "awaiting"; role: string; index?: number }[] = [];
@@ -42,6 +78,7 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
 }) {
   const language = getActiveLanguage();
   const [personId, setPersonId] = useState("");
+  const [expanded, setExpanded] = useState(false);
   const [cueRole, setCueRole] = useState("");
   const cueRoles = new Map<string, string>();
   const [serviceId, setServiceId] = useState("");
@@ -276,7 +313,8 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
     if (eventCount++ % 10 === 0) drafts.push([]);
     drafts[drafts.length - 1].push(...indexes.map(index => ({ event, index })));
   }
-  return <details className={personal ? "personal-service-songs" : "marked-service-songs"}>
+  const notesEvent = serviceOptions.get(serviceId) ?? (!serviceId && serviceOptions.size === 1 ? events.find(e => serviceOptions.has(e.id)) : undefined);
+  return <details onToggle={e => setExpanded(e.currentTarget.open)} className={personal ? "personal-service-songs" : "marked-service-songs"}>
     <summary>{title} ({visible.length}{(selected || serviceId || cueRole || activeIssue || musicFilter || linkFilter || terms.length > 0) && " / " + groups.size})</summary>
     <label>
       {{ en: "Search songs, arrangements and cues", de: "Lieder, Arrangements und Ablaufpunkte suchen",
@@ -348,6 +386,10 @@ export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, ope
       </option>)}
     </select>}
     <p className="rehearsal-timing" role="status">{timing}</p>
+    {expanded && notesEvent && !notesEvent.cancelledAt && occurrences.some(({cue}) => notesEvent.timePlan?.[cue.index]?.agendaItemId) &&
+      <RehearsalTeamNotes key={JSON.stringify([departmentId, notesEvent.id, notesEvent.sharedAgendaSourceId])}
+        event={notesEvent} departmentId={departmentId} openCue={openCue}
+        cues={occurrences.map(({cue,group}) => ({index:cue.index, label:cue.label, songId:group.song.id}))} />}
     <button type="button" className="button button-secondary rehearsal-export" disabled={!visible.length}
       onClick={() => exportRehearsal(false)}>{exportLabel}</button>
     <button type="button" className="button button-secondary rehearsal-print" disabled={!visible.length}
