@@ -88,8 +88,10 @@ async function checkSchedule() {
     const row = document.activeElement;
     if (row.id !== "event-role-row-" + index || !row.textContent.includes(name))
       throw Error("Imported duty focus " + role + " " + row.outerHTML.slice(0, 240));
-    if (![...row.closest(".event-details-modal").querySelectorAll("dd")].some(cell =>
-      cell.textContent === "Pastor Example, Second Example")) throw Error("Incomplete pastor summary in event details");
+    const speakers = row.closest(".event-details-modal").querySelectorAll(".event-speakers dd button");
+    if (speakers.length !== 2 || !speakers[0].textContent.startsWith("Pastor Example") ||
+        !speakers[1].textContent.startsWith("Second Example") || speakers[0].title !== "Pastor #2" ||
+        speakers[1].title !== "Pfarrer #4") throw Error("Incomplete pastor summary in event details");
     if (role === "Stream") {
       const retry = document.querySelector(".song-catalog-notice button");
       if (!retry || document.querySelector(".unavailable-song-cues")) throw Error("Catalog outage mistaken for missing songs");

@@ -310,6 +310,38 @@ function focusStaffingItem(id: string) {
   target?.scrollIntoView({ block: "center" });
 }
 
+function teamPositionLink(slot: ServicePosition, index: number, name: string) {
+  const response = slot.responseStatus ?? slot.sourceResponseStatus;
+  const pending = response === "pending" || (!response && slot.contactId);
+  return <button className="event-name-trigger" type="button" key={index} data-no-translate
+    title={slot.name + " #" + (index + 1)} onClick={() => focusStaffingItem("event-role-row-" + index)}>
+    {name}{pending && <small> · {translate("events.awaitingResponse")}</small>}
+    <span className="sr-only"> · {slot.name} #{index + 1}</span>
+  </button>;
+}
+
+function EventSpeakers({ event, directory, preachingLabel }: {
+  event: ServiceEvent; directory: ReadonlyMap<string, string>; preachingLabel: string;
+}) {
+  function group(names: string[], title: string, matches: (role: string) => boolean) {
+    if (!names.length) return null;
+    return <div className="event-speakers"><dt>{title}</dt><dd data-no-translate>{names.map(name => {
+      const links = event.cancelledAt ? [] : (event.positions ?? []).flatMap((slot, index) => {
+        if (!matches(slot.name) || (slot.responseStatus ?? slot.sourceResponseStatus) === "declined") return [];
+        const label = staffingLabel(slot);
+        if (isStaffingPlaceholder(label)) return [];
+        const resolved = slot.contactId && directory.get(slot.contactId);
+        if (resolved?.trim() !== name.trim() && label !== name.trim()) return [];
+        return [teamPositionLink(slot, index, name)];
+      });
+      return <div key={name}>{links.length ? links : name}</div>;
+    })}</dd></div>;
+  }
+  const pastors = event.pastorNames ?? [];
+  return <>{group(pastors, pastors.length === 1 ? "Pastor" : "Pastors", isPastorServiceRole)}
+    {group(eventPreachers(event, directory), preachingLabel, isPreachingRole)}</>;
+}
+
 function EventTeamHighlights({ event, directory }: { event: ServiceEvent; directory: ReadonlyMap<string, string> }) {
   if (event.kind !== "service" || event.cancelledAt) return null;
   const labels = {
@@ -326,12 +358,7 @@ function EventTeamHighlights({ event, directory }: { event: ServiceEvent; direct
       if (isStaffingPlaceholder(label)) return [];
       const name = (slot.contactId && directory.get(slot.contactId)?.trim()) || label;
       if (!name || isStaffingPlaceholder(name)) return [];
-      const pending = response === "pending" || (!response && slot.contactId);
-      return [<button className="event-name-trigger" type="button" key={index} data-no-translate
-        title={slot.name + " #" + (index + 1)} onClick={() => focusStaffingItem("event-role-row-" + index)}>
-        {name}{pending && <small> · {translate("events.awaitingResponse")}</small>}
-        <span className="sr-only"> · {slot.name} #{index + 1}</span>
-      </button>];
+      return [teamPositionLink(slot, index, name)];
     });
     return entries.length ? <div className="event-team-highlight" key={team}><dt>{labels[familyIndex]}</dt>
       <dd>{entries.map(entry => <div key={entry.key}>{entry}</div>)}</dd></div> : null;
@@ -3436,7 +3463,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id}
           csrfToken={csrfToken} canView={canViewChurchToolsAttachments} canViewSaved={Boolean(detailsEvent.churchToolsSavedAttachmentSource)}
           t={translateEventText} />}
-        {!detailsEvent.cancelledAt && (detailsEvent.canViewAttachments || (canManage && detailsEvent.canManageAttachments)) && <ServiceEventFilesPanel key={`files:${departmentId}:${detailsEvent.id}:${attachmentNavigation?.eventId === detailsEvent.id ? attachmentNavigation.requestId : 0}`} initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} canManage={Boolean(canManage && detailsEvent.canManageAttachments)} />}{detailsEvent.cancelledAt && <span className="event-cancelled-badge">Cancelled</span>}</div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}><X size={19} /></button></div><dl className="event-details-grid"><div><dt>{translate("events.date")}</dt><dd>{formatEventDate(detailsEvent.eventDate)}</dd></div><div><dt>{translate("events.time")}</dt><dd>{eventTimeLabel(detailsEvent)}</dd></div><div><dt>{translate("events.location")}</dt><dd>{detailsEvent.location}{detailsEvent.room ? ` · ${detailsEvent.room}` : ""}</dd></div>{Boolean(detailsEvent.pastorNames?.length) && <div><dt>{detailsEvent.pastorNames!.length === 1 ? "Pastor" : "Pastors"}</dt><dd data-no-translate>{detailsEvent.pastorNames?.join(", ")}</dd></div>}{preachingNames(detailsEvent) && <div><dt>{preachingLabel}</dt><dd data-no-translate>{preachingNames(detailsEvent)}</dd></div>}{responsibleName(detailsEvent) && <div><dt>Responsible person</dt><dd><ResponsiblePeople people={responsiblePeople(detailsEvent, staffNames, unavailableLabel)} openPerson={onOpenStaffProfile} /></dd></div>}{eventsDepartmentId === departmentId && <EventTeamHighlights event={detailsEvent} directory={staffNames} />}</dl><EventSectionLinks absences={onOpenAbsenceConflicts && !detailsEvent.cancelledAt && eventsDepartmentId === departmentId
+        {!detailsEvent.cancelledAt && (detailsEvent.canViewAttachments || (canManage && detailsEvent.canManageAttachments)) && <ServiceEventFilesPanel key={`files:${departmentId}:${detailsEvent.id}:${attachmentNavigation?.eventId === detailsEvent.id ? attachmentNavigation.requestId : 0}`} initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} canManage={Boolean(canManage && detailsEvent.canManageAttachments)} />}{detailsEvent.cancelledAt && <span className="event-cancelled-badge">Cancelled</span>}</div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}><X size={19} /></button></div><dl className="event-details-grid"><div><dt>{translate("events.date")}</dt><dd>{formatEventDate(detailsEvent.eventDate)}</dd></div><div><dt>{translate("events.time")}</dt><dd>{eventTimeLabel(detailsEvent)}</dd></div><div><dt>{translate("events.location")}</dt><dd>{detailsEvent.location}{detailsEvent.room ? ` · ${detailsEvent.room}` : ""}</dd></div>{eventsDepartmentId === departmentId && <EventSpeakers event={detailsEvent} directory={staffNames} preachingLabel={preachingLabel} />}{responsibleName(detailsEvent) && <div><dt>Responsible person</dt><dd><ResponsiblePeople people={responsiblePeople(detailsEvent, staffNames, unavailableLabel)} openPerson={onOpenStaffProfile} /></dd></div>}{eventsDepartmentId === departmentId && <EventTeamHighlights event={detailsEvent} directory={staffNames} />}</dl><EventSectionLinks absences={onOpenAbsenceConflicts && !detailsEvent.cancelledAt && eventsDepartmentId === departmentId
         ? () => onOpenAbsenceConflicts({ id: detailsEvent.id, title: detailsEvent.title, eventDate: detailsEvent.eventDate }) : undefined}
         songs={Boolean(hasSongSequence || catalogNotice)} facts={canManage} agenda={Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle)} /><EventDetailStaffing noteSlots={noteLinks?.event === detailsEvent ? noteLinks.slots : undefined} copyPosition={eventsDepartmentId === departmentId ? number => void copyPositionLink(detailsEvent, number) : undefined} dutyWarnings={dutyWarnings} cueStaffing={cueStaffing} initialSuggestion={roleJump?.id === detailsEvent.id && roleJump.suggestedContactId && roleJump.target && "snapshot" in roleJump.target
           ? { index: roleJump.target.roleNumber - 1, contactId: roleJump.suggestedContactId, snapshot: roleJump.target.snapshot } : undefined} onOpenStaffProfile={onOpenStaffProfile} roleWatches={staffingRoleWatches} key={detailsEvent.id} event={detailsEvent} rosterEvents={events} contacts={contacts}

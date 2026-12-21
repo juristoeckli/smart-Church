@@ -35,10 +35,11 @@ window.fetch = async (url, options) => {
     writes++;
     if (url.endsWith("/service/staffing/reviewed") && options.method === "POST" &&
         options.headers["x-staffing-revision"] === "a".repeat(64) && options.headers["x-department-id"] === "site") {
-      saved = { ...event, positions: [...event.positions,
+      saved = { ...event, pastorNames: ["Dana Pastor", "Summary Only"], positions: [...event.positions,
         { name: "Audio", responseStatus: "declined", sourceAssigneeName: "Declined Example" },
         { name: "Band", sourceAssigneeName: "Name hidden in ChurchTools", contactId: "private" },
-        { name: "Video", sourceAssigneeName: "Assigned in ChurchTools (name unavailable)" }
+        { name: "Video", sourceAssigneeName: "Assigned in ChurchTools (name unavailable)" },
+        { name: "Pastor", sourcePastorName: "Dana Pastor", sourceResponseStatus: "pending" }
       ] };
       return Response.json({ imported: 5, sourcePositions: 5, savedPositions: 5 });
     }
@@ -107,6 +108,15 @@ async function check() {
     throw Error("Unavailable or declined duty in header");
   if (!header.innerText.includes("Alex Example") || header.querySelectorAll(".event-team-highlight").length !== 4)
     throw Error("Missing service header assignments " + header.innerText);
+  const speakers = [...header.querySelectorAll(".event-speakers button")];
+  if (!header.innerText.includes("Summary Only") || speakers.length !== 2 ||
+      speakers.some(el => el.textContent.includes("Summary Only"))) throw Error("Wrong speaker summary");
+  for (const [name, index] of [["Alex Example", 0], ["Dana Pastor", 8]]) {
+    const shortcut = speakers.find(el => el.innerText.includes(name));
+    if (!shortcut) throw Error("Missing speaker link " + name);
+    shortcut.click();
+    if (document.activeElement.id !== "event-role-row-" + index) throw Error("Wrong speaker role " + name);
+  }
   for (const [index, slot] of event.positions.entries()) {
     if (!index) continue;
     const shortcut = [...header.querySelectorAll(".event-team-highlight button")].find(el => el.innerText.includes(slot.sourceAssigneeName));
