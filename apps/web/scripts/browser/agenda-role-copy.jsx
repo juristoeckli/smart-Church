@@ -1,4 +1,5 @@
 import React from "react";
+import { WorshipPlanning } from "../../src/WorshipPlanning";
 import { MissingRunSheetRoles } from "../../src/MissingRunSheetRoles";
 import { updateServicePlanRoleReference } from "../../src/StaffingRoleSlotCounts";
 import { createRoot } from "react-dom/client";
@@ -17,6 +18,9 @@ window.fetch = async (url, options) => {
     writes.push([url, JSON.parse(options.body)]);
     return Response.json({ error: "Captured" }, { status: 400 });
   }
+  if (url.includes("song-categories")) return Response.json({ categories: [] });
+  if (url.includes("song-sources")) return Response.json({ sources: [] });
+  if (url.includes("song-marks")) return Response.json({ songIds: [] });
   if (url === "/api/events") return Response.json([target, source]);
   if (url === "/api/events/staffing-roles") return Response.json({ roles: [{ id: "sound", category: "Tech", name: "Audio" }] });
   if (url === "/api/events/target") return Response.json(target);
@@ -104,6 +108,20 @@ async function test() {
   button("Add vacant positions (2)").click();
   if (result?.length !== 40 || !result[38].onlyAssignFromGroups || result[38].staffingRoleId !== "audio" ||
       result[39].name !== "Bild" || result[39].staffingRoleId) throw Error("Incorrect batch draft");
+  root.render(<WorshipPlanning departmentId="test" csrfToken="" contacts={[]} canManage today="2099-05-10"
+    staffingRoleCatalog={catalog} onClose={() => {}} onChanged={() => {}} onNotice={() => {}}
+    initialTemplate={{ name: "Weekly", active: true, positions: [], items: source.timePlan.map(({ title, position }) =>
+      ({ title, position, durationMinutes: 5 })) }} />);
+  const addTemplate = await waitFor(() => button("Add vacant positions (2)")?.form && button("Add vacant positions (2)"));
+  const templateForm = addTemplate.form;
+  addTemplate.click();
+  await waitFor(() => templateForm.querySelectorAll(".worship-position").length === 2);
+  templateForm.requestSubmit();
+  await waitFor(() => writes.length === 2);
+  const [endpoint, template] = writes[1];
+  if (endpoint !== "/api/service-plan-templates" || template.positions[0].staffingRoleId !== "audio" ||
+      "onlyAssignFromGroups" in template.positions[0] || template.positions[1].name !== "Bild" ||
+      template.items.length !== 3) throw Error("Incorrect template " + JSON.stringify(template));
   root.unmount();
   document.body.textContent = "PASS agenda role copy";
 }
