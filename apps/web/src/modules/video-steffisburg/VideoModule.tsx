@@ -61,6 +61,7 @@ type PlannedStreamsState = { nextEvent: PlannedEvent | null; adjacentEvents: Pla
 type YoutubeStudioBroadcast = { id: string; title: string; startsAt: string | null; status: string; privacyStatus: "private" | "unlisted" | "public"; previewUrl: string | null; studioUrl: string };
 type YoutubeStudioSelection = YoutubeStudioBroadcast & {
   broadcastId: string;
+  liveChatAvailable?: boolean;
   streamStatus: string;
   streamQuality: { status: string | null; issues: Array<{ type: string; severity: string; reason: string; description: string }> };
   concurrentViewers: number | null;
@@ -70,6 +71,29 @@ type YoutubePastStream = { id: string; title: string; startsAt: string | null; e
 type YoutubePastStreamsPage = { streams: YoutubePastStream[]; nextPageToken?: string | null };
 type StreamWizard = { step: "choose" | "settings"; service: PlannedEvent; streamId: string | null; title: string; speaker: string; theme: string; startsAt: string; privacyStatus: "private" | "unlisted" | "public"; playlistId: string };
 type YoutubeErrorDialog = { heading: string; message: string; eventTitle?: string; guidance?: string; warning?: boolean };
+
+function YoutubeLiveChat({ broadcast }: { broadcast: YoutubeStudioSelection }) {
+  const available = broadcast.liveChatAvailable && !["complete", "revoked"].includes(broadcast.status);
+  const chatUrl = new URL("https://www.youtube.com/live_chat");
+  chatUrl.searchParams.set("v", broadcast.broadcastId);
+  chatUrl.searchParams.set("embed_domain", window.location.hostname);
+  const popoutUrl = new URL("https://www.youtube.com/live_chat");
+  popoutUrl.searchParams.set("v", broadcast.broadcastId);
+  popoutUrl.searchParams.set("is_popout", "1");
+  return <section className="video-youtube-live-chat" aria-label="YouTube live chat">
+    <div className="video-youtube-live-chat-heading">
+      <h3>Live chat</h3>
+      {available && <a className="video-small-button" href={popoutUrl.toString()} target="_blank" rel="noopener noreferrer">Open chat on YouTube</a>}
+    </div>
+    {available ? <iframe
+      key={broadcast.broadcastId}
+      src={chatUrl.toString()}
+      title="YouTube live chat"
+      referrerPolicy="strict-origin-when-cross-origin"
+    /> : <p>Live chat is unavailable for this broadcast.</p>}
+  </section>;
+}
+
 function eventSourceLabel(source: string) {
   if (!source || source.toLowerCase() === "local") return "Local";
   if (source.toLowerCase() === "churchtools") return "ChurchTools";
@@ -158,6 +182,7 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
   const [youtubeStudioActiveBroadcasts, setYoutubeStudioActiveBroadcasts] = useState<YoutubeStudioBroadcast[]>([]);
   const [youtubeStudioBroadcastId, setYoutubeStudioBroadcastId] = useState("");
   const [youtubeStudioSelection, setYoutubeStudioSelection] = useState<YoutubeStudioSelection | null>(null);
+  const selectedYoutubeBroadcast = youtubeStudioSelection?.broadcastId === youtubeStudioBroadcastId ? youtubeStudioSelection : null;
   const [youtubeStudioLoading, setYoutubeStudioLoading] = useState(false);
   const [youtubeStudioActionBusy, setYoutubeStudioActionBusy] = useState(false);
   const [youtubeStudioError, setYoutubeStudioError] = useState("");
@@ -1304,7 +1329,7 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
         {!capabilities.canManageEncoders && <p className="video-settings-help">Stream planning requires stream administrator access.</p>}
       </section>
       <section className="video-panel video-youtube-studio" aria-labelledby="video-youtube-studio-title">
-        <div className="video-panel-heading"><div><h2 id="video-youtube-studio-title">YouTube Studio</h2><p>Monitor active broadcasts or select a planned stream to preview and control it.</p></div><div className="video-youtube-header-actions">{youtubeStudioSelection && <button type="button" className="video-small-button" onClick={() => void copyYoutubeWatchLink(youtubeStudioSelection.broadcastId)}><Copy size={13} /> {copiedYoutubeLink === youtubeStudioSelection.broadcastId ? "Link copied" : "Copy link"}</button>}<a className="video-small-button" href={youtubeStudioSelection?.studioUrl ?? "https://studio.youtube.com/"} target="_blank" rel="noreferrer">Open in Studio</a></div></div>
+        <div className="video-panel-heading"><div><h2 id="video-youtube-studio-title">YouTube Studio</h2><p>Monitor active broadcasts or select a planned stream to preview and control it.</p></div><a className="video-small-button" href={selectedYoutubeBroadcast?.studioUrl ?? "https://studio.youtube.com/"} target="_blank" rel="noreferrer">Open in Studio</a></div>
         {youtubeStudioError && <p className="video-youtube-error" role="alert">{youtubeStudioError}</p>}
         {!plannedStreamsState?.youtube.connected ? <Empty language={language} text="Connect YouTube to preview and control broadcasts." /> : youtubeStudioBroadcasts.length === 0 && youtubeStudioActiveBroadcasts.length === 0 && !youtubeStudioLoading && !youtubeStudioSelection ? <Empty language={language} text="No planned or active YouTube streams are available." /> : <>
           <div className="video-youtube-studio-toolbar">
@@ -1330,9 +1355,11 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
             </div>
             <div className="video-youtube-studio-controls">
               <div><strong>{youtubeStudioSelection?.title ?? "Select a YouTube broadcast"}</strong><span>{youtubeStudioSelection?.startsAt ? formatTimestamp(youtubeStudioSelection.startsAt) : ""}</span><span>{youtubeStudioSelection ? `Encoder signal: ${youtubeStudioSelection.streamStatus}` : ""}</span><small>Starting or ending the YouTube broadcast does not start or stop the encoder.</small></div>
-              <div className="video-overview-actions">
+              {selectedYoutubeBroadcast && <YoutubeLiveChat broadcast={selectedYoutubeBroadcast} />}
+              <div className="video-overview-actions video-youtube-studio-actions">
                 <button type="button" className="video-small-button video-button-primary" disabled={!capabilities.canOperateStreaming || youtubeStudioActionBusy || !youtubeStudioSelection || !["testing"].includes(youtubeStudioSelection.status) || youtubeStudioSelection.streamStatus !== "active"} onClick={() => void transitionYoutubeStream("live")}><Play size={13} /> {youtubeStudioActionBusy ? "Working…" : "Go live"}</button>
                 <button type="button" className="video-small-button video-button-danger" disabled={!capabilities.canOperateStreaming || youtubeStudioActionBusy || !youtubeStudioSelection || !["live", "liveStarting", "testing", "testStarting"].includes(youtubeStudioSelection.status)} onClick={() => void transitionYoutubeStream("complete")}><Square size={12} /> End stream</button>
+                {selectedYoutubeBroadcast && <button type="button" className="video-small-button" onClick={() => void copyYoutubeWatchLink(selectedYoutubeBroadcast.broadcastId)}><Copy size={13} /> {copiedYoutubeLink === selectedYoutubeBroadcast.broadcastId ? "Link copied" : "Copy link"}</button>}
               </div>
               {!capabilities.canOperateStreaming && <small className="video-settings-help">You need streaming operator access to control a broadcast.</small>}
             </div>

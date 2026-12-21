@@ -46,8 +46,8 @@ type DeviceAddressTarget = "router" | "encoder" | "device";
 type DeviceAddressEntry = { siteId: string; siteName: string; targetType: DeviceAddressTarget; targetId: string; targetName: string; ip: string };
 type YoutubeBroadcast = {
   id?: string;
-  snippet?: { title?: string; description?: string; scheduledStartTime?: string };
-  status?: { privacyStatus?: "private" | "unlisted" | "public"; lifeCycleStatus?: string; recordingStatus?: string };
+  snippet?: { title?: string; description?: string; scheduledStartTime?: string; liveChatId?: string };
+  status?: { privacyStatus?: "private" | "unlisted" | "public"; lifeCycleStatus?: string; recordingStatus?: string; madeForKids?: boolean; selfDeclaredMadeForKids?: boolean };
   statistics?: { concurrentViewers?: string | number };
   contentDetails?: { boundStreamId?: string; monitorStream?: { embedHtml?: string; enableMonitorStream?: boolean } };
 };
@@ -600,6 +600,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           streamQuality,
           concurrentViewers: broadcast.statistics?.concurrentViewers == null ? null : Number(broadcast.statistics.concurrentViewers),
           likeCount,
+          liveChatAvailable: Boolean(broadcast.snippet.liveChatId) && !broadcast.status?.madeForKids && !broadcast.status?.selfDeclaredMadeForKids && !["complete", "revoked"].includes(broadcast.status?.lifeCycleStatus ?? ""),
           previewUrl: youtubeMonitorUrl(broadcast.contentDetails?.monitorStream?.embedHtml),
           studioUrl: `https://studio.youtube.com/video/${encodeURIComponent(broadcast.id)}/livestreaming`,
         };

@@ -15,6 +15,7 @@ let mode = "reject";
 let remoteCreates = 0;
 let cleanups = 0;
 let localWrites = 0;
+let chatMadeForKids = false;
 const rows = values => ({ rows: values, rowCount: values.length });
 
 async function query(sql, values = []) {
@@ -58,8 +59,9 @@ globalThis.fetch = async (input, init) => {
   }
   if (url.pathname.endsWith("/liveBroadcasts") && (!init.method || init.method === "GET")) {
     const ids = url.searchParams.get("id")?.split(",") ?? [];
-    return Response.json({ items: records.filter(record => ids.includes(record.youtube_broadcast_id)).map(record => ({ id: record.youtube_broadcast_id, snippet: { title: record.title, scheduledStartTime: record.scheduled_start_at } })) });
+    return Response.json({ items: records.filter(record => ids.includes(record.youtube_broadcast_id)).map(record => ({ id: record.youtube_broadcast_id, snippet: { title: record.title, scheduledStartTime: record.scheduled_start_at, liveChatId: "test-chat" }, status: { lifeCycleStatus: "ready", privacyStatus: "unlisted", madeForKids: chatMadeForKids } })) });
   }
+  if (url.pathname.endsWith("/videos")) return Response.json({ items: [{ statistics: { likeCount: "0" } }] });
   if (init.method === "DELETE") { cleanups++; return new Response(null, { status: 204 }); }
   throw new Error(`Unexpected YouTube request: ${url.pathname}`);
 };
@@ -89,6 +91,13 @@ try {
   assert.equal(response.statusCode, 201, response.body);
   assert.equal(response.json().youtube_status, "scheduled");
   assert.equal(localWrites, 1);
+  const studioPath = `/api/video/youtube/studio-control?broadcastId=${encodeURIComponent(response.json().youtube_broadcast_id)}`;
+  let details = await app.inject({ method: "GET", url: studioPath });
+  assert.equal(details.statusCode, 200, details.body);
+  assert.equal(details.json().liveChatAvailable, true);
+  chatMadeForKids = true;
+  details = await app.inject({ method: "GET", url: studioPath });
+  assert.equal(details.json().liveChatAvailable, false);
   response = await create();
   assert.equal(response.statusCode, 409, response.body);
   assert.equal(remoteCreates, 3);

@@ -7940,6 +7940,10 @@ const peopleFlowsModuleTranslations: ModuleLocales = {
 
 const videoModuleAuditTranslations: ModuleLocales = {
   "de": {
+    "Live chat": "Livechat",
+    "YouTube live chat": "YouTube-Livechat",
+    "Open chat on YouTube": "Chat auf YouTube öffnen",
+    "Live chat is unavailable for this broadcast.": "Der Livechat ist für diese Übertragung nicht verfügbar.",
     "Router state differs from the previous observation.": "Der Routerzustand unterscheidet sich von der vorherigen Beobachtung.",
     "Invalid stream settings": "Ungültige Stream-Einstellungen",
     "YouTube scheduling failed": "YouTube-Planung fehlgeschlagen",
@@ -8080,6 +8084,10 @@ const videoModuleAuditTranslations: ModuleLocales = {
     "Configure the YouTube client ID, client secret, and redirect URL in Video module settings.": "Konfiguriere die YouTube-Client-ID, das Client-Secret und die Weiterleitungs-URL in den Video-Moduleinstellungen."
   },
   "fr": {
+    "Live chat": "Chat en direct",
+    "YouTube live chat": "Chat en direct YouTube",
+    "Open chat on YouTube": "Ouvrir le chat sur YouTube",
+    "Live chat is unavailable for this broadcast.": "Le chat en direct est indisponible pour cette diffusion.",
     "Router state differs from the previous observation.": "L’état du routeur diffère de l’observation précédente.",
     "Invalid stream settings": "Paramètres de diffusion invalides",
     "YouTube scheduling failed": "Échec de la programmation YouTube",
@@ -8218,6 +8226,10 @@ const videoModuleAuditTranslations: ModuleLocales = {
     "Configure the YouTube client ID, client secret, and redirect URL in Video module settings.": "Configurez l’ID client YouTube, le secret client et l’URL de redirection dans les paramètres du module Vidéo."
   },
   "it": {
+    "Live chat": "Chat dal vivo",
+    "YouTube live chat": "Chat dal vivo YouTube",
+    "Open chat on YouTube": "Apri la chat su YouTube",
+    "Live chat is unavailable for this broadcast.": "La chat dal vivo non è disponibile per questa trasmissione.",
     "Router state differs from the previous observation.": "Lo stato del router è diverso dall’osservazione precedente.",
     "Invalid stream settings": "Impostazioni di streaming non valide",
     "YouTube scheduling failed": "Pianificazione YouTube non riuscita",
