@@ -12,7 +12,7 @@ const audio = { name: "Audio", contactId: "me", canRespond: true, responseStatus
 const event = { viewerAgendaContactId: "me", attendanceRecordedAt: today + "T10:00:00Z", attendanceAdults: 43, attendanceChildren: 7, id: "current", title: "Gathering", eventDate: today, kind: "service", startTime: "10:00",
   endTime: "11:00", assetIds: [], location: "Hall", positions: [audio,
     { ...audio, name: "Band", responseStatus: "accepted" }, { name: "Private", contactId: "other" }],
-  timePlan: [{ title: "Line check", songId: "hymn", arrangementId: "live", startTime: "09:45", position: "Audio", durationMinutes: 10 },
+  timePlan: [{ title: "Line check", songId: "hymn", arrangementId: "live", startTime: "09:45", position: "Audio", responsiblePositions: ["audio", "Video", "Moderation"], durationMinutes: 10 },
     { title: "Hidden", songId: "hymn", songRestricted: true },
     { title: "Reprise", responsibleContactIds: ["me", "singer"], songId: "hymn", arrangementId: "live" }] };
 let calendarReads = 0, openedAppointment, factsParams;
@@ -223,6 +223,9 @@ async function test() {
   calendarReads = 0;
   document.querySelector(".schedule-view-toggle button").click();
   const linked = await waitFor(() => document.querySelector(".event-row-calendars"));
+  const preview = [...document.querySelectorAll(".event-row-agenda > small")].find(el => el.textContent.includes("Line check"));
+  if (!preview?.textContent.includes("Audio, Video, Moderation") || /Hidden|Audio, audio/.test(preview.textContent)
+      || !preview.textContent.includes("Restricted song")) throw Error("Incorrect role preview " + preview?.textContent);
   if (!mySongs()?.textContent.includes("Next gathering × 1")) throw Error("List did not include next month's pending song");
   if (calendarReads || !linked.textContent.includes("Community") || linked.textContent.includes("Not linked"))
     throw Error("Wrong linked calendar or eager appointment fetch");
@@ -265,6 +268,8 @@ async function test() {
   assignmentLink.focus();
   assignmentLink.click();
   await waitFor(() => document.activeElement?.matches('tr[data-cue-index="2"]'));
+  const restrictedRow = document.querySelector('tr[data-cue-index="1"]');
+  if (!restrictedRow?.textContent.includes("Restricted song") || restrictedRow.textContent.includes("Hidden")) throw Error("Unmasked song title");
   if (!document.activeElement.textContent.includes("Reprise") || assignments.innerText.includes("Hidden")) throw Error("Wrong personal cue");
   document.activeElement.closest(".modal-backdrop").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
   await waitFor(() => !document.querySelector("#event-detail-agenda"));
@@ -406,8 +411,8 @@ async function test() {
       ![...rehearsal.querySelectorAll(".song-service-cues > .button")].every(b => b.textContent.includes("× 2"))) throw Error("Wrong rehearsal list " + rehearsal.textContent);
   if (rehearsal.querySelectorAll(".song-run-sheet-cue").length !== 4 || rehearsal.textContent.includes("Hidden")) throw Error("Incorrect marked cues");
   const responsible = rehearsal.querySelector("select");
-  if (responsible.options.length !== 3 || !rehearsal.querySelector(".song-service-cues small").textContent.includes("Audio · Jo Lee"))
-    throw Error("Missing responsible people");
+  if (responsible.options.length !== 3 || !rehearsal.querySelector(".song-service-cues small").textContent.includes("Audio, Video, Moderation · Jo Lee"))
+    throw Error("Missing responsible people " + responsible.options.length + " " + rehearsal.querySelector(".song-service-cues small").textContent);
   responsible.value = "singer";
   responsible.dispatchEvent(new Event("change", { bubbles: true }));
   await waitFor(() => rehearsal.querySelectorAll(".song-run-sheet-cue").length === 2);

@@ -1,5 +1,9 @@
 import type { Contact, ServicePlanItem, ServicePosition } from "@smart-church/contracts";
 
+export function visiblePlanTitle(item: Pick<ServicePlanItem, "title" | "songRestricted">) {
+  return item.songRestricted ? "Restricted song" : item.title;
+}
+
 export function effectiveServicePlanRoles(item: Pick<ServicePlanItem, "position" | "responsiblePositions">): string[] {
   const roles = [...(item.position ? [item.position] : []), ...(item.responsiblePositions ?? [])];
   const seen = new Set<string>();

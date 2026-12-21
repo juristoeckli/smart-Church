@@ -4,7 +4,7 @@ import { planArrangement, rehearsalLinks, servicePlanSongDetails } from "./servi
 import type { Contact, ServiceEvent, ServicePosition, WorshipSong } from "@smart-church/contracts";
 import { staffingPlaceholder } from "./StaffingPerson";
 import { ServicePlanPeople } from "./ServicePlanPeople";
-import { personalPlanMatcher, personalRoleKeys, roleKey, effectiveServicePlanRoles, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
+import { visiblePlanTitle, personalPlanMatcher, personalRoleKeys, roleKey, effectiveServicePlanRoles, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { PersonalDutyExports } from "./PersonalDutyExports";
 import { LiveRunSheetSession } from "./LiveRunSheetSession";
 import { nextTeamCue, scheduledTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } from "./live-run-sheet-schedule";
@@ -264,7 +264,7 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
     return songsInItem && <div>
       <p>{translate("events.liveIncludedSongs")}</p>
       <ul>{songsInItem.map((item, index) => <li key={item.agendaItemId ?? index}>
-        <span data-no-translate>{item.title}</span>
+        <span data-no-translate>{visiblePlanTitle(item)}</span>
         {details(item)}
       </li>)}</ul>
     </div>;
@@ -294,7 +294,7 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
         {minutesUntil !== undefined && minutesUntil <= 1440 && " · " + new Intl.RelativeTimeFormat(getActiveLanguage(), { style: "short" }).format(minutesUntil, "minute")}
       </p>
       <ul>{cue.items.map((item, index) => <li key={item.agendaItemId ?? index}>
-        <strong data-no-translate>{item.title}</strong>{details(item)}
+        <strong data-no-translate>{visiblePlanTitle(item)}</strong>{details(item)}
       </li>)}</ul>
     </section>;
   }
@@ -348,7 +348,7 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
         return <li key={item.agendaItemId ?? index}>
           {slot && slot === current && <strong>{nowLabel} · </strong>}
           {slot && slot === upcoming && <strong>{nextLabel} · </strong>}
-          {slot ? scheduledLabel(slot) : noTime} · <strong data-no-translate>{item.title}</strong>{details(item)}
+          {slot ? scheduledLabel(slot) : noTime} · <strong data-no-translate>{visiblePlanTitle(item)}</strong>{details(item)}
         </li>;
       })}</ol>
     </details>}
@@ -360,17 +360,17 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
     canManage={canManage && hasLiveRunSheet(event)}>
     {(!untimed.length || current || next) && <>
     <p>Scheduled times · {timeZone}</p>
-    <p role="status">{current ? <>Current item{scheduledLabel(current) && ` · ${scheduledLabel(current)}`} · <strong>{current.item.title}</strong>{details(current.item)}</> : "No timed item is scheduled now."}</p>
+    <p role="status">{current ? <>Current item{scheduledLabel(current) && ` · ${scheduledLabel(current)}`} · <strong>{visiblePlanTitle(current.item)}</strong>{details(current.item)}</> : "No timed item is scheduled now."}</p>
     {includedSongs(current)}
     {current && <p>{minutesLeft} {minutesLeft === 1 ? "minute" : "minutes"} remaining</p>}
-    {next ? <p>Next · {scheduledLabel(next)} · <strong>{next.item.title}</strong>{details(next.item)}</p> : <p>No later timed item.</p>}
+    {next ? <p>Next · {scheduledLabel(next)} · <strong>{visiblePlanTitle(next.item)}</strong>{details(next.item)}</p> : <p>No later timed item.</p>}
     {includedSongs(next)}
     {renderCue(scheduledCue, scheduledCue?.minutesUntil)}
     </>}
     {untimed.length > 0 && <section aria-label={untimedLabel}>
       <p>{untimedLabel}</p>
       <ol>{untimed.map((item, index) => <li key={item.agendaItemId ?? index}>
-        <strong data-no-translate>{item.title}</strong>{details(item)}
+        <strong data-no-translate>{visiblePlanTitle(item)}</strong>{details(item)}
       </li>)}</ol>
     </section>}
   </LiveRunSheetSession>
@@ -381,7 +381,7 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
           const row = rows.find(entry => entry.item === item);
           return <li key={item.agendaItemId}>
             {row && scheduledLabel(row) && <span>{scheduledLabel(row)} · </span>}
-            <strong data-no-translate>{item.title}</strong>{details(item)}
+            <strong data-no-translate>{visiblePlanTitle(item)}</strong>{details(item)}
           </li>;
         })}
       </ol>)}
@@ -395,7 +395,7 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
         const row = schedule.get(item);
         return <li key={item.agendaItemId}>
           {row && scheduledLabel(row) && <span>{scheduledLabel(row)} · </span>}
-          <strong data-no-translate>{item.title}</strong>{details(item)}
+          <strong data-no-translate>{visiblePlanTitle(item)}</strong>{details(item)}
         </li>;
       })}</ol>}
     </details>}
