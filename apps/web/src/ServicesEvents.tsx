@@ -1,5 +1,6 @@
 import { ServiceRecurrence, type RepeatInterval } from "./ServiceRecurrence";
 import { useTeamPreference } from "./AgendaTeamPreference";
+import { MarkedServiceSongs } from "./MarkedServiceSongs";
 import { VolunteerWorkload } from "./VolunteerWorkload";
 import { StaffingFilterPresets, type StaffingPreset } from "./StaffingFilterPresets";
 import { overlappingDuties, visibleDutySlots, conflictingVolunteerSlots, matchesRosterReadiness, type RosterReadiness, serviceRoleFamilies, isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, isChurchToolsRosterFilter, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, buildDutyCandidateContext, serviceEditTargets, archivedRemovalScope, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
@@ -2638,6 +2639,9 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                 {canManage && !isLoading && !loadError && markedScheduleEvents.length > 0 &&
                   <MarkedFactsDownload key={departmentId + markedStaffingEventIds.join(",")} departmentId={departmentId} events={markedScheduleEvents} />}
                 {markedRunSheets.length > 0 && <>
+                  <MarkedServiceSongs events={markedRunSheets} catalog={searchSongs} openEvent={openScheduleEvent}
+                    eventLabel={event => [formatEventDate(event.eventDate), eventTimeLabel(event), event.title].join(" · ")}
+                    openSong={(eventId, songId, arrangementId, trigger) => openServiceSong(eventId, songId, arrangementId, false, trigger)} />
                   <button type="button" className="button button-secondary marked-run-sheets-pdf" disabled={buildingRunSheets} onClick={downloadMarkedRunSheets}>
                     <Download size={15} />{buildingRunSheets ? "…" : ({ en: "Marked run sheets", de: "Markierte Ablaufpläne", fr: "Déroulés sélectionnés", it: "Scalette selezionate" })[getActiveLanguage()]} · PDF ({markedRunSheets.length})
                   </button>

@@ -39,9 +39,11 @@ window.fetch = async (url, options) => {
     linked: true, rows: [{ startsOn: today, endsOn: today }], conflicts: ["current"],
   });
   if (url.startsWith("/api/worship/songs")) return Response.json([{ id: "hymn", title: "Hymn", active: true,
-    arrangements: [{ id: "live", name: "Acoustic", key: "D", bpm: 90, timeSignature: "6/8", active: true }] }]);
+    arrangements: [{ id: "live", name: "Acoustic", key: "D", bpm: 90, timeSignature: "6/8", active: true },
+      { id: "alternate", name: "Organ", key: "G", bpm: 110, timeSignature: "4/4", active: true }] }]);
   if (url === "/api/events") return Response.json([event,
-    { ...event, id: "missed", title: "Missing report", eventDate: "2001-01-01", attendanceRecordedAt: null },
+    { ...event, id: "missed", title: "Missing report", eventDate: "2001-01-01", attendanceRecordedAt: null,
+      timePlan: [{ title: "Alternate", songId: "hymn", arrangementId: "alternate" }, { title: "Unknown", songId: "hymn", arrangementUnavailable: true }] },
     { ...event, id: "cancelled", title: "Cancelled report", eventDate: "2001-01-02", cancelledAt: today + "T10:00:00Z" },
     { ...event, id: "parallel", title: "Rehearsal", startTime: "10:30", endTime: "11:30",
       positions: [{ ...audio, name: "Lighting", responseStatus: "accepted" }] },
@@ -283,6 +285,12 @@ async function test() {
       agendas.querySelectorAll("table").length !== 2 || agendas.body.textContent.includes("Hidden") ||
       !agendas.body.textContent.includes("Restricted song") || !agendas.body.textContent.includes("Line check") ||
       !agendas.body.textContent.includes("Jo Lee")) throw Error("Incorrect marked run sheets " + agendas.body.textContent.slice(0, 180));
+  const rehearsal = await waitFor(() => document.querySelector(".marked-service-songs"));
+  rehearsal.open = true;
+  if (rehearsal.querySelectorAll(".staffing-person-link").length !== 1 ||
+      rehearsal.querySelectorAll(".button").length !== 2 || rehearsal.textContent.includes("Rehearsal") ||
+      !rehearsal.textContent.includes("90 BPM") || !rehearsal.textContent.includes("6/8") ||
+      ![...rehearsal.querySelectorAll(".button")].every(b => b.textContent.includes("× 2"))) throw Error("Wrong rehearsal list " + rehearsal.textContent);
   document.querySelector(".marked-run-sheets-pdf").click();
   await waitFor(() => blob?.type === "application/pdf");
   const pdf = await blob.text();
@@ -351,6 +359,11 @@ async function test() {
   await waitFor(() => document.querySelectorAll(".event-comparison-toggle input").length === 5);
   markAction("Mark visible events").click();
   await waitFor(() => document.querySelector(".marked-run-sheets")?.textContent.includes("4/5"));
+  const versions = await waitFor(() => document.querySelector(".marked-service-songs"));
+  if (versions.querySelectorAll(".staffing-person-link").length !== 3 ||
+      !versions.querySelector(".staffing-person-link:disabled")?.textContent.includes("unavailable") ||
+      !versions.textContent.includes("Key: G") || !versions.textContent.includes("Key: D") ||
+      versions.textContent.includes("Cancelled report")) throw Error("Wrong arrangements " + versions.textContent);
   (await waitFor(() => document.querySelector(".marked-attendance"))).click();
   await waitFor(() => document.querySelector(".missing-attendance"));
   if (attendanceRows().length !== 3 || document.querySelector(".attendance-report").textContent.includes("Cancelled report") ||

@@ -1,0 +1,58 @@
+import type { ServiceEvent, WorshipSong } from "@smart-church/contracts";
+import { getActiveLanguage } from "./i18n";
+import { planArrangement, servicePlanSongDetails } from "./service-plan-song-details";
+
+export function MarkedServiceSongs({ events, catalog, eventLabel, openEvent, openSong }: {
+  events: ServiceEvent[];
+  catalog: ReadonlyMap<string, WorshipSong>;
+  eventLabel: (event: ServiceEvent) => string;
+  openEvent: (event: ServiceEvent) => void;
+  openSong: (eventId: string, songId: string, arrangementId: string | undefined, trigger: HTMLButtonElement) => void;
+}) {
+  const language = getActiveLanguage();
+  const groups = new Map<string, {
+    label: string; songId: string; arrangementId?: string; unavailable: boolean;
+    services: Map<ServiceEvent, number>;
+  }>();
+  for (const event of events) {
+    event.timePlan?.forEach(item => {
+      if (!item.songId || item.songRestricted || item.isSectionHeading) return;
+      const song = catalog.get(item.songId);
+      if (!song) return;
+      const selected = item.arrangementUnavailable ? null : item.arrangementId;
+      const arrangement = planArrangement(song, selected);
+      const key = JSON.stringify([song.id, arrangement?.id ?? selected, selected === null]);
+      let group = groups.get(key);
+      if (!group) {
+        group = {
+          label: servicePlanSongDetails(song, arrangement, selected, language),
+          songId: song.id, arrangementId: arrangement?.id,
+          unavailable: selected === null || (!!selected && !arrangement), services: new Map(),
+        };
+        groups.set(key, group);
+      }
+      group.services.set(event, (group.services.get(event) ?? 0) + 1);
+    });
+  }
+  if (!groups.size) return null;
+  const title = {
+    en: "Songs by arrangement", de: "Lieder nach Arrangement",
+    fr: "Chants par arrangement", it: "Canti per arrangiamento",
+  }[language];
+  return <details className="marked-service-songs">
+    <summary>{title} ({groups.size})</summary>
+    {[...groups].map(([key, group]) => {
+      const services = [...group.services];
+      return <div key={key} className="event-duty-quick-filters">
+        <button type="button" className="staffing-person-link" disabled={group.unavailable}
+          onClick={e => openSong(services[0][0].id, group.songId, group.arrangementId, e.currentTarget)}>
+          <bdi data-no-translate>{group.label}</bdi>
+        </button>
+        {services.map(([event, cues]) => <button key={event.id} type="button" className="button button-secondary"
+          onClick={() => openEvent(event)}>
+          <bdi data-no-translate>{eventLabel(event)}</bdi> × {cues}
+        </button>)}
+      </div>;
+    })}
+  </details>;
+}
