@@ -607,6 +607,33 @@ async function check() {
       !draftPositions[1].onlyAssignFromGroups || draftPositions[1].contactId) throw Error("Wrong vacancy draft");
   vacancyDrafts[1].click();
   if (draftPositions.length !== 2 || draftPositions[1].staffingRoleId !== "other") throw Error("Accumulated drafts");
+  const teamPicker = gaps.querySelector('select[aria-label="Catalog team"]');
+  const pickTeam = async value => {
+    teamPicker.value = value;
+    teamPicker.dispatchEvent(new Event("change", {bubbles:true}));
+    await pause();
+  };
+  if (!teamPicker.textContent.includes("Teaching (2)") || teamPicker.textContent.includes("Archived"))
+    throw Error("Wrong matching teams");
+  await pickTeam("team:teaching");
+  const scopedDrafts = gaps.querySelectorAll(".vacancy-draft");
+  if (scopedDrafts.length !== 1 || !gaps.querySelector('select[aria-label="Catalog matches"]').textContent.includes("One active match (2)"))
+    throw Error("Wrong scoped catalog counts " + gaps.querySelector('select[aria-label="Catalog matches"]').textContent);
+  scopedDrafts[0].click();
+  if (draftPositions[1].staffingRoleId !== "pastor" || !draftPositions[1].onlyAssignFromGroups) throw Error("Wrong team restrictions");
+  gaps.querySelector(".export-role-gaps").click();
+  const teachingCsv = await csv.text();
+  if (!teachingCsv.includes("Teaching · Pastor") || !teachingCsv.includes("ChurchTools") || /Guest|Archived/.test(teachingCsv))
+    throw Error("Other team in export");
+  gapRole.value = "";
+  gapRole.dispatchEvent(new Event("change", {bubbles:true}));
+  await pause();
+  if (gaps.querySelectorAll("li").length !== 2 || gaps.textContent.includes("Event-only position"))
+    throw Error("Unmatched role included in team filter");
+  await pickTeam("");
+  gapRole.value = "pastor";
+  gapRole.dispatchEvent(new Event("change", {bubbles:true}));
+  await pause();
   const sourceFilter = gaps.querySelector('select[aria-label="Source"]');
   sourceFilter.value = "ChurchTools";
   sourceFilter.dispatchEvent(new Event("change", { bubbles:true }));
@@ -713,6 +740,27 @@ async function check() {
   await pause();
   if (!document.querySelector(".export-role-gaps").disabled || batchPanel() || document.querySelector(".run-sheet-role-review li"))
     throw Error("Lost selection expanded to other services");
+  const teamReview = catalog => root.render(<RunSheetRoleReview key="team-batches" catalog={catalog} events={sameDay}
+    formatDate={date=>date} onOpenCue={()=>{}} onEdit={(event, draft)=>{ edited=event.id; draftPositions=draft; }} />);
+  const teamsCatalog = { roles: [...batchCatalog.roles,
+    {id:"stage", category:"TECH", name:"Stage"}, {id:"crew", category:"Crew", name:"Stage"}] };
+  teamReview(teamsCatalog);
+  await pause();
+  const batchTeam = document.querySelector('select[aria-label="Catalog team"]');
+  batchTeam.value = "team:tech";
+  batchTeam.dispatchEvent(new Event("change", {bubbles:true}));
+  await pause();
+  const panels = document.querySelectorAll(".roster-vacancy-batch");
+  if (panels.length !== 2 || panels[1].textContent.includes("Crew")) throw Error("Wrong matching batch teams");
+  panels[1].open = true;
+  panels[1].querySelector("button").click();
+  await pause();
+  panels[1].querySelector(".button-primary").click();
+  if (edited !== late.id || draftPositions.map(row => row.staffingRoleId).join() !== "sound,stage") throw Error("Wrong team batch");
+  teamReview({roles:[], loading:true});
+  await pause();
+  if (batchPanel() || document.querySelector(".vacancy-draft") || !document.querySelector(".export-role-gaps").disabled)
+    throw Error("Unavailable team silently expanded scope");
   document.body.textContent = "PASS roster overlaps";
 }
 check().catch(error => { document.body.textContent = String(error); });

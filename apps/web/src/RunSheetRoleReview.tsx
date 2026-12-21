@@ -71,6 +71,13 @@ export function RunSheetRoleReview({ events, formatDate, formatTime = event => e
   onOpenCue: OpenRosterCue;
   onEdit: (event: ServiceEvent, draft?: ServicePosition[]) => void;
 }) {
+  const [team, setTeam] = useState("");
+  const [teamLabel, allTeams, uncategorized] = {
+    en: ["Catalog team", "All catalog teams", "No category"],
+    de: ["Katalogteam", "Alle Katalogteams", "Ohne Kategorie"],
+    fr: ["Équipe du catalogue", "Toutes les équipes du catalogue", "Sans catégorie"],
+    it: ["Squadra del catalogo", "Tutte le squadre del catalogo", "Senza categoria"],
+  }[getActiveLanguage()];
   const [eventId, setEventId] = useState("");
   const [allEvents, unavailable, timeColumn, roomColumn] = {
     en: ["All events", "No longer available", "Time", "Room"],
@@ -103,10 +110,19 @@ export function RunSheetRoleReview({ events, formatDate, formatTime = event => e
     en: "Review new vacancy", de: "Neue freie Position prüfen",
     fr: "Vérifier le nouveau poste vacant", it: "Verifica il nuovo posto vacante",
   }[getActiveLanguage()];
+  const teams = new Map<string, string>();
+  const teamByRole = new Map<string, Set<string>>();
   const catalogByName = new Map<string, ServiceStaffingRole[]>();
   if (!catalog.loading && !catalog.error) for (const entry of catalog.roles) {
     if (entry.archivedAt) continue;
     const key = roleKey(entry.name);
+    const category = entry.category?.trim() ?? "";
+    const teamKey = "team:" + roleKey(category);
+    teams.set(teamKey, category || uncategorized);
+    const assignedTeams = teamByRole.get(key) ?? new Set<string>();
+    assignedTeams.add(teamKey);
+    teamByRole.set(key, assignedTeams);
+    if (team && team !== teamKey) continue;
     const matches = catalogByName.get(key) ?? [];
     matches.push(entry);
     catalogByName.set(key, matches);
@@ -128,7 +144,12 @@ export function RunSheetRoleReview({ events, formatDate, formatTime = event => e
   const sourceName = (event: ServiceEvent) => event.importedFrom === "churchtools" ? "ChurchTools"
     : event.importedFrom === "elvanto" ? "Elvanto" : "Smart-Church";
   const sources = new Set(rows.map(row => sourceName(row.event)));
-  const filtered = rows.filter(row => (!role || row.key === role) && (!source || sourceName(row.event) === source));
+  const bySource = rows.filter(row => (!role || row.key === role) && (!source || sourceName(row.event) === source));
+  const teamCounts = new Map<string, number>();
+  for (const row of bySource) {
+    for (const key of teamByRole.get(row.key) ?? []) teamCounts.set(key, (teamCounts.get(key) ?? 0) + 1);
+  }
+  const filtered = team ? bySource.filter(row => catalogByName.has(row.key)) : bySource;
   const services = new Map(filtered.map(({ event }) => [event.id, event]));
   const candidates = filtered.filter(row => !eventId || row.event.id === eventId);
   const catalogReady = !catalog.loading && !catalog.error;
@@ -162,6 +183,11 @@ export function RunSheetRoleReview({ events, formatDate, formatTime = event => e
       <option value="">{allSources}</option>
       {[...new Set([...sources, ...(source ? [source] : [])])].map(name => <option key={name} value={name}>{name}</option>)}
     </select>
+    {(teamCounts.size > 0 || team) && <select aria-label={teamLabel} value={team} onChange={e => setTeam(e.currentTarget.value)}>
+      <option value="">{allTeams} ({bySource.length})</option>
+      {team && !teamCounts.has(team) && <option value={team} disabled>{teams.get(team) ?? unavailable} (0)</option>}
+      {[...teamCounts].map(([key, count]) => <option key={key} value={key} data-no-translate>{teams.get(key)} ({count})</option>)}
+    </select>}
     {(services.size > 1 || eventId) && <select aria-label={columns[2]} value={eventId} onChange={e => setEventId(e.currentTarget.value)}>
       <option value="">{allEvents} ({services.size})</option>
       {eventId && !services.has(eventId) && <option value={eventId} disabled>{unavailable}</option>}
