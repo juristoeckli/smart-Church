@@ -25,10 +25,11 @@ export type ChurchToolsStaffingCandidate = {
 };
 
 export function compareStaffingRoles(incoming: readonly ChurchToolsStaffingCandidate[],
-  saved: readonly StoredChurchToolsStaffingPosition[], proposed: readonly StoredChurchToolsStaffingPosition[], issues: ReadonlyMap<ChurchToolsStaffingCandidate, string>) {
+  saved: readonly StoredChurchToolsStaffingPosition[], proposed: readonly StoredChurchToolsStaffingPosition[], issues: ReadonlyMap<ChurchToolsStaffingCandidate, string>,
+  responseChanges?: ReadonlySet<number>) {
   const empty = () => ({ assigned: 0, vacant: 0, unverified: 0, pending: 0, accepted: 0 });
   const create = (role: string, category: string) => ({
-    role, category, source: 0, saved: 0, proposed: 0,
+    role, category, source: 0, saved: 0, proposed: 0, responseChanges: 0,
     reviewReasons: {} as Record<string, number>,
     coverage: { source: empty(), saved: empty(), proposed: empty() },
   });
@@ -58,7 +59,10 @@ export function compareStaffingRoles(incoming: readonly ChurchToolsStaffingCandi
     if (reason) row.reviewReasons[reason] = (row.reviewReasons[reason] ?? 0) + 1;
   }
   for (const slot of saved) count(slot, "saved");
-  for (const slot of proposed) count(slot, "proposed");
+  proposed.forEach((slot, index) => {
+    const row = count(slot, "proposed");
+    if (responseChanges?.has(index) && identifiableAssignment(slot)) row.responseChanges++;
+  });
   return [...rows.values()];
 }
 
@@ -102,6 +106,7 @@ export function reconcileChurchToolsStaffing(
   sourceOwnsRoster: boolean,
   legacyScope?: { instanceUrl: string; sourceEventId: string },
   issues?: Map<ChurchToolsStaffingCandidate, string>,
+  responseChanges?: Set<number>,
 ) {
   const positions = [...current];
   const refs = uniqueChurchToolsStaffingRefs(candidates);
@@ -132,6 +137,7 @@ export function reconcileChurchToolsStaffing(
     if (!incoming.contactId && !label(incoming.sourceAssigneeName)) return;
     if ((saved.contactId || incoming.contactId) && saved.contactId !== incoming.contactId) return;
     positions[index] = { ...saved, sourceResponseStatus: status };
+    responseChanges?.add(index);
     responsesUpdated++;
   }
   const reviewReasons = { capacity: 0, conflicts: 0, ambiguous: 0, roleChanged: 0, assigneeChanged: 0, missingRole: 0, unresolved: 0, overlap: 0 };

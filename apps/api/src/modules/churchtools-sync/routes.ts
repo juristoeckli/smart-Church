@@ -4376,8 +4376,9 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         });
         const previous = current.positions ?? [];
         const issues = new Map<ChurchToolsStaffingCandidate, string>();
+        const responseChanges = compare ? new Set<number>() : undefined;
         const result = reconcileChurchToolsStaffing(previous, incoming, current.source_system === "churchtools",
-          current.verified_provenance ? { instanceUrl: config.instance_url, sourceEventId: event.source_id } : undefined, compare ? issues : undefined);
+          current.verified_provenance ? { instanceUrl: config.instance_url, sourceEventId: event.source_id } : undefined, compare ? issues : undefined, responseChanges);
         const { imported, filled, reviewRequired, concealedIndexes } = result;
         if (catalogUnavailable && !incoming.some(candidate => candidate.position) && !concealedIndexes.length) {
           await db.query("ROLLBACK");
@@ -4396,7 +4397,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             error: "The roster changed. Compare ChurchTools staffing again before refreshing." });
         }
         if (compare) {
-          const roles = compareStaffingRoles(incoming, previous, result.positions, issues);
+          const roles = compareStaffingRoles(incoming, previous, result.positions, issues, responseChanges);
           const uncategorized: Record<string, number> = {};
           for (const [candidate, reason] of issues) if (!candidate.position) {
             uncategorized[reason] = (uncategorized[reason] ?? 0) + 1;

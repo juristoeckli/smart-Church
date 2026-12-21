@@ -17,7 +17,7 @@ window.fetch = async (url, options = {}) => {
   return Response.json({
     revision: "a".repeat(64), positionsChanged: !url.includes("/c/staffing/"), reopened: url.includes("/a/staffing/") ? 1 : 0,
     roles: [
-      { role: "Predigt", category: "Programm", source: 2, saved: 1, proposed: 2, coverage: url.includes("/c/staffing/") ? undefined : {
+      { role: "Predigt", category: "Programm", source: 2, saved: 1, proposed: 2, responseChanges: 1, coverage: url.includes("/c/staffing/") ? undefined : {
           source: { pending:0, accepted:1 }, saved: { pending:1, accepted:0 }, proposed: { pending:0, accepted:1 }
         }, reviewReasons: { assigneeChanged: 1 } },
       { role: "Audio", category: url.includes("/c/staffing/") ? "Band" : "Tech", source: 1, saved: 1, proposed: 1,
@@ -61,7 +61,7 @@ async function check() {
   document.querySelector("input[type=checkbox]").click();
   await tick();
   if (rows().length !== 1 || document.querySelector("tfoot") ||
-      rows()[0].textContent !== "Programm · PredigtDifferent assignees (1)21 Accepted11 Pending21 Accepted")
+      rows()[0].textContent !== "Programm · PredigtResponse changes (1)Different assignees (1)21 Accepted11 Pending21 Accepted")
     throw Error("Review filter must show the affected role, reason and counts only");
   const roleGap = document.querySelector(".staffing-role-gap");
   async function chooseGap(value) {
@@ -69,7 +69,7 @@ async function check() {
     roleGap.dispatchEvent(new Event("change", {bubbles:true}));
     await tick();
   }
-  for (const key of ["moreAccepted","fewerPending"]) {
+  for (const key of ["responseChanges","moreAccepted","fewerPending"]) {
     await chooseGap(key);
     if (roleGap.value !== key || rows().length !== 1 || !rows()[0].textContent.includes("Predigt") ||
         exportRows("Export visible roles").some(row => row.includes("Audio"))) throw Error("Response change filter " + key);
@@ -145,6 +145,8 @@ async function check() {
   const gaps = document.querySelectorAll("select")[1];
   const pastor = [...gaps.options].find(option => option.textContent === "Fewer saved positions · Programm · Predigt (2)");
   if (!pastor) throw Error("Missing combined pastor shortage");
+  if (![...gaps.options].some(option => option.textContent === "Response changes · Programm · Predigt (2)"))
+    throw Error("Missing per-assignment changes in marked services");
   const increase = [...gaps.options].find(option => option.textContent === "More acceptances after refresh · Programm · Predigt (1)");
   if (!increase) throw Error("Missing projected response change");
   gaps.value = increase.value;

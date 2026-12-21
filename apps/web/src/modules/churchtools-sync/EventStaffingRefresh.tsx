@@ -103,7 +103,7 @@ export type Comparison = {
   reopened?: number;
   revision?: string;
   uncategorized?: Record<string, number>;
-  roles: { role: string; category: string; source: number; saved: number; proposed: number;
+  roles: { responseChanges?: number; role: string; category: string; source: number; saved: number; proposed: number;
     reviewReasons?: Record<string, number>;
     coverage?: Record<"source" | "saved" | "proposed", Coverage> }[];
   sourcePositions: number; savedPositions: number; proposedPositions: number; catalog: string;
@@ -205,12 +205,14 @@ export function responseChangeLabels() {
     fr: ["Plus de confirmations après actualisation", "Moins de confirmations après actualisation", "Plus de demandes en attente après actualisation", "Moins de demandes en attente après actualisation"],
     it: ["Più conferme dopo l’aggiornamento", "Meno conferme dopo l’aggiornamento", "Più richieste in sospeso dopo l’aggiornamento", "Meno richieste in sospeso dopo l’aggiornamento"]
   }[getActiveLanguage()];
-  return { moreAccepted, fewerAccepted, morePending, fewerPending };
+  const responseChanges = { en: "Response changes", de: "Antwortänderungen", fr: "Changements de réponse", it: "Modifiche alle risposte" }[getActiveLanguage()];
+  return { responseChanges, moreAccepted, fewerAccepted, morePending, fewerPending };
 }
 
-export const staffingGapKinds = ["positions", "assignments", "vacant", "unverified", "moreAccepted", "fewerAccepted", "morePending", "fewerPending", ...staffingReasonKeys] as const;
+export const staffingGapKinds = ["positions", "assignments", "vacant", "unverified", "responseChanges", "moreAccepted", "fewerAccepted", "morePending", "fewerPending", ...staffingReasonKeys] as const;
 
 export function staffingGapCount(row: Comparison["roles"][number], kind: typeof staffingGapKinds[number]) {
+  if (kind === "responseChanges") return row.responseChanges ?? 0;
   if (kind === "positions") return Math.max(0, row.source - row.saved);
   if (kind === "assignments") {
     const source = row.coverage?.source?.assigned;
@@ -250,11 +252,11 @@ export function StaffingCsv({ entries, t, batch = false }: {
         const counts = row.coverage?.[stage];
         return [row[stage], counts?.assigned ?? "", counts?.vacant ?? "", counts?.unverified ?? ""];
       }), staffingReviewReasons(row.reviewReasons).join(" · "),
-      ...stages.flatMap(stage => [row.coverage?.[stage]?.pending ?? "", row.coverage?.[stage]?.accepted ?? ""])
+      row.responseChanges ?? "", ...stages.flatMap(stage => [row.coverage?.[stage]?.pending ?? "", row.coverage?.[stage]?.accepted ?? ""])
     ]));
     downloadServiceCsv("churchtools-staffing.csv", [
       [t("Event"), t("Category"), t("Role"), ...columns, t("Needs review"),
-        ...stages.flatMap(stage => responseLabels().map(label => labels[stage] + " · " + label))], ...rows
+        responseChangeLabels().responseChanges, ...stages.flatMap(stage => responseLabels().map(label => labels[stage] + " · " + label))], ...rows
     ]);
   }
   return <button type="button" className="button button-secondary" onClick={download}>{batch ? multiple : single} (CSV)</button>;
@@ -303,6 +305,7 @@ export function StaffingComparison({ comparison, t, eventLabel, positions, onPos
       <thead><tr><th>{t("Role")}</th><th>ChurchTools</th><th>{t("Saved")}</th><th>{t("After refresh")}</th></tr></thead>
       <tbody>{visible.map((row, i) => <tr key={i}>
         <th scope="row"><span data-no-translate>{[row.category, row.role].filter(Boolean).join(" · ")}</span>
+          {Boolean(row.responseChanges) && <small style={{display:"block"}}>{labels.responseChanges} ({row.responseChanges})</small>}
           {staffingReviewReasons(row.reviewReasons).map(reason => <small style={{display:"block"}} key={reason}>{reason}</small>)}
           {onPosition && row.saved > 0 && positions?.map((slot, index) =>
             slot.name.trim() === row.role && (slot.category?.trim() ?? "") === row.category &&

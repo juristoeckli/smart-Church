@@ -13,6 +13,7 @@ const hook = registerHooks({
 const {
   churchToolsStaffingRef,
   preserveUnchangedChurchToolsStaffing,
+  compareStaffingRoles,
   reconcileChurchToolsStaffing,
   refreshManagedChurchToolsStaffing,
   reviewManagedChurchToolsStaffing,
@@ -58,6 +59,19 @@ assert.equal(pendingSlot.sourceResponseStatus,"pending");
 assert.equal(reconcileChurchToolsStaffing(responseUpdate.positions,[accepted],true,scope).responsesUpdated,0);
 const pendingAgain = reconcileChurchToolsStaffing(responseUpdate.positions,[{...accepted,position:{...accepted.position,sourceResponseStatus:"pending"}}],true,scope);
 assert.equal(pendingAgain.responsesUpdated,1);
+{
+  const second = "01900000-0000-4000-8000-000000000099";
+  const saved = [pendingSlot, {...pendingSlot, contactId:second, churchToolsStaffingRef:ref(44), sourceResponseStatus:"accepted"}];
+  const source = [{...accepted,ref:ref(44),position:{...accepted.position,contactId:second,sourceResponseStatus:"pending"}},accepted];
+  const changes = new Set(), issues = new Map();
+  const projected = reconcileChurchToolsStaffing(saved,source,true,scope,issues,changes);
+  const roles = compareStaffingRoles(source,saved,projected.positions,issues,changes);
+  assert.equal(roles.length,1);
+  assert.deepEqual(roles[0].coverage.saved,roles[0].coverage.proposed);
+  assert.equal(roles[0].responseChanges,2);
+  assert.ok(!JSON.stringify(roles).includes(second));
+  assert.equal(reconcileChurchToolsStaffing(projected.positions,source,true,scope).responsesUpdated,0);
+}
 assert.equal(pendingAgain.positions[0].sourceResponseStatus,"pending");
 for (const override of [{contactId:"another-contact"},{sourceResponseStatus:undefined},{name:"Audio"},{sourceResponseStatus:"invalid"}]) {
   const result = reconcileChurchToolsStaffing([pendingSlot],[{...accepted,position:{...accepted.position,...override}}],true,scope);

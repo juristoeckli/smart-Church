@@ -419,7 +419,9 @@ try {
     events[0].eventServices[0].isAccepted = isAccepted;
     const preview = await compare({admin:"yes"});
     assert.equal(preview.json().responsesUpdated,1,preview.body);
-    const counts = preview.json().roles.find(row => row.role === "Pastor").coverage;
+    const pastorPreview = preview.json().roles.find(row => row.role === "Pastor");
+    assert.equal(pastorPreview.responseChanges,1);
+    const counts = pastorPreview.coverage;
     for (const stage of ["source","saved","proposed"]) {
       assert.equal(counts[stage][expected],stage === "saved" ? 0 : 1);
       assert.equal(counts[stage][previous],stage === "saved" ? 1 : 0);
