@@ -416,6 +416,13 @@ async function test() {
     throw Error("Draft signup group missing or published");
   draftLink().querySelector("button").click();
   if (navigation.join() !== "group,draft-group") throw Error("Wrong draft group link");
+  draftLink().querySelector(".paired-occurrence-link").click();
+  if (navigation.join() !== "event,new-service") throw Error("Wrong service for moved registration");
+  generateGroups().click();
+  await waitFor(()=>createGroups());
+  findButton("Cancel preview").click();
+  await waitFor(()=>!createGroups());
+  if (!draftLink()?.querySelector(".paired-occurrence-link")) throw Error("Lost draft group during second preview");
   await switchTo("Events");
   findButton("Preview service dates").click();
   const reviewDates=()=>findButton("Review selected services");
@@ -474,6 +481,11 @@ async function test() {
   const history = [...document.querySelectorAll("details")].find(item => item.querySelector(":scope > summary")?.textContent.includes("Created services"));
   if (!history || !["08","15","18"].every(hour => history.textContent.includes("Generated " + hour)))
     throw Error("Lost links to earlier generated services");
+  const pairedGroups = history.querySelectorAll(".paired-occurrence-link");
+  if (pairedGroups.length !== 1 || !pairedGroups[0].closest("li").textContent.includes("Generated 08"))
+    throw Error("Draft group linked to unrelated service");
+  pairedGroups[0].click();
+  if (navigation.join() !== "group,draft-group") throw Error("Wrong registration from service");
   root.unmount();
   document.body.textContent = "PASS calendar service team";
 }

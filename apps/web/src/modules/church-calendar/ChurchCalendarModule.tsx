@@ -637,7 +637,9 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const [signupSelection, setSignupSelection] = useState<Set<string>>(new Set());
   type SignupPreview = { eligible: { original: string; startsAt: string }[]; alreadyLinked: number; skippedCancelled: number; skippedInternal: number };
   type GeneratedSignup = { original: string; startsAt: string; groupId: string };
-  const [signupGenerationFeedback, setSignupGenerationFeedback] = useState<{ form: { scope: string }; message: string; error?: boolean; preview?: SignupPreview; generated?: GeneratedSignup[] }>();
+  const [signupGenerationFeedback, setSignupGenerationFeedback] = useState<{ form: { scope: string }; message: string; error?: boolean; preview?: SignupPreview }>();
+  const [createdSignups, setCreatedSignups] = useState<{ form: { scope: string }; groups: GeneratedSignup[] }>();
+  const generatedGroups = createdSignups?.form === appointmentForm.current ? createdSignups.groups : [];
   const signupFeedback = signupGenerationFeedback?.form === appointmentForm.current ? signupGenerationFeedback : undefined;
   function resetAppointmentSaveIssue() {
     appointmentForm.current = { scope: visibilityScope };
@@ -1025,6 +1027,17 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     : undefined;
   const showSavedSignup = Boolean(editing?.recurrence && (editing.canManage || canManageGroups));
   const canGenerateSavedSignup = Boolean(showSavedSignup && !savedSignupReason && canManageSavedSignupCalendar && canManageGroups && signupGroupsAvailable);
+  const pairedLinks = canManageEvents && canGenerateSavedSignup && onNavigateEntity;
+  const servicesByOccurrence = new Map(generatedServices.map(service => [service.original, service.eventId]));
+  const groupsByOccurrence = new Map(generatedGroups.map(group => [group.original, group.groupId]));
+  function pairedLink(kind: "group" | "event", original: string) {
+    const id = (kind === "group" ? groupsByOccurrence : servicesByOccurrence).get(original);
+    if (!pairedLinks || !id) return null;
+    return <button type="button" className="church-calendar-event-link paired-occurrence-link"
+      onClick={() => pairedLinks(kind, id)}>{kind === "event" ? labels.openEvent : ({
+        en: "Open registration group", de: "Anmeldegruppe öffnen", fr: "Ouvrir le groupe d’inscription", it: "Apri gruppo di iscrizione",
+      })[language]}</button>;
+  }
   const canCreateSignupGroup = !editing && !!draftCalendar && !newSignupReason;
   const canScheduleNewSignupGroup = draftCalendar?.scope === "community" && signupSchedulesAvailable;
   const signupDraftUnavailable = Boolean(!editing && newSignupGroup && (!canCreateSignupGroup || (newSignupGroup.scheduled && !canScheduleNewSignupGroup)));
@@ -1310,7 +1323,12 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         url + "/selected", { method: "POST", headers: mutationHeaders, body: JSON.stringify({ ...body, expectedDates }) });
       if (appointmentForm.current === form) {
         const message = signupGenerationNotice(language, result);
-        setSignupGenerationFeedback({ form, message, generated: result.generated });
+        setSignupGenerationFeedback({ form, message });
+        if (result.generated?.length) {
+          const groups = new Map(generatedGroups.map(group => [group.original, group]));
+          for (const group of result.generated) groups.set(group.original, group);
+          setCreatedSignups({ form, groups: [...groups.values()] });
+        }
         const selected = editing.originalOccurrenceStartAt ?? editing.occurrenceStartAt;
         const group = result.generated?.find(item => item.original === (selected.length === 16 ? selected + ":00" : selected));
         if (group) {
@@ -1417,7 +1435,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       setSelectedDates(new Set());
       if (result.generated?.length) {
         const generated = result.generated;
-        setGeneratedServices(previous => [...new Map([...previous, ...generated].map(item => [item.eventId, item])).values()]);
+        setGeneratedServices(previous => [...new Map([...previous, ...generated].map(item => [item.original, item])).values()]);
         const linked = result.generated.find(item => item.original === (selectedStart.length === 16 ? selectedStart + ":00" : selectedStart));
         if (linked) {
           setEditing(current => current && ({ ...current, linkedEventId: linked.eventId }));
@@ -2176,12 +2194,13 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
           onClick={() => void generateRegistrationGroups(signupFeedback.preview)}>Create draft groups ({signupSelection.size})</button>
         <button type="button" disabled={busy} className="button button-secondary" onClick={() => setSignupGenerationFeedback(undefined)}>Cancel preview</button>
       </div> : null}
-      {signupFeedback?.generated?.length ? <details open={signupFeedback.generated.length === 1}>
-        <summary>Draft registration groups ({signupFeedback.generated.length})</summary>
-        <ul>{signupFeedback.generated.map(group => <li key={group.groupId}>
+      {generatedGroups.length ? <details open={generatedGroups.length === 1}>
+        <summary>Draft registration groups ({generatedGroups.length})</summary>
+        <ul>{generatedGroups.map(group => <li key={group.groupId}>
           {group.startsAt.replace("T"," ").slice(0,16)}{" "}
           {onNavigateEntity && <button type="button" className="church-calendar-event-link"
             onClick={() => onNavigateEntity("group", group.groupId)}>Open registration group</button>}
+          {pairedLink("event", group.original)}
         </li>)}</ul>
       </details> : null}
       </div>}</div><div data-appointment-section="Events" style={sectionStyle("Events")}>{editing?.recurrence && canManageEvents && <div className="church-calendar-extra-date wide"><strong>Generate service events from a template</strong>
@@ -2191,6 +2210,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
           {service.title} · {service.location} · {service.date} · {service.allDay ? labels.allDay : service.startTime}{" "}
           {onNavigateEntity && <button type="button" className="church-calendar-event-link"
             onClick={() => onNavigateEntity("event", service.eventId)}>{labels.openEvent}</button>}
+          {pairedLink("group", service.original)}
         </li>)}</ul>
       </details>}<div><label>Service-plan template<select value={eventTemplateId} onChange={(event) => selectEventTemplate(event.target.value)}><option value="">Choose a template…</option>{seriesTemplates.map(template => <option key={template.id} value={template.id}>{serviceTemplateLabel(template)}</option>)}</select></label>{seriesPositions && <StaffingRoleSlotCounts roles={staffingRoles} positions={seriesPositionsWithStaff}
         onApply={changeSeriesRoleCount} disabled={busy} />}{choices.canSelectPeople && seriesPositions && seriesPositions.length > 0 && <div className="church-calendar-staff-picker"><label className="wide">Search People to assign<input type="search" minLength={2} maxLength={80} value={eventStaffSearch} onChange={(event) => setEventStaffSearch(event.target.value)} placeholder="Enter at least two letters" /></label>{seriesGroupCandidates.incomplete && <p className="wide" role="status">{translateFor(language, seriesGroupCandidates.loading ? "events.strictGroupsLoading" : "events.strictGroupsUnavailable")} {!seriesGroupCandidates.loading && <button type="button" onClick={seriesGroupCandidates.retry}>{translateFor(language, "events.strictGroupsRetry")}</button>}</p>}<div className="church-calendar-staff-roles">{seriesPositions.map((position, index) => {
