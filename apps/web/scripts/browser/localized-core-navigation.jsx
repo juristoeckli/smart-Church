@@ -1,5 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { servicePlanLinkFromHash } from "../../src/service-plan-link";
 import { App } from "../../src/App";
 import { translateFor } from "../../src/i18n";
 
@@ -26,7 +27,7 @@ window.fetch = async (input, options) => {
     return Response.json({ attached: [], available: [] });
   }
   if (path === "/api/events" && location.hash.includes("/" + eventId)) return Response.json([{
-    id: eventId, canViewAttachments: allowFiles, title: "Linked service", eventDate: "2027-01-03", startTime: "10:00", endTime: "11:00",
+    id: eventId, rosterRevision: allowFiles ? "1234567.123456" : undefined, canViewAttachments: allowFiles, title: "Linked service", eventDate: "2027-01-03", startTime: "10:00", endTime: "11:00",
     kind: "service", location: "Hall", assetIds: [], timePlan: [],
     positions: [{ name: "Audio", contactId: "me", canRespond: true, responseStatus: "pending" }],
   }]);
@@ -105,10 +106,18 @@ try {
   let copied;
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async value => { copied = value; } } });
   const duty = "#services-events/" + department.id + "/" + eventId + "/duties/1";
+  const position = duty.replace("/duties/1", "/positions/1/1234567.123456");
+  for (const invalid of ["0/123", "41/123", "1/abc", "1/12.1234567", "1/1/2", "2/"]) {
+    if (servicePlanLinkFromHash(position.replace("1/1234567.123456", invalid))) throw Error("Invalid position link accepted");
+  }
+  const stale = position.replace("1234567.", "1234566.");
   const attachments = duty.replace("/duties/1", "/attachments");
   for (const [hash, target, key, denied] of [
     [duty, duty, "nav.events"],
     [duty.replace("/duties/1", ""), duty.replace("/duties/1", ""), "nav.events"],
+    [position, position, "nav.events"],
+    [stale, stale, "nav.events"],
+    [position, position, "nav.events", true],
     [attachments, attachments, "nav.events"],
     [attachments, attachments, "nav.events", true],
     ["#services-events", "#services-events", "nav.events"],
@@ -139,16 +148,24 @@ try {
     const fileButton = () => [...document.querySelectorAll(".event-details-modal button")].find(el => el.textContent === "Copy attachments link");
     if (hash === duty) {
       const original = copied;
+      const positionButton = [...document.querySelectorAll("#event-role-row-0 button")].find(el => el.textContent === "Copy position link");
+      positionButton.click();
+      await waitFor(() => copied !== original);
+      if (new URL(copied).hash !== position || new URL(copied).search) throw Error("Incorrect position link");
+      copied = original;
       fileButton().click();
       await waitFor(() => copied !== original);
       if (new URL(copied).hash !== attachments || new URL(copied).search || fileRequests) throw Error("Incorrect attachment link");
       copied = original;
     }
+    if (hash === position && !denied) await waitFor(() => document.activeElement.id === "event-role-row-0");
+    if (hash === stale || (hash === position && denied)) await waitFor(() => document.activeElement.id === "event-detail-roles" &&
+      document.body.textContent.includes("The linked position could not be verified"));
     if (hash === attachments && !denied) {
       await waitFor(() => fileRequests === 1);
       if (![...document.querySelectorAll('button[aria-expanded=true]')].some(el => el.textContent.includes("Event attachments"))) throw Error("Attachments not open");
     }
-    if (denied) {
+    if (denied && hash === attachments) {
       await waitFor(() => document.body.textContent.includes("Event attachments are unavailable."));
       if (fileButton() || fileRequests !== 1) throw Error("File access after revocation");
     }

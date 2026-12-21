@@ -1,20 +1,24 @@
 const uuid = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
-const planHash = new RegExp("^#services-events/(" + uuid + ")/(" + uuid + ")(/attachments|/duties(?:/[1-9][0-9]?(?:,[1-9][0-9]?){0,39})?)?$", "i");
+const planHash = new RegExp("^#services-events/(" + uuid + ")/(" + uuid + ")(/positions(?:/[1-9][0-9]?/[0-9]{1,16}(?:[.][0-9]{1,6})?)?|/attachments|/duties(?:/[1-9][0-9]?(?:,[1-9][0-9]?){0,39})?)?$", "i");
 
 export function servicePlanLinkFromHash(hash: string) {
   const match = planHash.exec(hash);
   if (!match) return null;
   const destination = match[3]?.toLowerCase();
+  const position = destination?.startsWith("/positions/") ? destination.split("/") : undefined;
+  if (position && Number(position[2]) > 40) return null;
   const dutyNumbers = destination?.startsWith("/duties/") ? destination.slice(8).split(",").map(Number) : undefined;
   if (dutyNumbers && (dutyNumbers.some(number => number > 40) || new Set(dutyNumbers).size !== dutyNumbers.length)) return null;
   return { departmentId: match[1].toLowerCase(), eventId: match[2].toLowerCase(),
+    ...(destination === "/positions" || position ? { openPositions: true } : {}),
+    ...(position ? { positionLink: { number: Number(position[2]), revision: position[3] } } : {}),
     ...(destination === "/attachments" ? { openAttachments: true } : {}),
     ...(destination === "/duties" || dutyNumbers ? { openDuties: true } : {}),
     ...(dutyNumbers ? { dutyNumbers } : {}),
   };
 }
 
-function serviceEventUrl(currentUrl: string, departmentId: string, eventId: string, destination: "" | "/attachments" | "/duties" | `/duties/${string}`) {
+function serviceEventUrl(currentUrl: string, departmentId: string, eventId: string, destination: "" | "/positions" | `/positions/${string}` | "/attachments" | "/duties" | `/duties/${string}`) {
   const url = new URL(currentUrl);
   url.search = "";
   url.hash = "#services-events/" + departmentId + "/" + eventId + destination;
@@ -23,6 +27,11 @@ function serviceEventUrl(currentUrl: string, departmentId: string, eventId: stri
 
 export function servicePlanLinkUrl(currentUrl: string, departmentId: string, eventId: string, openAttachments = false): string {
   return serviceEventUrl(currentUrl, departmentId, eventId, openAttachments ? "/attachments" : "");
+}
+
+export function servicePositionLinkUrl(currentUrl: string, departmentId: string, eventId: string, number: number, revision?: string) {
+  const valid = Number.isInteger(number) && number >= 1 && number <= 40 && revision && /^[0-9]{1,16}(?:[.][0-9]{1,6})?$/.test(revision);
+  return serviceEventUrl(currentUrl, departmentId, eventId, valid ? `/positions/${number}/${revision}` : "/positions");
 }
 
 export function serviceDutyLinkUrl(currentUrl: string, departmentId: string, eventId: string, target?: number | number[]) {
