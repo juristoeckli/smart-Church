@@ -26,7 +26,7 @@ window.fetch = async (url, options) => {
   if (url === "/api/events/staffing-roles") return Response.json({ roles: [{ id: "audio", category: "Tech", name: "Audio" }] });
   if (url.endsWith("/service-events/calendar-index")) return Response.json({
     scheduleIssues: [
-      { eventId: "current", calendarId: "church", kind: "time", tags: ["Choir"] },
+      { eventId: "current", calendarId: "church", kind: "time", tags: ["Choir"], targets: [{appointmentId:"series",originalStartAt,date:today,time:"11:30",title:"Moved rehearsal"}] },
       { eventId: "current", calendarId: "church", kind: "time", tags: ["Célébration"] },
       { eventId: "parallel", calendarId: "other", kind: "date", tags: ["Célébration"] },
       { eventId: "hidden", calendarId: "church", kind: "time", tags: [] }],
@@ -215,6 +215,18 @@ async function test() {
   if (!mySongs()?.textContent.includes("Next gathering × 1")) throw Error("List did not include next month's pending song");
   if (calendarReads || !linked.textContent.includes("Community") || linked.textContent.includes("Not linked"))
     throw Error("Wrong linked calendar or eager appointment fetch");
+  const issuePicker = document.querySelector('option[value="changed"]').closest("select");
+  issuePicker.value = "time";
+  issuePicker.dispatchEvent(new Event("change", { bubbles: true }));
+  const direct = await waitFor(() => document.querySelector(".event-clickable-row .event-calendar-link-actions button"));
+  direct.click();
+  if (!direct.textContent.includes("Moved rehearsal") || openedAppointment?.originalStartAt !== originalStartAt ||
+      openedAppointment.date !== today || openedAppointment.appointmentId !== "series" || calendarReads)
+    throw Error("Lost direct schedule target");
+  openedAppointment = undefined;
+  issuePicker.value = "";
+  issuePicker.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => !document.querySelector(".event-clickable-row .event-calendar-link-actions button"));
   linked.querySelector("summary").click();
   (await waitFor(() => linked.querySelector('[role="status"] button'))).click();
   const appointment = await waitFor(() => linked.querySelector(".event-calendar-link-actions button"));

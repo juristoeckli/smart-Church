@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
 import { getActiveLanguage, translate } from "./i18n";
-
+import type { CalendarAppointmentTarget } from "./module-registry";
+import { formatUserDate } from "./date-format";
 import { dutyLabels } from "./modules/church-calendar/duty-labels";
 
 type Calendar = { id: string; name: string };
 type CalendarLink = { eventId: string; calendarId: string; tags?: string[] };
-type ScheduleIssue = { eventId: string; calendarId: string; kind: string; tags: string[] };
+
+type IssueTarget = CalendarAppointmentTarget & { title: string; time: string };
+type ScheduleIssue = { targets?: IssueTarget[]; eventId: string; calendarId: string; kind: string; tags: string[] };
 type TagIndex = { label: string; calendarEvents: Map<string, Set<string>> };
 export type EventCalendarIndex = {
   calendars: Calendar[];
@@ -132,7 +135,7 @@ export function AppointmentTagFilter({ index, calendar, value, onChange, require
 }
 
 export function scopedScheduleIssues(index: EventCalendarIndex | undefined, calendar: string, tags: ReadonlySet<string>, requireAll: boolean) {
-  const matches = new Map<string, Set<string>>();
+  const matches = new Map<string, Map<string, IssueTarget[]>>();
   const selected = [...tags].filter(tag => index?.tags.has(tag));
   for (const issue of index?.issues ?? []) {
     if (calendar && issue.calendarId !== calendar) continue;
@@ -141,15 +144,29 @@ export function scopedScheduleIssues(index: EventCalendarIndex | undefined, cale
       if (requireAll ? !selected.every(tag => labels.has(tag)) : !selected.some(tag => labels.has(tag))) continue;
     }
     for (const key of issue.kind === "cancelled" ? [issue.kind] : [issue.kind, "changed"]) {
-      if (!matches.has(key)) matches.set(key, new Set());
-      matches.get(key)!.add(issue.eventId);
+      if (!matches.has(key)) matches.set(key, new Map());
+      const events = matches.get(key)!;
+      const targets = events.get(issue.eventId) ?? [];
+      targets.push(...(issue.targets ?? []));
+      events.set(issue.eventId, targets);
     }
   }
   return matches;
 }
 
+export function ScheduleIssueLinks({ targets, onOpen }: {
+  targets?: IssueTarget[]; onOpen: (target: CalendarAppointmentTarget) => void;
+}) {
+  if (!targets?.length) return null;
+  return <div className="event-calendar-link-actions">{targets.map(({ appointmentId, originalStartAt, date, time, title }) =>
+    <button type="button" className="button button-secondary" key={appointmentId + ":" + originalStartAt}
+      onClick={() => onOpen({ appointmentId, originalStartAt, date })}>
+      {translate("events.openLinkedCalendar")} · <span data-no-translate>{[title, formatUserDate(date), time || translate("events.allDay")].join(" · ")}</span>
+    </button>)}</div>;
+}
+
 export function ServiceScheduleFilter({ matches, value, onChange }: {
-  matches: Map<string, Set<string>>; value: string; onChange: (value: string) => void;
+  matches: ReturnType<typeof scopedScheduleIssues>; value: string; onChange: (value: string) => void;
 }) {
   const labels = dutyLabels[getActiveLanguage()];
   return <label className="event-role-category-filter">{labels.scheduleLabel}

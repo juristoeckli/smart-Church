@@ -124,25 +124,32 @@ export function calendarLinksForService(rows: readonly ServiceEventCalendarLink[
 }
 
 function scheduleIssue(row: ServiceEventCalendarLink) {
-  if (row.cancelled) return "cancelled";
   if (!row.service) return null;
   const start = cleanLocalDateTime(row.overrideStart) ?? row.originalStartAt;
   const end = cleanLocalDateTime(row.overrideEnd) ?? cleanLocalDateTime(row.occurrenceEnd);
   const zone = row.appointmentZone || row.service.registration_time_zone;
   const instants = !row.allDay && end ? appointmentInstants(start, end, zone) : null;
-  return linkedServiceTiming(row.service, start, row.allDay, instants).mismatch;
+  const kind = row.cancelled ? "cancelled" : linkedServiceTiming(row.service, start, row.allDay, instants).mismatch;
+  if (!kind) return null;
+  const local = instants ? appointmentWallTime(Date.parse(instants.startsAtUtc), row.service.registration_time_zone) : start;
+  return { kind, target: { appointmentId: row.appointmentId, originalStartAt: row.originalStartAt,
+    date: local.slice(0,10), time: row.allDay ? "" : local.slice(11,16), title: row.title } };
 }
 
 export function buildServiceEventCalendarIndex(occurrences: readonly ServiceEventCalendarLink[]) {
   const calendarNames = new Map<string, string>();
   const links = new Map<string, { eventId: string; calendarId: string; tags: Map<string, string> }>();
-  const scheduleIssues = new Map<string, { eventId: string; calendarId: string; kind: string; tags: string[] }>();
+  type Target = { appointmentId: string; originalStartAt: string; date: string; time: string; title: string };
+  const scheduleIssues = new Map<string, { eventId: string; calendarId: string; kind: string; tags: string[]; targets: Target[] }>();
   for (const row of occurrences) {
     const { eventId, calendarId, calendarName, tags } = row;
     const issue = scheduleIssue(row);
     if (issue) {
       const labels = Array.isArray(tags) ? tags.filter((tag): tag is string => typeof tag === "string").sort() : [];
-      scheduleIssues.set(JSON.stringify([eventId, calendarId, issue, labels]), { eventId, calendarId, kind: issue, tags: labels });
+      const key = JSON.stringify([eventId, calendarId, issue.kind, labels]);
+      const group = scheduleIssues.get(key) ?? { eventId, calendarId, kind: issue.kind, tags: labels, targets: [] as Target[] };
+      group.targets.push(issue.target);
+      scheduleIssues.set(key, group);
     }
     calendarNames.set(calendarId, calendarName);
     const key = eventId + ":" + calendarId;
