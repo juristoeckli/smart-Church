@@ -653,6 +653,31 @@ async function check() {
   if (roster.length !== 3 || roster[2].name !== "Band" || roster[2].staffingRoleId) throw Error("Incorrect vacant role");
   reviewRoles(roster);
   await waitFor(() => !button("Add vacant position"));
+  {
+    const original = window.fetch;
+    window.fetch = async () => {
+      const data = await (await original()).json();
+      data.importedNotes.push({itemId:"item1", category:"Audio", note:"Imported solo"});
+      return Response.json(data);
+    };
+    root.render(<Fixture key="complete" />);
+    const picker = await waitFor(() => document.querySelector('option[value="local:audio"]')?.closest("select"));
+    picker.value = "";
+    picker.dispatchEvent(new Event("change", {bubbles:true}));
+    const complete = await waitFor(() => [...document.querySelectorAll("label")].find(el => el.textContent.includes("Notes for every selected team")));
+    complete.querySelector("input").click();
+    await waitFor(() => document.querySelectorAll("tr[data-cue-index]").length === 1);
+    button("Export my view").click();
+    button("Print my view").click();
+    for (const output of [await blob.text(), printed]) {
+      if (!["Solo","Local mic","Imported solo","Opening"].every(value => output.includes(value)) ||
+          /Intro|Finale|Imported mic/.test(output)) throw Error("Wrong complete notes view " + output);
+    }
+    const completeTable = document.querySelector(".event-agenda-table");
+    root.render(null);
+    await waitFor(() => !completeTable.isConnected);
+    window.fetch = original;
+  }
   root.render(<Fixture />);
   await waitFor(() => button("Export my view") && !button("Export my view").disabled);
   {
@@ -677,6 +702,11 @@ async function check() {
     teams.value = "";
     teams.dispatchEvent(new Event("change", {bubbles:true}));
     const partial = await waitFor(() => [...document.querySelectorAll("label")].find(el => el.textContent.includes("Some teams missing notes")));
+    const complete = [...document.querySelectorAll("label")].find(el => el.textContent.includes("Notes for every selected team"));
+    complete.querySelector("input").click();
+    await waitFor(() => !document.querySelector("tr[data-cue-index]"));
+    if (!button("Export my view").disabled || !button("Print my view").disabled)
+      throw Error("Empty complete-team view allowed an unfiltered export");
     partial.querySelector("input").click();
     await waitFor(() => document.querySelectorAll("tr[data-cue-index]").length === 2);
     button("Export my view").click();

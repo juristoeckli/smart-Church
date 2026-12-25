@@ -70,6 +70,10 @@ A site administrator can open **ChurchTools Sync → ChurchTools staffing role m
 
 The first import establishes a baseline. Later verified changes to the same visible source assignment can trigger the normal immediate email or digest. Concealed assignments and ambiguous source matches are excluded. The connection, mapping, current event, and recipient permissions are checked again before delivery.
 
+## Review run-sheet notes by team
+
+Select two or more team columns and choose **Notes for every selected team** to see cues with a nonblank note in each selected column. A local and an imported column with the same name count separately. Print and export use these same cues and retain their section headings.
+
 ## Export personal run-sheet items
 
 Expand **My run-sheet assignments** to filter across services by direct assignment or a specific role. The list, CSV, print and PDF use the same selection. An item assigned both ways appears only once in the combined list. Select its numbered link to open that exact run-sheet row. Closing the event returns keyboard focus to the link. For accessible songs, select the song title to open the catalog. The assignment list and its exports show the arrangement, key, tempo and time signature when available. A missing selection is flagged without substituting another arrangement.
