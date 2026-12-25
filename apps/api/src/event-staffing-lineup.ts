@@ -11,6 +11,7 @@ export type StaffingPositionAssignment = {
 };
 
 export type StaffingBulkAssignment = {
+  rosterRevision?: string;
   contactId: string | null;
   guestAssigneeName?: string;
   confirm?: boolean;

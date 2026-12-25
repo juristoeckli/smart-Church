@@ -8,7 +8,7 @@ type Candidate = { contactId: string; score: number; reasons: { code: keyof type
 type Position = { index: number; name: string; staffingRoleId: string | null; suggestedContactId: string | null;
   eligibleCount: number; candidateGroupsConfigured: boolean; candidates: Candidate[];
   excluded: { absence: number; overlap: number; alreadyAssigned: number } };
-type Lineup = { category: string; positions: Position[] };
+type Lineup = { rosterRevision: string; category: string; positions: Position[] };
 type Props = { departmentId: string; eventId: string; category: string; csrfToken: string;
   contacts: readonly Contact[]; groups?: readonly { id: string; name: string }[];
   onApplied: (event: ServiceEvent) => void | Promise<void>; t: (message: string) => string };
@@ -91,7 +91,7 @@ export function EventStaffingCategoryLineup({ departmentId, eventId, category, c
       const response = await fetch(root + "/positions/bulk-assign", {
         method: "POST",
         headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken, "content-type": "application/json" },
-        body: JSON.stringify({ contactId: null, lineupCategory: lineup.category, confirm, assignments }),
+        body: JSON.stringify({ contactId: null, rosterRevision: lineup.rosterRevision, lineupCategory: lineup.category, confirm, assignments }),
       });
       const result = await response.json() as ServiceEvent & { error?: string };
       if (!response.ok || result.id !== eventId) throw new Error(result.error ?? "Could not apply the staffing lineup.");

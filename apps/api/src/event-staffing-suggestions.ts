@@ -19,7 +19,7 @@ type Dependencies = {
 };
 type Event = {
   date: string; allDay: boolean; start: string; end: string | null; zone: string; cancelled: boolean;
-  source: string | null; positions: Array<ServicePosition & { churchToolsAgendaGroup?: unknown }>; reasonedAbsencesEnabled: boolean;
+  rosterRevision: string; source: string | null; positions: Array<ServicePosition & { churchToolsAgendaGroup?: unknown }>; reasonedAbsencesEnabled: boolean;
 };
 type Workload = { twoMonthsAgo: number; previousMonth: number; currentMonth: number; nextMonth: number };
 type Signals = Workload & {
@@ -62,7 +62,7 @@ function eventAvailability(event: Event) {
 
 async function loadRankingEvent(client: PoolClient, departmentId: string, eventId: string) {
   const { rows: [event] } = await client.query<Event>(`
-    SELECT event.event_date::text AS date,event.is_all_day AS "allDay",to_char(event.start_time,'HH24:MI:SS') AS start,
+    SELECT extract(epoch FROM event.updated_at)::text AS "rosterRevision",event.event_date::text AS date,event.is_all_day AS "allDay",to_char(event.start_time,'HH24:MI:SS') AS start,
            to_char(event.end_time,'HH24:MI:SS') AS end,site.time_zone AS zone,event.positions,event.source_system AS source,
            event.cancelled_at IS NOT NULL AS cancelled,
            'event-absences'=ANY(site.enabled_modules) AND to_regclass('public.event_person_absences') IS NOT NULL AS "reasonedAbsencesEnabled"
@@ -383,6 +383,6 @@ export function registerStaffingSuggestions(app: FastifyInstance, deps: Dependen
     if (!category || category.includes("\0")) return reply.code(400).send({ error: "Choose a staffing category." });
     const lineup = await suggestCategoryLineup(scope, category, request.query.groupId);
     if (!lineup) return reply.code(400).send({ error: "Suggest up to 40 roles at a time." });
-    return lineup;
+    return { ...lineup, rosterRevision: scope.event.rosterRevision };
   }));
 }

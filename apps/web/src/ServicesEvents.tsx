@@ -834,11 +834,12 @@ type EventRoleAssignmentProps = {
   expectedContactId?: string;
   expectedGuestAssigneeName?: string;
   expectedStaffingRoleId?: string | null;
+  expectedRosterRevision?: string;
   expectedPositionName?: string;
   onAssigned: (event: ServiceEvent) => void;
 };
 
-function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, rosterEvents, contacts, qualifications, staffingGroups, staffingRoles, canManage, canDelegate = false, csrfToken, departmentId, categoryFilter, directRoleIndex, replacement = false, expectedContactId, expectedGuestAssigneeName, expectedStaffingRoleId, expectedPositionName, onAssigned }: EventRoleAssignmentProps & { matchesDuty?: (position: ServicePosition) => boolean }) {
+function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, rosterEvents, contacts, qualifications, staffingGroups, staffingRoles, canManage, canDelegate = false, csrfToken, departmentId, categoryFilter, directRoleIndex, replacement = false, expectedContactId, expectedGuestAssigneeName, expectedStaffingRoleId, expectedPositionName, expectedRosterRevision, onAssigned }: EventRoleAssignmentProps & { matchesDuty?: (position: ServicePosition) => boolean }) {
   const [contactId, setContactId] = useState(suggestedContactId ?? "");
   const [guestName, setGuestName] = useState(expectedGuestAssigneeName ?? "");
   const [staffingGroupId, setStaffingGroupId] = useState("");
@@ -871,7 +872,7 @@ function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, roste
   const guest = guestName.trim();
   const canSetGuest = directRoleIndex !== undefined && Boolean(targetPosition && !targetPosition.churchToolsManaged) && !requiredForSelection.length && !requiredGroups.length;
   const guestMutation = Boolean(canSetGuest && guest);
-  const staleReplacement = Boolean((isReplacement || guestMutation) && (!targetPosition
+  const staleReplacement = Boolean(directRoleIndex !== undefined && (expectedRosterRevision !== event.rosterRevision || !targetPosition
     || targetPosition.contactId !== expectedContactId || targetPosition.guestAssigneeName !== expectedGuestAssigneeName
     || targetPosition.name !== expectedPositionName || (targetPosition.staffingRoleId ?? null) !== expectedStaffingRoleId));
   const candidate = eligibleContacts.find((person) => person.id === contactId);
@@ -895,13 +896,13 @@ function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, roste
     const withGuest = action === "guest";
     if (!clear && !withGuest && checkingAvailability) return;
     setError(""); setFeedback("");
-    if (staleReplacement) { setError("This role changed while you were editing it. Close this form and reopen Change volunteer."); return; }
+    if (staleReplacement) { setError("This role changed while you were editing it. Cancel and reopen the assignment."); return; }
     if (!selectedIndices.length || (withGuest ? !guestMutation : !clear && !candidate)) { setError("Choose an eligible volunteer and at least one role."); return; }
     setBusy(true);
     try {
       const response = await fetch(`/api/events/${event.id}/positions/bulk-assign`, {
         method: "POST", headers: { "content-type": "application/json", "x-department-id": departmentId, ...(csrfToken ? { "x-csrf-token": csrfToken } : {}) },
-        body: JSON.stringify({ contactId: clear || withGuest ? null : contactId,
+        body: JSON.stringify({ contactId: clear || withGuest ? null : contactId, rosterRevision: expectedRosterRevision,
           ...(withGuest ? { guestAssigneeName: guest } : {}), ...(action === "confirm" ? { confirm: true } : {}),
           assignments: selectedIndices.map((positionIndex) => ({ positionIndex,
             positionName: isReplacement || withGuest ? expectedPositionName : event.positions?.[positionIndex]?.name ?? "",
@@ -922,7 +923,7 @@ function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, roste
 
   return <><form className="event-bulk-role-assignment" onSubmit={(eventSubmit) => { eventSubmit.preventDefault(); void assign(guestMutation ? "guest" : "request"); }}>
     <strong>{isReplacement ? "Change " + targetPosition?.name : directRoleIndex === undefined ? "Fill several unassigned roles" : "Fill " + unfilled[0].position.name}</strong>
-    {isReplacement && <p>Changes apply only to this event.</p>}{staleReplacement && <p role="alert">This role changed while this form was open. Close it and reopen Change volunteer.</p>}
+    {isReplacement && <p>Changes apply only to this event.</p>}{staleReplacement && <p role="alert">This role changed while this form was open. Cancel and reopen the assignment.</p>}
     {canManage && staffingGroups.length > 0 && <label>Candidate group<select value={staffingGroupId} disabled={busy}
       onChange={(change) => { setStaffingGroupId(change.target.value); setContactId(""); }}>
       <option value="">All eligible volunteers</option>
@@ -1034,7 +1035,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
   const [roleIndex, setRoleIndex] = useState<number | undefined>(suggestion?.index);
   const [lineupCategoryKey, setLineupCategoryKey] = useState("");
   const [assignmentMode, setAssignmentMode] = useState<"fill" | "replace">("fill");
-  const [assignmentSnapshot, setAssignmentSnapshot] = useState<{ contactId?: string; guestAssigneeName?: string; staffingRoleId: string | null; positionName: string } | undefined>(suggestion ? {
+  const [assignmentSnapshot, setAssignmentSnapshot] = useState<{ contactId?: string; guestAssigneeName?: string; staffingRoleId: string | null; positionName: string; revision?: string } | undefined>(suggestion ? {
     staffingRoleId: suggestion.snapshot.staffingRoleId ?? null, positionName: suggestion.snapshot.name,
   } : undefined);
   const positions = event.positions ?? [];
@@ -1079,7 +1080,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
     setQualificationError("");
     const position = positions[index];
     setAssignmentSnapshot(position ? { contactId: position.contactId, guestAssigneeName: position.guestAssigneeName,
-      staffingRoleId: position.staffingRoleId ?? null, positionName: position.name } : undefined);
+      staffingRoleId: position.staffingRoleId ?? null, positionName: position.name, revision: event.rosterRevision } : undefined);
     if (!canManage && event.canFillEventRoles) {
       setLoadingQualifications(true);
       try {
@@ -1154,7 +1155,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
           aria-expanded={roleIndex === index && assignmentMode === "replace"} aria-label={position.guestAssigneeName ? translateEventText("Change guest") + " · " + position.name : "Change volunteer for " + position.name}
           onClick={() => { if (roleIndex === index && assignmentMode === "replace") setRoleIndex(undefined); else { setAssignmentMode("replace"); void openRoleAssignment(index); } }} disabled={loadingQualifications}>{loadingQualifications ? "Loading qualifications…" : position.guestAssigneeName ? translateEventText("Change guest") : "Change volunteer"}</button>}
         {assignable && roleIndex === index && (!suggestion || suggestion.snapshot === position) && positions[roleIndex] && (assignmentMode === "replace" ? Boolean((positions[roleIndex].contactId || positions[roleIndex].guestAssigneeName) && positions[roleIndex].canEditAssignment) : !positions[roleIndex].contactId && !positions[roleIndex].assigneeName) && <div className="event-role-editor">
-      <EventBulkRoleAssignment {...props} suggestedContactId={suggestion?.index === roleIndex && suggestion?.snapshot === position ? suggestion?.contactId : undefined} key={`${roleIndex}:${assignmentMode}:${assignmentSnapshot?.contactId ?? assignmentSnapshot?.guestAssigneeName ?? ""}`} canDelegate={!canManage && Boolean(event.canFillEventRoles)} qualifications={canManage ? props.qualifications : delegateQualifications} staffingGroups={canManage ? props.staffingGroups : []} categoryFilter="" directRoleIndex={roleIndex} replacement={assignmentMode === "replace"} expectedContactId={assignmentSnapshot?.contactId} expectedGuestAssigneeName={assignmentSnapshot?.guestAssigneeName} expectedStaffingRoleId={assignmentSnapshot?.staffingRoleId} expectedPositionName={assignmentSnapshot?.positionName}
+      <EventBulkRoleAssignment {...props} suggestedContactId={suggestion?.index === roleIndex && suggestion?.snapshot === position ? suggestion?.contactId : undefined} key={`${roleIndex}:${assignmentMode}:${assignmentSnapshot?.contactId ?? assignmentSnapshot?.guestAssigneeName ?? ""}`} canDelegate={!canManage && Boolean(event.canFillEventRoles)} qualifications={canManage ? props.qualifications : delegateQualifications} staffingGroups={canManage ? props.staffingGroups : []} categoryFilter="" directRoleIndex={roleIndex} replacement={assignmentMode === "replace"} expectedContactId={assignmentSnapshot?.contactId} expectedGuestAssigneeName={assignmentSnapshot?.guestAssigneeName} expectedStaffingRoleId={assignmentSnapshot?.staffingRoleId} expectedPositionName={assignmentSnapshot?.positionName} expectedRosterRevision={assignmentSnapshot?.revision}
         onAssigned={(result) => { setRoleIndex(undefined); onAssigned(result); }} />
           <button className="button button-secondary" type="button" onClick={e => {
             setRoleIndex(undefined);

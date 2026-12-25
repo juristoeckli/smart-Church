@@ -20,9 +20,14 @@ let savedNote;
 let memberResponse;
 const local = { ...event, id: "local", importedFrom: undefined, rosterRevision: "123.456",
   positions: [{ name: "Audio", category: "Tech" }, { name: "Audio", category: "Band" }] };
+let attemptedAssignment;
 let saved = { ...event, positions: [] };
 window.fetch = async (url, options) => {
   if ((options?.method ?? "GET") !== "GET") {
+    if (url === "/api/events/local/positions/bulk-assign") {
+      attemptedAssignment = JSON.parse(options.body);
+      return Response.json({ error: "The event changed. Refresh the event and review the assignment again." }, { status: 409 });
+    }
     if (url === "/api/events/local/positions/1/note" && options.method === "PUT" &&
         options.headers["x-csrf-token"] === "test" && options.headers["x-department-id"] === "site") {
       const body = JSON.parse(options.body);
@@ -369,6 +374,13 @@ async function check() {
     const row = document.getElementById("event-role-row-" + index);
     if (!row.contains(cancel) || !row.querySelector('button[aria-expanded=true]'))
       throw Error("Wrong editor for " + status);
+    if (index === 6) {
+      button("Clear volunteer from this role").click();
+      await waitFor(() => row.innerText.includes("The event changed."));
+      if (!attemptedAssignment?.rosterRevision || attemptedAssignment.rosterRevision !== local.rosterRevision ||
+          attemptedAssignment.assignments[0].positionIndex !== index || attemptedAssignment.assignments[0].expectedContactId !== "pat")
+        throw Error("Lost the reviewed Piano assignment");
+    }
     cancel.click();
     await tick();
     if (document.activeElement !== trigger || writes !== priorWrites) throw Error("Cancel lost follow-up focus or wrote data");

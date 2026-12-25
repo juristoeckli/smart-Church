@@ -4237,7 +4237,7 @@ app.get<{ Querystring: { eventId?: string; openDuties?: boolean } }>("/api/event
       : visibleEvent.timePlan;
     const viewerAgendaContactId = currentContactId && linkedContact.rows[0]?.active_contact &&
       visiblePlan?.some(item => item.responsibleContactIds?.includes(currentContactId)) ? currentContactId : undefined;
-    return { ...visibleEvent, ...(canManageRegistrations ? { rosterRevision: row.roster_revision } : {}), ...(canViewAttachments ? { canViewAttachments: true } : {}),
+    return { ...visibleEvent, ...(canManageRegistrations || canFillEventRoles ? { rosterRevision: row.roster_revision } : {}), ...(canViewAttachments ? { canViewAttachments: true } : {}),
       ...(row.churchtools_attachment_source ? { churchToolsAttachmentSource: true } : {}),
       ...(churchToolsSavedFiles.has(event.id) ? { churchToolsSavedAttachmentSource: true } : {}),
       ...(canFillEventRoles ? { canFillEventRoles: true } : {}),
@@ -5081,6 +5081,7 @@ app.post<{ Params: { id: string }; Body: StaffingBulkAssignment }>("/api/events/
         contactId: { type: ["string", "null"], format: "uuid" },
         guestAssigneeName: {},
         confirm: { type: "boolean" },
+        rosterRevision: { type: "string", minLength: 1, maxLength: 64 },
         lineupCategory: { type: "string", minLength: 1, maxLength: 80 },
         assignments: { type: "array", minItems: 1, maxItems: 100, items: { type: "object", additionalProperties: false, required: ["positionIndex", "positionName"], properties: {
           positionIndex: { type: "integer", minimum: 0, maximum: 100 }, positionName: { type: "string", minLength: 1, maxLength: 80 },
@@ -5140,7 +5141,7 @@ app.post<{ Params: { id: string }; Body: StaffingBulkAssignment }>("/api/events/
       return reply.code(423).send({ error: "This location is read-only." });
     }
     const current = await client.query<ServiceEventRow>(
-      `SELECT id,title,kind,event_date::text,is_all_day,to_char(start_time,'HH24:MI') AS start_time,
+      `SELECT extract(epoch FROM updated_at)::text AS roster_revision,id,title,kind,event_date::text,is_all_day,to_char(start_time,'HH24:MI') AS start_time,
               CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time,'HH24:MI') END AS end_time,
               location,description,description_markdown,room,asset_ids,positions,time_plan,attendance_adults,attendance_children,
               attendance_recorded_at,recurrence_id,source_system,registration_enabled,registration_capacity,registration_waitlist_mode,
@@ -5161,6 +5162,10 @@ app.post<{ Params: { id: string }; Body: StaffingBulkAssignment }>("/api/events/
       || lineup || revised.length || row.source_system === "churchtools" || row.source_system === "elvanto")) {
       await client.query("ROLLBACK");
       return reply.code(403).send({ error: "Imported service assignments are read-only." });
+    }
+    if (request.body.rosterRevision !== undefined && request.body.rosterRevision !== row.roster_revision) {
+      await client.query("ROLLBACK");
+      return reply.code(409).send({ error: "The event changed. Refresh the event and review the assignment again." });
     }
     const selectedVolunteers = lineup?.contactIds ?? (contactId ? [contactId] : []);
     if (selectedVolunteers.length) {
