@@ -310,12 +310,17 @@ export function teamAwaitingConfirmation(event: ServiceEvent, team: typeof servi
   return pending;
 }
 
-export function churchToolsTeamReasons(event: ServiceEvent, team: typeof serviceTeamChecks[number],
+export type ReviewTeam = typeof serviceTeamChecks[number] | "missingPastor" | "missingPreacher";
+
+export function churchToolsTeamReasons(event: ServiceEvent, team: ReviewTeam,
   directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean): MissingTeamReason[] {
   if (!matchesChurchToolsRoster(event, team, directory, isPastor)) return [];
   const reasons = new Set<MissingTeamReason>();
   for (const slot of event.positions ?? []) {
-    if (team === "missingPreaching" ? !(isPastor(slot.name) || isPreachingRole(slot.name)) : !missingTeams[team](slot.name)) continue;
+    const matches = team === "missingPastor" ? isPastor(slot.name)
+      : team === "missingPreacher" ? isPreachingRole(slot.name)
+      : team === "missingPreaching" ? isPastor(slot.name) || isPreachingRole(slot.name) : missingTeams[team](slot.name);
+    if (!matches) continue;
     const label = staffingLabel(slot);
     if (label === "Name hidden in ChurchTools") reasons.add("hidden");
     else if ((slot.responseStatus ?? slot.sourceResponseStatus) === "declined") reasons.add("declined");

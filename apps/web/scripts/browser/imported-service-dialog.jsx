@@ -235,6 +235,19 @@ async function check() {
   let csv = "";
   URL.createObjectURL = blob => { csv = blob.content; return "blob:mock"; };
   HTMLAnchorElement.prototype.click = () => {};
+  filter.value = "missingPreacher";
+  filter.dispatchEvent(new Event("change", { bubbles:true }));
+  await tick();
+  const preacherReview = document.querySelector(".service-team-review");
+  preacherReview.open = true;
+  const reasonFilter = preacherReview.querySelector("select");
+  reasonFilter.value = "declined";
+  reasonFilter.dispatchEvent(new Event("change", { bubbles:true }));
+  await tick();
+  preacherReview.querySelector("button").click();
+  if (preacherReview.querySelectorAll("li").length !== 1 || preacherReview.querySelector("fieldset") ||
+      !csv.includes('"Missing preacher","Preacher"') || csv.includes("Empty roster") || csv.includes("Example"))
+    throw Error("Incorrect preacher-only reason export " + csv);
   filter.value = "pendingTeam";
   filter.dispatchEvent(new Event("change", { bubbles:true }));
   await tick();

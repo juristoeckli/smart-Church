@@ -3310,8 +3310,9 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                       staffing: isChurchToolsRosterFilter(staffingFilter) && !allowRosterReview ? "all" : staffingFilter, showHidden: showHiddenStaffingColumns }} />}
               </div>
             </details>
-            {reviewRoster && (staffingFilter === "missingAnyTeam" || staffingFilter === "pendingTeam") && visibleRosterIds.length > 0 &&
-              <ServiceTeamReview key={staffingFilter} pending={staffingFilter === "pendingTeam"} events={scheduleView === "month" ? calendarEvents : dutyRosterEvents}
+            {reviewRoster && staffingFilter !== "emptyChurchTools" && visibleRosterIds.length > 0 &&
+              <ServiceTeamReview key={staffingFilter} pending={staffingFilter === "pendingTeam"}
+                focus={staffingFilter === "pendingTeam" || staffingFilter === "missingAnyTeam" ? undefined : staffingFilter} events={scheduleView === "month" ? calendarEvents : dutyRosterEvents}
                 directory={staffNames} openEvent={openScheduleEvent} marked={staffingComparison.marked}
                 mark={ids => changeVisibleMarks(true, ids)} />}
             {comparisonAvailable && <details className="event-schedule-disclosure" open={staffingComparison.marked.size > 0 || undefined}>

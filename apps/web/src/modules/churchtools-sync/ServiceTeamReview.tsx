@@ -3,10 +3,11 @@ import { isPastorServiceRole, type ServiceEvent } from "@smart-church/contracts"
 import { getActiveLanguage } from "../../i18n";
 import { formatUserDate } from "../../date-format";
 import { downloadServiceCsv } from "../../service-exports";
-import { teamAwaitingConfirmation, churchToolsTeamReasons, serviceTeamChecks, type MissingTeamReason } from "../../staffing-directory";
+import { teamAwaitingConfirmation, churchToolsTeamReasons, serviceTeamChecks, type MissingTeamReason, type ReviewTeam } from "../../staffing-directory";
 
-export function ServiceTeamReview({ pending, events, directory, openEvent, marked, mark }: {
+export function ServiceTeamReview({ pending, focus, events, directory, openEvent, marked, mark }: {
   pending: boolean;
+  focus?: ReviewTeam;
   marked: ReadonlySet<string>;
   mark: (ids: string[]) => void;
   events: readonly ServiceEvent[];
@@ -19,7 +20,11 @@ export function ServiceTeamReview({ pending, events, directory, openEvent, marke
     fr: ["Équipes sans affectation visible", "Date", "Heure", "Culte", "Pasteur ou prédicateur", "Son", "Vidéo ou projection", "Musique", "Présidence"],
     it: ["Squadre senza incarichi visibili", "Data", "Ora", "Culto", "Pastore o predicatore", "Audio", "Video o proiezione", "Musica", "Conduzione"]
   }[getActiveLanguage()];
-  const labels = { missingPreaching: pastor, missingAudio: audio, missingVideo: video, missingMusic: music, missingModeration: host };
+  const checks: readonly ReviewTeam[] = focus ? [focus] : serviceTeamChecks;
+  const [pastorOnly, preacherOnly] = {
+    en: ["Pastor", "Preacher"], de: ["Pastor", "Prediger"], fr: ["Pasteur", "Prédicateur"], it: ["Pastore", "Predicatore"]
+  }[getActiveLanguage()];
+  const labels = { missingPastor: pastorOnly, missingPreacher: preacherOnly, missingPreaching: pastor, missingAudio: audio, missingVideo: video, missingMusic: music, missingModeration: host };
   const [why, absent, vacant, declined, hidden, unknown] = {
     en: ["Reason", "No matching role", "Vacant", "Declined", "Name hidden", "Name unavailable"],
     de: ["Grund", "Kein passender Dienst", "Offen", "Abgesagt", "Name verborgen", "Name nicht verfügbar"],
@@ -27,7 +32,7 @@ export function ServiceTeamReview({ pending, events, directory, openEvent, marke
     it: ["Motivo", "Nessun ruolo corrispondente", "Vacante", "Rifiutato", "Nome nascosto", "Nome non disponibile"]
   }[getActiveLanguage()];
   const reasons = { absent, vacant, declined, hidden, unknown };
-  const [teams, setTeams] = useState<(typeof serviceTeamChecks)[number][]>([]);
+  const [teams, setTeams] = useState<ReviewTeam[]>([]);
   const [missingPrompt, resetTeams, noMatches] = {
     en: ["Show services missing every checked team", "Clear team filters", "No services match these team filters."],
     de: ["Gottesdienste anzeigen, bei denen alle ausgewählten Teams fehlen", "Teamfilter zurücksetzen", "Keine Gottesdienste entsprechen diesen Teamfiltern."],
@@ -40,7 +45,7 @@ export function ServiceTeamReview({ pending, events, directory, openEvent, marke
     fr: ["Équipes avec demandes en attente sans confirmation visible", "Exiger une demande en attente pour chaque équipe cochée", "En attente de confirmation"],
     it: ["Squadre con richieste in sospeso senza conferma visibile", "Richiedi una domanda in sospeso per ogni squadra selezionata", "In attesa di conferma"]
   }[getActiveLanguage()];
-  const title = pending ? waiting : missingTitle;
+  const title = pending ? waiting : focus ? missingTitle + " · " + labels[focus] : missingTitle;
   const teamPrompt = pending ? pendingPrompt : missingPrompt;
   const [reason, setReason] = useState<MissingTeamReason | "">("");
   const [all, markMatches, none] = {
@@ -51,8 +56,8 @@ export function ServiceTeamReview({ pending, events, directory, openEvent, marke
   }[getActiveLanguage()];
   const entries = events.map(event => ({
     event, start: event.isAllDay ? "" : event.startTime,
-    missing: serviceTeamChecks.flatMap(team => {
-      if (pending) return teamAwaitingConfirmation(event, team, directory, isPastorServiceRole)
+    missing: checks.flatMap(team => {
+      if (pending && team !== "missingPastor" && team !== "missingPreacher") return teamAwaitingConfirmation(event, team, directory, isPastorServiceRole)
         ? [{ team, issues: [] as MissingTeamReason[], detail: labels[team] + " (" + waitingDetail + ")" }] : [];
       const issues = churchToolsTeamReasons(event, team, directory, isPastorServiceRole);
       return issues.length ? [{ team, issues, detail: labels[team] + " (" + issues.map(key => reasons[key]).join(", ") + ")" }] : [];
@@ -75,7 +80,7 @@ export function ServiceTeamReview({ pending, events, directory, openEvent, marke
           return <option key={key} value={key} disabled={!count}>{reasons[key]} ({count})</option>;
         })}
       </select></label>}
-      <div className="event-tag-filter"><fieldset>
+      {!focus && <div className="event-tag-filter"><fieldset>
         <legend>{teamPrompt}</legend>
         {serviceTeamChecks.map(team => <label key={team}>
           <input type="checkbox" checked={teams.includes(team)}
@@ -83,9 +88,9 @@ export function ServiceTeamReview({ pending, events, directory, openEvent, marke
           {labels[team]}
         </label>)}
         {teams.length > 0 && <button type="button" className="button button-quiet" onClick={() => setTeams([])}>{resetTeams}</button>}
-      </fieldset></div>
+      </fieldset></div>}
       {!rows.length && <p role="status">{teams.length ? noMatches : none}</p>}
-      <p>{serviceTeamChecks.map(team => {
+      <p>{checks.map(team => {
         const count = rows.filter(row => row.missing.some(item => item.team === team)).length;
         return count ? labels[team] + " (" + count + ")" : "";
       }).filter(Boolean).join(" · ")}</p>
