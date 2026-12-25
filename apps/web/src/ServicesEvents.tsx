@@ -3313,7 +3313,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             {reviewRoster && staffingFilter !== "emptyChurchTools" && visibleRosterIds.length > 0 &&
               <ServiceTeamReview key={staffingFilter} pending={staffingFilter === "pendingTeam"}
                 focus={staffingFilter === "pendingTeam" || staffingFilter === "missingAnyTeam" ? undefined : staffingFilter} events={scheduleView === "month" ? calendarEvents : dutyRosterEvents}
-                directory={staffNames} openEvent={openScheduleEvent} marked={staffingComparison.marked}
+                directory={staffNames} openEvent={openScheduleEvent} openSlot={openRosterSlot} marked={staffingComparison.marked}
                 mark={ids => changeVisibleMarks(true, ids)} />}
             {comparisonAvailable && <details className="event-schedule-disclosure" open={staffingComparison.marked.size > 0 || undefined}>
               <summary><ClipboardList size={16} /><span>{scheduleUi.tools}</span>{staffingComparison.marked.size > 0 && <small>{staffingComparison.marked.size}</small>}<ChevronDown size={15} /></summary>

@@ -297,37 +297,41 @@ export type MissingTeamReason = "absent" | "vacant" | "declined" | "hidden" | "u
 
 export function teamAwaitingConfirmation(event: ServiceEvent, team: typeof serviceTeamChecks[number],
   directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean) {
-  if (event.cancelledAt || event.kind !== "service" || !(event.importedFrom === "churchtools" || event.churchToolsAttachmentSource)) return false;
-  let pending = false;
-  for (const slot of event.positions ?? []) {
+  return pendingTeamPositions(event, team, directory, isPastor).length > 0;
+}
+
+export function pendingTeamPositions(event: ServiceEvent, team: typeof serviceTeamChecks[number],
+  directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean) {
+  if (event.cancelledAt || event.kind !== "service" || !(event.importedFrom === "churchtools" || event.churchToolsAttachmentSource)) return [];
+  const pending: number[] = [];
+  for (const [index, slot] of (event.positions ?? []).entries()) {
     if (team === "missingPreaching" ? !(isPastor(slot.name) || isPreachingRole(slot.name)) : !missingTeams[team](slot.name)) continue;
     const status = slot.responseStatus ?? slot.sourceResponseStatus;
     const label = staffingLabel(slot) || (slot.contactId && directory.get(slot.contactId)?.trim());
     if (!label || isStaffingPlaceholder(label)) continue;
-    if (status === "accepted") return false;
-    if (status === "pending") pending = true;
+    if (status === "accepted") return [];
+    if (status === "pending") pending.push(index);
   }
   return pending;
 }
 
 export type ReviewTeam = typeof serviceTeamChecks[number] | "missingPastor" | "missingPreacher";
 
-export function churchToolsTeamReasons(event: ServiceEvent, team: ReviewTeam,
-  directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean): MissingTeamReason[] {
+export function churchToolsTeamIssues(event: ServiceEvent, team: ReviewTeam,
+  directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean): { index?: number; reason: MissingTeamReason }[] {
   if (!matchesChurchToolsRoster(event, team, directory, isPastor)) return [];
-  const reasons = new Set<MissingTeamReason>();
-  for (const slot of event.positions ?? []) {
+  const issues: {index: number; reason: MissingTeamReason}[] = [];
+  for (const [index, slot] of (event.positions ?? []).entries()) {
     const matches = team === "missingPastor" ? isPastor(slot.name)
       : team === "missingPreacher" ? isPreachingRole(slot.name)
       : team === "missingPreaching" ? isPastor(slot.name) || isPreachingRole(slot.name) : missingTeams[team](slot.name);
     if (!matches) continue;
     const label = staffingLabel(slot);
-    if (label === "Name hidden in ChurchTools") reasons.add("hidden");
-    else if ((slot.responseStatus ?? slot.sourceResponseStatus) === "declined") reasons.add("declined");
-    else if (isStaffingPlaceholder(label) || slot.contactId) reasons.add("unknown");
-    else reasons.add("vacant");
+    issues.push({ index, reason: label === "Name hidden in ChurchTools" ? "hidden"
+      : (slot.responseStatus ?? slot.sourceResponseStatus) === "declined" ? "declined"
+      : isStaffingPlaceholder(label) || slot.contactId ? "unknown" : "vacant" });
   }
-  return reasons.size ? [...reasons] : ["absent"];
+  return issues.length ? issues : [{ reason: "absent" }];
 }
 
 export function matchesChurchToolsRoster(event: ServiceEvent, filter: ChurchToolsRosterFilter,

@@ -20,7 +20,7 @@ With staff email access, check the pending local positions you want to follow up
 
 ## Find missing teams in imported services
 
-Use the separate ChurchTools filters for services without a visible pastor or without a visible preacher to check each duty independently. The combined filter finds services where neither is visible. Open the review for an individual team to narrow the results by reason, mark matching services or export the filtered review without volunteer names. Numbered preaching roles and bilingual titles such as **Predigt / Sermon #2** count. Hidden and declined assignments do not count.
+Use the separate ChurchTools filters for services without a visible pastor or without a visible preacher to check each duty independently. The combined filter finds services where neither is visible. Open the review for an individual team to narrow the results by reason, mark matching services or export the filtered review without volunteer names. Select a numbered role in the review to open that duty. A reason filter limits these shortcuts to the matching positions. Services with no matching position still open from the event title. Numbered preaching roles and bilingual titles such as **Predigt / Sermon #2** count. Hidden and declined assignments do not count.
 
 The event list uses ChurchTools replies when a local response is unavailable. Declined duties remain in the total but do not count as assigned.
 

@@ -3,9 +3,9 @@ import { isPastorServiceRole, type ServiceEvent } from "@smart-church/contracts"
 import { getActiveLanguage } from "../../i18n";
 import { formatUserDate } from "../../date-format";
 import { downloadServiceCsv } from "../../service-exports";
-import { teamAwaitingConfirmation, churchToolsTeamReasons, serviceTeamChecks, type MissingTeamReason, type ReviewTeam } from "../../staffing-directory";
+import { pendingTeamPositions, churchToolsTeamIssues, serviceTeamChecks, type MissingTeamReason, type ReviewTeam } from "../../staffing-directory";
 
-export function ServiceTeamReview({ pending, focus, events, directory, openEvent, marked, mark }: {
+export function ServiceTeamReview({ pending, focus, events, directory, openEvent, openSlot, marked, mark }: {
   pending: boolean;
   focus?: ReviewTeam;
   marked: ReadonlySet<string>;
@@ -13,6 +13,7 @@ export function ServiceTeamReview({ pending, focus, events, directory, openEvent
   events: readonly ServiceEvent[];
   directory: ReadonlyMap<string, string>;
   openEvent: (event: ServiceEvent) => void;
+  openSlot: (event: ServiceEvent, index: number) => void;
 }) {
   const [missingTitle, date, time, service, pastor, audio, video, music, host] = {
     en: ["Teams without visible assignments", "Date", "Time", "Service", "Pastor or preacher", "Audio", "Video or projection", "Music", "Host"],
@@ -57,10 +58,12 @@ export function ServiceTeamReview({ pending, focus, events, directory, openEvent
   const entries = events.map(event => ({
     event, start: event.isAllDay ? "" : event.startTime,
     missing: checks.flatMap(team => {
-      if (pending && team !== "missingPastor" && team !== "missingPreacher") return teamAwaitingConfirmation(event, team, directory, isPastorServiceRole)
-        ? [{ team, issues: [] as MissingTeamReason[], detail: labels[team] + " (" + waitingDetail + ")" }] : [];
-      const issues = churchToolsTeamReasons(event, team, directory, isPastorServiceRole);
-      return issues.length ? [{ team, issues, detail: labels[team] + " (" + issues.map(key => reasons[key]).join(", ") + ")" }] : [];
+      const slots: { index?: number; reason?: MissingTeamReason }[] = pending && team !== "missingPastor" && team !== "missingPreacher"
+        ? pendingTeamPositions(event, team, directory, isPastorServiceRole).map(index => ({ index }))
+        : churchToolsTeamIssues(event, team, directory, isPastorServiceRole);
+      const issues = [...new Set(slots.flatMap(slot => slot.reason ? [slot.reason] : []))];
+      const detail = labels[team] + " (" + (pending ? waitingDetail : issues.map(key => reasons[key]).join(", ")) + ")";
+      return slots.length ? [{ team, issues, detail, slots }] : [];
     })
   })).filter(row => row.missing.length);
   if (!entries.length) return null;
@@ -105,6 +108,14 @@ export function ServiceTeamReview({ pending, focus, events, directory, openEvent
           {[formatUserDate(event.eventDate), start, event.title].filter(Boolean).join(" · ")}
         </button>
         <span>{missing.map(item => item.detail).join(" · ")}</span>
+        {[...new Set(missing.flatMap(item => item.slots.flatMap(slot =>
+          slot.index !== undefined && (!reason || reason === slot.reason) ? [slot.index] : [])))].map(index => {
+          const slot = event.positions?.[index];
+          return slot && <button className="button button-quiet team-review-position" type="button" key={index}
+            data-no-translate onClick={() => openSlot(event, index)}>
+            {[slot.category, slot.name, "#" + (index + 1)].filter(Boolean).join(" · ")}
+          </button>;
+        })}
       </li>)}</ul>
     </div>
   </details>;

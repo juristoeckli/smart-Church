@@ -248,11 +248,19 @@ async function check() {
   if (preacherReview.querySelectorAll("li").length !== 1 || preacherReview.querySelector("fieldset") ||
       !csv.includes('"Missing preacher","Preacher"') || csv.includes("Empty roster") || csv.includes("Example"))
     throw Error("Incorrect preacher-only reason export " + csv);
+  const declinedLinks = preacherReview.querySelectorAll(".team-review-position");
+  if (declinedLinks.length !== 1 || !declinedLinks[0].innerText.includes("#6")) throw Error("Wrong declined role link");
+  declinedLinks[0].click();
+  await waitFor(() => document.activeElement.id === "event-role-row-5");
+  escape();
+  await tick();
   filter.value = "pendingTeam";
   filter.dispatchEvent(new Event("change", { bubbles:true }));
   await tick();
   const pendingSummary = document.querySelector(".service-team-review");
   pendingSummary.open = true;
+  if (pendingSummary.querySelectorAll(".team-review-position").length !== 2 ||
+      pendingSummary.querySelector(".team-review-position").innerText.includes("Example")) throw Error("Pending role shortcuts");
   pendingSummary.querySelector("button").click();
   if (pendingSummary.querySelectorAll("li").length !== 1 || !csv.includes("Covered roster") ||
       !csv.includes("Pastor or preacher, Audio") || csv.includes("Example") || csv.includes("Music") ||
