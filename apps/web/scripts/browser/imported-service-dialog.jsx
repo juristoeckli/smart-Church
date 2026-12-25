@@ -204,6 +204,12 @@ async function check() {
   if (jump.isConnected || writes !== 1) throw Error("Dialog remained open or inspection wrote data");
   (await waitFor(() => [...document.querySelectorAll("button")].find(el => el.textContent === "List"))).click();
   const filter = await waitFor(() => document.querySelector('option[value="missingAudio"]')?.parentElement);
+  for (const [role, total] of [["missingPastor", 3], ["missingPreacher", 2], ["missingPreaching", 2]]) {
+    filter.value = role;
+    filter.dispatchEvent(new Event("change", { bubbles: true }));
+    await tick();
+    if (!button("Mark visible events (" + total + ")")) throw Error("Incorrect " + role + " count");
+  }
   for (const team of ["Audio","Video","Music","Moderation"]) {
     filter.value = "missing" + team;
     filter.dispatchEvent(new Event("change", { bubbles: true }));

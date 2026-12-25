@@ -1876,6 +1876,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     it: "Culti ChurchTools senza pastore o predicatore visibile",
   }[getActiveLanguage()];
   const missingTeamLabels = {
+    missingPastor: { en: "ChurchTools services without a visible pastor", de: "ChurchTools-Gottesdienste ohne sichtbaren Pastor", fr: "Cultes ChurchTools sans pasteur visible", it: "Culti ChurchTools senza pastore visibile" },
+    missingPreacher: { en: "ChurchTools services without a visible preacher", de: "ChurchTools-Gottesdienste ohne sichtbaren Prediger", fr: "Cultes ChurchTools sans prédicateur visible", it: "Culti ChurchTools senza predicatore visibile" },
     pendingTeam: { en: "ChurchTools teams awaiting confirmation", de: "ChurchTools-Teams ohne Zusage mit offenen Anfragen", fr: "Équipes ChurchTools en attente de confirmation", it: "Squadre ChurchTools in attesa di conferma" },
     missingAnyTeam: { en: "ChurchTools services missing any team", de: "ChurchTools-Gottesdienste mit fehlenden Teams", fr: "Cultes ChurchTools avec équipes manquantes", it: "Culti ChurchTools con squadre mancanti" },
     missingAudio: { en: "ChurchTools services without visible audio staff", de: "ChurchTools-Gottesdienste ohne sichtbaren Tondienst", fr: "Cultes ChurchTools sans équipe son visible", it: "Culti ChurchTools senza tecnici audio visibili" },

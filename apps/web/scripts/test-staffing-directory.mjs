@@ -229,6 +229,19 @@ for (const [filter, name] of [["missingAudio","Ton / Bild"], ["missingVideo","To
   assert.ok(!missing([], {importedFrom:undefined}));
 }
 assert.ok(!isChurchToolsRosterFilter("constructor"));
+for (const [filter, role, other] of [["missingPastor","Pfarrer","Predigt"], ["missingPreacher","Prediger/in | Preacher #2","Pastor"]]) {
+  const missing = (positions, extra = {}) => matchesChurchToolsRoster(
+    {kind:"service", importedFrom:"churchtools", positions, ...extra}, filter, new Map([["p","Person"]]), isPastorServiceRole);
+  assert.ok(isChurchToolsRosterFilter(filter));
+  assert.ok(!missing([{name:role,contactId:"p"}]));
+  assert.ok(missing([{name:other,contactId:"p"}]));
+  assert.ok(missing([{name:role,contactId:"p",sourceResponseStatus:"declined"}]));
+  assert.ok(missing([{name:role,contactId:"p",sourceAssigneeName:"Name hidden in ChurchTools"}]));
+  assert.ok(missing([{name:"Predigt / Audio",contactId:"p"}]));
+  assert.ok(!missing([], {cancelledAt:"2026-11-01"}));
+  assert.ok(!missing([], {importedFrom:undefined}));
+  assert.equal(missing([], {pastorNames:["Leader"]}), filter === "missingPreacher");
+}
 const missingLead = (positions, extra = {}) => missingChurchToolsPreaching(
   { kind:"service", importedFrom:"churchtools", positions, ...extra }, new Map([["p", "Pastor"]]), isPastorServiceRole);
 assert.ok(missingLead([{name:"Audio", sourceAssigneeName:"Alex"}]));

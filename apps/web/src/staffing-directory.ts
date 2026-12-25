@@ -104,7 +104,14 @@ export const serviceRoleFamilies = {
 };
 
 export function isPreachingRole(name: string) {
-  return /^(?:predigt|(?:gast[ -]?)?prediger(?:[/:*]?in|\(in\))?|(?:guest )?preacher|sermon|prédication|prédicateur|prédicatrice|predicazione|predicatore|predicatrice)$/iu.test(name.trim().normalize("NFC"));
+  const role = name.normalize("NFC").trim().replace(/\s+/gu, " ").replace(/ (?:#?[1-9]\d?|\([1-9]\d?\))$/u, "");
+  const title = /^(?:predigt|(?:gast[ -]?)?prediger(?:[/:*]?in|\(in\))?|(?:guest )?preacher|sermon|prédication|prédicateur|prédicatrice|predicazione|predicatore|predicatrice)$/iu;
+  if (title.test(role)) return true;
+  if (role.split(/[\/|]/u, 5).length === 5) return false;
+  for (const separator of role.matchAll(/[\/|]/gu)) {
+    if (title.test(role.slice(0, separator.index).trim()) && title.test(role.slice(separator.index + 1).trim())) return true;
+  }
+  return false;
 }
 
 export function eventPreachers(event: ServiceEvent, directory: ReadonlyMap<string, string>) {
@@ -280,10 +287,10 @@ const missingTeams = {
   missingModeration: serviceRoleFamilies.Moderation,
 };
 export const serviceTeamChecks = ["missingPreaching", "missingAudio", "missingVideo", "missingMusic", "missingModeration"] as const;
-export type ChurchToolsRosterFilter = "emptyChurchTools" | "pendingTeam" | "missingAnyTeam" | typeof serviceTeamChecks[number];
+export type ChurchToolsRosterFilter = "missingPastor" | "missingPreacher" | "emptyChurchTools" | "pendingTeam" | "missingAnyTeam" | typeof serviceTeamChecks[number];
 
 export function isChurchToolsRosterFilter(value: string): value is ChurchToolsRosterFilter {
-  return value === "pendingTeam" || value === "emptyChurchTools" || value === "missingAnyTeam" || value === "missingPreaching" || Object.hasOwn(missingTeams, value);
+  return value === "missingPastor" || value === "missingPreacher" || value === "pendingTeam" || value === "emptyChurchTools" || value === "missingAnyTeam" || value === "missingPreaching" || Object.hasOwn(missingTeams, value);
 }
 
 export type MissingTeamReason = "absent" | "vacant" | "declined" | "hidden" | "unknown";
@@ -325,6 +332,8 @@ export function matchesChurchToolsRoster(event: ServiceEvent, filter: ChurchTool
   if (filter === "emptyChurchTools") return hasEmptyChurchToolsRoster(event);
   if (filter === "missingPreaching") return missingChurchToolsPreaching(event, directory, isPastor);
   if (event.cancelledAt || event.kind !== "service" || !(event.importedFrom === "churchtools" || event.churchToolsAttachmentSource)) return false;
+  if (filter === "missingPastor") return !withVisiblePastors(event, directory, isPastor).pastorNames?.length;
+  if (filter === "missingPreacher") return !eventPreachers(event, directory).length;
   return !event.positions?.some(slot => {
     if (!missingTeams[filter](slot.name) || (slot.responseStatus ?? slot.sourceResponseStatus) === "declined") return false;
     const label = staffingLabel(slot);
