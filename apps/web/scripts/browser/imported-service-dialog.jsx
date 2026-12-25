@@ -248,6 +248,9 @@ async function check() {
   if (preacherReview.querySelectorAll("li").length !== 1 || preacherReview.querySelector("fieldset") ||
       !csv.includes('"Missing preacher","Preacher"') || csv.includes("Empty roster") || csv.includes("Example"))
     throw Error("Incorrect preacher-only reason export " + csv);
+  if (!csv.includes("Preacher (Declined)") || !csv.includes("Predigt · #6") ||
+      /Name hidden|Name unavailable|Vacant|#5|#7|#8/.test(csv))
+    throw Error("Unrelated positions or reasons in filtered export " + csv);
   const declinedLinks = preacherReview.querySelectorAll(".team-review-position");
   if (declinedLinks.length !== 1 || !declinedLinks[0].innerText.includes("#6")) throw Error("Wrong declined role link");
   declinedLinks[0].click();
@@ -264,7 +267,7 @@ async function check() {
   pendingSummary.querySelector("button").click();
   if (pendingSummary.querySelectorAll("li").length !== 1 || !csv.includes("Covered roster") ||
       !csv.includes("Pastor or preacher, Audio") || csv.includes("Example") || csv.includes("Music") ||
-      !csv.includes("Awaiting confirmation")) throw Error("Wrong pending team review " + csv);
+      !csv.includes("Predigt · #1") || !csv.includes("Audio · #2") || !csv.includes("Awaiting confirmation")) throw Error("Wrong pending team review " + csv);
   filter.value = "missingAnyTeam";
   filter.dispatchEvent(new Event("change", { bubbles: true }));
   await tick();

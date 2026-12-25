@@ -62,7 +62,7 @@ export function ServiceTeamReview({ pending, focus, events, directory, openEvent
         ? pendingTeamPositions(event, team, directory, isPastorServiceRole).map(index => ({ index }))
         : churchToolsTeamIssues(event, team, directory, isPastorServiceRole);
       const issues = [...new Set(slots.flatMap(slot => slot.reason ? [slot.reason] : []))];
-      const detail = labels[team] + " (" + (pending ? waitingDetail : issues.map(key => reasons[key]).join(", ")) + ")";
+      const detail = labels[team] + " (" + (pending ? waitingDetail : reason ? reasons[reason] : issues.map(key => reasons[key]).join(", ")) + ")";
       return slots.length ? [{ team, issues, detail, slots }] : [];
     })
   })).filter(row => row.missing.length);
@@ -72,6 +72,15 @@ export function ServiceTeamReview({ pending, focus, events, directory, openEvent
   }
   const minimum = Math.max(1, teams.length);
   const rows = entries.map(row => ({ ...row, missing: matches(row, reason) })).filter(row => row.missing.length >= minimum);
+  const positionColumn = { en: "Matching positions", de: "Passende Dienste", fr: "Postes correspondants", it: "Incarichi corrispondenti" }[getActiveLanguage()];
+  function positionLinks(event: ServiceEvent, missing: typeof entries[number]["missing"]) {
+    const indexes = new Set(missing.flatMap(item => item.slots.flatMap(slot =>
+      slot.index !== undefined && (!reason || reason === slot.reason) ? [slot.index] : [])));
+    return [...indexes].map(index => {
+      const slot = event.positions![index];
+      return { index, label: [slot.category, slot.name, "#" + (index + 1)].filter(Boolean).join(" · ") };
+    });
+  }
   const unmarked = rows.map(row => row.event.id).filter(id => !marked.has(id));
   return <details className="event-schedule-disclosure service-team-review">
     <summary>{title} ({rows.length})</summary>
@@ -98,8 +107,9 @@ export function ServiceTeamReview({ pending, focus, events, directory, openEvent
         return count ? labels[team] + " (" + count + ")" : "";
       }).filter(Boolean).join(" · ")}</p>
       <button type="button" className="button button-secondary" disabled={!rows.length} onClick={() => downloadServiceCsv(pending ? "service-team-pending.csv" : "service-team-review.csv", [
-        [date, time, service, title, why], ...rows.map(({ event, start, missing }) =>
-          [event.eventDate, start, event.title, missing.map(item => labels[item.team]).join(", "), missing.map(item => item.detail).join(" · ")])
+        [date, time, service, title, why, positionColumn], ...rows.map(({ event, start, missing }) =>
+          [event.eventDate, start, event.title, missing.map(item => labels[item.team]).join(", "), missing.map(item => item.detail).join(" · "),
+            positionLinks(event, missing).map(link => link.label).join(" / ")])
       ])}>{title} (CSV)</button>
       <button type="button" className="button button-secondary" disabled={!unmarked.length}
         onClick={() => mark(unmarked)}>{markMatches} ({unmarked.length})</button>
@@ -108,14 +118,9 @@ export function ServiceTeamReview({ pending, focus, events, directory, openEvent
           {[formatUserDate(event.eventDate), start, event.title].filter(Boolean).join(" · ")}
         </button>
         <span>{missing.map(item => item.detail).join(" · ")}</span>
-        {[...new Set(missing.flatMap(item => item.slots.flatMap(slot =>
-          slot.index !== undefined && (!reason || reason === slot.reason) ? [slot.index] : [])))].map(index => {
-          const slot = event.positions?.[index];
-          return slot && <button className="button button-quiet team-review-position" type="button" key={index}
-            data-no-translate onClick={() => openSlot(event, index)}>
-            {[slot.category, slot.name, "#" + (index + 1)].filter(Boolean).join(" · ")}
-          </button>;
-        })}
+        {positionLinks(event, missing).map(({ index, label }) =>
+          <button className="button button-quiet team-review-position" type="button" key={index}
+            data-no-translate onClick={() => openSlot(event, index)}>{label}</button>)}
       </li>)}</ul>
     </div>
   </details>;
