@@ -20,8 +20,10 @@ let savedNote;
 let memberResponse;
 const local = { ...event, id: "local", eventDate: "2099-11-27", importedFrom: undefined, rosterRevision: "123.456",
   positions: [{ name: "Audio", category: "Tech" }, { name: "Audio", category: "Band" },
-    { name: "Video", category: " tech " }, { name: "Mix", category: "Tech", qualificationIds: ["sound"] },
+    { name: "Video", category: " tech ", staffingRoleId:"video", onlyAssignFromGroups:true }, { name: "Mix", category: "Tech", qualificationIds: ["sound"] },
+    { name: "Lighting", category: "Tech", staffingRoleId:"lighting", onlyAssignFromGroups:true },
     { name: "Imported", category: "Tech", churchToolsManaged: true }] };
+let membershipChecks = 0;
 let attemptedAssignment;
 let saved = { ...event, positions: [] };
 window.fetch = async (url, options) => {
@@ -77,6 +79,12 @@ window.fetch = async (url, options) => {
     sourcePositions: 5, savedPositions: saved.positions.length, proposedPositions: 5, revision: "a".repeat(64),
     imported: 0, filled: 0, contactsLinked: 0, responsesUpdated: 0, redacted: 0, reviewRequired: 0
   });
+  if (url.includes("/staffing-role-candidates?")) {
+    const query = new URL(url, location.href).searchParams;
+    if (query.get("eventId") !== "local" || query.get("roleIds") !== "lighting,video") return Response.json({}, {status:403});
+    if (++membershipChecks === 1) return Response.json({}, {status:503});
+    return Response.json({roles:[{roleId:"video", eligibleContactIds:["alex"]}, {roleId:"lighting", eligibleContactIds:[]}]});
+  }
   if (url.endsWith("/staffing-availability/alex")) return Response.json({absent:false,overlap:false});
   if (url.endsWith("/staffing-roles")) return Response.json({ roles: [] });
   if (url.includes("song-categories")) return Response.json({ categories: [] });
@@ -212,7 +220,7 @@ async function check() {
     document.querySelector(".event-row-disclosure .event-bulk-role-assignment"));
   bulk.closest("details").open = true;
   const bulkRoles = bulk.querySelectorAll("fieldset input[type=checkbox]");
-  if (bulkRoles.length !== 4 || !bulkRoles[0].closest("label").textContent.includes("Tech · Audio · #1") ||
+  if (bulkRoles.length !== 5 || !bulkRoles[0].closest("label").textContent.includes("Tech · Audio · #1") ||
       !bulkRoles[1].closest("label").textContent.includes("Band · Audio · #2")) throw Error("Ambiguous bulk role labels");
   bulkRoles[1].click();
   await tick();
@@ -221,10 +229,15 @@ async function check() {
   volunteer.dispatchEvent(new Event("change",{bubbles:true}));
   await waitFor(() => bulk.innerText.includes("Try again"));
   const teamToggle = bulk.querySelector(".bulk-team-toggle");
-  if (!teamToggle.innerText.includes("Tech (0/3)") || !bulkRoles[3].disabled) throw Error("Missing bulk team qualification guard");
+  const retryGroups = await waitFor(() => [...bulk.querySelectorAll("button")].find(el => el.textContent === "Retry"));
+  if (!bulkRoles[2].disabled || !bulkRoles[4].disabled || bulkRoles[0].disabled || !bulkRoles[1].checked)
+    throw Error("Failed group check affected unrelated duties or allowed unchecked membership");
+  retryGroups.click();
+  await waitFor(() => !teamToggle.disabled && !bulkRoles[2].disabled);
+  if (!teamToggle.innerText.includes("Tech (0/4)") || !bulkRoles[3].disabled || !bulkRoles[4].disabled) throw Error("Missing bulk team qualification guard");
   teamToggle.click();
   await tick();
-  if (!bulkRoles[0].checked || !bulkRoles[1].checked || !bulkRoles[2].checked || bulkRoles[3].checked ||
+  if (!bulkRoles[0].checked || !bulkRoles[1].checked || !bulkRoles[2].checked || bulkRoles[3].checked || bulkRoles[4].checked ||
       !teamToggle.innerText.includes("Clear team")) throw Error("Bulk team scope or qualification mismatch");
   teamToggle.click();
   await tick();

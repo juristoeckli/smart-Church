@@ -911,8 +911,19 @@ function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, roste
       && (directRoleIndex === undefined || positionIndex === directRoleIndex));
   const selectedIndices = directRoleIndex === undefined
     ? bulkSelectedIndices.filter(index => unfilled.some(slot => slot.positionIndex === index)) : [directRoleIndex];
-  const qualifiedFor = (position: ServicePosition) => !contactId ||
-    hasQualifications(contactId, position.qualificationIds ?? [], qualifications, event.eventDate);
+  const targetPosition = directRoleIndex === undefined ? undefined : event.positions?.[directRoleIndex];
+  const isReplacement = replacement;
+  const selectedPositions = isReplacement && targetPosition ? [targetPosition]
+    : unfilled.filter(({ positionIndex }) => selectedIndices.includes(positionIndex)).map(({ position }) => position);
+  const requiredGroups = restrictedStaffingRoleIds(selectedPositions, staffingRoles);
+  const checkedGroups = contactId && directRoleIndex === undefined
+    ? restrictedStaffingRoleIds(unfilled.map(slot => slot.position), staffingRoles)
+    : requiredGroups;
+  const groupCandidates = useStaffingRoleCandidates(departmentId, checkedGroups, event.id);
+  const qualifiedFor = (position: ServicePosition) => !contactId || (
+    hasQualifications(contactId, position.qualificationIds ?? [], qualifications, event.eventDate) &&
+    groupCandidates.allowed(contactId, restrictedStaffingRoleIds([position], staffingRoles))
+  );
   const teams = new Map<string, { label: string; eligible: number[]; selected: number[]; total: number }>();
   if (directRoleIndex === undefined) for (const { position, positionIndex } of unfilled) {
     const label = position.category?.trim();
@@ -927,12 +938,6 @@ function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, roste
     en: ["Select team", "Clear team"], de: ["Team auswählen", "Teamauswahl aufheben"],
     fr: ["Sélectionner l’équipe", "Désélectionner l’équipe"], it: ["Seleziona squadra", "Deseleziona squadra"]
   }[getActiveLanguage()];
-  const targetPosition = directRoleIndex === undefined ? undefined : event.positions?.[directRoleIndex];
-  const isReplacement = replacement;
-  const selectedPositions = isReplacement && targetPosition ? [targetPosition]
-    : unfilled.filter(({ positionIndex }) => selectedIndices.includes(positionIndex)).map(({ position }) => position);
-  const requiredGroups = restrictedStaffingRoleIds(selectedPositions, staffingRoles);
-  const groupCandidates = useStaffingRoleCandidates(departmentId, requiredGroups, event.id);
   const requiredForSelection = [...new Set(selectedPositions.flatMap((position) => position.qualificationIds ?? []))];
   const suggestedPositions = isReplacement && targetPosition && directRoleIndex !== undefined
     ? [{ index: directRoleIndex, name: targetPosition.name }]
@@ -941,7 +946,7 @@ function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, roste
   const groupFilter = staffingGroups.find((group) => group.id === staffingGroupId);
   const volunteerLabels = useMemo(() => duplicateVolunteerLabels(contacts), [contacts]);
   const eligibleContacts = contacts.filter((person) => !person.archivedAt && (!isReplacement || person.id !== expectedContactId) && (!staffingGroupId || groupFilter?.memberIds.has(person.id))
-    && hasQualifications(person.id, requiredForSelection, qualifications, event.eventDate) && groupCandidates.allowed(person.id));
+    && hasQualifications(person.id, requiredForSelection, qualifications, event.eventDate) && groupCandidates.allowed(person.id, requiredGroups));
   const guest = guestName.trim();
   const canSetGuest = directRoleIndex !== undefined && Boolean(targetPosition && !targetPosition.churchToolsManaged) && !requiredForSelection.length && !requiredGroups.length;
   const guestMutation = Boolean(canSetGuest && guest);
@@ -1059,7 +1064,7 @@ function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, roste
         if (team.total < 2) return null;
         const clear = team.selected.length > 0 && team.eligible.every(index => selectedIndices.includes(index));
         return <button key={key} type="button" className="button button-quiet bulk-team-toggle"
-          disabled={busy || (!clear && !team.eligible.length)}
+          disabled={busy || groupCandidates.loading || (!clear && !team.eligible.length)}
           onClick={() => setSelectedIndices(current => clear
             ? current.filter(index => !team.selected.includes(index))
             : [...new Set([...current, ...team.eligible])])}>

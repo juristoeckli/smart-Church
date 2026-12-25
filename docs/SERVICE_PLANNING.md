@@ -106,7 +106,7 @@ Open **Weekly open-duty email** in Services & Events and select the groups you w
 
 ## Bulk assignment
 
-For teams with several visible vacancies, use **Select team** to add all matching duties. If you already selected a volunteer, duties requiring qualifications they lack are skipped. **Clear team** leaves other teams selected. Group membership rules still apply before submission.
+For teams with several visible vacancies, use **Select team** to add all matching duties. If you already selected a volunteer, duties requiring qualifications or group memberships they lack are skipped. If membership cannot be verified, restricted duties stay unavailable until the check succeeds. **Clear team** leaves other teams selected. Group membership rules still apply before submission.
 
 Bulk choices include the team and original position number to distinguish repeated role names. A refreshed roster resets the choices. If the event changes before submission, review the current roster before trying again.
 
