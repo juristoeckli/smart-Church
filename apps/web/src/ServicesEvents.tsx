@@ -907,7 +907,7 @@ function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, roste
   const [error, setError] = useState("");
   const matchesCategory = (position: ServicePosition) => categoryFilter === "" || (categoryFilter === UNCATEGORIZED_ROLE_FILTER ? !position.category?.trim() : position.category?.trim().toLocaleLowerCase() === categoryFilter.toLocaleLowerCase());
   const unfilled = (event.positions ?? []).map((position, positionIndex) => ({ position, positionIndex }))
-    .filter(({ position, positionIndex }) => !position.contactId && !staffingLabel(position) && matchesCategory(position) && (!matchesDuty || matchesDuty(position))
+    .filter(({ position, positionIndex }) => !position.churchToolsManaged && position.name.trim() && !position.contactId && !staffingLabel(position) && matchesCategory(position) && (!matchesDuty || matchesDuty(position))
       && (directRoleIndex === undefined || positionIndex === directRoleIndex));
   const selectedIndices = directRoleIndex === undefined
     ? bulkSelectedIndices.filter(index => unfilled.some(slot => slot.positionIndex === index)) : [directRoleIndex];
@@ -937,9 +937,9 @@ function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, roste
     (isReplacement ? Boolean(targetPosition?.canEditAssignment && (targetPosition.contactId || targetPosition.guestAssigneeName)) : unfilled.length > 0);
   const availability = useStaffingAvailability(departmentId, event.id, canAssign && canManage ? candidate?.id : undefined);
   const checkingAvailability = availability?.kind === "checking";
+  const [workloadMonth, setWorkloadMonth] = useState("");
   if (!canAssign) return null;
   const unavailableCandidate = contactId && !candidate ? contacts.find((person) => person.id === contactId) : undefined;
-  const [workloadMonth, setWorkloadMonth] = useState("");
   const context = candidate ? buildDutyCandidateContext(rosterEvents, candidate.id, event.eventDate, getActiveLanguage()) : undefined;
 
   function chooseContact(id: string) {
@@ -1038,7 +1038,7 @@ function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, roste
         </li>)}</ul>
       </details>}
     </div>}
-    {directRoleIndex === undefined && <fieldset><legend>Select roles</legend>{unfilled.map(({ position, positionIndex }) => <label key={positionIndex}><input type="checkbox" checked={selectedIndices.includes(positionIndex)} disabled={Boolean(contactId) && !hasQualifications(contactId, position.qualificationIds ?? [], qualifications, event.eventDate)} onChange={(change) => setSelectedIndices((current) => change.target.checked ? [...current, positionIndex] : current.filter((index) => index !== positionIndex))} />{position.name}{position.qualificationIds?.length ? <small> · Requires {position.qualificationIds.map((id) => qualifications.find((item) => item.id === id)?.name ?? "Qualification").join(", ")}</small> : null}</label>)}</fieldset>}
+    {directRoleIndex === undefined && <fieldset><legend>Select roles</legend>{unfilled.map(({ position, positionIndex }) => <label key={positionIndex}><input type="checkbox" checked={selectedIndices.includes(positionIndex)} disabled={busy || (!selectedIndices.includes(positionIndex) && Boolean(contactId) && !hasQualifications(contactId, position.qualificationIds ?? [], qualifications, event.eventDate))} onChange={(change) => setSelectedIndices((current) => change.target.checked ? [...current, positionIndex] : current.filter((index) => index !== positionIndex))} /><bdi data-no-translate>{[position.category?.trim(), position.name, "#" + (positionIndex + 1)].filter(Boolean).join(" · ")}</bdi>{position.qualificationIds?.length ? <small> · Requires {position.qualificationIds.map((id) => qualifications.find((item) => item.id === id)?.name ?? "Qualification").join(", ")}</small> : null}</label>)}</fieldset>}
     <button className="button button-secondary" type="submit" disabled={busy || staleReplacement || !selectedIndices.length
       || (!guestMutation && (checkingAvailability || !candidate))}>{translateEventText(busy ? "Saving…" : guestMutation ? "Assign guest"
         : isReplacement ? "Request replacement volunteer" : directRoleIndex === undefined ? "Request selected roles" : "Request volunteer")}</button>
@@ -1202,7 +1202,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
         {props.cueStaffing.navigation(index)}
         {props.renderClaim(position, index)}
         {props.renderUndo(position, index)}
-        {assignable && !position.contactId && !staffingLabel(position) && <button className="button button-secondary" type="button"
+        {assignable && !position.churchToolsManaged && !position.contactId && !staffingLabel(position) && <button className="button button-secondary" type="button"
           aria-expanded={roleIndex === index && assignmentMode === "fill"} aria-label={"Fill role " + position.name}
           onClick={() => { if (roleIndex === index && assignmentMode === "fill") setRoleIndex(undefined); else { setAssignmentMode("fill"); void openRoleAssignment(index); } }} disabled={loadingQualifications}>{loadingQualifications ? "Loading qualifications…" : "Fill role"}</button>}
         {assignable && position.canEditAssignment && (position.contactId || position.guestAssigneeName) && <button className="button button-secondary" type="button"
@@ -3592,7 +3592,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                   onClick={() => openRosterSlot(event, index)}>{position.name}</button>: <StaffingPerson person={person} position={position} openPerson={onOpenStaffProfile} /> {responseLabel && <> · {responseLabel}</>}</small>{canManage && <DutyReminderTime confirmedAt={position.lastConfirmedReminderEmailSentAt}
                 unansweredAt={position.lastUnansweredReminderEmailSentAt} />}{claimButton(event, position, index)}{responseUndoButton(event, position, index)}{position.canRespond && !event.cancelledAt && !event.importedFrom && !position.churchToolsManaged && <ServicePositionResponse
                 key={position.name + ":" + position.contactId} position={position}
-                onChange={(status, reason) => respondToPosition(event, index, status, position.name, reason)} />}</div>; })}</div>{!teamFilter && <EventPositionSwapControls savingSwap={savingSwap} today={today} matchesDuty={dutyPositionMatches} event={event} rosterEvents={events} contacts={contacts} swaps={positionSwaps} onRequest={(positionIndex, targets) => requestPositionSwap(event, positionIndex, targets)} onRespond={(swap, decision) => void respondToPositionSwap(swap, decision)} categoryFilter={roleCategoryFilter} />}{(!teamFilter || teamFilter === "cover" || showUnfilledRoles) && !showMyDuties && <EventBulkRoleAssignment key={JSON.stringify([activeRole, roleCategoryFilter, teamFilter])} matchesDuty={dutyPositionMatches} event={event} rosterEvents={events} contacts={contacts} qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} categoryFilter={roleCategoryFilter} onAssigned={() => void loadEvents()} />}</details>}{Boolean(event.timePlan?.length || event.assetIds?.length) && <details className="event-row-disclosure"><summary>{scheduleUi.agenda}<ChevronDown size={14} /></summary><div className="event-row-agenda">{Boolean(event.timePlan?.length) && <small>{translate("events.timePlan")}: {event.timePlan!.map((item, index) => {
+                onChange={(status, reason) => respondToPosition(event, index, status, position.name, reason)} />}</div>; })}</div>{!teamFilter && <EventPositionSwapControls savingSwap={savingSwap} today={today} matchesDuty={dutyPositionMatches} event={event} rosterEvents={events} contacts={contacts} swaps={positionSwaps} onRequest={(positionIndex, targets) => requestPositionSwap(event, positionIndex, targets)} onRespond={(swap, decision) => void respondToPositionSwap(swap, decision)} categoryFilter={roleCategoryFilter} />}{(!teamFilter || teamFilter === "cover" || showUnfilledRoles) && !showMyDuties && <EventBulkRoleAssignment key={JSON.stringify([activeRole, roleCategoryFilter, teamFilter, event.rosterRevision])} expectedRosterRevision={event.rosterRevision} matchesDuty={dutyPositionMatches} event={event} rosterEvents={events} contacts={contacts} qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} categoryFilter={roleCategoryFilter} onAssigned={() => void loadEvents()} />}</details>}{Boolean(event.timePlan?.length || event.assetIds?.length) && <details className="event-row-disclosure"><summary>{scheduleUi.agenda}<ChevronDown size={14} /></summary><div className="event-row-agenda">{Boolean(event.timePlan?.length) && <small>{translate("events.timePlan")}: {event.timePlan!.map((item, index) => {
                   const roles = effectiveServicePlanRoles(item);
                   const people = item.isSectionHeading || item.songRestricted ? [] : servicePlanPeople(item, event.positions ?? [], contacts);
                   const time = agendaItemTime(item, previewSchedule?.[index]);

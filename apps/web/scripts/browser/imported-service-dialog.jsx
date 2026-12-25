@@ -18,7 +18,7 @@ let writes = 0;
 let noteReads = 0;
 let savedNote;
 let memberResponse;
-const local = { ...event, id: "local", importedFrom: undefined, rosterRevision: "123.456",
+const local = { ...event, id: "local", eventDate: "2099-11-27", importedFrom: undefined, rosterRevision: "123.456",
   positions: [{ name: "Audio", category: "Tech" }, { name: "Audio", category: "Band" }] };
 let attemptedAssignment;
 let saved = { ...event, positions: [] };
@@ -75,6 +75,7 @@ window.fetch = async (url, options) => {
     sourcePositions: 5, savedPositions: saved.positions.length, proposedPositions: 5, revision: "a".repeat(64),
     imported: 0, filled: 0, contactsLinked: 0, responsesUpdated: 0, redacted: 0, reviewRequired: 0
   });
+  if (url.endsWith("/staffing-availability/alex")) return Response.json({absent:false,overlap:false});
   if (url.endsWith("/staffing-roles")) return Response.json({ roles: [] });
   if (url.includes("song-categories")) return Response.json({ categories: [] });
   if (url.includes("song-sources")) return Response.json({ sources: [] });
@@ -93,7 +94,7 @@ async function waitFor(find) {
 async function check() {
   const root = createRoot(document.getElementById("root"));
   root.render(<ServicesEvents accountId="manager" departmentId="site"
-    departmentLocation="Hall" departmentTimeZone="Europe/Zurich" contacts={[]} canManage canViewChurchToolsAttachments
+    departmentLocation="Hall" departmentTimeZone="Europe/Zurich" contacts={[{id:"alex", firstName:"Alex", lastName:"Test"}]} canManage canViewChurchToolsAttachments
     csrfToken="test" onNotice={() => {}} linkedEventNavigation={{ id: event.id, requestId: 1 }} onLinkedEventHandled={() => {}} />);
   const button = label => [...document.querySelectorAll("button")].find(el => el.textContent.includes(label));
   const initial = await waitFor(() => button("Compare ChurchTools staffing"));
@@ -204,6 +205,25 @@ async function check() {
   if (jump.isConnected || writes !== 1) throw Error("Dialog remained open or inspection wrote data");
   (await waitFor(() => [...document.querySelectorAll("button")].find(el => el.textContent === "List"))).click();
   const filter = await waitFor(() => document.querySelector('option[value="missingAudio"]')?.parentElement);
+  // The fixture returns an invalid history envelope. Assignment must stay usable.
+  const bulk = await waitFor(() => document.querySelector(".event-position-list") &&
+    document.querySelector(".event-row-disclosure .event-bulk-role-assignment"));
+  bulk.closest("details").open = true;
+  const bulkRoles = bulk.querySelectorAll("fieldset input[type=checkbox]");
+  if (bulkRoles.length !== 2 || !bulkRoles[0].closest("label").textContent.includes("Tech · Audio · #1") ||
+      !bulkRoles[1].closest("label").textContent.includes("Band · Audio · #2")) throw Error("Ambiguous bulk role labels");
+  bulkRoles[1].click();
+  await tick();
+  const volunteer = bulk.querySelector('option[value="alex"]').parentElement.closest("select");
+  volunteer.value = "alex";
+  volunteer.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(() => bulk.innerText.includes("Try again"));
+  const request = await waitFor(() => bulk.querySelector("button[type=submit]:not(:disabled)"));
+  request.click();
+  await waitFor(() => bulk.innerText.includes("The event changed."));
+  if (attemptedAssignment.rosterRevision !== local.rosterRevision || attemptedAssignment.assignments.length !== 1 ||
+      attemptedAssignment.assignments[0].positionIndex !== 1) throw Error("Lost the selected bulk role or version");
+  attemptedAssignment = undefined;
   const listSpeaker = await waitFor(() => [...document.querySelectorAll(".event-list-speakers button")].find(el =>
     el.closest("tr")?.innerText.includes("Covered roster") && el.innerText.includes("Alex Example")));
   const coveredDuties = [...listSpeaker.closest("tr").querySelectorAll(".event-position-row")];

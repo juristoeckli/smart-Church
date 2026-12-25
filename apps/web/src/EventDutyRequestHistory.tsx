@@ -46,6 +46,7 @@ export function EventDutyRequestHistory({ departmentId, eventId, contactId, revi
     void fetch(path + query, { headers: { "x-department-id": departmentId }, signal: controller.signal }).then(async response => {
       if (!response.ok) throw new Error();
       const result = await response.json() as HistoryPage;
+      if (!Array.isArray(result?.history)) throw new Error();
       if (!controller.signal.aborted) setPage(result);
     }).catch(() => {
       if (!controller.signal.aborted) setError(true);
@@ -63,6 +64,7 @@ export function EventDutyRequestHistory({ departmentId, eventId, contactId, revi
       if (response.status === 404) { setRetry(value => value + 1); return; }
       if (!response.ok) throw new Error();
       const result = await response.json() as HistoryPage;
+      if (!Array.isArray(result?.history)) throw new Error();
       setPage(current => current === page ? {
         ...result, history: current.history.concat(result.history),
       } : current);
