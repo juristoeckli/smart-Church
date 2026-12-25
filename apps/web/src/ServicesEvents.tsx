@@ -359,12 +359,19 @@ function EventStaffingFollowUp({ positions, reminders }: { positions: ServicePos
     fr: ["Sélectionner pour le rappel", "Préparer le rappel"],
     it: ["Seleziona per il promemoria", "Prepara promemoria"]
   }[getActiveLanguage()];
+  const [category, setCategory] = useState("");
+  const categories = new Map<string, { label: string; count: number }>();
   const groups = new Map<TeamStaffingFilter, ReturnType<typeof orderStaffingPositions>>();
   for (const entry of orderStaffingPositions(positions)) {
     if (!entry.position.name.trim()) continue;
     const status = (["concealed", "unresolved", "declined", "unfilled", "awaiting"] as const)
       .find(filter => matchesTeamStaffing(entry.position, filter));
     if (!status) continue;
+    const label = entry.position.category?.trim();
+    const key = label ? "category:" + staffingCategoryKey(label) : UNCATEGORIZED_ROLE_FILTER;
+    categories.set(key, { label: categories.get(key)?.label ?? (label || translateEventText("Uncategorized")),
+      count: (categories.get(key)?.count ?? 0) + 1 });
+    if (category && key !== category) continue;
     const slots = groups.get(status) ?? [];
     slots.push(entry);
     groups.set(status, slots);
@@ -379,10 +386,27 @@ function EventStaffingFollowUp({ positions, reminders }: { positions: ServicePos
     fr: ["Sélectionner tous les services éligibles", "Uniquement les services sans rappel enregistré", "Effacer la sélection", "Destinataires"],
     it: ["Seleziona tutti gli incarichi idonei", "Solo incarichi senza promemoria registrato", "Cancella selezione", "Destinatari"]
   }[getActiveLanguage()];
-  if (!groups.size) return null;
+  if (!categories.size) return null;
+  const [allCategories, gone, resetHint] = {
+    en: ["All categories", "No positions in this category need follow-up.", "Changing category clears the reminder selection."],
+    de: ["Alle Kategorien", "In dieser Kategorie ist keine Nachverfolgung nötig.", "Ein Kategorienwechsel löscht die Erinnerungsauswahl."],
+    fr: ["Toutes les catégories", "Aucun suivi nécessaire pour cette catégorie.", "Changer de catégorie efface la sélection des rappels."],
+    it: ["Tutte le categorie", "Nessun incarico da verificare in questa categoria.", "Cambiando categoria si azzera la selezione dei promemoria."]
+  }[getActiveLanguage()];
   const title = { en: "Staffing follow-up", de: "Offene Dienstplanung", fr: "Suivi des affectations", it: "Verifica degli incarichi" }[getActiveLanguage()];
   return <details className="event-staffing-follow-up">
-    <summary>{title} ({[...groups.values()].reduce((sum, slots) => sum + slots.length, 0)})</summary>
+    <summary>{title} ({[...groups.values()].reduce((sum, slots) => sum + slots.length, 0)}){category && " · " + (categories.get(category)?.label ?? gone)}</summary>
+    {(categories.size > 1 || category) && <label>{translateEventText("Staffing category")}
+      <select value={category} onChange={change => {
+        setCategory(change.currentTarget.value);
+        setPicked(new Set());
+      }}>
+        <option value="">{allCategories}</option>
+        {category && !categories.has(category) && <option value={category} disabled>{gone}</option>}
+        {[...categories].map(([key, item]) => <option key={key} value={key}>{item.label} ({item.count})</option>)}
+      </select>
+      {selected.length > 0 && <small>{resetHint}</small>}
+    </label>}
     {(["unfilled", "declined", "awaiting", "concealed", "unresolved"] as const).map(status => {
       const slots = groups.get(status);
       return slots && <div key={status} data-status={status}>

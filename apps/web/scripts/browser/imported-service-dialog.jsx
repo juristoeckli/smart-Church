@@ -345,10 +345,11 @@ async function check() {
     throw Error("Revoked member note access did not clear");
   if (document.querySelector(".event-staffing-follow-up")) throw Error("Member offered planner follow-up");
   local.positions = [
-    {name:"Audio", contactId:"pat", responseStatus:"pending", lastUnansweredReminderEmailSentAt:"2026-12-01T10:00:00Z"},
-    {name:"Band", contactId:"pat", responseStatus:"pending"},
+    {name:"Audio", category:"Tech", contactId:"pat", responseStatus:"pending", lastUnansweredReminderEmailSentAt:"2026-12-01T10:00:00Z"},
+    {name:"Band", category:"Music", contactId:"pat", responseStatus:"pending"},
     {name:"Video", contactId:"pat", responseStatus:"accepted"},
-    {name:"Setup", contactId:"pat", churchToolsManaged:true, responseStatus:"pending"}
+    {name:"Setup", contactId:"pat", churchToolsManaged:true, responseStatus:"pending"},
+    {name:"Piano", category:" music "}, {name:"Welcome"}
   ];
   const priorWrites = writes;
   root.render(<ServicesEvents key="reminders" accountId="manager" departmentId="site" canManage canEmailStaff
@@ -373,7 +374,17 @@ async function check() {
   await tick();
   if (picks[0].checked || !picks[1].checked) throw Error("Previously reminded duty remained selected");
   await tick();
-  prepare.click();
+  const category = panel.querySelector("select");
+  if (category.options.length !== 4 || !category.textContent.includes("Music (2)")) throw Error("Follow-up category counts");
+  category.value = [...category.options].find(option => option.textContent.startsWith("Music")).value;
+  category.dispatchEvent(new Event("change", { bubbles:true }));
+  await tick();
+  if (!panel.querySelector(".prepare-follow-up").disabled || panel.querySelectorAll("input").length !== 1 ||
+      !panel.querySelector('[data-status="unfilled"]').innerText.includes("Piano") ||
+      panel.querySelector('[data-status="awaiting"]').innerText.includes("Audio")) throw Error("Category scope leaked duties");
+  button("Select all eligible duties").click();
+  await tick();
+  panel.querySelector(".prepare-follow-up").click();
   const recipients = await waitFor(() => document.querySelector(".event-staff-email-recipients input:checked"));
   const scope = recipients.closest(".event-staff-email-recipients").innerText;
   if (!scope.includes("Band") || /Audio|Video|Setup/.test(scope) || writes !== priorWrites)
