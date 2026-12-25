@@ -9,6 +9,26 @@ export function formatArrangementDuration(seconds: number | null | undefined) {
   return seconds != null ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}` : "";
 }
 
+export function rehearsalTiming(durations: readonly (number | undefined)[]) {
+  const [cueCount, playingTime, unknownTime] = {
+    en: ["Song cues", "Known playing time", "Duration unknown"],
+    de: ["Liedeinsätze", "Bekannte Spielzeit", "Dauer unbekannt"],
+    fr: ["Passages musicaux", "Durée musicale connue", "Durée inconnue"],
+    it: ["Brani in scaletta", "Durata musicale nota", "Durata sconosciuta"],
+  }[getActiveLanguage()];
+  let seconds = 0;
+  let unknown = 0;
+  for (const duration of durations) {
+    if (duration) seconds += duration;
+    else unknown++;
+  }
+  return [
+    cueCount + " (" + durations.length + ")",
+    seconds > 0 && playingTime + " " + formatArrangementDuration(seconds),
+    unknown > 0 && unknownTime + " (" + unknown + ")",
+  ].filter(Boolean).join(" · ");
+}
+
 export function parseArrangementDuration(value: string) {
   const input = value.trim();
   if (!input) return null;

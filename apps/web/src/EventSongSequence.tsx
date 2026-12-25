@@ -1,7 +1,7 @@
 import { useRehearsalFilters } from "./useRehearsalFilters";
 import { WorshipFiles } from "./WorshipFiles";
 import { ChurchToolsArrangementFiles } from "./modules/churchtools-sync/ChurchToolsArrangementFiles";
-import { formatArrangementDuration } from "./WorshipArrangementDuration";
+import { formatArrangementDuration, rehearsalTiming } from "./WorshipArrangementDuration";
 import { useState } from "react";
 import { effectiveServicePlanRoles, personalPlanMatcher, roleKey, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { ServicePlanPeople } from "./ServicePlanPeople";
@@ -182,6 +182,7 @@ export function EventSongSequence({ reviewMissing, onShowCue, plan, viewerContac
     return { ...entry, checks: { ...flags, flagged, clear: !flagged }, warnings };
   });
   const entries = review ? reviewed.filter(entry => entry.checks[review]) : reviewed;
+  const timing = rehearsalTiming(entries.map(entry => rehearsalSeconds(entry.arrangement)));
   const subset = entries.length < selections.length;
   const scope = subset || review || musicScope ? [translate("events.agendaSongs"), entries.length + " / " + selections.length,
     musicScope, review && checkLabels[reviewFilters.indexOf(review)]].filter(Boolean).join(" ") : "";
@@ -226,7 +227,7 @@ export function EventSongSequence({ reviewMissing, onShowCue, plan, viewerContac
       const label = scope || translate("events.agendaSongs");
       const { headings, rows } = songTable();
       const { downloadServiceTablePdf } = await import("./service-table-pdf");
-      await downloadServiceTablePdf({ title, context: [context, label], headings, rows,
+      await downloadServiceTablePdf({ title, context: [context, label, timing], headings, rows,
         widths: ["5%", "9%", "17%", "28%", "10%", "12%", "19%"] }, [title, context, fileLabel].join("-"));
       setPdfState("idle");
     } catch {
@@ -291,9 +292,10 @@ export function EventSongSequence({ reviewMissing, onShowCue, plan, viewerContac
             onClick={() => setReview(review === check ? undefined : check)}>{checkLabels[index]} ({count})</button>;
         })}
       </div>}
+    {expanded && entries.length > 0 && <p className="rehearsal-timing" role="status">{timing}</p>}
     {expanded && selections.length > 0 && !entries.length && <p role="status">{noResults}</p>}
     {expanded && entries.length > 0 && <div className="form-actions">
-      <button className="button button-secondary" type="button" onClick={() => setBlocked(!printAgendaView(printTable(), title, [context, scope].filter(Boolean).join(" · ")))}>{print}</button>
+      <button className="button button-secondary" type="button" onClick={() => setBlocked(!printAgendaView(printTable(), title, [context, scope, timing].filter(Boolean).join(" · ")))}>{print}</button>
       <button className="button button-secondary" type="button" onClick={() => downloadAgendaView(exportTable(), [title, context, fileLabel].join("-"))}>{download}</button>
       <button className="button button-secondary" type="button" disabled={pdfState === "working"}
         onClick={exportPdf}>{pdf}</button>

@@ -91,6 +91,8 @@ async function check() {
   await waitFor(() => button("Export songs"));
   button("Export songs").click();
   const medleyCsv = await blob.text();
+  const songTiming = () => document.querySelector("#event-detail-songs .rehearsal-timing")?.textContent;
+  if (songTiming() !== "Song cues (2) · Known playing time 5:30") throw Error("Wrong medley total " + songTiming());
   if (!document.body.innerText.includes("Over scheduled time by 0:30") ||
       (medleyCsv.match(/0:30/g) ?? []).length !== 1 || (medleyCsv.match(/2:45/g) ?? []).length !== 2)
     throw Error("Medley must show one combined overrun in the song list and CSV");
@@ -109,6 +111,8 @@ async function check() {
   await waitFor(() => document.querySelector("ol li")?.value === 2);
   chooseField("meter","4/4");
   button("Print song list").click();
+  if (songTiming() !== "Song cues (1) · Known playing time 2:45" || !printed.includes("Known playing time 2:45"))
+    throw Error("Wrong filtered playing time " + printed);
   if (!printed.includes("120 BPM") || !printed.includes("4/4") || printed.includes("Opening")) throw Error("Wrong rehearsal subset");
   chooseField("bpm","");
   chooseField("meter","7/8");
@@ -177,6 +181,8 @@ async function check() {
   await waitFor(()=>!button("Export songs") && document.querySelector("summary"));
   document.querySelector("summary").click();
   await waitFor(()=>button("Missing key (1)"));
+  if (songTiming() !== "Song cues (3) · Known playing time 2:45 · Duration unknown (2)")
+    throw Error("Incorrect partial playing time " + songTiming());
   if (!button("Missing tempo (1)") || !button("Missing time signature (1)") || !button("Unavailable arrangement (1)"))
     throw Error("Wrong arrangement and default field counts");
   button("No scheduled minutes (1)").click();
@@ -188,6 +194,7 @@ async function check() {
   button("Any warning (2)").click();
   await waitFor(()=>document.querySelectorAll("ol li").length===2);
   button("Export songs").click();
+  if (songTiming() !== "Song cues (2) · Duration unknown (2)") throw Error("Unknown duration misreported");
   const reviewCsv = await blob.text();
   if (reviewCsv.includes("Hidden") || !reviewCsv.includes("Selected arrangement unavailable") ||
       reviewCsv.split("New song").length !== 2) throw Error("Duplicate warnings or restricted cue in combined review");

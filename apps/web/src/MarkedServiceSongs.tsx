@@ -1,6 +1,6 @@
 import { useRehearsalFilters } from "./useRehearsalFilters";
 import { songSegmentOverruns, songsWithoutScheduledMinutes, missingSlotLabels } from "./live-run-sheet-schedule";
-import { formatArrangementDuration } from "./WorshipArrangementDuration";
+import { formatArrangementDuration, rehearsalTiming } from "./WorshipArrangementDuration";
 import { pendingStaffIndexes } from "./ServiceStaffEmail";
 import { AgendaTeamPicker, AgendaTeamPreference, unavailableTeam } from "./AgendaTeamPreference";
 import { missingNoteTeams, teamIds, type NoteView } from "./agenda-note-view";
@@ -283,24 +283,7 @@ export function MarkedServiceSongs({ noteView, events, catalog, eventLabel, open
     fr: ["Tous les événements", "Événement indisponible", "Ouvrir dans l’ordre du déroulé"],
     it: ["Tutti gli eventi", "Evento non disponibile", "Apri una voce in ordine di scaletta"],
   }[language];
-  const [cueCount, playingTime, unknownTime] = {
-    en: ["Song cues", "Known playing time", "Duration unknown"],
-    de: ["Liedeinsätze", "Bekannte Spielzeit", "Dauer unbekannt"],
-    fr: ["Passages musicaux", "Durée musicale connue", "Durée inconnue"],
-    it: ["Brani in scaletta", "Durata musicale nota", "Durata sconosciuta"],
-  }[language];
-  let seconds = 0;
-  let unknown = 0;
-  for (const { group } of occurrences) {
-    const duration = rehearsalSeconds(group.arrangement);
-    if (duration) seconds += duration;
-    else unknown++;
-  }
-  const timing = [
-    cueCount + " (" + occurrences.length + ")",
-    seconds > 0 && playingTime + " " + formatArrangementDuration(seconds),
-    unknown > 0 && unknownTime + " (" + unknown + ")",
-  ].filter(Boolean).join(" · ");
+  const timing = rehearsalTiming(occurrences.map(({group}) => rehearsalSeconds(group.arrangement)));
   function exportRehearsal(print: boolean) {
     const rows = occurrences.map(({ event, cue, group }) => [
       eventLabel(event), cue.label, group.song.title, group.fields.name ?? "", group.fields.key ?? "",
