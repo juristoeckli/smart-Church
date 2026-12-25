@@ -939,7 +939,12 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
     : null;
   if (!positions.some(position => position.name)) return <>{props.openDuties && <MyDutyRequests warnings={props.dutyWarnings} event={event} roleItems={props.cueStaffing.items} dutyNumbers={props.dutyNumbers} onRespond={props.onRespondPosition} />}<section className="event-details-section">
     <h3 id="event-detail-roles" tabIndex={-1}>{translate("events.positions")}</h3>
-    <p>{event.importedFrom === "churchtools" ? "No staffing positions were imported from ChurchTools for this event." : "No staffing positions are recorded for this event."}</p>
+    <p>{event.importedFrom === "churchtools" ? {
+      en: "No ChurchTools positions are visible for this event.",
+      de: "Für diesen Termin sind keine ChurchTools-Dienste sichtbar.",
+      fr: "Aucun service ChurchTools n’est visible pour cet événement.",
+      it: "Nessun incarico ChurchTools è visibile per questo evento."
+    }[getActiveLanguage()] : "No staffing positions are recorded for this event."}</p>
     {staffingRefresh}
     {canManage && !event.importedFrom && <EventDutyRequestHistory departmentId={props.departmentId} eventId={event.id} revision={event} t={translateEventText} />}
   </section></>;

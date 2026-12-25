@@ -92,6 +92,11 @@ async function check() {
   const button = label => [...document.querySelectorAll("button")].find(el => el.textContent.includes(label));
   const initial = await waitFor(() => button("Compare ChurchTools staffing"));
   if (document.getElementById("event-role-row-0")) throw Error("Expected empty imported roster");
+  const emptyRoles = document.getElementById("event-detail-roles").closest("section");
+  const facts = document.getElementById("event-detail-facts");
+  if (!emptyRoles.innerText.includes("No ChurchTools positions are visible") || !emptyRoles.contains(initial) ||
+      !facts || !(emptyRoles.compareDocumentPosition(facts) & Node.DOCUMENT_POSITION_FOLLOWING))
+    throw Error("Empty roster and comparison must precede event reporting");
   initial.click();
   await waitFor(() => document.querySelector(".staffing-role-gap"));
   if (writes || button("Open position #1")) throw Error("Comparison claimed an unsaved position");
