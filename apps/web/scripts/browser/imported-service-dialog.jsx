@@ -135,13 +135,29 @@ async function check() {
   const followUp = document.querySelector(".event-staffing-follow-up");
   followUp.open = true;
   if (followUp.querySelector(".follow-up-assign")) throw Error("Imported roster offered assignment");
-  if (followUp.querySelectorAll("button").length !== 7 || /Example|Dana|private/.test(followUp.innerText))
+  if (followUp.querySelectorAll("[data-status] button").length !== 7 || /Example|Dana|private/.test(followUp.innerText))
     throw Error("Incorrect follow-up or leaked names " + followUp.innerText);
   for (const [status, index] of [["unfilled",17],["declined",5],["awaiting",8],["concealed",6],["unresolved",7]]) {
     const target = followUp.querySelector('[data-status="' + status + '"] button');
     target.click();
     if (document.activeElement.id !== "event-role-row-" + index) throw Error("Wrong follow-up for " + status);
   }
+  const exportDuties = panel => {
+    let content;
+    const create = URL.createObjectURL;
+    const click = HTMLAnchorElement.prototype.click;
+    try {
+      URL.createObjectURL = blob => { content = blob.content; return "blob:test"; };
+      HTMLAnchorElement.prototype.click = function () {
+        if (!this.download.startsWith("staffing-follow-up-")) throw Error("Wrong follow-up filename");
+      };
+      panel.querySelector(".export-follow-up").click();
+      return content.split("\r\n");
+    } finally {
+      URL.createObjectURL = create;
+      HTMLAnchorElement.prototype.click = click;
+    }
+  };
   const unavailable = followUp.querySelector(".follow-up-scope");
   unavailable.value = "unknown";
   unavailable.dispatchEvent(new Event("change", { bubbles:true }));
@@ -149,6 +165,10 @@ async function check() {
   if (followUp.querySelectorAll("[data-status]").length !== 2 ||
       !followUp.querySelector('[data-status="concealed"]') || !followUp.querySelector('[data-status="unresolved"]') ||
       /Example|Dana|private/.test(followUp.innerText)) throw Error("Incorrect unavailable-name filter");
+  const hiddenRows = exportDuties(followUp);
+  if (hiddenRows.length !== 4 || !hiddenRows.some(line => line.includes(',"16",')) || /Dana|Example|private/.test(hiddenRows.join("")) ||
+      !hiddenRows.some(line => line.includes(',"7",')) || !hiddenRows.some(line => line.includes(',"8",')))
+    throw Error("Wrong hidden roster export");
   const speakers = [...header.querySelectorAll(".event-speakers button")];
   if (!header.innerText.includes("Summary Only") || speakers.length !== 3 ||
       speakers.some(el => el.textContent.includes("Summary Only"))) throw Error("Wrong speaker summary");
@@ -422,6 +442,9 @@ async function check() {
       panel.querySelector("input:checked")) throw Error("Follow-up filter kept hidden reminders");
   button("Select all eligible duties").click();
   await tick();
+  const pendingRows = exportDuties(panel);
+  if (pendingRows.length !== 4 || !pendingRows.some(line => line.includes("2026-12-01T10:00:00Z")) ||
+      /Piano|Video|Volunteer/.test(pendingRows.join(""))) throw Error("Wrong pending export");
   const category = panel.querySelector("select");
   if (category.options.length !== 4 || !category.textContent.includes("Music (2)")) throw Error("Follow-up category counts");
   category.value = [...category.options].find(option => option.textContent.startsWith("Music")).value;
@@ -430,6 +453,10 @@ async function check() {
   if (!panel.querySelector(".prepare-follow-up").disabled || panel.querySelectorAll("input").length !== 1 ||
       !panel.querySelector('[data-status="unfilled"]').innerText.includes("Piano") ||
       panel.querySelector('[data-status="awaiting"]').innerText.includes("Audio")) throw Error("Category scope leaked duties");
+  const musicRows = exportDuties(panel);
+  if (musicRows.length !== 3 || !musicRows.some(row => row.includes('"Piano"')) ||
+      !musicRows.some(row => row.includes('"Band"')) || /Audio|Tech|Volunteer/.test(musicRows.join("")))
+    throw Error("Category export included duties outside Music");
   button("Select all eligible duties").click();
   await tick();
   panel.querySelector(".prepare-follow-up").click();

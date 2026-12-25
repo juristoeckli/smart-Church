@@ -71,7 +71,7 @@ import { schedulePeriod, withinScheduleRange, type EventDateRange } from "./even
 import { buildStaffingMatrix, StaffingRosterMatrix, CompareStaffingEvent } from "./StaffingRosterMatrix";
 import { StaffingCategorySettings, staffingCategoryKey, useStaffingCategories } from "./StaffingCategorySettings";
 import { StaffingColumnPreferences, useStaffingColumnPreferences } from "./StaffingColumnPreferences";
-import { csvCell, printHtml } from "./service-exports";
+import { csvCell, downloadServiceCsv, printHtml } from "./service-exports";
 import { downloadServicePlanPdf, openServicePlanPrint, servicePlanSectionHeading, servicePlanSongDetails } from "./service-plan-print";
 import { PersonalRunSheets, hasLiveRunSheet, LiveRunSheet, LiveRunSheetDialog, LiveRunSheetShortcut } from "./LiveRunSheet";
 import { RunSheetRowActions, useRunSheetOrdering } from "./RunSheetRowActions";
@@ -347,7 +347,8 @@ function EventSpeakers({ event, directory, preachingLabel }: {
 
 type FollowUpReminders = { eligible: Set<number>; prepare: (indices: Set<number>) => void };
 
-function EventStaffingFollowUp({ positions, reminders, assign }: {
+function EventStaffingFollowUp({ event, positions, reminders, assign }: {
+  event: ServiceEvent;
   positions: ServicePosition[];
   reminders?: FollowUpReminders;
   assign?: (index: number, mode: "fill" | "replace", trigger: HTMLButtonElement) => void;
@@ -409,6 +410,21 @@ function EventStaffingFollowUp({ positions, reminders, assign }: {
     it: ["Tutte le categorie", "Nessun incarico da verificare in questa categoria.", "Cambiando filtro si azzera la selezione dei promemoria."]
   }[getActiveLanguage()];
   const title = { en: "Staffing follow-up", de: "Offene Dienstplanung", fr: "Suivi des affectations", it: "Verifica degli incarichi" }[getActiveLanguage()];
+  const statusOrder = ["unfilled", "declined", "awaiting", "concealed", "unresolved"] as const;
+  const exportLabel = {
+    en: "Export filtered duties (CSV)", de: "Gefilterte Dienste exportieren (CSV)",
+    fr: "Exporter les postes filtrés (CSV)", it: "Esporta incarichi filtrati (CSV)"
+  }[getActiveLanguage()];
+  function exportFollowUp() {
+    downloadServiceCsv("staffing-follow-up-" + event.eventDate + ".csv", [
+      ["Date", "Event", "Start", "Position number", "Category", "Role", "Follow-up", "Last reminder (UTC)"],
+      ...statusOrder.flatMap(status => (groups.get(status) ?? []).map(({position, index}) => [
+        event.eventDate, event.title, event.isAllDay ? "" : event.startTime ?? "", index + 1,
+        position.category?.trim() ?? "", position.name, translateEventText(teamStaffingFilters[status]),
+        status === "awaiting" && reminders?.eligible.has(index) ? position.lastUnansweredReminderEmailSentAt ?? "" : ""
+      ]))
+    ]);
+  }
   return <details className="event-staffing-follow-up">
     <summary>{title} ({[...groups.values()].reduce((sum, slots) => sum + slots.length, 0)}){category && " · " + (categories.get(category)?.label ?? gone)}</summary>
     {(categories.size > 1 || category) && <label>{translateEventText("Staffing category")}
@@ -434,7 +450,10 @@ function EventStaffingFollowUp({ positions, reminders, assign }: {
       {!groups.size && <small role="status">{scopes[5]}</small>}
     </label>}
     {selected.length > 0 && (categories.size > 1 || counts.size > 1) && <small>{resetHint}</small>}
-    {(["unfilled", "declined", "awaiting", "concealed", "unresolved"] as const).map(status => {
+    <button type="button" className="button button-secondary export-follow-up" disabled={!groups.size} onClick={exportFollowUp}>
+      <Download size={15} />{exportLabel}
+    </button>
+    {statusOrder.map(status => {
       const slots = groups.get(status);
       return slots && <div key={status} data-status={status}>
         <strong>{translateEventText(teamStaffingFilters[status])} ({slots.length})</strong>
@@ -1122,7 +1141,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
   }
   return <>{props.openDuties && <MyDutyRequests warnings={props.dutyWarnings} event={event} roleItems={props.cueStaffing.items} dutyNumbers={props.dutyNumbers} onRespond={props.onRespondPosition} />}<section className="event-details-section">
     <h3 id="event-detail-roles" tabIndex={-1}>{translate("events.positions")}</h3>
-    {canManage && !event.cancelledAt && <EventStaffingFollowUp key={event.rosterRevision} positions={positions}
+    {canManage && !event.cancelledAt && <EventStaffingFollowUp key={event.rosterRevision} event={event} positions={positions}
       assign={assignable ? (index, mode, trigger) => {
         setAssignmentMode(mode);
         void openRoleAssignment(index, trigger);
