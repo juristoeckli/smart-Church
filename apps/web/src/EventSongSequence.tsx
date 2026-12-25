@@ -1,3 +1,4 @@
+import { useRehearsalFilters } from "./useRehearsalFilters";
 import { WorshipFiles } from "./WorshipFiles";
 import { ChurchToolsArrangementFiles } from "./modules/churchtools-sync/ChurchToolsArrangementFiles";
 import { formatArrangementDuration } from "./WorshipArrangementDuration";
@@ -103,11 +104,6 @@ export function EventSongSequence({ reviewMissing, onShowCue, plan, viewerContac
     it: ["Con avvisi", "Senza avvisi"],
   }[getActiveLanguage()]];
   const [search, setSearch] = useState("");
-  const [music, setMusic] = useState({ key: "", bpm: "", meter: "" });
-  const [keyLabel, meterLabel, anyValue] = {
-    en: ["Key", "Time signature", "All"], de: ["Tonart", "Taktart", "Alle"],
-    fr: ["Tonalité", "Mesure", "Tout"], it: ["Tonalità", "Metro", "Tutti"]
-  }[getActiveLanguage()];
   const [placeholder, noResults] = searchLabels[getActiveLanguage()];
   const [expanded, setExpanded] = useState(false);
   const [blocked, setBlocked] = useState(false);
@@ -129,11 +125,11 @@ export function EventSongSequence({ reviewMissing, onShowCue, plan, viewerContac
       servicePlanRoleAssignees({ title: item.title, position: role }, positions, contacts).map(name => staffingPlaceholder(name) ?? name));
     const people = [duties, assignees.map(person => staffingPlaceholder(person.name) ?? person.name).join(", "), description].filter(Boolean).join(" · ");
     const fields = planSongFields(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId);
-    const values = {key: fields.key?.trim() ?? "", bpm: String(fields.bpm ?? ""), meter: fields.meter?.trim() ?? ""};
-    return [{ item, index, song, arrangement, fields, values, people, assignees, duties, description, length: formatArrangementDuration(rehearsalSeconds(arrangement)) }];
+    return [{ item, index, song, arrangement, fields, people, assignees, duties, description, length: formatArrangementDuration(rehearsalSeconds(arrangement)) }];
   });
   const missing = reviewMissing ? plan.flatMap((item, index) =>
     item.songId && !item.songRestricted && !item.isSectionHeading && !catalog.has(item.songId) ? [index] : []) : [];
+  const { controls, matches: matchesMusic, musicScope } = useRehearsalFilters(selections);
   if (!selections.length && !missing.length) return null;
   const missingLabel = {
     en: "Songs unavailable in this catalog", de: "In diesem Katalog nicht verfügbare Lieder",
@@ -160,18 +156,11 @@ export function EventSongSequence({ reviewMissing, onShowCue, plan, viewerContac
   const selectedPerson = openPerson ? personFilter : "";
   const isMine = personalPlanMatcher(positions, viewerContactId);
   const hasMine = selections.some(({ item }) => isMine(item));
-  const facets = (["key", "bpm", "meter"] as const).map(field => {
-    const options = [...new Set(selections.map(entry => entry.values[field]).filter(Boolean))]
-      .sort((a,b) => a.localeCompare(b, undefined, {numeric:true}));
-    const label = {key:keyLabel, bpm:"BPM", meter:meterLabel}[field];
-    return {field, label, options};
-  });
-  const musicScope = facets.filter(({field}) => music[field]).map(({field,label}) => label + " " + music[field]).join(" · ");
   const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matches = selections.map((entry, order) => ({
     ...entry, order, overrun: formatArrangementDuration(excess.get(entry.index)),
-  })).filter(({ item, song, arrangement, people, assignees, values }) => {
-    if (facets.some(({field}) => music[field] && values[field] !== music[field])) return false;
+  })).filter(({ item, song, arrangement, people, assignees, fields }) => {
+    if (!matchesMusic(fields)) return false;
     if (selectedPerson && !assignees.some(person => person.id === selectedPerson)) return false;
     if (roleFilter === "mine" && !isMine(item)) return false;
     if (roleFilter.startsWith("role:") && !effectiveServicePlanRoles(item).some(role => roleFilter === "role:" + roleKey(role))) return false;
@@ -289,15 +278,7 @@ export function EventSongSequence({ reviewMissing, onShowCue, plan, viewerContac
           <option value={id} key={id} data-no-translate>{person.name} · #{person.numbers.join(", #")}</option>)}
       </select>
     </label>}
-    {expanded && facets.map(({field, label, options}) => (music[field] || options.length > 1 ||
-      (options.length === 1 && selections.some(entry => !entry.values[field]))) &&
-      <label key={field}>{label}
-        <select data-song-field={field} value={music[field]} onChange={event => setMusic({...music, [field]: event.currentTarget.value})}>
-          <option value="">{anyValue}</option>
-          {music[field] && !options.includes(music[field]) && <option value={music[field]} disabled>{noResults}</option>}
-          {options.map(value => <option data-no-translate key={value} value={value}>{value}</option>)}
-        </select>
-      </label>)}
+    {expanded && controls}
     {expanded && selections.length > 0 && <input type="search" aria-label={placeholder} placeholder={placeholder}
       value={search} onChange={event => setSearch(event.currentTarget.value)} />}
     {expanded && (review || reviewed.some(entry => entry.checks.flagged)) &&

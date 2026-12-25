@@ -639,6 +639,25 @@ async function test() {
   findMusic("");
   chooseLinks("");
   await waitFor(() => versions.querySelectorAll(".staffing-person-link").length === 3);
+  function exact(field,value) {
+    const select = versions.querySelector('[data-song-field="' + field + '"]');
+    select.value = value;
+    select.dispatchEvent(new Event("change",{ bubbles:true }));
+  }
+  exact("key","D");
+  await waitFor(() => versions.querySelectorAll(".staffing-person-link").length === 1);
+  versions.querySelector(".rehearsal-export").click();
+  if (!blob.content.includes("Acoustic") || /Organ|Unavailable arrangement/.test(blob.content)) throw Error("Wrong marked key");
+  exact("meter","4/4");
+  await waitFor(() => versions.querySelector(".rehearsal-export").disabled);
+  exact("key","");
+  exact("bpm","110");
+  await waitFor(() => !versions.querySelector(".rehearsal-export").disabled);
+  versions.querySelector(".rehearsal-export").click();
+  if (!blob.content.includes("Organ") || blob.content.includes("Acoustic")) throw Error("Wrong marked meter");
+  exact("meter","");
+  exact("bpm","");
+  await waitFor(() => versions.querySelectorAll(".staffing-person-link").length === 3);
   const music = versions.querySelector(".song-details-filter");
   const changeMusic = value => {
     music.value = value;

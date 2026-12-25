@@ -1,3 +1,4 @@
+import { useRehearsalFilters } from "./useRehearsalFilters";
 import { songSegmentOverruns, songsWithoutScheduledMinutes, missingSlotLabels } from "./live-run-sheet-schedule";
 import { formatArrangementDuration } from "./WorshipArrangementDuration";
 import { pendingStaffIndexes } from "./ServiceStaffEmail";
@@ -200,6 +201,7 @@ export function MarkedServiceSongs({ noteView, events, catalog, eventLabel, open
       group.services.set(event, cues);
     });
   }
+  const music = useRehearsalFilters([...groups.values()]);
   if (!groups.size) return null;
   const title = personal ? { en: "My songs", de: "Meine Lieder", fr: "Mes chants", it: "I miei canti" }[language] : {
     en: "Songs by arrangement", de: "Lieder nach Arrangement",
@@ -212,6 +214,7 @@ export function MarkedServiceSongs({ noteView, events, catalog, eventLabel, open
   const orderServices = (a: ServiceEvent, b: ServiceEvent) => a.eventDate.localeCompare(b.eventDate)
     || a.startTime.localeCompare(b.startTime) || a.id.localeCompare(b.id);
   const matching = [...groups].flatMap(([key, group]) => {
+    if (!music.matches(group.fields)) return [];
     const services = [...group.services].filter(([event]) => !serviceId || event.id === serviceId).map(([event, cues]) => [event,
       cues.filter(cue => (!cueRole || cue.roleKeys.includes(cueRole)) && (!selected || cue.assigned.some(person => person.id === selected))
         && (!activeIssue || cue.issues.some(i => i.kind === activeIssue))
@@ -355,7 +358,7 @@ export function MarkedServiceSongs({ noteView, events, catalog, eventLabel, open
   }
   const notesEvent = serviceOptions.get(serviceId) ?? (!serviceId && serviceOptions.size === 1 ? events.find(e => serviceOptions.has(e.id)) : undefined);
   return <details onToggle={e => setExpanded(e.currentTarget.open)} className={personal ? "personal-service-songs" : "marked-service-songs"}>
-    <summary>{title} ({visible.length}{(selected || serviceId || cueRole || activeIssue || musicFilter || linkFilter || terms.length > 0) && " / " + groups.size})</summary>
+    <summary>{title} ({visible.length}{(selected || serviceId || cueRole || activeIssue || music.musicScope || musicFilter || linkFilter || terms.length > 0) && " / " + groups.size})</summary>
     <label>
       {{ en: "Search songs, arrangements and cues", de: "Lieder, Arrangements und Ablaufpunkte suchen",
         fr: "Rechercher des chants, versions et éléments", it: "Cerca canti, arrangiamenti e voci" }[language]}
@@ -391,6 +394,7 @@ export function MarkedServiceSongs({ noteView, events, catalog, eventLabel, open
         {[...counts].map(([kind, count]) => <option key={kind} value={kind}>{labels[kind]} ({count})</option>)}
       </select>
     </label>}
+    {music.controls}
     <label>{musicLabel}
       <select className="song-details-filter" value={musicFilter} onChange={e => setMusicFilter(e.target.value)}>
         <option value="">{allMusic} ({matching.length})</option>
