@@ -345,6 +345,34 @@ function EventSpeakers({ event, directory, preachingLabel }: {
     {group(eventPreachers(event, directory), preachingLabel, isPreachingRole)}</>;
 }
 
+function EventStaffingFollowUp({ positions }: { positions: ServicePosition[] }) {
+  const groups = new Map<TeamStaffingFilter, ReturnType<typeof orderStaffingPositions>>();
+  for (const entry of orderStaffingPositions(positions)) {
+    if (!entry.position.name.trim()) continue;
+    const status = (["concealed", "unresolved", "declined", "unfilled", "awaiting"] as const)
+      .find(filter => matchesTeamStaffing(entry.position, filter));
+    if (!status) continue;
+    const slots = groups.get(status) ?? [];
+    slots.push(entry);
+    groups.set(status, slots);
+  }
+  if (!groups.size) return null;
+  const title = { en: "Staffing follow-up", de: "Offene Dienstplanung", fr: "Suivi des affectations", it: "Verifica degli incarichi" }[getActiveLanguage()];
+  return <details className="event-staffing-follow-up">
+    <summary>{title} ({[...groups.values()].reduce((sum, slots) => sum + slots.length, 0)})</summary>
+    {(["unfilled", "declined", "awaiting", "concealed", "unresolved"] as const).map(status => {
+      const slots = groups.get(status);
+      return slots && <div key={status} data-status={status}>
+        <strong>{translateEventText(teamStaffingFilters[status])} ({slots.length})</strong>
+        <div>{slots.map(({ position, index }) => <button type="button" className="button button-quiet"
+          key={index} data-no-translate onClick={() => focusStaffingItem("event-role-row-" + index)}>
+          {[position.category, position.name].filter(Boolean).join(" · ")} #{index + 1}
+        </button>)}</div>
+      </div>;
+    })}
+  </details>;
+}
+
 function EventTeamHighlights({ event, directory }: { event: ServiceEvent; directory: ReadonlyMap<string, string> }) {
   if (event.cancelledAt) return null;
   const labels = {
@@ -980,6 +1008,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
   }
   return <>{props.openDuties && <MyDutyRequests warnings={props.dutyWarnings} event={event} roleItems={props.cueStaffing.items} dutyNumbers={props.dutyNumbers} onRespond={props.onRespondPosition} />}<section className="event-details-section">
     <h3 id="event-detail-roles" tabIndex={-1}>{translate("events.positions")}</h3>
+    {canManage && !event.cancelledAt && <EventStaffingFollowUp positions={positions} />}
     <ul>{orderStaffingPositions(positions).map(({ position, index }) => {
       if (!position.name) return null;
       const person = contacts.find((contact) => contact.id === position.contactId);

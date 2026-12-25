@@ -8,6 +8,10 @@ Volunteers need an active linked contact. An open volunteer view rechecks access
 
 Notes follow a saved role when the roster is reordered. Smart-Church matches the role name, category, catalog role ID and occurrence within identical slots. The note belongs to the role, so changing its volunteer transfers access to the new assignee. Removing or renaming a role detaches the note. Recreating a role does not restore detached notes. Deleting the event removes detached notes too. For older events the migration starts from the current roster and cannot reconstruct earlier role changes.
 
+## Review positions in an event
+
+Managers can open **Staffing follow-up** under Positions in an active event. Choose a role and position number to jump to its roster entry. Vacancies and declines appear separately from pending requests and assignments whose names are hidden or unavailable. Each visible position appears at most once. A missing name alone does not mean the role is vacant.
+
 ## Find missing teams in imported services
 
 The service details header shows visible audio, video, music and hosting assignments alongside the pastor or preacher. Select a team member’s name, including a linked pastor or preacher, to jump to the exact roster position. When a team has multiple assignments or a pastor’s name appears more than once, use the category, role and position number to distinguish them. Pastor names supplied only in a summary remain visible as plain text. **Other assignments** shows the first four additional roles with their original names and categories. Expand **More assignments** for the rest. Pending requests are labelled. Declined and concealed assignments stay out of the highlights.

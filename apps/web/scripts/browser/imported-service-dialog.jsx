@@ -43,7 +43,8 @@ window.fetch = async (url, options) => {
         { name: "Pfarrer", sourcePastorName: "Dana Pastor", category: "Music" },
         ...["Welcome", "Translation", "Children", "Coffee", "Setup"].map(name => ({name, category:"Community", sourceAssigneeName:"Team " + name})),
         { name:"Welcome", sourceAssigneeName:"Name hidden in ChurchTools" },
-        { name:"Coffee", sourceAssigneeName:"Declined Example", responseStatus:"declined" }
+        { name:"Coffee", sourceAssigneeName:"Declined Example", responseStatus:"declined" },
+        { name:"Translation", category:"Community" }
       ] };
       return Response.json({ imported: 5, sourcePositions: 5, savedPositions: 5 });
     }
@@ -126,6 +127,15 @@ async function check() {
   if (!setup.innerText.includes("Team Setup")) throw Error("Wrong overflow role");
   setup.click();
   if (document.activeElement.id !== "event-role-row-14") throw Error("Custom position jump lost roster order");
+  const followUp = document.querySelector(".event-staffing-follow-up");
+  followUp.open = true;
+  if (followUp.querySelectorAll("button").length !== 7 || /Example|Dana|private/.test(followUp.innerText))
+    throw Error("Incorrect follow-up or leaked names " + followUp.innerText);
+  for (const [status, index] of [["unfilled",17],["declined",5],["awaiting",8],["concealed",6],["unresolved",7]]) {
+    const target = followUp.querySelector('[data-status="' + status + '"] button');
+    target.click();
+    if (document.activeElement.id !== "event-role-row-" + index) throw Error("Wrong follow-up for " + status);
+  }
   const speakers = [...header.querySelectorAll(".event-speakers button")];
   if (!header.innerText.includes("Summary Only") || speakers.length !== 3 ||
       speakers.some(el => el.textContent.includes("Summary Only"))) throw Error("Wrong speaker summary");
