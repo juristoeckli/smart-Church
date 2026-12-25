@@ -242,7 +242,7 @@ Open a run sheet and choose **Download agenda PDF** to save a paginated copy wit
 
 Event managers can define location-scoped qualifications and free-text categories, then maintain which member records hold each qualification. A service-event role or reusable service-plan template role can require one or more active qualifications. Applying a template copies its requirements to the event while preserving matching volunteer assignments; generating service events from a calendar series copies requirements to every generated event. Direct assignment and bulk assignment filter candidates to volunteers who hold every selected requirement; the API independently checks qualifications on create, edit, bulk assignment, duty-swap acceptance, template save, and calendar-series generation. Removing a qualification from a volunteer or deactivating a qualification is blocked while a future service role or active template still requires it, so requirements cannot silently become invalid. Qualification definitions and volunteer mappings are included in core site replication snapshots.
 
-This first slice has no expiry dates, credential attachments, approval workflow, or verification reminders. It uses manually maintained member-to-qualification mappings; it does not verify certificates externally.
+Bulk assignment checks each qualification against the event date. A qualification remains valid on its expiry date. The role lists missing, expired, unverified or unavailable qualifications beside the selected volunteer’s duties. A failed group lookup shows a retry option, while a completed check can identify a linked group membership requirement.
 
 ## Role categories
 

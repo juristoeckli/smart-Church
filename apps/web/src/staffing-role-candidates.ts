@@ -47,6 +47,7 @@ export function useStaffingRoleCandidates(departmentId: string, roleIds: readonl
     allowed: (contactId: string, required: readonly string[] = roleIds) =>
       required.every(role => candidates.get(role)?.has(contactId.toLowerCase()) === true),
     loading: Boolean(ids && result?.scope !== scope),
+    checked: (roleId: string) => candidates.has(roleId.toLowerCase()),
     incomplete: roleIds.some(role => !candidates.has(role)),
     retry: () => setRevision(current => current + 1),
   };

@@ -59,7 +59,7 @@ import { MarkedFactsDownload, ServiceEventFactsPanel } from "./ServiceEventFacts
 import { ServiceEventFilesPanel } from "./ServiceEventFilesPanel";
 import { ChurchToolsEventAttachments } from "./ChurchToolsEventAttachments";
 import { RosterQualificationReview, type QualificationTarget } from "./RosterQualificationReview";
-import { hasQualifications, useVolunteerQualifications, VolunteerQualificationReview, type VolunteerQualification } from "./VolunteerQualificationReview";
+import { hasQualifications, qualificationIssue, useVolunteerQualifications, VolunteerQualificationReview, type VolunteerQualification } from "./VolunteerQualificationReview";
 import { VolunteerQualificationVerification } from "./VolunteerQualificationVerification";
 import { EventVolunteerAvailabilityWarning, MarkedAvailabilityReview, VolunteerAvailability } from "./VolunteerAvailability";
 import { allowedScheduleView, readScheduleView, rememberScheduleView, type ScheduleView } from "./schedule-view";
@@ -924,6 +924,27 @@ function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, roste
     hasQualifications(contactId, position.qualificationIds ?? [], qualifications, event.eventDate) &&
     groupCandidates.allowed(contactId, restrictedStaffingRoleIds([position], staffingRoles))
   );
+  const [missing, expired, verification, unavailable, membership] = {
+    en: ["Missing qualification", "Expired before event", "Verification required", "Qualification unavailable", "Linked group membership required"],
+    de: ["Qualifikation fehlt", "Vor dem Termin abgelaufen", "Bestätigung erforderlich", "Qualifikation nicht verfügbar", "Mitgliedschaft in verknüpfter Gruppe erforderlich"],
+    fr: ["Qualification manquante", "Expirée avant l’événement", "Vérification requise", "Qualification indisponible", "Adhésion à un groupe lié requise"],
+    it: ["Qualifica mancante", "Scaduta prima dell’evento", "Verifica richiesta", "Qualifica non disponibile", "Iscrizione a un gruppo collegato richiesta"]
+  }[getActiveLanguage()];
+  function roleRequirements(position: ServicePosition) {
+    const labels = (position.qualificationIds ?? []).map(id => {
+      const qualification = qualifications.find(item => item.id === id);
+      const issue = contactId ? qualificationIssue(contactId, qualification, event.eventDate) : undefined;
+      return [qualification?.name, issue ? {missing, expired, verification, unavailable}[issue] : !qualification && unavailable]
+        .filter(Boolean).join(" · ");
+    });
+    const [role] = restrictedStaffingRoleIds([position], staffingRoles);
+    if (role && (!contactId || !groupCandidates.allowed(contactId, [role]))) {
+      labels.push(contactId && !groupCandidates.checked(role)
+        ? translate(groupCandidates.loading ? "events.strictGroupsLoading" : "events.strictGroupsUnavailable")
+        : membership);
+    }
+    return labels.length ? <small> · {labels.join(", ")}</small> : null;
+  }
   const teams = new Map<string, { label: string; eligible: number[]; selected: number[]; total: number }>();
   if (directRoleIndex === undefined) for (const { position, positionIndex } of unfilled) {
     const label = position.category?.trim();
@@ -1071,7 +1092,7 @@ function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, roste
           {clear ? clearTeam : selectTeam} · <bdi data-no-translate>{team.label}</bdi> ({team.selected.length}/{team.total})
         </button>;
       })}
-      {unfilled.map(({ position, positionIndex }) => <label key={positionIndex}><input type="checkbox" checked={selectedIndices.includes(positionIndex)} disabled={busy || (!selectedIndices.includes(positionIndex) && !qualifiedFor(position))} onChange={(change) => setSelectedIndices((current) => change.target.checked ? [...current, positionIndex] : current.filter((index) => index !== positionIndex))} /><bdi data-no-translate>{[position.category?.trim(), position.name, "#" + (positionIndex + 1)].filter(Boolean).join(" · ")}</bdi>{position.qualificationIds?.length ? <small> · Requires {position.qualificationIds.map((id) => qualifications.find((item) => item.id === id)?.name ?? "Qualification").join(", ")}</small> : null}</label>)}</fieldset>}
+      {unfilled.map(({ position, positionIndex }) => <label key={positionIndex}><input type="checkbox" checked={selectedIndices.includes(positionIndex)} disabled={busy || (!selectedIndices.includes(positionIndex) && !qualifiedFor(position))} onChange={(change) => setSelectedIndices((current) => change.target.checked ? [...current, positionIndex] : current.filter((index) => index !== positionIndex))} /><bdi data-no-translate>{[position.category?.trim(), position.name, "#" + (positionIndex + 1)].filter(Boolean).join(" · ")}</bdi>{roleRequirements(position)}</label>)}</fieldset>}
     <button className="button button-secondary" type="submit" disabled={busy || staleReplacement || !selectedIndices.length
       || (!guestMutation && (checkingAvailability || !candidate))}>{translateEventText(busy ? "Saving…" : guestMutation ? "Assign guest"
         : isReplacement ? "Request replacement volunteer" : directRoleIndex === undefined ? "Request selected roles" : "Request volunteer")}</button>

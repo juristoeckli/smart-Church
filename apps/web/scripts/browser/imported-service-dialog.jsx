@@ -20,7 +20,7 @@ let savedNote;
 let memberResponse;
 const local = { ...event, id: "local", eventDate: "2099-11-27", importedFrom: undefined, rosterRevision: "123.456",
   positions: [{ name: "Audio", category: "Tech" }, { name: "Audio", category: "Band" },
-    { name: "Video", category: " tech ", staffingRoleId:"video", onlyAssignFromGroups:true }, { name: "Mix", category: "Tech", qualificationIds: ["sound"] },
+    { name: "Video", category: " tech ", staffingRoleId:"video", onlyAssignFromGroups:true }, { name: "Mix", category: "Tech", qualificationIds: ["sound", "console", "venue", "retired"] },
     { name: "Lighting", category: "Tech", staffingRoleId:"lighting", onlyAssignFromGroups:true },
     { name: "Imported", category: "Tech", churchToolsManaged: true }] };
 let membershipChecks = 0;
@@ -79,6 +79,11 @@ window.fetch = async (url, options) => {
     sourcePositions: 5, savedPositions: saved.positions.length, proposedPositions: 5, revision: "a".repeat(64),
     imported: 0, filled: 0, contactsLinked: 0, responsesUpdated: 0, redacted: 0, reviewRequired: 0
   });
+  if (url.endsWith("/volunteer-qualifications")) return Response.json([
+    {id:"sound", name:"Audio basics", active:true, contactIds:[]},
+    {id:"console", name:"Console", active:true, contactIds:["alex"], expirations:{alex:"2099-11-26"}},
+    {id:"venue", name:"Venue", active:true, contactIds:["alex"], requiresVerification:true}
+  ]);
   if (url.includes("/staffing-role-candidates?")) {
     const query = new URL(url, location.href).searchParams;
     if (query.get("eventId") !== "local" || query.get("roleIds") !== "lighting,video") return Response.json({}, {status:403});
@@ -232,8 +237,14 @@ async function check() {
   const retryGroups = await waitFor(() => [...bulk.querySelectorAll("button")].find(el => el.textContent === "Retry"));
   if (!bulkRoles[2].disabled || !bulkRoles[4].disabled || bulkRoles[0].disabled || !bulkRoles[1].checked)
     throw Error("Failed group check affected unrelated duties or allowed unchecked membership");
+  if (!bulkRoles[4].closest("label").innerText.includes("Could not check linked group membership"))
+    throw Error("Unavailable group check presented as non-membership");
   retryGroups.click();
   await waitFor(() => !teamToggle.disabled && !bulkRoles[2].disabled);
+  const blocked = bulkRoles[3].closest("label").innerText;
+  if (!["Audio basics · Missing qualification", "Console · Expired before event", "Venue · Verification required", "Qualification unavailable"]
+      .every(text => blocked.includes(text)) || !bulkRoles[4].closest("label").innerText.includes("Linked group membership required") ||
+      bulkRoles[2].closest("label").innerText.includes("membership")) throw Error("Incorrect role eligibility reasons " + blocked);
   if (!teamToggle.innerText.includes("Tech (0/4)") || !bulkRoles[3].disabled || !bulkRoles[4].disabled) throw Error("Missing bulk team qualification guard");
   teamToggle.click();
   await tick();
