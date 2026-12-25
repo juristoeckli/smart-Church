@@ -364,6 +364,14 @@ function EventStaffingFollowUp({ positions, reminders, assign }: {
     it: ["Seleziona per il promemoria", "Prepara promemoria"]
   }[getActiveLanguage()];
   const [category, setCategory] = useState("");
+  const [scope, setScope] = useState("");
+  const scopes = {
+    en: ["Follow-up filter", "All follow-up", "Need cover", "Awaiting response", "Names unavailable", "No matching duties"],
+    de: ["Nachverfolgung filtern", "Alle offenen Dienste", "Ersatz oder Besetzung nötig", "Antwort ausstehend", "Namen nicht verfügbar", "Keine passenden Dienste"],
+    fr: ["Filtrer le suivi", "Tout le suivi", "Postes à pourvoir", "En attente de réponse", "Noms indisponibles", "Aucun poste correspondant"],
+    it: ["Filtra incarichi", "Tutti gli incarichi aperti", "Da coprire", "In attesa di risposta", "Nomi non disponibili", "Nessun incarico corrispondente"]
+  }[getActiveLanguage()];
+  const counts = new Map<string, number>();
   const categories = new Map<string, { label: string; count: number }>();
   const groups = new Map<TeamStaffingFilter, ReturnType<typeof orderStaffingPositions>>();
   for (const entry of orderStaffingPositions(positions)) {
@@ -376,6 +384,9 @@ function EventStaffingFollowUp({ positions, reminders, assign }: {
     categories.set(key, { label: categories.get(key)?.label ?? (label || translateEventText("Uncategorized")),
       count: (categories.get(key)?.count ?? 0) + 1 });
     if (category && key !== category) continue;
+    const bucket = status === "declined" || status === "unfilled" ? "cover" : status === "awaiting" ? "pending" : "unknown";
+    counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
+    if (scope && scope !== bucket) continue;
     const slots = groups.get(status) ?? [];
     slots.push(entry);
     groups.set(status, slots);
@@ -392,10 +403,10 @@ function EventStaffingFollowUp({ positions, reminders, assign }: {
   }[getActiveLanguage()];
   if (!categories.size) return null;
   const [allCategories, gone, resetHint] = {
-    en: ["All categories", "No positions in this category need follow-up.", "Changing category clears the reminder selection."],
-    de: ["Alle Kategorien", "In dieser Kategorie ist keine Nachverfolgung nötig.", "Ein Kategorienwechsel löscht die Erinnerungsauswahl."],
-    fr: ["Toutes les catégories", "Aucun suivi nécessaire pour cette catégorie.", "Changer de catégorie efface la sélection des rappels."],
-    it: ["Tutte le categorie", "Nessun incarico da verificare in questa categoria.", "Cambiando categoria si azzera la selezione dei promemoria."]
+    en: ["All categories", "No positions in this category need follow-up.", "Changing filters clears the reminder selection."],
+    de: ["Alle Kategorien", "In dieser Kategorie ist keine Nachverfolgung nötig.", "Ein Filterwechsel löscht die Erinnerungsauswahl."],
+    fr: ["Toutes les catégories", "Aucun suivi nécessaire pour cette catégorie.", "Changer de filtre efface la sélection des rappels."],
+    it: ["Tutte le categorie", "Nessun incarico da verificare in questa categoria.", "Cambiando filtro si azzera la selezione dei promemoria."]
   }[getActiveLanguage()];
   const title = { en: "Staffing follow-up", de: "Offene Dienstplanung", fr: "Suivi des affectations", it: "Verifica degli incarichi" }[getActiveLanguage()];
   return <details className="event-staffing-follow-up">
@@ -403,14 +414,26 @@ function EventStaffingFollowUp({ positions, reminders, assign }: {
     {(categories.size > 1 || category) && <label>{translateEventText("Staffing category")}
       <select value={category} onChange={change => {
         setCategory(change.currentTarget.value);
+        setScope("");
         setPicked(new Set());
       }}>
         <option value="">{allCategories}</option>
         {category && !categories.has(category) && <option value={category} disabled>{gone}</option>}
         {[...categories].map(([key, item]) => <option key={key} value={key}>{item.label} ({item.count})</option>)}
       </select>
-      {selected.length > 0 && <small>{resetHint}</small>}
     </label>}
+    {(counts.size > 1 || scope) && <label>{scopes[0]}
+      <select className="follow-up-scope" value={scope} onChange={change => {
+        setScope(change.currentTarget.value);
+        setPicked(new Set());
+      }}>
+        <option value="">{scopes[1]}</option>
+        {["cover", "pending", "unknown"].map((key, index) => (counts.has(key) || scope === key) &&
+          <option key={key} value={key}>{scopes[index + 2]} ({counts.get(key) ?? 0})</option>)}
+      </select>
+      {!groups.size && <small role="status">{scopes[5]}</small>}
+    </label>}
+    {selected.length > 0 && (categories.size > 1 || counts.size > 1) && <small>{resetHint}</small>}
     {(["unfilled", "declined", "awaiting", "concealed", "unresolved"] as const).map(status => {
       const slots = groups.get(status);
       return slots && <div key={status} data-status={status}>

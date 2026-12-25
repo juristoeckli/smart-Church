@@ -142,6 +142,13 @@ async function check() {
     target.click();
     if (document.activeElement.id !== "event-role-row-" + index) throw Error("Wrong follow-up for " + status);
   }
+  const unavailable = followUp.querySelector(".follow-up-scope");
+  unavailable.value = "unknown";
+  unavailable.dispatchEvent(new Event("change", { bubbles:true }));
+  await tick();
+  if (followUp.querySelectorAll("[data-status]").length !== 2 ||
+      !followUp.querySelector('[data-status="concealed"]') || !followUp.querySelector('[data-status="unresolved"]') ||
+      /Example|Dana|private/.test(followUp.innerText)) throw Error("Incorrect unavailable-name filter");
   const speakers = [...header.querySelectorAll(".event-speakers button")];
   if (!header.innerText.includes("Summary Only") || speakers.length !== 3 ||
       speakers.some(el => el.textContent.includes("Summary Only"))) throw Error("Wrong speaker summary");
@@ -400,6 +407,20 @@ async function check() {
   button("Select only duties without a recorded reminder").click();
   await tick();
   if (picks[0].checked || !picks[1].checked) throw Error("Previously reminded duty remained selected");
+  await tick();
+  const followUpFilter = panel.querySelector(".follow-up-scope");
+  const filterBy = async value => {
+    followUpFilter.value = value;
+    followUpFilter.dispatchEvent(new Event("change", { bubbles:true }));
+    await tick();
+  };
+  await filterBy("cover");
+  if (!followUpFilter.textContent.includes("Need cover (4)") || panel.querySelector(".prepare-follow-up") ||
+      panel.querySelectorAll(".follow-up-assign").length !== 3) throw Error("Coverage filter mismatch");
+  await filterBy("pending");
+  if (!panel.querySelector(".prepare-follow-up").disabled || panel.querySelector(".follow-up-assign") ||
+      panel.querySelector("input:checked")) throw Error("Follow-up filter kept hidden reminders");
+  button("Select all eligible duties").click();
   await tick();
   const category = panel.querySelector("select");
   if (category.options.length !== 4 || !category.textContent.includes("Music (2)")) throw Error("Follow-up category counts");
