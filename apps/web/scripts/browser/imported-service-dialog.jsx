@@ -129,6 +129,7 @@ async function check() {
   if (document.activeElement.id !== "event-role-row-14") throw Error("Custom position jump lost roster order");
   const followUp = document.querySelector(".event-staffing-follow-up");
   followUp.open = true;
+  if (followUp.querySelector(".follow-up-assign")) throw Error("Imported roster offered assignment");
   if (followUp.querySelectorAll("button").length !== 7 || /Example|Dana|private/.test(followUp.innerText))
     throw Error("Incorrect follow-up or leaked names " + followUp.innerText);
   for (const [status, index] of [["unfilled",17],["declined",5],["awaiting",8],["concealed",6],["unresolved",7]]) {
@@ -349,7 +350,9 @@ async function check() {
     {name:"Band", category:"Music", contactId:"pat", responseStatus:"pending"},
     {name:"Video", contactId:"pat", responseStatus:"accepted"},
     {name:"Setup", contactId:"pat", churchToolsManaged:true, responseStatus:"pending"},
-    {name:"Piano", category:" music "}, {name:"Welcome"}
+    {name:"Piano", category:" music "}, {name:"Welcome"},
+    {name:"Piano", category:"Tech", responseStatus:"declined", contactId:"pat", canEditAssignment:true},
+    {name:"Setup", category:"Tech", responseStatus:"declined", contactId:"pat", canEditAssignment:false}
   ];
   const priorWrites = writes;
   root.render(<ServicesEvents key="reminders" accountId="manager" departmentId="site" canManage canEmailStaff
@@ -358,6 +361,18 @@ async function check() {
   const prepare = await waitFor(() => document.querySelector(".prepare-follow-up"));
   const panel = prepare.closest("details");
   panel.open = true;
+  if (panel.querySelectorAll(".follow-up-assign").length !== 3) throw Error("Incorrect editable role count");
+  for (const [status, index] of [["unfilled",4],["declined",6]]) {
+    const trigger = panel.querySelector('[data-status="' + status + '"] .follow-up-assign');
+    trigger.click();
+    const cancel = await waitFor(() => button("Cancel role assignment"));
+    const row = document.getElementById("event-role-row-" + index);
+    if (!row.contains(cancel) || !row.querySelector('button[aria-expanded=true]'))
+      throw Error("Wrong editor for " + status);
+    cancel.click();
+    await tick();
+    if (document.activeElement !== trigger || writes !== priorWrites) throw Error("Cancel lost follow-up focus or wrote data");
+  }
   const picks = panel.querySelectorAll("input");
   if (!prepare.disabled || picks.length !== 2) throw Error("Wrong reminder eligibility");
   if (panel.querySelector("time")?.dateTime !== "2026-12-01T10:00:00Z") throw Error("Missing pending reminder history");

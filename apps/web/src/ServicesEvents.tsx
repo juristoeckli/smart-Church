@@ -347,7 +347,11 @@ function EventSpeakers({ event, directory, preachingLabel }: {
 
 type FollowUpReminders = { eligible: Set<number>; prepare: (indices: Set<number>) => void };
 
-function EventStaffingFollowUp({ positions, reminders }: { positions: ServicePosition[]; reminders?: FollowUpReminders }) {
+function EventStaffingFollowUp({ positions, reminders, assign }: {
+  positions: ServicePosition[];
+  reminders?: FollowUpReminders;
+  assign?: (index: number, mode: "fill" | "replace", trigger: HTMLButtonElement) => void;
+}) {
   const [picked, setPicked] = useState(new Set<string>());
   const identity = (index: number) => {
     const slot = positions[index];
@@ -435,6 +439,16 @@ function EventStaffingFollowUp({ positions, reminders }: { positions: ServicePos
           key={index} data-no-translate onClick={() => focusStaffingItem("event-role-row-" + index)}>
           {[position.category, position.name].filter(Boolean).join(" · ")} #{index + 1}
         </button>
+          {assign && !position.churchToolsManaged && (
+            (status === "unfilled" && !position.contactId && !staffingLabel(position)) ||
+            (status === "declined" && position.canEditAssignment && (position.contactId || position.guestAssigneeName))
+          ) && <button type="button" className="button button-secondary follow-up-assign"
+            onClick={e => assign(index, status === "unfilled" ? "fill" : "replace", e.currentTarget)}>
+            {status === "unfilled" ? translateEventText("Fill role") : {
+              en: "Find replacement", de: "Ersatz suchen", fr: "Trouver un remplaçant", it: "Trova sostituto"
+            }[getActiveLanguage()]}
+            <span className="sr-only" data-no-translate> · {position.name} #{index + 1}</span>
+          </button>}
           {status === "awaiting" && reminders?.eligible.has(index) &&
             <DutyReminderTime unansweredAt={position.lastUnansweredReminderEmailSentAt} />}
         </span>)}</div>
@@ -1024,6 +1038,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
     staffingRoleId: suggestion.snapshot.staffingRoleId ?? null, positionName: suggestion.snapshot.name,
   } : undefined);
   const positions = event.positions ?? [];
+  const followUpTrigger = useRef<HTMLButtonElement | null>(null);
   const comparisonTrigger = useRef<HTMLButtonElement | null>(null);
   const [delegateQualifications, setDelegateQualifications] = useState<VolunteerQualification[]>([]);
   const [loadingQualifications, setLoadingQualifications] = useState(false);
@@ -1057,7 +1072,8 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
   }))].sort((first, second) => first[1].localeCompare(second[1]));
   const selectedLineupCategory = lineupCategories.find(([key]) => key === lineupCategoryKey) ?? lineupCategories[0];
 
-  async function openRoleAssignment(index: number) {
+  async function openRoleAssignment(index: number, trigger?: HTMLButtonElement) {
+    followUpTrigger.current = trigger ?? null;
     setSuggestion(undefined);
     setRoleIndex(undefined);
     setQualificationError("");
@@ -1083,6 +1099,11 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
   return <>{props.openDuties && <MyDutyRequests warnings={props.dutyWarnings} event={event} roleItems={props.cueStaffing.items} dutyNumbers={props.dutyNumbers} onRespond={props.onRespondPosition} />}<section className="event-details-section">
     <h3 id="event-detail-roles" tabIndex={-1}>{translate("events.positions")}</h3>
     {canManage && !event.cancelledAt && <EventStaffingFollowUp key={event.rosterRevision} positions={positions}
+      assign={assignable ? (index, mode, trigger) => {
+        setAssignmentMode(mode);
+        void openRoleAssignment(index, trigger);
+        focusStaffingItem("event-role-row-" + index);
+      } : undefined}
       reminders={props.prepareReminder ? {eligible: pendingStaffIndexes(event, contacts), prepare: props.prepareReminder} : undefined} />}
     <ul>{orderStaffingPositions(positions).map(({ position, index }) => {
       if (!position.name) return null;
@@ -1135,7 +1156,13 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
         {assignable && roleIndex === index && (!suggestion || suggestion.snapshot === position) && positions[roleIndex] && (assignmentMode === "replace" ? Boolean((positions[roleIndex].contactId || positions[roleIndex].guestAssigneeName) && positions[roleIndex].canEditAssignment) : !positions[roleIndex].contactId && !positions[roleIndex].assigneeName) && <div className="event-role-editor">
       <EventBulkRoleAssignment {...props} suggestedContactId={suggestion?.index === roleIndex && suggestion?.snapshot === position ? suggestion?.contactId : undefined} key={`${roleIndex}:${assignmentMode}:${assignmentSnapshot?.contactId ?? assignmentSnapshot?.guestAssigneeName ?? ""}`} canDelegate={!canManage && Boolean(event.canFillEventRoles)} qualifications={canManage ? props.qualifications : delegateQualifications} staffingGroups={canManage ? props.staffingGroups : []} categoryFilter="" directRoleIndex={roleIndex} replacement={assignmentMode === "replace"} expectedContactId={assignmentSnapshot?.contactId} expectedGuestAssigneeName={assignmentSnapshot?.guestAssigneeName} expectedStaffingRoleId={assignmentSnapshot?.staffingRoleId} expectedPositionName={assignmentSnapshot?.positionName}
         onAssigned={(result) => { setRoleIndex(undefined); onAssigned(result); }} />
-          <button className="button button-secondary" type="button" onClick={e => { setRoleIndex(undefined); e.currentTarget.closest("li")?.focus(); }}>Cancel role assignment</button>
+          <button className="button button-secondary" type="button" onClick={e => {
+            setRoleIndex(undefined);
+            const origin = followUpTrigger.current;
+            followUpTrigger.current = null;
+            if (origin?.isConnected && origin.closest("details")?.open) origin.focus();
+            else e.currentTarget.closest("li")?.focus();
+          }}>Cancel role assignment</button>
         </div>}
       </li>;
     })}</ul>
