@@ -19,7 +19,9 @@ let noteReads = 0;
 let savedNote;
 let memberResponse;
 const local = { ...event, id: "local", eventDate: "2099-11-27", importedFrom: undefined, rosterRevision: "123.456",
-  positions: [{ name: "Audio", category: "Tech" }, { name: "Audio", category: "Band" }] };
+  positions: [{ name: "Audio", category: "Tech" }, { name: "Audio", category: "Band" },
+    { name: "Video", category: " tech " }, { name: "Mix", category: "Tech", qualificationIds: ["sound"] },
+    { name: "Imported", category: "Tech", churchToolsManaged: true }] };
 let attemptedAssignment;
 let saved = { ...event, positions: [] };
 window.fetch = async (url, options) => {
@@ -210,7 +212,7 @@ async function check() {
     document.querySelector(".event-row-disclosure .event-bulk-role-assignment"));
   bulk.closest("details").open = true;
   const bulkRoles = bulk.querySelectorAll("fieldset input[type=checkbox]");
-  if (bulkRoles.length !== 2 || !bulkRoles[0].closest("label").textContent.includes("Tech · Audio · #1") ||
+  if (bulkRoles.length !== 4 || !bulkRoles[0].closest("label").textContent.includes("Tech · Audio · #1") ||
       !bulkRoles[1].closest("label").textContent.includes("Band · Audio · #2")) throw Error("Ambiguous bulk role labels");
   bulkRoles[1].click();
   await tick();
@@ -218,6 +220,15 @@ async function check() {
   volunteer.value = "alex";
   volunteer.dispatchEvent(new Event("change",{bubbles:true}));
   await waitFor(() => bulk.innerText.includes("Try again"));
+  const teamToggle = bulk.querySelector(".bulk-team-toggle");
+  if (!teamToggle.innerText.includes("Tech (0/3)") || !bulkRoles[3].disabled) throw Error("Missing bulk team qualification guard");
+  teamToggle.click();
+  await tick();
+  if (!bulkRoles[0].checked || !bulkRoles[1].checked || !bulkRoles[2].checked || bulkRoles[3].checked ||
+      !teamToggle.innerText.includes("Clear team")) throw Error("Bulk team scope or qualification mismatch");
+  teamToggle.click();
+  await tick();
+  if (bulkRoles[0].checked || !bulkRoles[1].checked || bulkRoles[2].checked) throw Error("Cleared another team");
   const request = await waitFor(() => bulk.querySelector("button[type=submit]:not(:disabled)"));
   request.click();
   await waitFor(() => bulk.innerText.includes("The event changed."));

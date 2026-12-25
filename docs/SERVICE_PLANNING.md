@@ -106,6 +106,8 @@ Open **Weekly open-duty email** in Services & Events and select the groups you w
 
 ## Bulk assignment
 
+For teams with several visible vacancies, use **Select team** to add all matching duties. If you already selected a volunteer, duties requiring qualifications they lack are skipped. **Clear team** leaves other teams selected. Group membership rules still apply before submission.
+
 Bulk choices include the team and original position number to distinguish repeated role names. A refreshed roster resets the choices. If the event changes before submission, review the current roster before trying again.
 
 An event manager can choose one location People record and assign that volunteer to multiple currently unfilled roles on a single event. The API checks event-management permission, locks the event, verifies each submitted role index and name still matches an unfilled role, checks that the volunteer belongs to the same location, and writes the position list and pending response rows in one transaction. If a role was filled or renamed after the page loaded, the entire request is rejected and the manager can refresh. Imported ChurchTools and Elvanto events remain read-only. Qualification matching for event positions is described in the next section.

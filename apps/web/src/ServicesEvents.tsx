@@ -911,6 +911,22 @@ function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, roste
       && (directRoleIndex === undefined || positionIndex === directRoleIndex));
   const selectedIndices = directRoleIndex === undefined
     ? bulkSelectedIndices.filter(index => unfilled.some(slot => slot.positionIndex === index)) : [directRoleIndex];
+  const qualifiedFor = (position: ServicePosition) => !contactId ||
+    hasQualifications(contactId, position.qualificationIds ?? [], qualifications, event.eventDate);
+  const teams = new Map<string, { label: string; eligible: number[]; selected: number[]; total: number }>();
+  if (directRoleIndex === undefined) for (const { position, positionIndex } of unfilled) {
+    const label = position.category?.trim();
+    const key = label ? "team:" + staffingCategoryKey(label) : UNCATEGORIZED_ROLE_FILTER;
+    const team = teams.get(key) ?? { label: label || translateEventText("Uncategorized"), eligible: [], selected: [], total: 0 };
+    team.total++;
+    if (qualifiedFor(position)) team.eligible.push(positionIndex);
+    if (selectedIndices.includes(positionIndex)) team.selected.push(positionIndex);
+    teams.set(key, team);
+  }
+  const [selectTeam, clearTeam] = {
+    en: ["Select team", "Clear team"], de: ["Team auswählen", "Teamauswahl aufheben"],
+    fr: ["Sélectionner l’équipe", "Désélectionner l’équipe"], it: ["Seleziona squadra", "Deseleziona squadra"]
+  }[getActiveLanguage()];
   const targetPosition = directRoleIndex === undefined ? undefined : event.positions?.[directRoleIndex];
   const isReplacement = replacement;
   const selectedPositions = isReplacement && targetPosition ? [targetPosition]
@@ -1038,7 +1054,19 @@ function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, roste
         </li>)}</ul>
       </details>}
     </div>}
-    {directRoleIndex === undefined && <fieldset><legend>Select roles</legend>{unfilled.map(({ position, positionIndex }) => <label key={positionIndex}><input type="checkbox" checked={selectedIndices.includes(positionIndex)} disabled={busy || (!selectedIndices.includes(positionIndex) && Boolean(contactId) && !hasQualifications(contactId, position.qualificationIds ?? [], qualifications, event.eventDate))} onChange={(change) => setSelectedIndices((current) => change.target.checked ? [...current, positionIndex] : current.filter((index) => index !== positionIndex))} /><bdi data-no-translate>{[position.category?.trim(), position.name, "#" + (positionIndex + 1)].filter(Boolean).join(" · ")}</bdi>{position.qualificationIds?.length ? <small> · Requires {position.qualificationIds.map((id) => qualifications.find((item) => item.id === id)?.name ?? "Qualification").join(", ")}</small> : null}</label>)}</fieldset>}
+    {directRoleIndex === undefined && <fieldset><legend>Select roles</legend>
+      {[...teams].map(([key, team]) => {
+        if (team.total < 2) return null;
+        const clear = team.selected.length > 0 && team.eligible.every(index => selectedIndices.includes(index));
+        return <button key={key} type="button" className="button button-quiet bulk-team-toggle"
+          disabled={busy || (!clear && !team.eligible.length)}
+          onClick={() => setSelectedIndices(current => clear
+            ? current.filter(index => !team.selected.includes(index))
+            : [...new Set([...current, ...team.eligible])])}>
+          {clear ? clearTeam : selectTeam} · <bdi data-no-translate>{team.label}</bdi> ({team.selected.length}/{team.total})
+        </button>;
+      })}
+      {unfilled.map(({ position, positionIndex }) => <label key={positionIndex}><input type="checkbox" checked={selectedIndices.includes(positionIndex)} disabled={busy || (!selectedIndices.includes(positionIndex) && !qualifiedFor(position))} onChange={(change) => setSelectedIndices((current) => change.target.checked ? [...current, positionIndex] : current.filter((index) => index !== positionIndex))} /><bdi data-no-translate>{[position.category?.trim(), position.name, "#" + (positionIndex + 1)].filter(Boolean).join(" · ")}</bdi>{position.qualificationIds?.length ? <small> · Requires {position.qualificationIds.map((id) => qualifications.find((item) => item.id === id)?.name ?? "Qualification").join(", ")}</small> : null}</label>)}</fieldset>}
     <button className="button button-secondary" type="submit" disabled={busy || staleReplacement || !selectedIndices.length
       || (!guestMutation && (checkingAvailability || !candidate))}>{translateEventText(busy ? "Saving…" : guestMutation ? "Assign guest"
         : isReplacement ? "Request replacement volunteer" : directRoleIndex === undefined ? "Request selected roles" : "Request volunteer")}</button>
