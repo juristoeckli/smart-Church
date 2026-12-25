@@ -64,7 +64,7 @@ async function checkFixture(entry, expected) {
     await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
     const { stdout: dom } = await runBrowser(browser, ["--headless", "--no-first-run", "--user-data-dir=" + join(dir, "profile"),
       entry === "agenda-exports.jsx" ? "--virtual-time-budget=45000" :
-      ["marked-availability.jsx", "staff-mail-dates.jsx", "roster-overlap.jsx", "roster-qualifications.jsx", "personal-duty-month.jsx"].includes(entry) ? "--virtual-time-budget=18000" : "--virtual-time-budget=6000", "--dump-dom", "http://127.0.0.1:" + server.address().port + "/"],
+      ["imported-service-dialog.jsx", "marked-availability.jsx", "staff-mail-dates.jsx", "roster-overlap.jsx", "roster-qualifications.jsx", "personal-duty-month.jsx"].includes(entry) ? "--virtual-time-budget=18000" : "--virtual-time-budget=6000", "--dump-dom", "http://127.0.0.1:" + server.address().port + "/"],
       { encoding: "utf8", windowsHide: true, timeout: 30000 });
     if (!dom.includes("<body>PASS " + expected + "</body>")) throw new Error(`${entry} did not report PASS. Final page output: ${dom.slice(-500)}`);
     console.log("PASS " + expected);

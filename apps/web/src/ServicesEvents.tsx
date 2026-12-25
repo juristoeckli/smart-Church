@@ -310,22 +310,23 @@ function focusStaffingItem(id: string) {
   target?.scrollIntoView({ block: "center" });
 }
 
-function teamPositionLink(slot: ServicePosition, index: number, name: string, showPosition: boolean) {
+function teamPositionLink(slot: ServicePosition, index: number, name: string, showPosition: boolean, open?: (index: number) => void) {
   const response = slot.responseStatus ?? slot.sourceResponseStatus;
   const pending = response === "pending" || (!response && slot.contactId);
   return <button className="event-name-trigger" type="button" key={index} data-no-translate
-    title={slot.name + " #" + (index + 1)} onClick={() => focusStaffingItem("event-role-row-" + index)}>
+    title={slot.name + " #" + (index + 1)} onClick={() => open ? open(index) : focusStaffingItem("event-role-row-" + index)}>
     {name}{pending && <small> · {translate("events.awaitingResponse")}</small>}
     <small className={showPosition ? undefined : "sr-only"}> · {[slot.category?.trim(), slot.name].filter(Boolean).join(" · ")} #{index + 1}</small>
   </button>;
 }
 
-function EventSpeakers({ event, directory, preachingLabel }: {
+function EventSpeakers({ event, directory, preachingLabel, open }: {
+  open?: (index: number) => void;
   event: ServiceEvent; directory: ReadonlyMap<string, string>; preachingLabel: string;
 }) {
   function group(names: string[], title: string, matches: (role: string) => boolean) {
     if (!names.length) return null;
-    return <div className="event-speakers"><dt>{title}</dt><dd data-no-translate>{names.map(name => {
+    const speakers = names.map(name => {
       const links = event.cancelledAt ? [] : (event.positions ?? []).flatMap((slot, index) => {
         if (!matches(slot.name) || (slot.responseStatus ?? slot.sourceResponseStatus) === "declined") return [];
         const label = staffingLabel(slot);
@@ -335,10 +336,17 @@ function EventSpeakers({ event, directory, preachingLabel }: {
         if (preferred !== name.trim()) return [];
         return [{slot, index}];
       });
+      if (open) return links.length
+        ? links.map(({slot, index}) => teamPositionLink(slot, index, name, links.length > 1, open))
+        : <span key={name}>{name}</span>;
       return links.length ? links.map(({slot, index}) => <div key={index}>
         {teamPositionLink(slot, index, name, links.length > 1)}
       </div>) : <div key={name}>{name}</div>;
-    })}</dd></div>;
+    });
+    if (open) return <small className="event-list-speakers" style={{display:"flex", flexWrap:"wrap", gap:"0.4em", alignItems:"baseline"}}>
+      {title} · <span data-no-translate style={{display:"contents"}}>{speakers}</span>
+    </small>;
+    return <div className="event-speakers"><dt>{title}</dt><dd data-no-translate>{speakers}</dd></div>;
   }
   const pastors = event.pastorNames ?? [];
   return <>{group(pastors, pastors.length === 1 ? "Pastor" : "Pastors", isPastorServiceRole)}
@@ -3567,7 +3575,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             const visiblePositions = orderStaffingPositions(event.positions ?? []).filter(({ position }) => dutyPositionMatches(position));
             const assignedPositions = visiblePositions.filter(({ position }) => position.contactId || staffingLabel(position)).length;
             const expandStaffing = showMyDuties || Boolean(activeRole || roleCategoryFilter || teamFilter) || visiblePositions.some(({ position }) => position.canRespond);
-            return <tr key={event.id} className="event-clickable-row" onClick={(clickEvent) => { if (clickEvent.target instanceof Element && clickEvent.target.closest("button, a, input, select, textarea, label, details")) return; openScheduleEvent(event); }}><td><div className="event-date-badge"><strong>{date.day}</strong><span>{date.month}</span></div></td><td><div className="event-name-cell"><div className="event-row-title"><button className="event-name-trigger" type="button" onClick={() => openScheduleEvent(event)}>{event.title}</button><CompareStaffingEvent event={event} checked={staffingComparison.marked.has(event.id)} onToggle={toggleStaffingEvent} /></div>{responsible.length > 0 && <small className="event-responsible-people">{translateEventText("Responsible")} · <ServicePlanPeople people={responsible} openPerson={onOpenStaffProfile} /></small>}{event.cancelledAt && <small className="event-cancelled-badge">Cancelled · {event.cancellationReason}</small>}{event.seriesId && <small className="event-series-badge"><Repeat2 size={11} />{translate("events.recurring")}</small>}{event.importedFrom && <small>{translate("events.importedReadOnly")}</small>}{Boolean(event.pastorNames?.length) && <small>Pastor · <span data-no-translate>{event.pastorNames?.join(", ")}</span></small>}{preachingNames(event) && <small>{preachingLabel} · <span data-no-translate>{preachingNames(event)}</span></small>}{event.description && <small>{event.description}</small>}<small className="event-attendance-summary">{event.attendanceRecordedAt ? translate("events.attendance").replace("{adults}", String(event.attendanceAdults ?? 0)).replace("{children}", String(event.attendanceChildren ?? 0)) : translate("events.attendanceNotRecorded")}</small>{(event.registrationEnabled || (canManage && (event.registrationCount ?? 0) > 0)) && <small className="event-registration-summary">{translate("events.registration").replace("{count}", String(event.registrationCount ?? 0))}{event.registrationCapacity ? ` / ${event.registrationCapacity}` : ` ${translate("events.registered")}`}{eventRegistrationCapacityLabel(event)}</small>}{onOpenCalendarAppointment && calendarIndex?.linkedEvents.has(event.id) &&
+            return <tr key={event.id} className="event-clickable-row" onClick={(clickEvent) => { if (clickEvent.target instanceof Element && clickEvent.target.closest("button, a, input, select, textarea, label, details")) return; openScheduleEvent(event); }}><td><div className="event-date-badge"><strong>{date.day}</strong><span>{date.month}</span></div></td><td><div className="event-name-cell"><div className="event-row-title"><button className="event-name-trigger" type="button" onClick={() => openScheduleEvent(event)}>{event.title}</button><CompareStaffingEvent event={event} checked={staffingComparison.marked.has(event.id)} onToggle={toggleStaffingEvent} /></div>{responsible.length > 0 && <small className="event-responsible-people">{translateEventText("Responsible")} · <ServicePlanPeople people={responsible} openPerson={onOpenStaffProfile} /></small>}{event.cancelledAt && <small className="event-cancelled-badge">Cancelled · {event.cancellationReason}</small>}{event.seriesId && <small className="event-series-badge"><Repeat2 size={11} />{translate("events.recurring")}</small>}{event.importedFrom && <small>{translate("events.importedReadOnly")}</small>}<EventSpeakers event={event} directory={staffNames} preachingLabel={preachingLabel} open={index => openRosterSlot(event, index)} />{event.description && <small>{event.description}</small>}<small className="event-attendance-summary">{event.attendanceRecordedAt ? translate("events.attendance").replace("{adults}", String(event.attendanceAdults ?? 0)).replace("{children}", String(event.attendanceChildren ?? 0)) : translate("events.attendanceNotRecorded")}</small>{(event.registrationEnabled || (canManage && (event.registrationCount ?? 0) > 0)) && <small className="event-registration-summary">{translate("events.registration").replace("{count}", String(event.registrationCount ?? 0))}{event.registrationCapacity ? ` / ${event.registrationCapacity}` : ` ${translate("events.registered")}`}{eventRegistrationCapacityLabel(event)}</small>}{onOpenCalendarAppointment && calendarIndex?.linkedEvents.has(event.id) &&
                 <><ScheduleIssueLinks targets={issueMatches.get(scheduleIssue)?.get(event.id)} onOpen={onOpenCalendarAppointment} />
                 <EventListCalendarLinks service={event} departmentId={departmentId} eventId={event.id} onOpen={onOpenCalendarAppointment}
                   onOpenSignupGroup={onOpenSignupGroup} calendars={calendarIndex.calendars

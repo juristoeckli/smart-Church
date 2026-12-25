@@ -204,6 +204,14 @@ async function check() {
   if (jump.isConnected || writes !== 1) throw Error("Dialog remained open or inspection wrote data");
   (await waitFor(() => [...document.querySelectorAll("button")].find(el => el.textContent === "List"))).click();
   const filter = await waitFor(() => document.querySelector('option[value="missingAudio"]')?.parentElement);
+  const listSpeaker = await waitFor(() => [...document.querySelectorAll(".event-list-speakers button")].find(el =>
+    el.closest("tr")?.innerText.includes("Covered roster") && el.innerText.includes("Alex Example")));
+  listSpeaker.click();
+  await waitFor(() => document.activeElement.id === "event-role-row-0");
+  if (!document.activeElement.innerText.includes("Predigt") || writes !== 1) throw Error("Incorrect preacher shortcut");
+  escape();
+  await tick();
+  if (document.getElementById("event-role-row-0")) throw Error("Speaker shortcut did not close");
   for (const [role, total] of [["missingPastor", 3], ["missingPreacher", 2], ["missingPreaching", 2]]) {
     filter.value = role;
     filter.dispatchEvent(new Event("change", { bubbles: true }));
