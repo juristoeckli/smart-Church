@@ -12,7 +12,7 @@ Notes follow a saved role when the roster is reordered. Smart-Church matches the
 
 Managers can open **Staffing follow-up** under Positions in an active event. Choose a role and position number to jump to its roster entry. Vacancies and declines appear separately from pending requests and assignments whose names are hidden or unavailable. Each visible position appears at most once. A missing name alone does not mean the role is vacant.
 
-With staff email access, check the pending local positions you want to follow up on and choose **Prepare reminder**. The count refers to duties. A person with multiple selected duties appears once in the recipient list. Review the draft and preview it before sending. ChurchTools-managed positions are excluded.
+With staff email access, check the pending local positions you want to follow up on and choose **Prepare reminder**. Use **Select all eligible duties** or, when prior reminders are visible, **Select only duties without a recorded reminder**. This replaces your selection. A missing timestamp means no pending reminder is shown for that duty. The recipient count lists each person once. The count on **Prepare reminder** refers to duties. A person with multiple selected duties appears once in the recipient list. Review the draft and preview it before sending. ChurchTools-managed positions are excluded.
 
 ## Find missing teams in imported services
 

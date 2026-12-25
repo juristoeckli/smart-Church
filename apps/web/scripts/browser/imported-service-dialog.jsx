@@ -345,7 +345,7 @@ async function check() {
     throw Error("Revoked member note access did not clear");
   if (document.querySelector(".event-staffing-follow-up")) throw Error("Member offered planner follow-up");
   local.positions = [
-    {name:"Audio", contactId:"pat", responseStatus:"pending"},
+    {name:"Audio", contactId:"pat", responseStatus:"pending", lastUnansweredReminderEmailSentAt:"2026-12-01T10:00:00Z"},
     {name:"Band", contactId:"pat", responseStatus:"pending"},
     {name:"Video", contactId:"pat", responseStatus:"accepted"},
     {name:"Setup", contactId:"pat", churchToolsManaged:true, responseStatus:"pending"}
@@ -359,7 +359,19 @@ async function check() {
   panel.open = true;
   const picks = panel.querySelectorAll("input");
   if (!prepare.disabled || picks.length !== 2) throw Error("Wrong reminder eligibility");
-  picks[1].click();
+  if (panel.querySelector("time")?.dateTime !== "2026-12-01T10:00:00Z") throw Error("Missing pending reminder history");
+  button("Select all eligible duties").click();
+  await tick();
+  if (!picks[0].checked || !picks[1].checked || !prepare.innerText.includes("(2)") ||
+      !panel.innerText.includes("Recipients (1)")) throw Error("Bulk reminder recipient count");
+  button("Clear duties").click();
+  await tick();
+  if (!prepare.disabled || picks[0].checked || picks[1].checked) throw Error("Reminder clear did not reset");
+  picks[0].click();
+  await tick();
+  button("Select only duties without a recorded reminder").click();
+  await tick();
+  if (picks[0].checked || !picks[1].checked) throw Error("Previously reminded duty remained selected");
   await tick();
   prepare.click();
   const recipients = await waitFor(() => document.querySelector(".event-staff-email-recipients input:checked"));

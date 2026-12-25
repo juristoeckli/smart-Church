@@ -351,7 +351,7 @@ function EventStaffingFollowUp({ positions, reminders }: { positions: ServicePos
   const [picked, setPicked] = useState(new Set<string>());
   const identity = (index: number) => {
     const slot = positions[index];
-    return JSON.stringify([index, slot.contactId, slot.staffingRoleId, slot.name, slot.category]);
+    return JSON.stringify([index, slot.contactId, slot.staffingRoleId, slot.name, slot.category, slot.lastUnansweredReminderEmailSentAt]);
   };
   const [choose, draft] = {
     en: ["Select for reminder", "Prepare reminder"],
@@ -371,6 +371,14 @@ function EventStaffingFollowUp({ positions, reminders }: { positions: ServicePos
   }
   const eligible = (groups.get("awaiting") ?? []).filter(({index}) => reminders?.eligible.has(index));
   const selected = eligible.filter(({index}) => picked.has(identity(index)));
+  const withoutReminder = eligible.filter(({position}) => !position.lastUnansweredReminderEmailSentAt);
+  const recipients = new Set(selected.map(({position}) => position.contactId)).size;
+  const [allPending, onlyNew, clear, people] = {
+    en: ["Select all eligible duties", "Select only duties without a recorded reminder", "Clear duties", "Recipients"],
+    de: ["Alle verfügbaren Dienste auswählen", "Nur Dienste ohne erfasste Erinnerung auswählen", "Auswahl aufheben", "Empfänger"],
+    fr: ["Sélectionner tous les services éligibles", "Uniquement les services sans rappel enregistré", "Effacer la sélection", "Destinataires"],
+    it: ["Seleziona tutti gli incarichi idonei", "Solo incarichi senza promemoria registrato", "Cancella selezione", "Destinatari"]
+  }[getActiveLanguage()];
   if (!groups.size) return null;
   const title = { en: "Staffing follow-up", de: "Offene Dienstplanung", fr: "Suivi des affectations", it: "Verifica degli incarichi" }[getActiveLanguage()];
   return <details className="event-staffing-follow-up">
@@ -379,6 +387,17 @@ function EventStaffingFollowUp({ positions, reminders }: { positions: ServicePos
       const slots = groups.get(status);
       return slots && <div key={status} data-status={status}>
         <strong>{translateEventText(teamStaffingFilters[status])} ({slots.length})</strong>
+        {status === "awaiting" && reminders && eligible.length > 0 &&
+          <div className="follow-up-selection">
+            <button type="button" className="button button-quiet" disabled={selected.length === eligible.length}
+              onClick={() => setPicked(new Set(eligible.map(({index}) => identity(index))))}>{allPending} ({eligible.length})</button>
+            {withoutReminder.length < eligible.length && <button type="button" className="button button-quiet"
+              disabled={!withoutReminder.length} onClick={() => setPicked(new Set(withoutReminder.map(({index}) => identity(index))))}>
+              {onlyNew} ({withoutReminder.length})</button>}
+            <button type="button" className="button button-quiet" disabled={!selected.length}
+              onClick={() => setPicked(new Set())}>{clear}</button>
+            <small role="status">{people} ({recipients})</small>
+          </div>}
         <div>{slots.map(({ position, index }) => <span key={index}>
           {status === "awaiting" && reminders?.eligible.has(index) && <input type="checkbox"
             aria-label={[choose, position.category, position.name, "#" + (index + 1)].filter(Boolean).join(" · ")}
@@ -391,7 +410,10 @@ function EventStaffingFollowUp({ positions, reminders }: { positions: ServicePos
           <button type="button" className="button button-quiet"
           key={index} data-no-translate onClick={() => focusStaffingItem("event-role-row-" + index)}>
           {[position.category, position.name].filter(Boolean).join(" · ")} #{index + 1}
-        </button></span>)}</div>
+        </button>
+          {status === "awaiting" && reminders?.eligible.has(index) &&
+            <DutyReminderTime unansweredAt={position.lastUnansweredReminderEmailSentAt} />}
+        </span>)}</div>
         {status === "awaiting" && reminders && eligible.length > 0 &&
           <button type="button" className="button button-secondary prepare-follow-up" disabled={!selected.length}
             onClick={() => reminders.prepare(new Set(selected.map(slot => slot.index)))}>{draft} ({selected.length})</button>}
