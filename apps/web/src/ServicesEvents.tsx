@@ -977,7 +977,14 @@ function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, roste
   const candidate = eligibleContacts.find((person) => person.id === contactId);
   const canAssign = (canManage || canDelegate) && !event.importedFrom && !event.cancelledAt &&
     (isReplacement ? Boolean(targetPosition?.canEditAssignment && (targetPosition.contactId || targetPosition.guestAssigneeName)) : unfilled.length > 0);
-  const availability = useStaffingAvailability(departmentId, event.id, canAssign && canManage ? candidate?.id : undefined);
+  const [availabilityAttempt, setAvailabilityAttempt] = useState(0);
+  const availability = useStaffingAvailability(departmentId, event.id, canAssign && canManage ? candidate?.id : undefined, availabilityAttempt);
+  const [recheck, clearAvailability] = {
+    en: ["Recheck availability", "No absence or overlap found"],
+    de: ["Verfügbarkeit erneut prüfen", "Keine Abwesenheit oder Überschneidung gefunden"],
+    fr: ["Revérifier la disponibilité", "Aucune absence ni conflit détecté"],
+    it: ["Ricontrolla disponibilità", "Nessuna assenza o sovrapposizione rilevata"]
+  }[getActiveLanguage()];
   const checkingAvailability = availability?.kind === "checking";
   const [workloadMonth, setWorkloadMonth] = useState("");
   if (!canAssign) return null;
@@ -985,6 +992,7 @@ function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, roste
   const context = candidate ? buildDutyCandidateContext(rosterEvents, candidate.id, event.eventDate, getActiveLanguage()) : undefined;
 
   function chooseContact(id: string) {
+    setAvailabilityAttempt(previous => previous + 1);
     setWorkloadMonth("");
     setContactId(id);
     if (id) setGuestName("");
@@ -1048,6 +1056,11 @@ function EventBulkRoleAssignment({ suggestedContactId, event, matchesDuty, roste
       {[availability.absent ? staffingSuggestionReasonLabels.absence : "", availability.overlap ? staffingSuggestionReasonLabels["overlapping-duty"] : ""]
         .filter(Boolean).map(translateEventText).join(" · ")}
     </p>}
+    {availability?.kind === "ready" && !availability.absent && !availability.overlap &&
+      <p role="status">{clearAvailability}</p>}
+    {availability && <button type="button" className="button button-quiet recheck-availability"
+      disabled={checkingAvailability || busy || staleReplacement}
+      onClick={() => setAvailabilityAttempt(previous => previous + 1)}>{recheck}</button>}
     {canManage && context && candidate && <div className="event-duty-candidate-context">
       <table>
         <caption>{translateEventText("Assigned roles by month")}</caption>

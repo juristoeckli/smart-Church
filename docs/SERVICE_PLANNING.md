@@ -106,6 +106,8 @@ Open **Weekly open-duty email** in Services & Events and select the groups you w
 
 ## Bulk assignment
 
+Select **Recheck availability** in the assignment form to refresh recorded absences and overlapping duties without changing the selected volunteer or roles. Requests and direct confirmations pause while the check runs. A failed check leaves availability unknown. The result is advisory and does not reserve the volunteer’s time.
+
 For teams with several visible vacancies, use **Select team** to add all matching duties. If you already selected a volunteer, duties requiring qualifications or group memberships they lack are skipped. If membership cannot be verified, restricted duties stay unavailable until the check succeeds. **Clear team** leaves other teams selected. Group membership rules still apply before submission.
 
 Bulk choices include the team and original position number to distinguish repeated role names. A refreshed roster resets the choices. If the event changes before submission, review the current roster before trying again.

@@ -24,6 +24,8 @@ const local = { ...event, id: "local", eventDate: "2099-11-27", importedFrom: un
     { name: "Lighting", category: "Tech", staffingRoleId:"lighting", onlyAssignFromGroups:true },
     { name: "Imported", category: "Tech", churchToolsManaged: true }] };
 let membershipChecks = 0;
+let availabilityChecks = 0;
+let finishAvailability;
 let attemptedAssignment;
 let saved = { ...event, positions: [] };
 window.fetch = async (url, options) => {
@@ -90,7 +92,13 @@ window.fetch = async (url, options) => {
     if (++membershipChecks === 1) return Response.json({}, {status:503});
     return Response.json({roles:[{roleId:"video", eligibleContactIds:["alex"]}, {roleId:"lighting", eligibleContactIds:[]}]});
   }
-  if (url.endsWith("/staffing-availability/alex")) return Response.json({absent:false,overlap:false});
+  if (url.endsWith("/staffing-availability/alex")) {
+    if (++availabilityChecks === 1) return Response.json({}, {status:503});
+    if (availabilityChecks === 2) return new Promise(resolve => {
+      finishAvailability = () => resolve(Response.json({absent:true,overlap:true}));
+    });
+    return Response.json({absent:false,overlap:false});
+  }
   if (url.endsWith("/staffing-roles")) return Response.json({ roles: [] });
   if (url.includes("song-categories")) return Response.json({ categories: [] });
   if (url.includes("song-sources")) return Response.json({ sources: [] });
@@ -233,6 +241,17 @@ async function check() {
   volunteer.value = "alex";
   volunteer.dispatchEvent(new Event("change",{bubbles:true}));
   await waitFor(() => bulk.innerText.includes("Try again"));
+  await waitFor(() => bulk.innerText.includes("Could not check volunteer availability"));
+  const recheck = bulk.querySelector(".recheck-availability");
+  recheck.click();
+  await waitFor(() => finishAvailability && recheck.disabled);
+  if (!bulk.querySelector("button[type=submit]").disabled) throw Error("Assignment enabled while checking");
+  finishAvailability();
+  await waitFor(() => bulk.innerText.includes("Unavailable at this event") && bulk.innerText.includes("Another duty overlaps"));
+  recheck.click();
+  await waitFor(() => bulk.innerText.includes("No absence or overlap found"));
+  if (!bulkRoles[1].checked || volunteer.value !== "alex" || bulk.innerText.includes("Another duty overlaps"))
+    throw Error("Recheck lost selected duties or retained previous warnings");
   const teamToggle = bulk.querySelector(".bulk-team-toggle");
   const retryGroups = await waitFor(() => [...bulk.querySelectorAll("button")].find(el => el.textContent === "Retry"));
   if (!bulkRoles[2].disabled || !bulkRoles[4].disabled || bulkRoles[0].disabled || !bulkRoles[1].checked)
