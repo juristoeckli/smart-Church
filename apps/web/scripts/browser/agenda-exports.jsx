@@ -72,6 +72,7 @@ async function check() {
   if (/Hymn|Band version|119 BPM/.test(printSong({ songRestricted: true })))
     throw Error("Restricted song appeared in printed plan");
   const timedSong = { ...song, active: true, arrangements: [{ ...song.arrangements[0], durationSeconds: 165 }] };
+  timedSong.arrangements.push({...timedSong.arrangements[0], id:"alternate", key:"F#", bpm:120, timeSignature:"4/4"});
   const cue = { title: "Reprise", durationMinutes: 0, songId: song.id };
   if ("durationMinutes" in servicePlanArrangementPatch(cue, timedSong, "band") ||
       "durationMinutes" in servicePlanSongPatch(cue, timedSong) ||
@@ -79,7 +80,7 @@ async function check() {
     throw Error("Arrangement edits must preserve shared time slots");
   const root = createRoot(document.getElementById("root"));
   root.render(<EventSongSequence plan={[{ ...cue, title: "Opening", position: "Audio", durationMinutes: 5 },
-    { ...cue, responsiblePositions: ["Band", "band", "Video"] }, { ...cue, position: "Private", songRestricted: true }]}
+    { ...cue, arrangementId:"alternate", responsiblePositions: ["Band", "band", "Video"] }, { ...cue, position: "Private", songRestricted: true }]}
     positions={[{ name: "  BAND ", canRespond: true, responseStatus: "pending" },
       { name: "Audio", canRespond: true, sourceResponseStatus: "declined" },
       { name: "Audio", canRespond: false, responseStatus: "accepted" }]}
@@ -93,6 +94,27 @@ async function check() {
   if (!document.body.innerText.includes("Over scheduled time by 0:30") ||
       (medleyCsv.match(/0:30/g) ?? []).length !== 1 || (medleyCsv.match(/2:45/g) ?? []).length !== 2)
     throw Error("Medley must show one combined overrun in the song list and CSV");
+  function chooseField(field, value) {
+    const select = document.querySelector('[data-song-field="' + field + '"]');
+    select.value = value;
+    select.dispatchEvent(new Event("change", {bubbles:true}));
+  }
+  chooseField("key","F");
+  await waitFor(() => document.querySelectorAll("ol li").length === 1);
+  button("Export songs").click();
+  if ((await blob.text()).includes("Reprise") || document.querySelector("ol li").value !== 1) throw Error("Inexact song key");
+  chooseField("bpm","120");
+  await waitFor(() => document.body.innerText.includes("No matching songs"));
+  chooseField("key","");
+  await waitFor(() => document.querySelector("ol li")?.value === 2);
+  chooseField("meter","4/4");
+  button("Print song list").click();
+  if (!printed.includes("120 BPM") || !printed.includes("4/4") || printed.includes("Opening")) throw Error("Wrong rehearsal subset");
+  chooseField("bpm","");
+  chooseField("meter","7/8");
+  await waitFor(() => document.querySelector("ol li")?.value === 1 && document.querySelectorAll("ol li").length === 1);
+  chooseField("meter","");
+  await waitFor(() => document.querySelectorAll("ol li").length === 2);
   const search = document.querySelector("#event-detail-songs input[type=search]");
   function filterSongs(value) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(search, value);

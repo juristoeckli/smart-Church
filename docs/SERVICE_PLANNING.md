@@ -190,6 +190,8 @@ Bulk correction keeps start times fixed and skips zero-minute reprises. It leave
 
 ## Check the song list before rehearsal
 
+In an event’s song list, use the key, BPM and time signature selectors to match exact arrangement values. Selectors appear when the cues differ. Combine them with text, person, duty and warning filters. A cue must match every selection. The printed list, PDF and CSV retain original song numbers. Choose **All** to clear a selector.
+
 Open an event’s song list and choose **Any warning** to review missing keys, tempos, time signatures, unavailable arrangements and timing overruns together. Each run-sheet entry appears once, even if several checks flagged it. **No warnings** shows entries that passed these checks. Printing and CSV export follow the selection.
 
 In the run-sheet editor, expand **Review proposed durations** and uncheck any slots to leave blank. **Clear selection** lets you choose individual slots from scratch. After you make a selection, newly added slots and changed minutes need to be selected again. **Fill missing song durations** applies only the checked suggestions to the draft. For medleys, Smart-Church adds the arrangement lengths in seconds and rounds up once to whole minutes. It preserves existing times and zero-minute reprises. A shared slot stays blank if a song is restricted, its arrangement is unavailable, a duration is unknown or the total exceeds 24 hours. Review the draft before saving the event.
