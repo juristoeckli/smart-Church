@@ -24,7 +24,7 @@ window.fetch = async (url, options = {}) => {
         reviewReasons: url.includes("/c/staffing/") ? { assigneeChanged: 1 } : undefined,
         coverage: { source: { assigned: 1, pending: 1, accepted: 0 }, saved: url.includes("/c/staffing/") ? { assigned: 1 } : { vacant: 1, assigned: 0 }, proposed: url.includes("/c/staffing/") ? { unverified: 1 } : { vacant: 1 } } },
     ],
-    sourcePositions: 3, savedPositions: 2, proposedPositions: 3,
+    uncategorized: { missingRole: 2 }, sourcePositions: 5, savedPositions: 2, proposedPositions: 3,
     imported: 1, filled: 0, contactsLinked: 0, responsesUpdated: 0, redacted: 0, reviewRequired: 1,
   });
 };
@@ -55,6 +55,10 @@ async function check() {
   await tick();
   [...document.querySelectorAll("button")].find(b => b.textContent.includes("Compare ChurchTools")).click();
   await tick();
+  const allRows = exportRows("Export visible roles");
+  if (allRows.length !== 3 || !allRows[2].includes(',"","","2",') ||
+      !allRows[2].includes("Missing role details (2)") || allRows[2].split(",").length !== allRows[0].split(",").length)
+    throw Error("Missing role details in event CSV " + allRows[2]);
   const rows = () => document.querySelectorAll("tbody tr");
   if (rows().length !== 2 || !document.querySelector("tfoot")) throw Error("Missing comparison totals or roles");
   if (calls.length !== 1 || calls[0][1] !== "GET" || !calls[0][0].endsWith("/a/staffing/comparison"))
@@ -143,6 +147,8 @@ async function check() {
   button("Compare ChurchTools staffing (3)").click();
   await tick();
   const filter = document.querySelector("select");
+  if (exportRows("Export matching roles").filter(row => row.includes("Missing role details (2)")).length !== 2)
+    throw Error("Missing unclassified duties in marked export");
   const gaps = document.querySelectorAll("select")[1];
   const pastor = [...gaps.options].find(option => option.textContent === "Fewer saved positions · Programm · Predigt (2)");
   if (!pastor) throw Error("Missing combined pastor shortage");
@@ -231,6 +237,18 @@ async function check() {
   requireButton("Compare ChurchTools staffing (1)");
   await tick();
   if (requests.join() !== "POST,POST,GET,GET") throw Error("Empty roster comparison wrote changes");
+  window.fetch = async () => Response.json({
+    revision: "f".repeat(64), roles: [], sourcePositions: 2, savedPositions: 0, proposedPositions: 0,
+    reviewRequired: 2, uncategorized: { missingRole: 2 }, catalog: "limited"
+  });
+  render("missing");
+  await tick();
+  requireButton("Compare ChurchTools staffing");
+  await tick();
+  const missing = exportRows("Export visible roles");
+  if (missing.length !== 1 || !missing[0].includes("Missing role details (2)") ||
+      document.body.innerText.includes("returned no visible staffing positions"))
+    throw Error("Unclassified roster treated as empty");
   document.body.textContent = "PASS staffing comparison";
 }
 check().catch(error => { document.body.textContent = String(error); });

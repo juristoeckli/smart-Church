@@ -232,7 +232,7 @@ export function staffingGapCount(row: Comparison["roles"][number], kind: typeof 
 }
 
 export function StaffingCsv({ entries, t, batch = false }: {
-  entries: { event: string; roles: Comparison["roles"] }[];
+  entries: { event: string; roles: Comparison["roles"]; uncategorized?: Comparison["uncategorized"] }[];
   t: (key: string) => string;
   batch?: boolean;
 }) {
@@ -242,7 +242,7 @@ export function StaffingCsv({ entries, t, batch = false }: {
     fr: ["Exporter les rôles visibles", "Exporter les rôles correspondants des événements", "Attribués", "Vacants", "Non vérifiés"],
     it: ["Esporta ruoli visibili", "Esporta ruoli corrispondenti degli eventi", "Assegnati", "Vacanti", "Non verificati"]
   }[getActiveLanguage()];
-  if (!entries.some(entry => entry.roles.length)) return null;
+  if (!entries.some(entry => entry.roles.length || staffingReviewReasons(entry.uncategorized).length)) return null;
   const stages = ["source", "saved", "proposed"] as const;
   function download() {
     const labels = { source: "ChurchTools", saved: t("Saved"), proposed: t("After refresh") };
@@ -254,6 +254,17 @@ export function StaffingCsv({ entries, t, batch = false }: {
       }), staffingReviewReasons(row.reviewReasons).join(" · "),
       row.responseChanges ?? "", ...stages.flatMap(stage => [row.coverage?.[stage]?.pending ?? "", row.coverage?.[stage]?.accepted ?? ""])
     ]));
+    // Assignments without a role have no reliable saved or proposed counterpart.
+    for (const entry of entries) {
+      const reasons = staffingReviewReasons(entry.uncategorized);
+      if (!reasons.length) continue;
+      const count = staffingReasonKeys.reduce((sum, key) => {
+        const value = entry.uncategorized?.[key] ?? 0;
+        return sum + (Number.isInteger(value) && value > 0 ? value : 0);
+      }, 0);
+      rows.push([entry.event, "", "", count, ...columns.slice(1).map(() => ""),
+        reasons.join(" · "), "", ...stages.flatMap(() => ["", ""])]);
+    }
     downloadServiceCsv("churchtools-staffing.csv", [
       [t("Event"), t("Category"), t("Role"), ...columns, t("Needs review"),
         responseChangeLabels().responseChanges, ...stages.flatMap(stage => responseLabels().map(label => labels[stage] + " · " + label))], ...rows
@@ -297,7 +308,7 @@ export function StaffingComparison({ comparison, t, eventLabel, positions, onPos
       <label><input type="checkbox" checked={issuesOnly} onChange={e => setIssuesOnly(e.currentTarget.checked)} />
         {{ en: "Only roles needing review", de: "Nur zu prüfende Dienste", fr: "Rôles à vérifier uniquement", it: "Solo ruoli da verificare" }[getActiveLanguage()]}
       </label>}
-    <StaffingCsv entries={[{ event: eventLabel, roles: visible }]} t={t} />
+    <StaffingCsv entries={[{ event: eventLabel, roles: visible, uncategorized: selected ? undefined : comparison.uncategorized }]} t={t} />
     {(selected || review) && <p>{scope}</p>}
     {!visible.length && (selected || review) && <p role="status">{empty}</p>}
     {staffingReviewReasons(comparison.uncategorized).map(reason => <p key={reason}>{reason}</p>)}

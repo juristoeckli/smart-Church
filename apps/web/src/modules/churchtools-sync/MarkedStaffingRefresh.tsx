@@ -161,6 +161,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     <summary>{title} ({targets.length})</summary>
     {!progress && <StaffingCsv batch t={t} entries={ready.map(item => ({
       event: eventLabel(item),
+      uncategorized: gap ? undefined : reports[item.id].comparison!.uncategorized,
       roles: reports[item.id].comparison!.roles.filter(row => !gap || staffingGapKinds.some(kind =>
         JSON.stringify([kind, row.category, row.role]) === gap && staffingGapCount(row, kind) > 0))
     }))} />}
