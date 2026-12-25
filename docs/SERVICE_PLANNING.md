@@ -22,6 +22,8 @@ With staff email access, check the pending local positions you want to follow up
 
 Use the separate ChurchTools filters for services without a visible pastor or without a visible preacher to check each duty independently. The combined filter finds services where neither is visible. Numbered preaching roles and bilingual titles such as **Predigt / Sermon #2** count. Hidden and declined assignments do not count.
 
+The event list uses ChurchTools replies when a local response is unavailable. Declined duties remain in the total but do not count as assigned.
+
 In the event list, select a pastor or preacher name to open the matching position directly. When a person has multiple matching duties, the position number distinguishes each link. Summary names without a matching duty remain plain text.
 
 The service details header shows visible audio, video, music and hosting assignments alongside the pastor or preacher. Select a team member’s name, including a linked pastor or preacher, to jump to the exact roster position. When a team has multiple assignments or a pastor’s name appears more than once, use the category, role and position number to distinguish them. Pastor names supplied only in a summary remain visible as plain text. **Other assignments** shows the first four additional roles with their original names and categories. Expand **More assignments** for the rest. Pending requests are labelled. Declined and concealed assignments stay out of the highlights.

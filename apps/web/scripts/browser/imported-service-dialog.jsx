@@ -67,7 +67,7 @@ window.fetch = async (url, options) => {
       { name: "Predigt", sourceAssigneeName: "Name hidden in ChurchTools", contactId: "private" },
       { name: "Predigt", sourceAssigneeName: "Declined Example", sourceResponseStatus: "declined" },
       { name: "Predigt" }, { name: "Predigt", sourceAssigneeName: "Assigned in ChurchTools (name unavailable)" }] },
-    { ...event, title: "Covered roster", positions: event.positions.map((p,i) => i < 2 ? {...p, sourceResponseStatus:"pending"} : p), id: "covered", eventDate: "2099-11-30" }]);
+    { ...event, title: "Covered roster", positions: event.positions.map((p,i) => i < 2 ? {...p, sourceResponseStatus:"pending"} : i === 2 ? {...p, sourceResponseStatus:"accepted"} : p), id: "covered", eventDate: "2099-11-30" }]);
   if (url === "/api/events/service") return Response.json(saved);
   if (url.endsWith("/empty/staffing/comparison")) return Response.json({ roles: [], sourcePositions: 0, reviewRequired: 0, revision: "b".repeat(64) });
   if (url.endsWith("/service/staffing/comparison")) return Response.json({
@@ -206,6 +206,14 @@ async function check() {
   const filter = await waitFor(() => document.querySelector('option[value="missingAudio"]')?.parentElement);
   const listSpeaker = await waitFor(() => [...document.querySelectorAll(".event-list-speakers button")].find(el =>
     el.closest("tr")?.innerText.includes("Covered roster") && el.innerText.includes("Alex Example")));
+  const coveredDuties = [...listSpeaker.closest("tr").querySelectorAll(".event-position-row")];
+  const partialRoster = [...document.querySelectorAll(".event-clickable-row")].find(row => row.textContent.includes("Missing preacher"));
+  if (!coveredDuties.some(row => row.textContent.includes("Audio") && row.textContent.includes("Awaiting response")) ||
+      !coveredDuties.some(row => row.textContent.includes("Video") && row.textContent.includes("Accepted")) ||
+      !partialRoster.querySelector(".event-row-disclosure summary").textContent.includes("6/8") ||
+      ![...partialRoster.querySelectorAll(".event-position-row")].some(row => row.textContent.includes("Declined Example") &&
+        row.textContent.includes("· Declined")))
+    throw Error("Imported assignment response or coverage mismatch");
   listSpeaker.click();
   await waitFor(() => document.activeElement.id === "event-role-row-0");
   if (!document.activeElement.innerText.includes("Predigt") || writes !== 1) throw Error("Incorrect preacher shortcut");

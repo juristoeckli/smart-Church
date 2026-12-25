@@ -310,6 +310,13 @@ function focusStaffingItem(id: string) {
   target?.scrollIntoView({ block: "center" });
 }
 
+function dutyResponseLabel(position: ServicePosition) {
+  const response = position.responseStatus ?? position.sourceResponseStatus;
+  return response === "accepted" ? translate("events.accepted")
+    : response === "declined" ? translate("events.declined")
+    : response === "pending" || position.contactId ? translate("events.awaitingResponse") : "";
+}
+
 function teamPositionLink(slot: ServicePosition, index: number, name: string, showPosition: boolean, open?: (index: number) => void) {
   const response = slot.responseStatus ?? slot.sourceResponseStatus;
   const pending = response === "pending" || (!response && slot.contactId);
@@ -1159,10 +1166,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
     <ul>{orderStaffingPositions(positions).map(({ position, index }) => {
       if (!position.name) return null;
       const person = contacts.find((contact) => contact.id === position.contactId);
-      const response = position.responseStatus ?? position.sourceResponseStatus;
-      const responseLabel = response === "accepted" ? translate("events.accepted")
-        : response === "declined" ? translate("events.declined")
-        : response === "pending" || position.contactId ? translate("events.awaitingResponse") : "";
+      const responseLabel = dutyResponseLabel(position);
       return <li key={index} id={"event-role-row-" + index} tabIndex={-1}
         onBlur={e => { if (e.target === e.currentTarget) comparisonTrigger.current = null; }}
         onKeyDown={e => {
@@ -3573,16 +3577,18 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             const date = formatShortDate(event.eventDate);
             const responsible = responsiblePeople(event, staffNames, unavailableLabel);
             const visiblePositions = orderStaffingPositions(event.positions ?? []).filter(({ position }) => dutyPositionMatches(position));
-            const assignedPositions = visiblePositions.filter(({ position }) => position.contactId || staffingLabel(position)).length;
+            const assignedPositions = visiblePositions.filter(({ position }) =>
+              (position.responseStatus ?? position.sourceResponseStatus) !== "declined" &&
+              (position.contactId || staffingLabel(position))).length;
             const expandStaffing = showMyDuties || Boolean(activeRole || roleCategoryFilter || teamFilter) || visiblePositions.some(({ position }) => position.canRespond);
             return <tr key={event.id} className="event-clickable-row" onClick={(clickEvent) => { if (clickEvent.target instanceof Element && clickEvent.target.closest("button, a, input, select, textarea, label, details")) return; openScheduleEvent(event); }}><td><div className="event-date-badge"><strong>{date.day}</strong><span>{date.month}</span></div></td><td><div className="event-name-cell"><div className="event-row-title"><button className="event-name-trigger" type="button" onClick={() => openScheduleEvent(event)}>{event.title}</button><CompareStaffingEvent event={event} checked={staffingComparison.marked.has(event.id)} onToggle={toggleStaffingEvent} /></div>{responsible.length > 0 && <small className="event-responsible-people">{translateEventText("Responsible")} · <ServicePlanPeople people={responsible} openPerson={onOpenStaffProfile} /></small>}{event.cancelledAt && <small className="event-cancelled-badge">Cancelled · {event.cancellationReason}</small>}{event.seriesId && <small className="event-series-badge"><Repeat2 size={11} />{translate("events.recurring")}</small>}{event.importedFrom && <small>{translate("events.importedReadOnly")}</small>}<EventSpeakers event={event} directory={staffNames} preachingLabel={preachingLabel} open={index => openRosterSlot(event, index)} />{event.description && <small>{event.description}</small>}<small className="event-attendance-summary">{event.attendanceRecordedAt ? translate("events.attendance").replace("{adults}", String(event.attendanceAdults ?? 0)).replace("{children}", String(event.attendanceChildren ?? 0)) : translate("events.attendanceNotRecorded")}</small>{(event.registrationEnabled || (canManage && (event.registrationCount ?? 0) > 0)) && <small className="event-registration-summary">{translate("events.registration").replace("{count}", String(event.registrationCount ?? 0))}{event.registrationCapacity ? ` / ${event.registrationCapacity}` : ` ${translate("events.registered")}`}{eventRegistrationCapacityLabel(event)}</small>}{onOpenCalendarAppointment && calendarIndex?.linkedEvents.has(event.id) &&
                 <><ScheduleIssueLinks targets={issueMatches.get(scheduleIssue)?.get(event.id)} onOpen={onOpenCalendarAppointment} />
                 <EventListCalendarLinks service={event} departmentId={departmentId} eventId={event.id} onOpen={onOpenCalendarAppointment}
                   onOpenSignupGroup={onOpenSignupGroup} calendars={calendarIndex.calendars
                     .filter(calendar => calendarIndex.eventsByCalendar.get(calendar.id)?.has(event.id)).map(calendar => calendar.name)} /></>}
-              {visiblePositions.length > 0 && <details className="event-row-disclosure" open={expandStaffing || undefined}><summary>{scheduleUi.staffing}<small>{assignedPositions}/{visiblePositions.length} {scheduleUi.assigned}</small><ChevronDown size={14} /></summary><div className="event-position-list">{visiblePositions.map(({ position, index }) => { const person = contacts.find((contact) => contact.id === position.contactId); const responseLabel = position.responseStatus === "accepted" ? translate("events.accepted") : position.responseStatus === "declined" ? translate("events.declined") : position.contactId || position.responseStatus === "pending" ? translate("events.awaitingResponse") : translate("events.unassigned"); return <div className="event-position-row" key={index} title={position.staffingRoleDescription}><small><button type="button" className="staffing-person-link" data-no-translate
+              {visiblePositions.length > 0 && <details className="event-row-disclosure" open={expandStaffing || undefined}><summary>{scheduleUi.staffing}<small>{assignedPositions}/{visiblePositions.length} {scheduleUi.assigned}</small><ChevronDown size={14} /></summary><div className="event-position-list">{visiblePositions.map(({ position, index }) => { const person = contacts.find((contact) => contact.id === position.contactId); const responseLabel = dutyResponseLabel(position); return <div className="event-position-row" key={index} title={position.staffingRoleDescription}><small><button type="button" className="staffing-person-link" data-no-translate
                   aria-label={[event.title, position.category, position.name, "#" + (index + 1)].filter(Boolean).join(" · ")}
-                  onClick={() => openRosterSlot(event, index)}>{position.name}</button>: <StaffingPerson person={person} position={position} openPerson={onOpenStaffProfile} /> {(position.responseStatus || position.contactId) && <> · {responseLabel}</>}</small>{canManage && <DutyReminderTime confirmedAt={position.lastConfirmedReminderEmailSentAt}
+                  onClick={() => openRosterSlot(event, index)}>{position.name}</button>: <StaffingPerson person={person} position={position} openPerson={onOpenStaffProfile} /> {responseLabel && <> · {responseLabel}</>}</small>{canManage && <DutyReminderTime confirmedAt={position.lastConfirmedReminderEmailSentAt}
                 unansweredAt={position.lastUnansweredReminderEmailSentAt} />}{claimButton(event, position, index)}{responseUndoButton(event, position, index)}{position.canRespond && !event.cancelledAt && !event.importedFrom && !position.churchToolsManaged && <ServicePositionResponse
                 key={position.name + ":" + position.contactId} position={position}
                 onChange={(status, reason) => respondToPosition(event, index, status, position.name, reason)} />}</div>; })}</div>{!teamFilter && <EventPositionSwapControls savingSwap={savingSwap} today={today} matchesDuty={dutyPositionMatches} event={event} rosterEvents={events} contacts={contacts} swaps={positionSwaps} onRequest={(positionIndex, targets) => requestPositionSwap(event, positionIndex, targets)} onRespond={(swap, decision) => void respondToPositionSwap(swap, decision)} categoryFilter={roleCategoryFilter} />}{(!teamFilter || teamFilter === "cover" || showUnfilledRoles) && !showMyDuties && <EventBulkRoleAssignment key={JSON.stringify([activeRole, roleCategoryFilter, teamFilter])} matchesDuty={dutyPositionMatches} event={event} rosterEvents={events} contacts={contacts} qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} categoryFilter={roleCategoryFilter} onAssigned={() => void loadEvents()} />}</details>}{Boolean(event.timePlan?.length || event.assetIds?.length) && <details className="event-row-disclosure"><summary>{scheduleUi.agenda}<ChevronDown size={14} /></summary><div className="event-row-agenda">{Boolean(event.timePlan?.length) && <small>{translate("events.timePlan")}: {event.timePlan!.map((item, index) => {
