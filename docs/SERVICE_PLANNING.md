@@ -74,6 +74,8 @@ The first import establishes a baseline. Later verified changes to the same visi
 
 Select two or more team columns and choose **Notes for every selected team** to see cues with a nonblank note in each selected column. A local and an imported column with the same name count separately. Print and export use these same cues and retain their section headings.
 
+Under **Missing notes by team**, expand **Missing notes by cue** to jump to a particular gap. Editable local gaps open the note editor. Read-only gaps take you to the run-sheet row. The checklist and its CSV retain each cue’s original number when filtered.
+
 ## Export personal run-sheet items
 
 Expand **My run-sheet assignments** to filter across services by direct assignment or a specific role. The list, CSV, print and PDF use the same selection. An item assigned both ways appears only once in the combined list. Select its numbered link to open that exact run-sheet row. Closing the event returns keyboard focus to the link. For accessible songs, select the song title to open the catalog. The assignment list and its exports show the arrangement, key, tempo and time signature when available. A missing selection is flagged without substituting another arrangement.

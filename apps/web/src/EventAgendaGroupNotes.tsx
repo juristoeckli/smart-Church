@@ -341,7 +341,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     }
   }
 
-  const checklist: {row: AgendaRow; team: string; source: "Smart-Church" | "ChurchTools"}[] = [];
+  const checklist: {row: AgendaRow; index: number; localKey?: string; team: string; source: "Smart-Church" | "ChurchTools"}[] = [];
   const importedGaps = new Map<string, number>();
   let eligibleRows = 0;
   for (const [index, row] of rows.entries()) {
@@ -351,12 +351,12 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     for (const {key, label} of local) {
       if (notes.has(noteKey(id, key))) continue;
       gapsToFill.push({itemId: id, key});
-      checklist.push({row, team: label, source: "Smart-Church"});
+      checklist.push({row, index, localKey: key, team: label, source: "Smart-Church"});
     }
     for (const label of imported) {
       if (!importedCells.get(noteKey(id, label))?.some(value => value.trim())) {
         importedGaps.set(label, (importedGaps.get(label) ?? 0) + 1);
-        checklist.push({row, team: label, source: "ChurchTools"});
+        checklist.push({row, index, team: label, source: "ChurchTools"});
       }
     }
   }
@@ -583,11 +583,32 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
         {imported.map(label => <li key={"import:" + label}>
           <bdi data-no-translate>{label}</bdi> · ChurchTools · {importedGaps.get(label) ?? 0}/{eligibleRows}
         </li>)}</ul>
+        {checklist.length > 0 && <details className="agenda-missing-cues">
+          <summary>{{en: "Missing notes by cue", de: "Fehlende Notizen nach Ablaufpunkt",
+            fr: "Notes manquantes par élément", it: "Note mancanti per elemento"}[getActiveLanguage()]} ({checklist.length})</summary>
+          {checklist.map(({row, index, team, localKey, source}) =>
+            <div key={JSON.stringify([index, source, localKey ?? team])}>
+              <button type="button" className="button button-quiet" disabled={managingColumns || draftChanged}
+                onClick={() => {
+                  if (canManage && localKey && row.itemId) {
+                    setJump(undefined);
+                    setEdit({itemId: row.itemId, key: localKey, baseNote: null, value: ""});
+                  } else {
+                    const cue = table.current?.querySelector<HTMLTableRowElement>(`tr[data-cue-index="${index}"]`);
+                    cue?.focus({preventScroll: true});
+                    cue?.scrollIntoView({block: "center"});
+                  }
+                }}>
+                <bdi data-no-translate>{["#" + (index + 1), row.time, row.title, team, source].filter(Boolean).join(" · ")}</bdi>
+                {canManage && localKey && <> · {t("Add category note")}</>}
+              </button>
+            </div>)}
+        </details>}
         {checklist.length > 0 && <button type="button" className="button button-secondary"
           disabled={managingColumns || draftChanged}
           onClick={() => downloadServiceCsv("missing-team-notes.csv", [
-            [t("Event"), t("Time"), t("Item"), t("Team"), t("Source")],
-            ...checklist.map(({row, team, source}) => [title, row.time, row.title, team, source])
+            [t("Event"), "#", t("Time"), t("Item"), t("Team"), t("Source")],
+            ...checklist.map(({row, index, team, source}) => [title, index + 1, row.time, row.title, team, source])
           ])}>
           {{en: "Export missing notes (CSV)", de: "Fehlende Notizen exportieren (CSV)",
             fr: "Exporter les notes manquantes (CSV)", it: "Esporta note mancanti (CSV)"}[getActiveLanguage()]}

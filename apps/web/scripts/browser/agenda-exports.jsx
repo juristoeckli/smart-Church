@@ -723,7 +723,15 @@ async function check() {
     if (checklist.length !== 3 || !checklist[1].endsWith('"Solo","Audio","ChurchTools"') ||
         !checklist[2].endsWith('"Finale","Audio","Smart-Church"') ||
         /Intro|Local mic|Imported mic|Hidden/.test(checklist.join(""))) throw Error("Wrong gap checklist " + checklist);
-    teamsWithGaps[0].querySelector("button").click();
+    const cueList = coverage.querySelector(".agenda-missing-cues");
+    cueList.open = true;
+    const targets = cueList.querySelectorAll("button");
+    if (targets.length !== 2 || !targets[0].innerText.includes("#2") || !targets[1].innerText.includes("#3") ||
+        !checklist[1].includes(',"2",') || !checklist[2].includes(',"3",')) throw Error("Renumbered filtered cues");
+    targets[0].click();
+    await waitFor(() => document.activeElement.dataset.cueIndex === "1");
+    if (document.querySelector(".event-agenda-cell-editor")) throw Error("Imported note editable");
+    targets[1].click();
     const editor = await waitFor(()=>document.querySelector(".event-agenda-cell-editor textarea"));
     if (!editor.getAttribute("aria-label").includes("Finale") || editor.value || document.activeElement !== editor)
       throw Error("Incorrect local gap target");
