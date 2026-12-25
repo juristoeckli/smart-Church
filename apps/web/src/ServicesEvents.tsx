@@ -345,7 +345,20 @@ function EventSpeakers({ event, directory, preachingLabel }: {
     {group(eventPreachers(event, directory), preachingLabel, isPreachingRole)}</>;
 }
 
-function EventStaffingFollowUp({ positions }: { positions: ServicePosition[] }) {
+type FollowUpReminders = { eligible: Set<number>; prepare: (indices: Set<number>) => void };
+
+function EventStaffingFollowUp({ positions, reminders }: { positions: ServicePosition[]; reminders?: FollowUpReminders }) {
+  const [picked, setPicked] = useState(new Set<string>());
+  const identity = (index: number) => {
+    const slot = positions[index];
+    return JSON.stringify([index, slot.contactId, slot.staffingRoleId, slot.name, slot.category]);
+  };
+  const [choose, draft] = {
+    en: ["Select for reminder", "Prepare reminder"],
+    de: ["Für Erinnerung auswählen", "Erinnerung vorbereiten"],
+    fr: ["Sélectionner pour le rappel", "Préparer le rappel"],
+    it: ["Seleziona per il promemoria", "Prepara promemoria"]
+  }[getActiveLanguage()];
   const groups = new Map<TeamStaffingFilter, ReturnType<typeof orderStaffingPositions>>();
   for (const entry of orderStaffingPositions(positions)) {
     if (!entry.position.name.trim()) continue;
@@ -356,6 +369,8 @@ function EventStaffingFollowUp({ positions }: { positions: ServicePosition[] }) 
     slots.push(entry);
     groups.set(status, slots);
   }
+  const eligible = (groups.get("awaiting") ?? []).filter(({index}) => reminders?.eligible.has(index));
+  const selected = eligible.filter(({index}) => picked.has(identity(index)));
   if (!groups.size) return null;
   const title = { en: "Staffing follow-up", de: "Offene Dienstplanung", fr: "Suivi des affectations", it: "Verifica degli incarichi" }[getActiveLanguage()];
   return <details className="event-staffing-follow-up">
@@ -364,10 +379,22 @@ function EventStaffingFollowUp({ positions }: { positions: ServicePosition[] }) 
       const slots = groups.get(status);
       return slots && <div key={status} data-status={status}>
         <strong>{translateEventText(teamStaffingFilters[status])} ({slots.length})</strong>
-        <div>{slots.map(({ position, index }) => <button type="button" className="button button-quiet"
+        <div>{slots.map(({ position, index }) => <span key={index}>
+          {status === "awaiting" && reminders?.eligible.has(index) && <input type="checkbox"
+            aria-label={[choose, position.category, position.name, "#" + (index + 1)].filter(Boolean).join(" · ")}
+            checked={picked.has(identity(index))} onChange={e => {
+              const next = new Set(picked);
+              if (e.currentTarget.checked) next.add(identity(index));
+              else next.delete(identity(index));
+              setPicked(next);
+            }} />}
+          <button type="button" className="button button-quiet"
           key={index} data-no-translate onClick={() => focusStaffingItem("event-role-row-" + index)}>
           {[position.category, position.name].filter(Boolean).join(" · ")} #{index + 1}
-        </button>)}</div>
+        </button></span>)}</div>
+        {status === "awaiting" && reminders && eligible.length > 0 &&
+          <button type="button" className="button button-secondary prepare-follow-up" disabled={!selected.length}
+            onClick={() => reminders.prepare(new Set(selected.map(slot => slot.index)))}>{draft} ({selected.length})</button>}
       </div>;
     })}
   </details>;
@@ -934,6 +961,7 @@ function EventSectionLinks({ facts, agenda, songs, absences }: { absences?: () =
 
 function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilter" | "directRoleIndex"> & { initialSuggestion?: { index: number; contactId: string; snapshot: ServicePosition }; csrfToken: string; onRefreshed: (report: StaffingRefreshReport) => Promise<void>; openDuties?: boolean; dutyNumbers?: number[]; dutyWarnings?: ReactNode; mayRefreshChurchToolsStaffing?: boolean; onRespondPosition: RespondToDuty;
   onOpenStaffProfile?: (id: string) => void;
+  prepareReminder?: (indices: Set<number>) => void;
   noteSlots?: RoleNoteLinks["slots"];
   copyPosition?: (number: number) => void;
   cueStaffing: ReturnType<typeof useRunSheetStaffing>;
@@ -1008,7 +1036,8 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
   }
   return <>{props.openDuties && <MyDutyRequests warnings={props.dutyWarnings} event={event} roleItems={props.cueStaffing.items} dutyNumbers={props.dutyNumbers} onRespond={props.onRespondPosition} />}<section className="event-details-section">
     <h3 id="event-detail-roles" tabIndex={-1}>{translate("events.positions")}</h3>
-    {canManage && !event.cancelledAt && <EventStaffingFollowUp positions={positions} />}
+    {canManage && !event.cancelledAt && <EventStaffingFollowUp key={event.rosterRevision} positions={positions}
+      reminders={props.prepareReminder ? {eligible: pendingStaffIndexes(event, contacts), prepare: props.prepareReminder} : undefined} />}
     <ul>{orderStaffingPositions(positions).map(({ position, index }) => {
       if (!position.name) return null;
       const person = contacts.find((contact) => contact.id === position.contactId);
@@ -3519,7 +3548,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           t={translateEventText} />}
         {!detailsEvent.cancelledAt && (detailsEvent.canViewAttachments || (canManage && detailsEvent.canManageAttachments)) && <ServiceEventFilesPanel key={`files:${departmentId}:${detailsEvent.id}:${attachmentNavigation?.eventId === detailsEvent.id ? attachmentNavigation.requestId : 0}`} initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} canManage={Boolean(canManage && detailsEvent.canManageAttachments)} />}{detailsEvent.cancelledAt && <span className="event-cancelled-badge">Cancelled</span>}</div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}><X size={19} /></button></div><dl className="event-details-grid"><div><dt>{translate("events.date")}</dt><dd>{formatEventDate(detailsEvent.eventDate)}</dd></div><div><dt>{translate("events.time")}</dt><dd>{eventTimeLabel(detailsEvent)}</dd></div><div><dt>{translate("events.location")}</dt><dd>{detailsEvent.location}{detailsEvent.room ? ` · ${detailsEvent.room}` : ""}</dd></div>{eventsDepartmentId === departmentId && <EventSpeakers event={detailsEvent} directory={staffNames} preachingLabel={preachingLabel} />}{responsibleName(detailsEvent) && <div><dt>Responsible person</dt><dd><ResponsiblePeople people={responsiblePeople(detailsEvent, staffNames, unavailableLabel)} openPerson={onOpenStaffProfile} /></dd></div>}{eventsDepartmentId === departmentId && <EventTeamHighlights event={detailsEvent} directory={staffNames} />}</dl><EventSectionLinks absences={onOpenAbsenceConflicts && !detailsEvent.cancelledAt && eventsDepartmentId === departmentId
         ? () => onOpenAbsenceConflicts({ id: detailsEvent.id, title: detailsEvent.title, eventDate: detailsEvent.eventDate }) : undefined}
-        songs={Boolean(hasSongSequence || catalogNotice)} facts={canManage} agenda={Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle)} /><EventDetailStaffing noteSlots={noteLinks?.event === detailsEvent ? noteLinks.slots : undefined} copyPosition={eventsDepartmentId === departmentId ? number => void copyPositionLink(detailsEvent, number) : undefined} dutyWarnings={dutyWarnings} cueStaffing={cueStaffing} initialSuggestion={roleJump?.id === detailsEvent.id && roleJump.suggestedContactId && roleJump.target && "snapshot" in roleJump.target
+        songs={Boolean(hasSongSequence || catalogNotice)} facts={canManage} agenda={Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle)} /><EventDetailStaffing prepareReminder={canEmailStaff && !rosterMail && eventsDepartmentId === departmentId
+          ? indices => reminderComposer.current?.(indices) : undefined} noteSlots={noteLinks?.event === detailsEvent ? noteLinks.slots : undefined} copyPosition={eventsDepartmentId === departmentId ? number => void copyPositionLink(detailsEvent, number) : undefined} dutyWarnings={dutyWarnings} cueStaffing={cueStaffing} initialSuggestion={roleJump?.id === detailsEvent.id && roleJump.suggestedContactId && roleJump.target && "snapshot" in roleJump.target
           ? { index: roleJump.target.roleNumber - 1, contactId: roleJump.suggestedContactId, snapshot: roleJump.target.snapshot } : undefined} onOpenStaffProfile={onOpenStaffProfile} roleWatches={staffingRoleWatches} key={detailsEvent.id} event={detailsEvent} rosterEvents={events} contacts={contacts}
         qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} onRefreshed={report => {
           const review = reviewTrigger.current;

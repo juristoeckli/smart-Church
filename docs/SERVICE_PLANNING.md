@@ -12,6 +12,8 @@ Notes follow a saved role when the roster is reordered. Smart-Church matches the
 
 Managers can open **Staffing follow-up** under Positions in an active event. Choose a role and position number to jump to its roster entry. Vacancies and declines appear separately from pending requests and assignments whose names are hidden or unavailable. Each visible position appears at most once. A missing name alone does not mean the role is vacant.
 
+With staff email access, check the pending local positions you want to follow up on and choose **Prepare reminder**. The count refers to duties. A person with multiple selected duties appears once in the recipient list. Review the draft and preview it before sending. ChurchTools-managed positions are excluded.
+
 ## Find missing teams in imported services
 
 The service details header shows visible audio, video, music and hosting assignments alongside the pastor or preacher. Select a team member’s name, including a linked pastor or preacher, to jump to the exact roster position. When a team has multiple assignments or a pastor’s name appears more than once, use the category, role and position number to distinguish them. Pastor names supplied only in a summary remain visible as plain text. **Other assignments** shows the first four additional roles with their original names and categories. Expand **More assignments** for the rest. Pending requests are labelled. Declined and concealed assignments stay out of the highlights.

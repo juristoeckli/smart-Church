@@ -343,6 +343,29 @@ async function check() {
   await tick();
   if (document.querySelector(".event-staff-notes") || document.body.innerText.includes("roster changed before staff notes loaded"))
     throw Error("Revoked member note access did not clear");
+  if (document.querySelector(".event-staffing-follow-up")) throw Error("Member offered planner follow-up");
+  local.positions = [
+    {name:"Audio", contactId:"pat", responseStatus:"pending"},
+    {name:"Band", contactId:"pat", responseStatus:"pending"},
+    {name:"Video", contactId:"pat", responseStatus:"accepted"},
+    {name:"Setup", contactId:"pat", churchToolsManaged:true, responseStatus:"pending"}
+  ];
+  const priorWrites = writes;
+  root.render(<ServicesEvents key="reminders" accountId="manager" departmentId="site" canManage canEmailStaff
+    contacts={[{id:"pat",firstName:"Pat",lastName:"Volunteer"}]} departmentLocation="Hall" departmentTimeZone="Europe/Zurich"
+    csrfToken="test" onNotice={() => {}} linkedEventNavigation={{id:local.id,requestId:9}} onLinkedEventHandled={() => {}} />);
+  const prepare = await waitFor(() => document.querySelector(".prepare-follow-up"));
+  const panel = prepare.closest("details");
+  panel.open = true;
+  const picks = panel.querySelectorAll("input");
+  if (!prepare.disabled || picks.length !== 2) throw Error("Wrong reminder eligibility");
+  picks[1].click();
+  await tick();
+  prepare.click();
+  const recipients = await waitFor(() => document.querySelector(".event-staff-email-recipients input:checked"));
+  const scope = recipients.closest(".event-staff-email-recipients").innerText;
+  if (!scope.includes("Band") || /Audio|Video|Setup/.test(scope) || writes !== priorWrites)
+    throw Error("Reminder selection expanded or sent " + scope);
   document.body.textContent = "PASS imported service dialog";
 }
 check().catch(error => { document.body.textContent = String(error); });
