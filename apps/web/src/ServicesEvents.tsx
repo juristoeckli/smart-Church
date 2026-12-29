@@ -77,7 +77,7 @@ import { PersonalRunSheets, hasLiveRunSheet, LiveRunSheet, LiveRunSheetDialog, L
 import { RunSheetRowActions, useRunSheetOrdering } from "./RunSheetRowActions";
 import { normalizeServicePlanTiming, ServicePlanTimingBoundary, withoutSourceOffsets } from "./ServicePlanTimingBoundary";
 import { SharedEventAgenda } from "./SharedEventAgenda";
-import { CopyEventAgenda, InsertTemplateItems, PlanTemplatePicker } from "./CopyEventAgenda";
+import { CopyEventAgenda, InsertTemplateItems, PlanTemplatePicker, type TemplateChoices } from "./CopyEventAgenda";
 import { MultiEventStaffing } from "./MultiEventStaffing";
 import { isRestrictedStaffingRole, restrictedStaffingRoleIds, useStaffingRoleCandidates } from "./staffing-role-candidates";
 import { StaffingRoleSlotCounts, updateServicePlanRoleReference, updateStaffingSlotCount } from "./StaffingRoleSlotCounts";
@@ -2362,10 +2362,12 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const availablePlanTemplates = servicePlanTemplates.filter(template => !template.calendarId
     || Boolean(editingEvent && calendarIndex?.eventsByCalendar.get(template.calendarId)?.has(editingEvent.id)));
 
-  function applyServicePlanTemplate(templateId: string, form?: HTMLFormElement | null, keepPositions = false, useDefaults = true) {
+  function applyServicePlanTemplate(templateId: string, form: HTMLFormElement | null, choices?: TemplateChoices) {
     const template = availablePlanTemplates.find((item) => item.id === templateId);
     if (!template) { setSelectedPlanTemplateId(""); return; }
-    const nextPositions = templateRoster(positions, template.positions, Boolean(editingEvent || timePlan.length || keepPositions));
+    if (!choices || editingEvent?.agendaStatus?.locked) return;
+    const nextPositions = choices.usePositions
+      ? templateRoster(positions, template.positions, Boolean(editingEvent || timePlan.length || choices.keepPositions)) : positions;
     if (nextPositions.length > 40) {
       onNotice({
         en: "This template would exceed 40 positions. Remove unused positions before applying it.",
@@ -2376,7 +2378,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       return;
     }
     setSelectedPlanTemplateId(templateId);
-    if (!editingEvent && useDefaults) {
+    if (!editingEvent && choices.useDefaults) {
       if (form && template.eventDefaults) {
         applyServiceEventDefaults(form, template.eventDefaults, isAllDay);
         if (template.eventDefaults.location) setDraftLocation(template.eventDefaults.location);
@@ -2395,7 +2397,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       setLocalResponsibleContactIds(settings.localResponsibleContactIds);
       setDelegateStaffingByDefault(settings.delegateStaffing);
     }
-    if (template.items.length) setTimePlanRaw(template.items.map(({ agendaItemId: _itemId, sourceOffsetMinutes: _sourceOffsetMinutes,
+    if (choices.usePlan && template.items.length) setTimePlanRaw(template.items.map(({ agendaItemId: _itemId, sourceOffsetMinutes: _sourceOffsetMinutes,
       songRestricted: _songRestricted, ...item }) => (
         item.durationMinutes === 0 && !item.songId ? { ...item, durationMinutes: undefined } : item
       )));

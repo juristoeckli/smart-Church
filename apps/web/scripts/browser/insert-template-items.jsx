@@ -42,6 +42,10 @@ async function check() {
   await waitFor(() => button("Apply template").disabled);
   button("Apply template").click();
   if (applied.length) throw Error("Excess duties applied");
+  document.querySelector(".template-use-positions").click();
+  await waitFor(() => !button("Apply template").disabled && document.querySelector('[role="status"]').textContent.includes("39 / 40"));
+  document.querySelector(".template-use-positions").click();
+  await waitFor(() => button("Apply template").disabled);
   showPicker(roster);
   await waitFor(() => !button("Apply template").disabled);
   button("Apply template").click();
@@ -61,7 +65,27 @@ async function check() {
   await waitFor(() => review().includes("4 / 40") && !review().includes("Positions to remove"));
   if (review().includes("defaults will") || !review().includes("+ #2 Audio")) throw Error("Incorrect preservation preview");
   button("Apply template").click();
-  if (applied[1][2] !== true || applied[1][3] !== false) throw Error("Template application ignored choices");
+  if (!applied[1][2].keepPositions || applied[1][2].useDefaults || !applied[1][2].usePlan || !applied[1][2].usePositions) throw Error("Template application ignored choices");
+  await waitFor(() => !button("Apply template"));
+  choose();
+  await waitFor(() => button("Apply template"));
+  document.querySelector(".template-use-plan").click();
+  document.querySelector(".template-use-defaults").click();
+  await waitFor(() => review().includes("Keep run sheet"));
+  button("Apply template").click();
+  if (applied[2][2].usePlan || !applied[2][2].usePositions) throw Error("Roster-only selection lost");
+  await waitFor(() => !button("Apply template"));
+  choose();
+  await waitFor(() => button("Apply template"));
+  document.querySelector(".template-use-positions").click();
+  document.querySelector(".template-use-defaults").click();
+  document.querySelector(".template-use-plan").click();
+  await waitFor(() => button("Apply template").disabled && review().includes("1 / 40"));
+  if (review().includes("Welcome") || review().includes("Band")) throw Error("Unselected roster in preview");
+  document.querySelector(".template-use-plan").click();
+  await waitFor(() => !button("Apply template").disabled);
+  button("Apply template").click();
+  if (!applied[3][2].usePlan || applied[3][2].usePositions || applied[3][2].useDefaults) throw Error("Plan-only selection lost");
   let result;
   function insertView(draft, positions) {
     root.render(<InsertTemplateItems templates={[template]} draft={draft} positions={positions}

@@ -11,13 +11,23 @@ import { formatUserDate } from "./date-format";
 
 const recentAgendaLimit = 20;
 
+export type TemplateChoices = { keepPositions: boolean; useDefaults: boolean; usePositions: boolean; usePlan: boolean };
+
 export function PlanTemplatePicker({ templates, positions, editing, itemCount, locked, applied, onApply }: {
   templates: ServicePlanTemplate[]; positions: ServicePosition[]; editing: boolean; itemCount: number;
-  locked: boolean; applied: string; onApply: (id: string, form: HTMLFormElement | null, keepPositions?: boolean, useDefaults?: boolean) => void;
+  locked: boolean; applied: string; onApply: (id: string, form: HTMLFormElement | null, choices?: TemplateChoices) => void;
 }) {
   const [pending, setPending] = useState("");
   const [keepPositions, setKeepPositions] = useState(false);
   const [useDefaults, setUseDefaults] = useState(true);
+  const [usePositions, setUsePositions] = useState(true);
+  const [usePlan, setUsePlan] = useState(true);
+  const [positionLabel, planLabel] = {
+    en: ["Apply template positions", "Apply run sheet"],
+    de: ["Dienste der Vorlage übernehmen", "Ablauf übernehmen"],
+    fr: ["Appliquer les postes du modèle", "Appliquer le déroulement"],
+    it: ["Applica incarichi del modello", "Applica scaletta"],
+  }[getActiveLanguage()];
   const [keepLabel, removeLabel, defaultsLabel] = {
     en: ["Keep existing positions", "Positions to remove", "Apply event defaults"],
     de: ["Bestehende Dienste behalten", "Zu entfernende Dienste", "Veranstaltungsvorgaben übernehmen"],
@@ -26,9 +36,9 @@ export function PlanTemplatePicker({ templates, positions, editing, itemCount, l
   }[getActiveLanguage()];
   const template = !locked && templates.find(entry => entry.id === pending);
   const preserve = editing || itemCount > 0 || positions.some(row => row.contactId || row.guestAssigneeName?.trim());
-  const canChoose = !preserve && positions.length > 0 && template && template.positions.length > 0;
+  const canChoose = usePositions && !preserve && positions.length > 0 && template && template.positions.length > 0;
   const replace = canChoose && !keepPositions;
-  const next = template ? templateRoster(positions, template.positions, !replace) : positions;
+  const next = template && usePositions ? templateRoster(positions, template.positions, !replace) : positions;
   const additions = next.slice(replace ? 0 : positions.length);
   const [apply, cancel, roster, plan, unchanged, defaults, limit] = {
     en: ["Apply template", "Cancel", "Positions after applying", "Replace run sheet", "Keep run sheet", "Event defaults will also be applied.", "Too many positions"],
@@ -38,11 +48,15 @@ export function PlanTemplatePicker({ templates, positions, editing, itemCount, l
   }[getActiveLanguage()];
   return <div className="event-plan-template-select">
     <label>{translate("events.planTemplate")}<select disabled={locked} value={template ? pending : applied}
-      onChange={e => { setKeepPositions(false); setUseDefaults(true); setPending(e.target.value); if (!e.target.value && !pending) onApply("", e.currentTarget.form); }}>
+      onChange={e => { setKeepPositions(false); setUseDefaults(true); setUsePositions(true); setUsePlan(true); setPending(e.target.value); if (!e.target.value && !pending) onApply("", e.currentTarget.form); }}>
       <option value="">{translate("events.chooseTemplate")}</option>
       {templates.map(entry => <option key={entry.id} value={entry.id}>{serviceTemplateLabel(entry)}</option>)}
     </select></label>
     {locked ? <small>Reopen and unlock the service plan before applying a template.</small> : template && <>
+      {template.positions.length > 0 && <label><input type="checkbox" className="template-use-positions" checked={usePositions}
+        onChange={e => setUsePositions(e.currentTarget.checked)} /> {positionLabel}</label>}
+      {template.items.length > 0 && <label><input type="checkbox" className="template-use-plan" checked={usePlan}
+        onChange={e => setUsePlan(e.currentTarget.checked)} /> {planLabel}</label>}
       {canChoose && <label><input type="checkbox" className="template-keep-positions" checked={keepPositions}
         onChange={e => setKeepPositions(e.currentTarget.checked)} /> {keepLabel}</label>}
       {!editing && template.eventDefaults && <label><input type="checkbox" className="template-use-defaults" checked={useDefaults}
@@ -55,12 +69,13 @@ export function PlanTemplatePicker({ templates, positions, editing, itemCount, l
         {additions.length > 0 && <ul>{additions.map((slot, i) => <li key={i} data-no-translate>
           + #{next.length - additions.length + i + 1} {[slot.category, slot.name].filter(Boolean).join(" · ")}
         </li>)}</ul>}
-        <p>{template.items.length ? plan + " · " + itemCount + " → " + template.items.length : unchanged}</p>
+        <p>{usePlan && template.items.length ? plan + " · " + itemCount + " → " + template.items.length : unchanged}</p>
         {!editing && useDefaults && template.eventDefaults && <p>{defaults}</p>}
       </div>
       <div className="form-actions">
-        <button type="button" className="button button-secondary" disabled={next.length > 40}
-          onClick={e => { onApply(template.id, e.currentTarget.form, Boolean(canChoose && keepPositions), useDefaults); setPending(""); }}>{apply}</button>
+        <button type="button" className="button button-secondary" disabled={next.length > 40 ||
+            !(usePlan && template.items.length || usePositions && template.positions.length || !editing && useDefaults && template.eventDefaults)}
+          onClick={e => { onApply(template.id, e.currentTarget.form, { keepPositions: Boolean(canChoose && keepPositions), useDefaults, usePositions, usePlan }); setPending(""); }}>{apply}</button>
         <button type="button" className="button button-secondary" onClick={() => setPending("")}>{cancel}</button>
       </div>
     </>}
