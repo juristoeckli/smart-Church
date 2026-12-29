@@ -5,9 +5,9 @@ import { ServiceEventFactsPanel } from "../../src/ServiceEventFactsPanel";
 import { HomeRecordedEventFacts } from "../../src/HomeRecordedEventFacts";
 
 const periods = [
-  { period: "2025-11", visitors: "12", firstTimeVisitors: null, collections: [{ currency: "CHF", amount: "0.20" }],
+  { period: "2025-11", attendance: { events: 4, recorded: 4, adults: "10", children: "0", total: "10" }, visitors: "12", firstTimeVisitors: null, collections: [{ currency: "CHF", amount: "0.20" }],
     custom: [{ id: "venue", counts: [{ value: "Hall", count: "3" }, { value: "Garden", count: "1" }] }] },
-  { period: "2026-11", visitors: "0", firstTimeVisitors: null, collections: [
+  { period: "2026-11", attendance: { events: 3, recorded: 2, adults: "9", children: "4", total: "13" }, visitors: "0", firstTimeVisitors: null, collections: [
     { currency: "CHF", amount: "0.30" }, { currency: "EUR", amount: "20" },
   ], custom: [{ id: "venue", counts: [{ value: "Hall", count: "5" }] }] },
 ];
@@ -53,6 +53,9 @@ async function check() {
   const rows = [...document.querySelectorAll(".event-facts-summary tbody tr")];
   const changes = rows.filter(row => row.textContent.includes("Venue")).map(row => row.lastElementChild.textContent);
   if (changes.join("|") !== "+2|—") throw Error("Option changes " + changes);
+  const comparison = await waitFor(".attendance-comparison");
+  const values = [...comparison.querySelectorAll("td")].map(cell => cell.textContent);
+  if (values.join("|") !== "4 / 4|10|0|10|2 / 3|9|4|13|−1|+4|+3") throw Error("Attendance totals " + values);
   const dashboard = (await waitFor(".community-upcoming-list")).textContent;
   if (!dashboard.includes("(−12)") || !dashboard.includes("(+CHF") || dashboard.includes("(+EUR")) throw Error(dashboard);
   for (const selector of [".imported-facts-comparison-card", "#event-detail-facts"]) {
@@ -85,6 +88,12 @@ async function check() {
     }
   }
   await exportMonth(2025, "&calendarIds=" + calendarId);
+  const monthlyIndex = downloads.length;
+  (await waitFor('button[aria-label="Attendance CSV 2026-11"]')).click();
+  for (let i = 0; i < 50 && downloads.length === monthlyIndex; i++) await new Promise(resolve => setTimeout(resolve, 20));
+  const params = new URL(exportsRequested[monthlyIndex][0], location.href).searchParams;
+  if (params.get("includeAttendance") !== "true" || params.get("includeEmpty") !== "true" ||
+      params.get("calendarIds") !== calendarId || params.get("to") !== "2026-11-30") throw Error("Attendance scope lost");
   picker.querySelector("button").click();
   await waitFor("#event-detail-facts .imported-facts-comparison");
   if ((await waitFor("tfoot td")).textContent !== "−12") throw Error("Calendar reset failed");

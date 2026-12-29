@@ -110,6 +110,17 @@ try {
     assert.ok(lines.find(row => row.includes(empty)).endsWith(',"","",""'));
     assert.ok(lines.find(row => row.includes(ids[2])).endsWith(adults ? ',"23","7","30"' : ',"0","0","0"'));
   }
+  await db.query("UPDATE service_events SET attendance_recorded_at=now(), attendance_adults=9, attendance_children=4 WHERE id=ANY($1)", [[empty, outside, ids[3]]]);
+  async function attendance(filter = "") {
+    const res = await app.inject("/api/events/recorded-facts-summary?period=2024-02" + (filter ? "&calendarIds=" + filter : ""));
+    assert.equal(res.statusCode, 200, res.body);
+    return res.json().periods.map(row => row.attendance);
+  }
+  const missing = { events: 1, recorded: 0, adults: null, children: null, total: null };
+  assert.deepEqual(await attendance(), [{ events: 3, recorded: 2, adults: "9", children: "4", total: "13" }, missing]);
+  assert.deepEqual(await attendance(calendar), [missing, missing]);
+  assert.deepEqual((await attendance(own))[0], { events: 1, recorded: 1, adults: "0", children: "0", total: "0" });
+  assert.deepEqual((await attendance(privateId))[0], { ...missing, events: 0 });
   for (const includeEmpty of [true, false]) {
     const result = await app.inject(markedUrl + encodeURIComponent(boundary.join(",")) + "&includeEmpty=" + includeEmpty);
     assert.equal(result.statusCode, 200, result.body);

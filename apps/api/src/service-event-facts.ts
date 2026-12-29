@@ -352,8 +352,10 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
     const { rows } = await pool!.query<ServiceEventFactsPeriod>(`WITH periods AS (
       SELECT $2::date start_date UNION ALL SELECT ($2::date - interval '1 year')::date
     ), facts AS (
-      SELECT p.start_date, e.recorded_facts f FROM periods p LEFT JOIN service_events e
-        ON e.department_id=$1 AND e.cancelled_at IS NULL AND e.recorded_facts IS NOT NULL
+      SELECT p.start_date, e.recorded_facts f, e.id event_id, e.attendance_recorded_at recorded,
+        e.attendance_adults adults, e.attendance_children children
+      FROM periods p LEFT JOIN service_events e
+        ON e.department_id=$1 AND e.cancelled_at IS NULL
         AND ($3::uuid[] IS NULL OR e.id=ANY($3))
         AND e.event_date>=p.start_date AND e.event_date<p.start_date + interval '1 month'
     ), collections AS (
@@ -376,6 +378,10 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
     )
     SELECT to_char(start_date,'YYYY-MM') period, SUM((f->>'visitors')::bigint)::text visitors,
       SUM((f->>'firstTimeVisitors')::bigint)::text AS "firstTimeVisitors",
+      json_build_object('events', COUNT(event_id), 'recorded', COUNT(recorded),
+        'adults', (SUM(adults) FILTER (WHERE recorded IS NOT NULL))::text,
+        'children', (SUM(children) FILTER (WHERE recorded IS NOT NULL))::text,
+        'total', (SUM(adults::bigint + children) FILTER (WHERE recorded IS NOT NULL))::text) attendance,
       COALESCE((SELECT json_agg(json_build_object('amount',amount,'currency',currency) ORDER BY currency)
         FROM collections c WHERE c.start_date=facts.start_date), '[]'::json) collections,
       COALESCE((SELECT json_agg(result ORDER BY id) FROM custom_summaries c WHERE c.start_date=facts.start_date), '[]'::json) custom

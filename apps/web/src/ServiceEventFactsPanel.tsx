@@ -188,8 +188,8 @@ export function MarkedFactsDownload({ departmentId, events }: {
   </>;
 }
 
-function MonthDownload({ departmentId, period, calendarIds = [], imported = false }: {
-  departmentId: string; period: string; calendarIds?: string[]; imported?: boolean;
+function MonthDownload({ departmentId, period, calendarIds = [], imported = false, attendance = false }: {
+  departmentId: string; period: string; calendarIds?: string[]; imported?: boolean; attendance?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -199,14 +199,14 @@ function MonthDownload({ departmentId, period, calendarIds = [], imported = fals
     try {
       const [year, month] = period.split("-").map(Number);
       const end = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
-      await downloadEventFacts(departmentId, period + "-01", end, calendarIds, imported);
+      await downloadEventFacts(departmentId, period + "-01", end, calendarIds, imported, false, attendance, undefined, attendance);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not export event facts.");
     } finally { setBusy(false); }
   }
   return <>
     <button type="button" className="button button-secondary" disabled={busy} onClick={download}
-      aria-label={(imported ? "ChurchTools CSV " : "CSV ") + period}>{busy ? "..." : "CSV"}</button>
+      aria-label={(imported ? "ChurchTools CSV " : attendance ? "Attendance CSV " : "CSV ") + period}>{busy ? "..." : "CSV"}</button>
     {error && <span role="alert">{error}</span>}
   </>;
 }
@@ -332,6 +332,12 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
   const adults = attendance?.attendanceAdults;
   const children = attendance?.attendanceChildren;
   const total = attendance?.attendanceRecordedAt && adults != null && children != null ? adults + children : null;
+  const [attendanceCaption, recordedLabel] = {
+    en: ["Monthly attendance compared with last year", "Events counted"],
+    de: ["Monatliche Anwesenheit im Vorjahresvergleich", "Erfasste Anlässe"],
+    fr: ["Présences mensuelles par rapport à l’année précédente", "Événements comptabilisés"],
+    it: ["Presenze mensili rispetto all’anno precedente", "Eventi conteggiati"],
+  }[getActiveLanguage()];
   const [attendanceLabel, adultLabel, childLabel, copyLabel] = {
     en: ["Recorded attendance", "adults", "children", "Use attendance total as visitors"],
     de: ["Erfasste Anwesenheit", "Erwachsene", "Kinder", "Gesamtzahl als Besucher übernehmen"],
@@ -467,6 +473,20 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
             const amount = (month?: ServiceEventFactsPeriod) => month?.collections.find(item => item.currency === currency)?.amount;
             return currency + " " + factChange(amount(current), amount(prior));
           }).join(" · ") || "—"}</td>
+        </tr></tfoot>
+      </table>}
+      {period && summary?.some(row => row.attendance?.events) && <table className="event-facts-summary attendance-comparison">
+        <caption>{attendanceCaption}</caption>
+        <thead><tr><th scope="col">Month</th><th scope="col">{recordedLabel}</th><th scope="col">{adultLabel}</th>
+          <th scope="col">{childLabel}</th><th scope="col">{attendanceLabel}</th></tr></thead>
+        <tbody>{summary.map(({ period: month, attendance: counts }) => <tr key={month}>
+          <th scope="row">{month} <MonthDownload departmentId={departmentId} period={month} calendarIds={calendarIds} attendance /></th>
+          <td>{counts ? counts.recorded + " / " + counts.events : "—"}</td>
+          <td>{counts?.adults ?? "—"}</td><td>{counts?.children ?? "—"}</td><td>{counts?.total ?? "—"}</td>
+        </tr>)}</tbody>
+        <tfoot><tr><th scope="row" colSpan={2}>{changeLabel}</th>
+          {(["adults", "children", "total"] as const).map(key =>
+            <td key={key}>{factChange(current?.attendance?.[key], prior?.attendance?.[key])}</td>)}
         </tr></tfoot>
       </table>}
       {period && summary && customRows.length > 0 && <table className="event-facts-summary">

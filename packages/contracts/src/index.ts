@@ -93,6 +93,7 @@ export interface ServiceEventFacts {
 }
 
 export interface ServiceEventFactsPeriod {
+  attendance?: { events: number; recorded: number; adults: string | null; children: string | null; total: string | null };
   period: string;
   visitors: string | null;
   firstTimeVisitors: string | null;
