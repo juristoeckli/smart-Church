@@ -241,6 +241,27 @@ async function check() {
     if (document.querySelector("textarea[required]").value !== "Test")
       throw Error("Roster refresh erased message draft");
   };
+  const songToggle = [...document.querySelectorAll("label")].find(label =>
+    label.textContent.includes("Include songs from the run sheet")).querySelector("input");
+  songToggle.click();
+  await tick();
+  const song = { songId: "song", arrangementId: "arrangement", title: "Hymn" };
+  const musicalEvent = { ...events[1], timePlan: [song] };
+  for (const change of [{ songRestricted: true }, { arrangementUnavailable: true }]) {
+    await refreshComposer(twins, musicalEvent);
+    document.querySelector('button[type="submit"]').click();
+    await tick();
+    if (!button("Queue email") || !requests.at(-1).eventStaff.includeSongList) throw Error("Missing song preview");
+    await refreshComposer(twins, { ...musicalEvent, timePlan: [{ ...song, ...change }] });
+    requireNewPreview();
+    await refreshComposer(twins, musicalEvent);
+    requireNewPreview();
+  }
+  songToggle.click();
+  await refreshComposer(twins, events[1]);
+  document.querySelector('button[type="submit"]').click();
+  await tick();
+  if (!button("Queue email")) throw Error("Could not restore regular preview");
   await refreshComposer([{...twins[0],email:"updated@example.org"},twins[1]],events[1]);
   requireNewPreview();
   await refreshComposer(twins,events[1]);

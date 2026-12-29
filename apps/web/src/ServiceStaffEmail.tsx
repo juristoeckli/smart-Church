@@ -372,7 +372,9 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     eventData: selectedEvents.map((selectedEvent) => [selectedEvent.id, selectedEvent.title, selectedEvent.eventDate, selectedEvent.startTime,
       selectedEvent.endTime, selectedEvent.isAllDay, selectedEvent.location, selectedEvent.room,
       (selectedEvent.positions ?? []).map((role) => [role.contactId, role.responseStatus ?? role.sourceResponseStatus, role.name, role.category]),
-      includeSongList ? selectedEvent.timePlan?.map(item => [item.songId, item.arrangementId]) : undefined]),
+      includeSongList ? selectedEvent.timePlan?.map(item => [
+        item.songId, item.arrangementId, Boolean(item.songRestricted), Boolean(item.arrangementUnavailable),
+      ]) : undefined]),
     includeAttachmentLinks,
     includeAgendaLinks,
     includeSongList,
