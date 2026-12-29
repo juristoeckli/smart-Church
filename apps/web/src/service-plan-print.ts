@@ -48,7 +48,7 @@ function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, r
     const version = planArrangement(song, selected);
     const length = rehearsalSeconds(version);
     if (length) seconds.set(index, length);
-    return [servicePlanSongDetails(song, version, selected), song.authors,
+    return [servicePlanSongDetails(song, version, selected),
       length && "Playing time: " + printSectionDuration(length)].filter(Boolean).join(" · ");
   });
   const overruns = songSegmentOverruns(plan, seconds);
@@ -61,7 +61,8 @@ function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, r
       return [{ section: `${title} · ${label} ${duration}` }];
     }
     const excess = overruns.get(index);
-    const songDetails = music[index] + (excess ? " · Slot overrun: " + printSectionDuration(excess) : "");
+    const songDetails = [music[index], excess && "Slot overrun: " + printSectionDuration(excess),
+      music[index] && item.songId && songById.get(item.songId)?.authors].filter(Boolean).join(" · ");
     const roles = effectiveServicePlanRoles(item);
     const assignedNames = [...new Set([...roles.flatMap((role) => assigneesForRole?.(role) ?? []), ...(responsiblesForItem?.(item) ?? [])])];
     const responsibilityText = servicePlanResponsibilityText(item, assigneesForRole);
@@ -91,27 +92,35 @@ export async function downloadServicePlanPdf(plan: ServicePlanPrintOptions | Ser
   await downloadServiceTablePdf(plans.map(servicePlanPdfTable), filename);
 }
 
+function pdfCellChunks(value: string) {
+  const chunks: string[] = [];
+  let lines: string[] = [];
+  for (const line of value.split(/\r\n?|\n/)) {
+    for (const part of line.match(/.{1,210}(?:\s|$)|.{1,210}/gsu) ?? [""]) {
+      if (lines.length >= 7 || lines.join("\n").length + part.length >= 239) {
+        chunks.push(lines.join("\n"));
+        lines = [];
+      }
+      lines.push(part);
+    }
+  }
+  chunks.push(lines.join("\n"));
+  return chunks;
+}
+
 export function servicePlanPdfTable(options: ServicePlanPrintOptions) {
   const rows = servicePlanPrintRows(options).flatMap<ServicePlanPrintRow>(row => {
-    if ("section" in row || !row.notes) return [row];
-    const chunks: string[] = [];
-    let lines: string[] = [];
-    for (const line of row.notes.split(/\r\n?|\n/)) {
-      for (const part of line.match(/.{1,210}(?:\s|$)|.{1,210}/gsu) ?? [""]) {
-        if (lines.length >= 7 || lines.join("\n").length + part.length >= 239) {
-          chunks.push(lines.join("\n"));
-          lines = [];
-        }
-        lines.push(part);
-      }
-    }
-    chunks.push(lines.join("\n"));
-    return chunks.map((notes, i) => i === 0 ? { ...row, notes } : {
-      number: row.number, title: row.title + " (continued)", notes,
-      start: "", minutes: "", roles: "", assignedNames: "", songDetails: "",
-    });
+    if ("section" in row) return [row];
+    const notes = pdfCellChunks(row.notes ?? "");
+    const duties = pdfCellChunks([row.roles, row.assignedNames, row.responsibilityText].filter(Boolean).join("\n"));
+    const music = pdfCellChunks(row.songDetails);
+    return Array.from({ length: Math.max(notes.length, duties.length, music.length) }, (_, i) => ({
+      number: row.number, title: i ? row.title + " (continued)" : row.title, notes: notes[i],
+      start: i ? "" : row.start, minutes: i ? "" : row.minutes,
+      roles: duties[i] ?? "", assignedNames: "", songDetails: music[i] ?? "",
+    }));
   });
-  // pdfmake can drop an unbreakable row taller than the page. Allow long notes to flow.
+  // Oversized cue titles or section headings still need to flow across pages.
   const keepRows = rows.every(row => ("section" in row ? [row.section] : [row.title, row.notes ?? "",
     [row.roles, row.assignedNames, row.responsibilityText].filter(Boolean).join("\n"), row.songDetails])
     .every(text => text.length < 240 && text.split(/\r\n?|\n/).length < 8));

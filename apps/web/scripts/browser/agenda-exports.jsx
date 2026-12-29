@@ -84,6 +84,18 @@ async function check() {
       !pdfCue("Line\n".repeat(60)).keepRows || pdfCue("Long text ".repeat(100)).rows.length < 2 ||
       pdfCue("Line\n".repeat(60)).rows.slice(1).some(row => row.cells[5] || !row.cells[3].main.includes("continued")))
     throw Error("Run-sheet PDF pagination");
+  const names = Array.from({length: 60}, (_, i) => "Member" + (i + 1));
+  const credits = Array.from({length: 45}, (_, i) => "Credit" + (i + 1));
+  const longCue = servicePlanPdfTable({ title: "Concert", songs: [{ ...timedSong, authors: credits.join(", ") }],
+    plan: [{ title: "Finale", position: "Band", durationMinutes: 2, songId: song.id }],
+    assigneesForRole: () => names });
+  const column = i => longCue.rows.map(row => row.cells[i]).join(" ");
+  if (!longCue.keepRows || longCue.rows.length < 2 ||
+      longCue.rows.slice(1).some(row => row.cells[3].main !== "Finale (continued)" || row.cells[2] !== "") ||
+      !longCue.rows[0].cells[5].includes("Slot overrun") ||
+      column(4).match(/Member\d+/g)?.join() !== names.join() ||
+      column(5).match(/Credit\d+/g)?.join() !== credits.join())
+    throw Error("Run-sheet PDF dropped or duplicated staff or credits");
   const medleyHtml = medley();
   if (medleyHtml.split("Playing time: 2 min 45 sec").length !== 3 || medleyHtml.split("Slot overrun: 0 min 30 sec").length !== 2 ||
       medleyHtml.indexOf("Slot overrun") < medleyHtml.indexOf("Reprise")) throw Error("Incorrect printed medley timing");
