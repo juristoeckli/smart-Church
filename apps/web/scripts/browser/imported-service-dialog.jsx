@@ -193,6 +193,16 @@ async function check() {
   if (hiddenRows.length !== 4 || !hiddenRows.some(line => line.includes(',"16",')) || /Dana|Example|private/.test(hiddenRows.join("")) ||
       !hiddenRows.some(line => line.includes(',"7",')) || !hiddenRows.some(line => line.includes(',"8",')))
     throw Error("Wrong hidden roster export");
+  for (const [status, slots] of [["unresolved", [8]], ["concealed", [7, 16]]]) {
+    unavailable.value = status;
+    unavailable.dispatchEvent(new Event("change", { bubbles:true }));
+    await tick();
+    const rows = exportDuties(followUp);
+    if (followUp.querySelectorAll("[data-status]").length !== 1 ||
+        followUp.querySelector("[data-status]")?.dataset.status !== status ||
+        rows.length !== slots.length + 1 || slots.some(slot => !rows.some(row => row.includes(',"' + slot + '",'))) ||
+        /Dana|Example|private/.test(rows.join(""))) throw Error("Incorrect follow-up export for " + status);
+  }
   const speakers = [...header.querySelectorAll(".event-speakers button")];
   if (!header.innerText.includes("Summary Only") || speakers.length !== 3 ||
       speakers.some(el => el.textContent.includes("Summary Only"))) throw Error("Wrong speaker summary");
@@ -557,6 +567,16 @@ async function check() {
   await filterBy("cover");
   if (!followUpFilter.textContent.includes("Need cover (4)") || panel.querySelector(".prepare-follow-up") ||
       panel.querySelectorAll(".follow-up-assign").length !== 3) throw Error("Coverage filter mismatch");
+  const coverRows = exportDuties(panel).slice(1).sort();
+  const separateRows = [];
+  for (const status of ["declined", "unfilled"]) {
+    await filterBy(status);
+    if (panel.querySelectorAll("[data-status]").length !== 1 ||
+        panel.querySelector("[data-status]")?.dataset.status !== status || panel.querySelector(".prepare-follow-up"))
+      throw Error("Wrong coverage subset " + status);
+    separateRows.push(...exportDuties(panel).slice(1));
+  }
+  if (JSON.stringify(separateRows.sort()) !== JSON.stringify(coverRows)) throw Error("Lost coverage duties");
   await filterBy("pending");
   if (!panel.querySelector(".prepare-follow-up").disabled || panel.querySelector(".follow-up-assign") ||
       panel.querySelector("input:checked")) throw Error("Follow-up filter kept hidden reminders");

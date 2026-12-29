@@ -388,6 +388,7 @@ function EventStaffingFollowUp({ event, positions, reminders, assign }: {
     it: ["Filtra incarichi", "Tutti gli incarichi aperti", "Da coprire", "In attesa di risposta", "Nomi non disponibili", "Nessun incarico corrispondente"]
   }[getActiveLanguage()];
   const counts = new Map<string, number>();
+  const statusCounts = new Map<TeamStaffingFilter, number>();
   const categories = new Map<string, { label: string; count: number }>();
   const groups = new Map<TeamStaffingFilter, ReturnType<typeof orderStaffingPositions>>();
   for (const entry of orderStaffingPositions(positions)) {
@@ -402,7 +403,8 @@ function EventStaffingFollowUp({ event, positions, reminders, assign }: {
     if (category && key !== category) continue;
     const bucket = status === "declined" || status === "unfilled" ? "cover" : status === "awaiting" ? "pending" : "unknown";
     counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
-    if (scope && scope !== bucket) continue;
+    statusCounts.set(status, (statusCounts.get(status) ?? 0) + 1);
+    if (scope && scope !== bucket && scope !== status) continue;
     const slots = groups.get(status) ?? [];
     slots.push(entry);
     groups.set(status, slots);
@@ -461,6 +463,10 @@ function EventStaffingFollowUp({ event, positions, reminders, assign }: {
         <option value="">{scopes[1]}</option>
         {["cover", "pending", "unknown"].map((key, index) => (counts.has(key) || scope === key) &&
           <option key={key} value={key}>{scopes[index + 2]} ({counts.get(key) ?? 0})</option>)}
+        {([["unfilled", "declined"], ["concealed", "unresolved"]] as const).map(pair => pair.map(status => {
+          if (scope !== status && !pair.every(key => statusCounts.has(key))) return null;
+          return <option key={status} value={status}>{translateEventText(teamStaffingFilters[status])} ({statusCounts.get(status) ?? 0})</option>;
+        }))}
       </select>
       {!groups.size && <small role="status">{scopes[5]}</small>}
     </label>}
