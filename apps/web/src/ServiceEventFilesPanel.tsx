@@ -14,6 +14,13 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canMa
     fr: ["Fichiers précédents", "Fichiers suivants", "Page"], it: ["File precedenti", "File successivi", "Pagina"],
   }[getActiveLanguage()];
   const [search, setSearch] = useState("");
+  const [attachedSearch, setAttachedSearch] = useState("");
+  const [findAttached, noMatch, retry] = {
+    en: ["Search attached files", "No attached files match.", "Retry"],
+    de: ["Anhänge durchsuchen", "Keine passenden Anhänge.", "Erneut versuchen"],
+    fr: ["Rechercher une pièce jointe", "Aucune pièce jointe correspondante.", "Réessayer"],
+    it: ["Cerca negli allegati", "Nessun allegato corrispondente.", "Riprova"],
+  }[getActiveLanguage()];
   const [refresh, setRefresh] = useState(0);
   const [data, setData] = useState<FileLists | null>(null);
   const [busyId, setBusyId] = useState("");
@@ -22,6 +29,11 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canMa
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const [error, setError] = useState("");
   const availableFiles = canManage ? data?.available ?? [] : [];
+  const terms = attachedSearch.trim().normalize("NFC").toLowerCase().split(/\s+/u).filter(Boolean);
+  const attached = data?.attached.filter(file => {
+    const text = (file.title + " " + file.fileName).normalize("NFC").toLowerCase();
+    return terms.every(term => text.includes(term));
+  }) ?? [];
   const path = `/api/events/${eventId}/files`;
 
   useEffect(() => {
@@ -39,6 +51,10 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canMa
           const result = await response.json() as FileLists & { error?: string };
           if (!response.ok) throw new Error(result.error ?? "Could not load event attachments.");
           if (controller.signal.aborted) return;
+          const validList = (list: unknown) => Array.isArray(list) && list.every(file =>
+            file && typeof file.id === "string" && file.id && typeof file.title === "string" && typeof file.fileName === "string");
+          if (!validList(result?.attached) || (canManage && !validList(result.available)))
+            throw new Error("Could not load event attachments.");
           if (canManage && page > 1 && !result.available?.length) setPage(page - 1);
           else setData(result);
         } catch (cause) {
@@ -132,11 +148,16 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canMa
         fr: "Les modifications des fichiers sont immédiates, même si vous annulez la saisie. Les actions du même jour utilisent la date enregistrée.",
         it: "Le modifiche ai file sono immediate anche se annulli la modifica. Le azioni per lo stesso giorno usano la data salvata.",
       }[getActiveLanguage()]} <strong data-no-translate>{savedDate}</strong></p>}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{error} {!data && <button type="button" className="button button-secondary"
+        onClick={() => setRefresh(version => version + 1)}>{retry}</button>}</p>}
       {feedback && <p role="status">{feedback}</p>}
       <h3>Attached files</h3>
       {!data && !error && <p role="status">Loading files…</p>}
-      {data && (data.attached.length ? <ul>{data.attached.map((file) => <li key={file.id}>
+      {data && (data.attached.length > 1 || attachedSearch) && <label>{findAttached} ({attached.length} / {data.attached.length})
+        <input type="search" className="event-attached-search" value={attachedSearch} disabled={Boolean(busyId)}
+          onChange={event => { setReview(null); setAttachedSearch(event.currentTarget.value); }} />
+      </label>}
+      {data && (attached.length ? <ul>{attached.map((file) => <li key={file.id}>
         <span>{file.title} · {file.fileName}</span>
         <button className="button button-quiet" type="button" disabled={Boolean(busyId)} onClick={() => void download(file)}>
           <Download size={14} /> Download
@@ -145,7 +166,7 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canMa
           <X size={14} /> Detach
         </button>}
         {canManage && sameDayControls(file)}
-      </li>)}</ul> : <p>No accessible files are attached.</p>)}
+      </li>)}</ul> : <p role="status">{data.attached.length ? noMatch : "No accessible files are attached."}</p>)}
       {canManage && <><label>Find a stored file<input type="search" maxLength={120} value={search} disabled={Boolean(busyId)} onChange={(event) => { setPage(1); setReview(null); setSearch(event.target.value); }}
         placeholder="Search by title or filename" /></label>
       {availableFiles.length ? <ul>{availableFiles.map((file) => <li key={file.id}>
