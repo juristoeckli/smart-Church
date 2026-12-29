@@ -133,6 +133,30 @@ async function check() {
     throw Error("Empty roster and comparison must precede event reporting");
   initial.click();
   await waitFor(() => document.querySelector(".staffing-role-gap"));
+  const roleSearch = emptyRoles.querySelector(".staffing-role-search");
+  function searchRoles(value) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(roleSearch, value);
+    roleSearch.dispatchEvent(new Event("input", {bubbles:true}));
+  }
+  searchRoles("  AUDIO   technik ");
+  await waitFor(() => emptyRoles.querySelectorAll("tbody tr").length === 1);
+  if (!emptyRoles.querySelector("tbody").innerText.includes("Audio") || emptyRoles.querySelector("tfoot") ||
+      !emptyRoles.innerText.includes("Refresh applies to the whole event")) throw Error("Filtered comparison scope");
+  const originalCreate = URL.createObjectURL, originalClick = HTMLAnchorElement.prototype.click;
+  let comparisonCsv;
+  try {
+    URL.createObjectURL = blob => { comparisonCsv = blob.content; return "blob:test"; };
+    HTMLAnchorElement.prototype.click = () => {};
+    button("Export visible roles").click();
+    if (!comparisonCsv.includes("Audio") || comparisonCsv.includes("Video")) throw Error("Unfiltered comparison CSV");
+  } finally {
+    URL.createObjectURL = originalCreate;
+    HTMLAnchorElement.prototype.click = originalClick;
+  }
+  searchRoles("missing");
+  await waitFor(() => emptyRoles.innerText.includes("No matching roles."));
+  searchRoles("");
+  await waitFor(() => emptyRoles.querySelectorAll("tbody tr").length === 5 && emptyRoles.querySelector("tfoot"));
   if (writes || button("Open position #1")) throw Error("Comparison claimed an unsaved position");
   button("Refresh ChurchTools staffing").click();
   await waitFor(() => document.getElementById("event-role-row-4"));

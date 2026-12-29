@@ -275,6 +275,7 @@ export function StaffingCsv({ entries, t, batch = false }: {
 
 export function StaffingComparison({ comparison, t, eventLabel, positions, onPosition, disabled }: PositionLinks & {
   eventLabel: string; comparison: Comparison; t: (key: string) => string }) {
+  const [roleSearch, setRoleSearch] = useState("");
   const [issuesOnly, setIssuesOnly] = useState(false);
   const [gap, setGap] = useState("");
   const [all, fewer, fewerAssigned, vacant, unknown, scope, empty] = {
@@ -290,7 +291,13 @@ export function StaffingComparison({ comparison, t, eventLabel, positions, onPos
   const selected = filters.find(filter => filter.id === gap);
   const hasIssues = comparison.roles.some(row => staffingReviewReasons(row.reviewReasons).length > 0);
   const review = hasIssues && issuesOnly;
-  const visible = (selected?.rows ?? comparison.roles).filter(row => !review || staffingReviewReasons(row.reviewReasons).length);
+  const terms = roleSearch.normalize("NFC").toLowerCase().split(/\s+/u).filter(Boolean);
+  const filtered = selected || review || terms.length > 0;
+  const visible = (selected?.rows ?? comparison.roles).filter(row => {
+    if (review && !staffingReviewReasons(row.reviewReasons).length) return false;
+    const text = [row.category, row.role].join(" ").normalize("NFC").toLowerCase();
+    return terms.every(term => text.includes(term));
+  });
   return <section>
     <p role="status">{t("Staffing preview. No changes saved.")}</p>
     {comparison.sourcePositions === 0 && <p role="alert">{t("ChurchTools returned no visible staffing positions for this event.")} {({
@@ -300,6 +307,11 @@ export function StaffingComparison({ comparison, t, eventLabel, positions, onPos
       it: "Verifica i turni dell’evento e i permessi dell’account di integrazione in ChurchTools."
     })[getActiveLanguage()]}</p>}
     {comparison.catalog === "limited" && <p>{t("Some ChurchTools role definitions are unavailable.")}</p>}
+    {comparison.roles.length > 0 && <label>
+      {{en: "Find role or category", de: "Dienst oder Kategorie suchen", fr: "Rechercher un rôle ou une catégorie",
+        it: "Cerca ruolo o categoria"}[getActiveLanguage()]}
+      <input className="staffing-role-search" type="search" value={roleSearch} onChange={e => setRoleSearch(e.currentTarget.value)} />
+    </label>}
     {filters.length > 0 && <select className="staffing-role-gap" aria-label={all} value={selected?.id ?? ""} onChange={e => setGap(e.currentTarget.value)}>
       <option value="">{all} ({comparison.roles.length})</option>
       {filters.map(filter => <option key={filter.id} value={filter.id}>{filter.label} ({filter.rows.length})</option>)}
@@ -308,9 +320,9 @@ export function StaffingComparison({ comparison, t, eventLabel, positions, onPos
       <label><input type="checkbox" checked={issuesOnly} onChange={e => setIssuesOnly(e.currentTarget.checked)} />
         {{ en: "Only roles needing review", de: "Nur zu prüfende Dienste", fr: "Rôles à vérifier uniquement", it: "Solo ruoli da verificare" }[getActiveLanguage()]}
       </label>}
-    <StaffingCsv entries={[{ event: eventLabel, roles: visible, uncategorized: selected ? undefined : comparison.uncategorized }]} t={t} />
-    {(selected || review) && <p>{scope}</p>}
-    {!visible.length && (selected || review) && <p role="status">{empty}</p>}
+    <StaffingCsv entries={[{ event: eventLabel, roles: visible, uncategorized: selected || terms.length ? undefined : comparison.uncategorized }]} t={t} />
+    {filtered && <p>{scope}</p>}
+    {!visible.length && filtered && <p role="status">{empty}</p>}
     {staffingReviewReasons(comparison.uncategorized).map(reason => <p key={reason}>{reason}</p>)}
     <div className="table-scroll"><table className="people-table">
       <thead><tr><th>{t("Role")}</th><th>ChurchTools</th><th>{t("Saved")}</th><th>{t("After refresh")}</th></tr></thead>
@@ -330,7 +342,7 @@ export function StaffingComparison({ comparison, t, eventLabel, positions, onPos
         {coverageCell(row.saved, row.coverage?.saved)}
         {coverageCell(row.proposed, row.coverage?.proposed)}
       </tr>)}</tbody>
-      {!selected && !review && <tfoot><tr><th scope="row">{t("Total")}</th><td>{comparison.sourcePositions}</td>
+      {!filtered && <tfoot><tr><th scope="row">{t("Total")}</th><td>{comparison.sourcePositions}</td>
         <td>{comparison.savedPositions}</td><td>{comparison.proposedPositions}</td></tr></tfoot>}
     </table></div>
     <p>{[[t("New positions"), comparison.imported], [t("Filled positions"), comparison.filled],
