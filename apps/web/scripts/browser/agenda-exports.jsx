@@ -13,7 +13,7 @@ import { SongArrangementDetails } from "../../src/WorshipPlanning";
 import { EventSongSequence } from "../../src/EventSongSequence";
 import { sectionItemTotals, ServicePlanHeadingEditor } from "../../src/ServicePlanHeadingEditor";
 import { CopyEventAgenda, insertAgendaItems } from "../../src/CopyEventAgenda";
-import { servicePlanPrintHtml } from "../../src/service-plan-print";
+import { servicePlanPrintHtml, servicePlanPdfTable } from "../../src/service-plan-print";
 import { agendaPdfRows } from "../../src/print-agenda-view";
 
 const rows = ["Intro", "Solo", "Finale"].map((title, index) => ({
@@ -76,6 +76,14 @@ async function check() {
     { title: "First", durationMinutes: 5, songId: song.id },
     { title: "Reprise", durationMinutes: 0, songId: song.id, ...extra }
   ] });
+  const pdfCue = notes => servicePlanPdfTable({ title: "Sunday", songs: [timedSong], plan: [
+    { title: "Reprise", durationMinutes: 2, songId: song.id, notes }
+  ] });
+  const pdfTable = pdfCue("Follow the leader");
+  if (!pdfTable.keepRows || !pdfTable.rows[0].cells[5].includes("Slot overrun: 0 min 45 sec") ||
+      !pdfCue("Line\n".repeat(60)).keepRows || pdfCue("Long text ".repeat(100)).rows.length < 2 ||
+      pdfCue("Line\n".repeat(60)).rows.slice(1).some(row => row.cells[5] || !row.cells[3].main.includes("continued")))
+    throw Error("Run-sheet PDF pagination");
   const medleyHtml = medley();
   if (medleyHtml.split("Playing time: 2 min 45 sec").length !== 3 || medleyHtml.split("Slot overrun: 0 min 30 sec").length !== 2 ||
       medleyHtml.indexOf("Slot overrun") < medleyHtml.indexOf("Reprise")) throw Error("Incorrect printed medley timing");

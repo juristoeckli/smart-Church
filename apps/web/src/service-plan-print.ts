@@ -88,19 +88,47 @@ const agendaColumns = ["#", "Start", "Minutes", "Item", "Responsibility", "Song"
 export async function downloadServicePlanPdf(plan: ServicePlanPrintOptions | ServicePlanPrintOptions[], filename: string) {
   const { downloadServiceTablePdf } = await import("./service-table-pdf");
   const plans = Array.isArray(plan) ? plan : [plan];
-  await downloadServiceTablePdf(plans.map(options => ({
+  await downloadServiceTablePdf(plans.map(servicePlanPdfTable), filename);
+}
+
+export function servicePlanPdfTable(options: ServicePlanPrintOptions) {
+  const rows = servicePlanPrintRows(options).flatMap<ServicePlanPrintRow>(row => {
+    if ("section" in row || !row.notes) return [row];
+    const chunks: string[] = [];
+    let lines: string[] = [];
+    for (const line of row.notes.split(/\r\n?|\n/)) {
+      for (const part of line.match(/.{1,210}(?:\s|$)|.{1,210}/gsu) ?? [""]) {
+        if (lines.length >= 7 || lines.join("\n").length + part.length >= 239) {
+          chunks.push(lines.join("\n"));
+          lines = [];
+        }
+        lines.push(part);
+      }
+    }
+    chunks.push(lines.join("\n"));
+    return chunks.map((notes, i) => i === 0 ? { ...row, notes } : {
+      number: row.number, title: row.title + " (continued)", notes,
+      start: "", minutes: "", roles: "", assignedNames: "", songDetails: "",
+    });
+  });
+  // pdfmake can drop an unbreakable row taller than the page. Allow long notes to flow.
+  const keepRows = rows.every(row => ("section" in row ? [row.section] : [row.title, row.notes ?? "",
+    [row.roles, row.assignedNames, row.responsibilityText].filter(Boolean).join("\n"), row.songDetails])
+    .every(text => text.length < 240 && text.split(/\r\n?|\n/).length < 8));
+  return {
+    keepRows,
     title: options.title,
     context: [options.context ?? "", options.responsible ? "Responsible person: " + options.responsible : ""],
     notice: options.cancelled ? "Cancelled" : undefined,
     headings: agendaColumns,
     widths: ["5%", "8%", "7%", "36%", "23%", "21%"],
-    rows: servicePlanPrintRows(options).map(row => "section" in row ? row : { cells: [
+    rows: rows.map(row => "section" in row ? row : { cells: [
       String(row.number), row.start, String(row.minutes),
       { main: row.title, detail: row.notes ? [row.notes] : [] },
       [row.roles, row.assignedNames, row.responsibilityText].filter(Boolean).join("\n"),
       row.songDetails,
     ] }),
-  })), filename);
+  };
 }
 
 function servicePlanSectionHtml(options: ServicePlanPrintOptions): string {
