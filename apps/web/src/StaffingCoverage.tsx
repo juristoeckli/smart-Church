@@ -571,11 +571,20 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
         const candidates = [...group.values()];
         const first = candidates[0];
         const missing = candidates.filter(item => !selectedKeys.has(selectionKey(item)));
-        return candidates.length < 2 ? null : <button type="button" key={roleId} className="button button-secondary coverage-add-role"
+        const vacancies = missing.filter(item => item.status === "Unfilled");
+        const declines = missing.filter(item => item.status === "Declined").length;
+        const roleLabel = <bdi data-no-translate>{first.cells[4]} · {first.cells[5]}</bdi>;
+        return candidates.length < 2 ? null : <Fragment key={roleId}>
+          {declines > 0 && vacancies.length > 0 && <button type="button" className="button button-secondary coverage-role-vacancies"
+            onClick={() => selectCoverage(vacancies)}>
+            {({ en: "Add vacancies only", de: "Nur freie Plätze hinzufügen", fr: "Ajouter uniquement les postes libres", it: "Aggiungi solo posti liberi" })[getActiveLanguage()]}
+            {" · "}{roleLabel} ({vacancies.length})
+          </button>}
+          <button type="button" className="button button-secondary coverage-add-role"
           disabled={!missing.length} onClick={() => selectCoverage(missing)}>
           {({ en: "Add one per event", de: "Eine Position pro Termin hinzufügen", fr: "Ajouter un poste par événement", it: "Aggiungi un ruolo per evento" })[getActiveLanguage()]}
-          {" · "}<bdi data-no-translate>{first.cells[4]} · {first.cells[5]}</bdi> ({missing.length})
-        </button>;
+          {" · "}{roleLabel} ({missing.length}{declines > 0 && ` · ${columns[4]} ${declines}`})
+        </button></Fragment>;
       })}</div>
       {!!selected.length && <button className="button button-secondary" type="button" onClick={() => setChoices(new Map())}>{clear} ({selected.length})</button>}
       {[...selectedRoles].map(([roleId, items]) => {

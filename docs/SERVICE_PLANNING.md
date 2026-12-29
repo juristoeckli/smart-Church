@@ -170,6 +170,8 @@ When comparing volunteers, suggested dates cover as many compatible services as 
 
 ### Check bulk coverage before assigning
 
+When a role has both open positions and declined assignments on different dates, **Add vacancies only** selects one open position per eligible event for that role. **Add one per event** also includes dates where only a declined assignment is available. Its count shows how many declines it would add. Both actions preserve your existing selections. Review the selection before assigning.
+
 In the roster coverage report, expand **Needs cover** for a role that appears at two or more events. If an event has several matching positions, check the slot number. The planner prefers an open slot over a declined assignment. Only positions visible in that report are offered.
 
 In the detailed vacancy report, use **Add one vacancy per role and event** to prepare separate previews for multiple roles. This keeps manual choices and adds a maximum of one open slot per event for each active catalog role with vacancies at two or more editable events. Review the volunteer and dates separately for each role. Selecting vacancies does not send requests.

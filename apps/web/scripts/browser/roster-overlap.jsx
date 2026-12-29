@@ -556,6 +556,16 @@ async function check() {
   render(buildStaffingMatrix(mixedCover, [], () => true, d => d, event => event.startTime), mixedCover, undefined,
     (role, events, slots) => { plans.set(role, slots); return null; }, new Set(["sound", "video", "solo"]));
   await pause();
+  const vacancyOnly = coveragePanel.querySelector(".coverage-role-vacancies");
+  if (!vacancyOnly?.textContent.includes("Audio") || !vacancyOnly.textContent.includes("(1)") ||
+      !vacancyOnly.nextElementSibling.textContent.includes("(2 · Declined 1)")) throw Error("Mixed role choices");
+  vacancyOnly.click();
+  await pause();
+  const picked = coveragePanel.querySelectorAll("tbody input:checked");
+  if (picked.length !== 1 || !picked[0].getAttribute("aria-label").includes("#2") ||
+      coveragePanel.querySelector(".coverage-role-vacancies")) throw Error("Unexpected mixed role selection");
+  bulkButton("Clear selection").click();
+  await pause();
   const addCover = coveragePanel.querySelector(".coverage-add-cover");
   if (!addCover?.textContent.includes("(4 · Declined 1)")) throw Error("Wrong mixed cover count " + addCover?.textContent);
   coveragePanel.querySelector('input[aria-label*="Video"][aria-label*="#4"]').click();
