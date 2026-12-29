@@ -46,7 +46,11 @@ window.fetch = async (url, options) => {
     writes++;
     if (url.endsWith("/service/staffing/reviewed") && options.method === "POST" &&
         options.headers["x-staffing-revision"] === "a".repeat(64) && options.headers["x-department-id"] === "site") {
-      saved = { ...event, pastorNames: ["Dana Pastor", "Summary Only"], positions: [...event.positions,
+      saved = { ...event, pastorNames: ["Dana Pastor", "Summary Only"], positions: [
+        // The event endpoint resolves source names and omits private sync fields.
+        ...event.positions.map(({ sourcePastorName, sourceAssigneeName, ...slot }) => ({
+          ...slot, assigneeName: sourcePastorName ?? sourceAssigneeName, churchToolsManaged: true,
+        })),
         { name: "Audio", responseStatus: "declined", sourceAssigneeName: "Declined Example" },
         { name: "Band", sourceAssigneeName: "Name hidden in ChurchTools", contactId: "private" },
         { name: "Video", sourceAssigneeName: "Assigned in ChurchTools (name unavailable)" },

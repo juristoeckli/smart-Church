@@ -21,6 +21,8 @@ const data = Buffer.concat([cipher.update("test-token"), cipher.final()]);
 const token = ["v1", iv, cipher.getAuthTag(), data].map(value => value.toString("base64url")).join(".");
 const local = { name: "Local", guestAssigneeName: "Local guest" };
 const assignment = { id: 41, serviceId: 1, isValid: true };
+const eventServices = [assignment];
+const services = [{ id: 1, name: "Pastor", serviceGroupId: 1 }];
 let calls = 0;
 await db.connect();
 try {
@@ -43,8 +45,8 @@ try {
   globalThis.fetch = async url => {
     calls++;
     const responses = {
-      "/api/events/123": { id: 123, eventServices: [assignment] },
-      "/api/services": [{ id: 1, name: "Pastor", serviceGroupId: 1 }],
+      "/api/events/123": { id: 123, eventServices },
+      "/api/services": services,
       "/api/servicegroups": [{ id: 1, name: "Team" }],
     };
     assert.equal(new URL(url).origin, instance);
@@ -142,7 +144,8 @@ try {
     await query("INSERT INTO service_staffing_role_subscriptions VALUES($1,$2,$3,'instant')",[dept,id,role]);
   }
   const jobs = async () => (await query("SELECT user_id,event_id,source_service_ref FROM service_staffing_role_watch_jobs")).rows;
-  Object.assign(assignment, { personId: 42, personName: "Fixture Pastor", isAccepted: true });
+  Object.assign(assignment, { personId: 42, isAccepted: true,
+    person: { domainType: "person", domainIdentifier: "42", domainAttributes: { name: "Fixture Pastor" } } });
   const update = await refresh();
   assert.equal(update.sourcePositions, 1);
   assert.equal(update.savedPositions, (await roster()).length);
@@ -155,6 +158,7 @@ try {
   assert.equal(filled[1].sourceAssigneeName, "Fixture Pastor");
   assert.equal((await refresh()).status, "current");
   assert.deepEqual(await roster(), filled);
+  delete assignment.person;
   Object.assign(assignment, { personId: 43, personName: "A different person" });
   const conflict = await refresh();
   assert.equal(conflict.status, "review_required");
@@ -183,6 +187,30 @@ try {
   assignment.isAccepted=true;
   assert.equal((await refresh()).responsesUpdated,1);
   assert.equal((await jobs()).length,2,"retired role does not notify");
+  const team = ["Pastor", "Band", "Audio", "Video", "Moderation"];
+  for (const [index, name] of team.entries()) {
+    const id = 42 + index;
+    const slot = index ? { id: 41 + index, serviceId: 1 + index, isValid: true, isAccepted: true } : assignment;
+    if (index) {
+      services.push({ id: index + 1, name, serviceGroupId: 1 });
+      eventServices.push(slot);
+    }
+    delete slot.personName;
+    slot.personId = id;
+    slot.person = { domainType: "person", domainIdentifier: String(id), domainAttributes: { name: "Fixture " + name } };
+  }
+  assert.equal((await refresh()).sourcePositions, team.length);
+  const complete = await roster();
+  assert.equal(complete.length, team.length + 1);
+  assert.deepEqual(complete[0], local);
+  for (const name of team) {
+    const position = complete.find(row => row.name === name);
+    assert.equal(position?.sourceAssigneeName, "Fixture " + name);
+    assert.equal(position.contactId, name === "Pastor" ? person : undefined);
+  }
+  await refresh();
+  assert.deepEqual(await roster(), complete);
+  console.log("PASS nested ChurchTools names for pastor, band, audio, video and moderation survive repeated refresh");
   console.log("PASS manual refresh queues mapped changes for eligible subscribers only");
   console.log("PASS newly visible ChurchTools pastor after concealment and idempotent refresh");
   console.log("PASS mounted staffing refresh, permissions, fill, repeat, concealment and local slot preservation");
