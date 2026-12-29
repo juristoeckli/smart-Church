@@ -243,7 +243,8 @@ function ExportEventFacts({ departmentId, eventDate, churchToolsAvailable, calen
     {error && <p role="alert">{error}</p>}
   </form>;
 }
-export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, eventDate }: {
+export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, eventDate, attendance }: {
+  attendance?: Pick<import("@smart-church/contracts").ServiceEvent, "attendanceRecordedAt" | "attendanceAdults" | "attendanceChildren">;
   departmentId: string; csrfToken: string; eventId: string; eventDate: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -316,6 +317,15 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
     return () => controller.abort();
   }, [departmentId, open, period, revision, calendarIds]);
 
+  const adults = attendance?.attendanceAdults;
+  const children = attendance?.attendanceChildren;
+  const total = attendance?.attendanceRecordedAt && adults != null && children != null ? adults + children : null;
+  const [attendanceLabel, adultLabel, childLabel, copyLabel] = {
+    en: ["Recorded attendance", "adults", "children", "Use attendance total as visitors"],
+    de: ["Erfasste Anwesenheit", "Erwachsene", "Kinder", "Gesamtzahl als Besucher übernehmen"],
+    fr: ["Présences enregistrées", "adultes", "enfants", "Utiliser le total comme nombre de visiteurs"],
+    it: ["Presenze registrate", "adulti", "bambini", "Usa il totale come numero di visitatori"],
+  }[getActiveLanguage()];
   const activeBuiltIns = entry?.builtInFactKeys ?? serviceEventBuiltInFactKeys;
   const activeCustom = definitions.filter(field => !field.archivedAt && (entry?.factDefinitionIds == null || entry.factDefinitionIds.includes(field.id)));
   const hiddenCustom = definitions.filter(field => entry?.facts.custom?.[field.id] !== undefined && !activeCustom.includes(field));
@@ -377,6 +387,11 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
       {entry?.importedEvent && <p>These facts are saved in Smart-Church for this event.</p>}
       {entry ? canRecordFacts ? <form onSubmit={(event) => void save(event)}>
         <fieldset disabled={!entry.editable || saving}>
+          {total !== null && activeBuiltIns.includes("visitors") && <div className="event-facts-attendance">
+            <p>{attendanceLabel} · {total} ({adults} {adultLabel}, {children} {childLabel})</p>
+            {entry.editable && draft.visitors === "" && total <= 1_000_000 &&
+              <button type="button" className="button button-secondary" onClick={() => setDraft({ ...draft, visitors: String(total) })}>{copyLabel}</button>}
+          </div>}
           {(activeBuiltIns.includes("visitors") || activeBuiltIns.includes("firstTimeVisitors")) && <div className="form-row">
             {activeBuiltIns.includes("visitors") && <label>{builtInEventFactLabel("visitors")}<input type="number" min={0} max={1_000_000} step={1} value={draft.visitors} onChange={(event) => setDraft({ ...draft, visitors: event.target.value })} /></label>}
             {activeBuiltIns.includes("firstTimeVisitors") && <label>{builtInEventFactLabel("firstTimeVisitors")}<input type="number" min={0} max={1_000_000} step={1} value={draft.firstTimeVisitors} onChange={(event) => setDraft({ ...draft, firstTimeVisitors: event.target.value })} /></label>}

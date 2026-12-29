@@ -28,7 +28,7 @@ window.fetch = async (url, options) => {
       values: { "2026-11": "14", "2025-11": "8" } }],
   });
   if (url.includes("recorded-facts-summary")) return Response.json({ periods });
-  return Response.json({ definitions: [{ id: "venue", label: "Venue", kind: "select", options: ["Hall", "Garden"] }], facts: url.includes("imported-facts") ? [] : {}, editable: false });
+  return Response.json({ definitions: [{ id: "venue", label: "Venue", kind: "select", options: ["Hall", "Garden"] }], facts: url.includes("imported-facts") ? [] : url.includes("/saved/") ? { visitors: 0 } : {}, editable: /\/(editable|saved)\//.test(url) });
 };
 
 async function waitFor(selector) {
@@ -41,9 +41,11 @@ async function waitFor(selector) {
 }
 
 async function check() {
-  createRoot(document.getElementById("root")).render(
+  const root = createRoot(document.getElementById("root"));
+  const attendance = { attendanceRecordedAt: "2026-11-29T12:00:00Z", attendanceAdults: 24, attendanceChildren: 8 };
+  root.render(
     <><HomeRecordedEventFacts departmentId="a" period="2026-11" />
-    <ServiceEventFactsPanel departmentId="a" csrfToken="b" eventId="c" eventDate="2026-11-29" /></>
+    <ServiceEventFactsPanel departmentId="a" csrfToken="b" eventId="c" attendance={attendance} eventDate="2026-11-29" /></>
   );
   (await waitFor("#event-detail-facts > summary")).click();
   const cells = [...(await waitFor("tfoot")).querySelectorAll("td")].map(cell => cell.textContent);
@@ -88,6 +90,26 @@ async function check() {
   if ((await waitFor("tfoot td")).textContent !== "−12") throw Error("Calendar reset failed");
   await exportMonth(2026, "");
   await exportMonth(2025, "", true);
+  const summary = await waitFor(".event-facts-attendance");
+  if (!summary.textContent.includes("32 (24 adults, 8 children)") || summary.querySelector("button"))
+    throw Error("Read-only attendance mismatch");
+  for (const count of [24, 0]) {
+    root.render(<ServiceEventFactsPanel key={count} departmentId="a" csrfToken="b" eventId="editable"
+      attendance={{ ...attendance, attendanceAdults: count, attendanceChildren: 0 }} eventDate="2026-11-29" />);
+    (await waitFor("#event-detail-facts:not([open]) > summary")).click();
+    const copy = await waitFor(".event-facts-attendance button");
+    const visitors = document.querySelector('#event-detail-facts fieldset input[type="number"]');
+    if (visitors.value !== "") throw Error("Attendance applied automatically");
+    copy.click();
+    await waitFor(".event-facts-attendance:not(:has(button))");
+    if (visitors.value !== String(count)) throw Error("Attendance was not copied");
+  }
+  root.render(<ServiceEventFactsPanel key="saved" departmentId="a" csrfToken="b" eventId="saved"
+    attendance={attendance} eventDate="2026-11-29" />);
+  (await waitFor("#event-detail-facts:not([open]) > summary")).click();
+  const saved = await waitFor(".event-facts-attendance");
+  if (saved.querySelector("button") || document.querySelector('#event-detail-facts fieldset input[type="number"]').value !== "0")
+    throw Error("Recorded visitors must take priority over attendance");
   document.body.textContent = "PASS event facts";
 }
 check().catch(error => { document.body.textContent = String(error); });
