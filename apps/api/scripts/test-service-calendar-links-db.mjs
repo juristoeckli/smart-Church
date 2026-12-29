@@ -350,7 +350,22 @@ try {
         ADD recurrence_id uuid, ADD registration_enabled boolean, ADD registration_capacity integer, ADD registration_token text,
         ADD fact_definition_ids uuid[], ADD built_in_fact_keys text[], ADD responsible_contact_id uuid,
         ADD additional_responsible_contact_ids uuid[], ADD delegate_staffing boolean, ADD description_markdown text`);
-    await db.query(`INSERT INTO service_plan_templates VALUES($1,$2,'[{"name":"Audio"}]','[]',null,true,null)`,[templateId,dept]);
+    // Install the real cue identity trigger in the disposable session, without modifying public functions.
+    const migration = async name => (await import("node:fs/promises")).readFile(new URL("../migrations/"+name,import.meta.url),"utf8");
+    const identitySql = await migration("147_shared_agenda_item_visibility.sql");
+    const notesSql = await migration("155_service_agenda_group_notes.sql");
+    const identity = identitySql.slice(identitySql.indexOf("CREATE OR REPLACE FUNCTION identify_shared_agenda_items"),
+      identitySql.indexOf("CREATE OR REPLACE FUNCTION shared_event_agenda_plan"));
+    const trigger = notesSql.slice(notesSql.indexOf("CREATE FUNCTION ensure_service_agenda_item_ids"),
+      notesSql.indexOf("CREATE FUNCTION remove_orphan_service_agenda_group_notes"));
+    await db.query("ALTER TABLE service_events ADD shared_agenda_source_id uuid;");
+    await db.query((identity + trigger).replaceAll("identify_shared_agenda_items(", "pg_temp.identify_shared_agenda_items(")
+      .replaceAll("ensure_service_agenda_item_ids(", "pg_temp.ensure_service_agenda_item_ids("));
+    const templateCueId=randomUUID();
+    const cue = { title:"Sound check", durationMinutes:5, notes:"Check both microphones", position:"Audio",
+      responsiblePositions:["Audio"], section:"Setup" };
+    await db.query(`INSERT INTO service_plan_templates VALUES($1,$2,'[{"name":"Audio","category":"Tech"}]',$3,null,true,null)`,
+      [templateId,dept,JSON.stringify([{...cue,agendaItemId:templateCueId}])]);
     await db.query(`INSERT INTO church_calendar_appointments(id,calendar_id,department_id,title,starts_at,ends_at,all_day,recurrence,time_zone,description,description_markdown)
       VALUES($1,$2,$3,'Series','2026-12-01 10:00','2026-12-01 11:00',false,
       '{"frequency":"manual","dates":["2026-12-01","2026-12-02","2026-12-03"]}','Europe/Zurich','','')`,[seriesId,publicId,dept]);
@@ -378,6 +393,12 @@ try {
     assert.equal(applied.json().created,1);
     const storedId=(await db.query("SELECT id FROM service_events WHERE recurrence_id=$1",[seriesId])).rows[0].id;
     assert.deepEqual(applied.json().generated,[{original:selected,title:"Advent",location:"Chapel",eventId:storedId,date:"2026-12-04",startTime:"12:00",allDay:false}]);
+    const generatedService=(await db.query("SELECT positions,time_plan FROM service_events WHERE id=$1",[storedId])).rows[0];
+    assert.deepEqual(generatedService.positions,[{name:"Audio",category:"Tech"}]);
+    const generatedCueId=generatedService.time_plan[0].agendaItemId;
+    assert.match(generatedCueId,/^[0-9a-f-]{36}$/);
+    assert.notEqual(generatedCueId,templateCueId);
+    assert.deepEqual(generatedService.time_plan,[{...cue,agendaItemId:generatedCueId}]);
     assert.equal((await generate(selected,false)).json().alreadyLinked,1);
     assert.equal((await generate()).json().planned,2);
     assert.deepEqual((await db.query("SELECT title,location,event_date::text,positions->0->>'name' AS role FROM service_events WHERE recurrence_id=$1",[seriesId])).rows,
@@ -437,6 +458,9 @@ try {
     assert.equal(extraPreview.dates[0].original,"2026-12-03T15:00:00");
     const extraCreated=(await generate(undefined,false,undefined,[extraSchedule])).json();
     assert.equal(extraCreated.created,1);
+    const extraPlan=(await db.query("SELECT time_plan FROM service_events WHERE id=$1",[extraCreated.generated[0].eventId])).rows[0].time_plan;
+    assert.match(extraPlan[0].agendaItemId,/^[0-9a-f-]{36}$/);
+    assert.equal(new Set([extraPlan[0].agendaItemId,generatedCueId,templateCueId]).size,3);
     assert.equal(extraCreated.generated[0].original,extraPreview.dates[0].original);
     assert.equal((await generate(undefined,false,undefined,[extraSchedule])).statusCode,409);
     assert.equal((await generate()).json().dates[0].original,"2026-12-01T10:00:00");
