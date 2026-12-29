@@ -11,11 +11,12 @@ const events = ["First", "Second"].map((id, i) => ({
 events[1].positions.push({ name: "Band", contactId: "Lee" }, { name: "Video", contactId: "Lee" });
 const requests = [];
 let reviewContents = false;
+let previewLifetimeMs = 600000;
 window.fetch = async (url, options) => {
   if (!url.endsWith("/preview")) throw Error("Only previews are permitted");
   requests.push(JSON.parse(options.body));
   if (reviewContents) return Response.json({
-    emailConfigured:true, emailEligibleCount:2, previewToken:"review", sampleContactId:requests.at(-1).eventStaff.sampleContactId ?? "Pat",
+    previewLifetimeMs, emailConfigured:true, emailEligibleCount:2, previewToken:"review", sampleContactId:requests.at(-1).eventStaff.sampleContactId ?? "Pat",
     sampleEmail:{subject:"Ready",text:"Preview"},
     staffDeliveries:["Lee","Pat"].map((contactId,index)=>({contactId,eventIds:["Second"],eventLinks:[{
       eventId:"Second",agenda:index===0,attachments:index===1,songCount:index
@@ -241,6 +242,20 @@ async function check() {
     if (document.querySelector("textarea[required]").value !== "Test")
       throw Error("Roster refresh erased message draft");
   };
+  previewLifetimeMs = 350;
+  document.querySelector('button[type="submit"]').click();
+  await tick();
+  if (!button("Queue email")) throw Error("Fresh preview missing");
+  await new Promise(resolve => setTimeout(resolve, 400));
+  requireNewPreview();
+  input(refSearch, "");
+  await tick();
+  if (!document.body.textContent.includes("Email preview expired") ||
+      document.querySelectorAll(".event-staff-email-recipients input:checked").length !== 2)
+    throw Error("Expiration lost recipients or prompt");
+  input(refSearch, "#Pat");
+  await tick();
+  previewLifetimeMs = 600000;
   const songToggle = [...document.querySelectorAll("label")].find(label =>
     label.textContent.includes("Include songs from the run sheet")).querySelector("input");
   songToggle.click();

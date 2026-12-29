@@ -26,7 +26,7 @@ import { calendarAppointmentActionLabel, renderNotificationEmail, type Notificat
 import { getAnnouncementAudienceCounts, getAnnouncementRecipientIds, type AnnouncementAudience } from "./announcement-audience.js";
 import { eventStaffMailOrigin, loadEventStaffMail, loadStaffAttachmentEvents, loadStaffEmailRecipients, loadStaffSongLists, staffMailActions, staffEventLinkPreview, staffDutyText, staffSongListText, staffSongSections, type EventStaffMailScope } from "./event-staff-mail.js";
 import type { StaffEmailRecipient } from "./staff-email-format.js";
-import { createStaffPreviewToken, matchesStaffPreviewToken, normalizeStaffEmailScope, staffPreviewReceipt, selectStaffSample, staffRecipientEvents, pendingDutiesCurrent, type RecipientEvents } from "./event-staff-preview.js";
+import { previewLifetimeMs, createStaffPreviewToken, matchesStaffPreviewToken, normalizeStaffEmailScope, staffPreviewReceipt, selectStaffSample, staffRecipientEvents, pendingDutiesCurrent, type RecipientEvents } from "./event-staff-preview.js";
 import { currentServiceDutyNoticeSql, dutyNoticeTextSql, latestServiceDutyNotice, loadCurrentServiceDutyNotice,
   ordinaryServiceDutyNotice, serviceDutyNoticeEventId, serviceDutyRoleDetailsJoinSql } from "./service-duty-notice.js";
 import { getHomeDutyRequests } from "./home-duty-requests.js";
@@ -1514,7 +1514,7 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
         ...(staff ? { staffDeliveries, sampleContactId: sampleRecipient?.contact_id, emailEligibleCount: staff.recipients.length, agendaLinkCount: countsByRecipient.agendaLinkCount,
           attachmentLinkCount: countsByRecipient.attachmentLinkCount,
           ...(announcement.eventStaff?.includeSongList ? { songListCount: countsByRecipient.songListCount } : {}),
-          previewToken: createStaffPreviewToken(staff.fingerprint) } : {}),
+          previewLifetimeMs, previewToken: createStaffPreviewToken(staff.fingerprint) } : {}),
       });
     });
 

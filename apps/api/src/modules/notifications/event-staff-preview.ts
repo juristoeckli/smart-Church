@@ -3,7 +3,7 @@ import { matchesSelectedDuty, type EventStaffMailScope, type PendingDuty } from 
 
 const maxEvents = 10;
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-const previewLifetimeMs = 10 * 60_000;
+export const previewLifetimeMs = 10 * 60_000;
 const previewKey = randomBytes(32);
 
 export type RecipientEvents = { contactId: string; eventIds: string[] };

@@ -110,7 +110,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   const openedFromRoster = useRef(false);
   const lastAgendaRequestId = useRef<number | undefined>(undefined);
   const placeholderTarget = useRef<"subject" | "message">("message");
-  const [preview, setPreview] = useState<(Preview & { requestKey: string })>();
+  const [preview, setPreview] = useState<(Preview & { requestKey: string; expiresAt?: number })>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -646,7 +646,27 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     });
   }
 
+  function expirePreview() {
+    setPreview(undefined);
+    setStatus({
+      en: "Email preview expired. Preview again before queueing.",
+      de: "Die E-Mail-Vorschau ist abgelaufen. Bitte vor dem Versand erneut prüfen.",
+      fr: "L’aperçu a expiré. Vérifiez à nouveau le message avant l’envoi.",
+      it: "Anteprima scaduta. Controlla di nuovo il messaggio prima dell’invio.",
+    }[getActiveLanguage()]);
+  }
+  useEffect(() => {
+    if (busy || confirmedPreview?.expiresAt === undefined) return;
+    const timer = window.setTimeout(expirePreview, Math.max(0, confirmedPreview.expiresAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [busy, confirmedPreview]);
+
   async function submit(send: boolean, sampleContactId?: string) {
+    const startedAt = Date.now();
+    if (send && !busy && confirmedPreview?.expiresAt !== undefined && startedAt >= confirmedPreview.expiresAt) {
+      expirePreview();
+      return;
+    }
     if (busy || reviewRoster || needsDate || needsDuty || !personIds.length || !title.trim() || !body.trim() ||
       (send && (!confirmedPreview?.emailConfigured || !confirmedPreview.emailEligibleCount || !confirmedPreview.previewToken))) return;
     setBusy(true);
@@ -685,7 +705,9 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
         setBody("");
         setStatus("Emails queued: " + result.emailQueuedCount + ".");
       } else {
-        setPreview({ ...(result as Preview), requestKey });
+        setPreview({ ...(result as Preview), requestKey,
+          expiresAt: Number.isFinite(result.previewLifetimeMs) ? startedAt + result.previewLifetimeMs : undefined,
+        });
       }
     } catch (failure) {
       setPreview(undefined);
