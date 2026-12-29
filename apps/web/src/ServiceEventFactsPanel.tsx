@@ -121,12 +121,20 @@ function FactCalendars({ calendars, calendarIds, setCalendarIds, busy = false }:
     </details>;
 }
 
+function AttendanceColumns({ checked, onChange, busy }: { checked: boolean; onChange: (checked: boolean) => void; busy: boolean }) {
+  return <label className="event-registration-toggle"><input type="checkbox" className="facts-attendance-columns"
+    checked={checked} disabled={busy} onChange={event => onChange(event.currentTarget.checked)} />
+    <span>{{ en: "Include attendance columns", de: "Anwesenheitsspalten einschliessen",
+      fr: "Inclure les colonnes de présence", it: "Includi le colonne delle presenze" }[getActiveLanguage()]}</span></label>;
+}
+
 async function downloadEventFacts(departmentId: string, from: string, to: string, calendarIds: string[],
-  exportChurchTools = false, includeCancelled = false, includeEmpty = false, eventIds?: string[]) {
+  exportChurchTools = false, includeCancelled = false, includeEmpty = false, eventIds?: string[], includeAttendance = false) {
   const parameters = new URLSearchParams({ from, to });
   if (eventIds) parameters.set("eventIds", eventIds.join(","));
   if (exportChurchTools && includeCancelled) parameters.set("includeCancelled", "true");
   if (!exportChurchTools && calendarIds.length) parameters.set("calendarIds", calendarIds.join(","));
+  if (!exportChurchTools && includeAttendance) parameters.set("includeAttendance", "true");
   if (!exportChurchTools && includeEmpty) parameters.set("includeEmpty", "true");
   const path = exportChurchTools ? "/api/modules/sync/churchtools/recorded-event-facts-export" : "/api/events/recorded-facts-export";
   const response = await fetch(path + "?" + parameters, { headers: { "x-department-id": departmentId } });
@@ -146,6 +154,7 @@ export function MarkedFactsDownload({ departmentId, events }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [includeEmpty, setIncludeEmpty] = useState(true);
+  const [attendanceColumns, setAttendanceColumns] = useState(false);
   const selected = events.filter(event => !event.cancelledAt);
   if (!selected.length) return null;
   const [label, limit] = {
@@ -159,7 +168,7 @@ export function MarkedFactsDownload({ departmentId, events }: {
     setError("");
     try {
       const dates = selected.map(event => event.eventDate).sort();
-      await downloadEventFacts(departmentId, dates[0], dates[dates.length - 1], [], false, false, includeEmpty, selected.map(event => event.id));
+      await downloadEventFacts(departmentId, dates[0], dates[dates.length - 1], [], false, false, includeEmpty, selected.map(event => event.id), attendanceColumns);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not export event facts.");
     } finally { setBusy(false); }
@@ -170,6 +179,7 @@ export function MarkedFactsDownload({ departmentId, events }: {
         onChange={event => setIncludeEmpty(event.currentTarget.checked)} />
       <span>{translate("events.exportFactsIncludeEmpty")}</span>
     </label>
+    <AttendanceColumns checked={attendanceColumns} onChange={setAttendanceColumns} busy={busy} />
     <button className="button button-secondary marked-facts-export" type="button" disabled={busy || selected.length > 100} onClick={download}>
       {busy ? "…" : label} · CSV ({selected.length})
     </button>
@@ -209,6 +219,7 @@ function ExportEventFacts({ departmentId, eventDate, churchToolsAvailable, calen
   const [exportSource, setExportSource] = useState("local");
   const [includeCancelled, setIncludeCancelled] = useState(false);
   const [includeEmpty, setIncludeEmpty] = useState(false);
+  const [attendanceColumns, setAttendanceColumns] = useState(false);
   const exportChurchTools = churchToolsAvailable && exportSource === "churchtools";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -217,7 +228,7 @@ function ExportEventFacts({ departmentId, eventDate, churchToolsAvailable, calen
     setError("");
     setBusy(true);
     try {
-      await downloadEventFacts(departmentId, from, to, calendarIds, exportChurchTools, includeCancelled, includeEmpty);
+      await downloadEventFacts(departmentId, from, to, calendarIds, exportChurchTools, includeCancelled, includeEmpty, undefined, attendanceColumns);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not export event facts.");
     } finally { setBusy(false); }
@@ -236,6 +247,7 @@ function ExportEventFacts({ departmentId, eventDate, churchToolsAvailable, calen
     {exportChurchTools && <label className="event-registration-toggle"><input type="checkbox" checked={includeCancelled} onChange={event => setIncludeCancelled(event.currentTarget.checked)} /><span>Include cancelled events</span></label>}
     {!exportChurchTools && <label className="event-registration-toggle"><input type="checkbox" checked={includeEmpty}
       onChange={event => setIncludeEmpty(event.currentTarget.checked)} /><span>{translate("events.exportFactsIncludeEmpty")}</span></label>}
+    {!exportChurchTools && <AttendanceColumns checked={attendanceColumns} onChange={setAttendanceColumns} busy={busy} />}
     {!exportChurchTools && <FactCalendars calendars={calendars} calendarIds={calendarIds} setCalendarIds={setCalendarIds} busy={busy} />}
     <button className="button button-secondary" type="submit" disabled={busy || !from || !to || from > to}>
       {busy ? "Exporting…" : "Download CSV"}

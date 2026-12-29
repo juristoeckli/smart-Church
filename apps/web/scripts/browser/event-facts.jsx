@@ -90,6 +90,13 @@ async function check() {
   if ((await waitFor("tfoot td")).textContent !== "−12") throw Error("Calendar reset failed");
   await exportMonth(2026, "");
   await exportMonth(2025, "", true);
+  const attendanceToggle = await waitFor(".facts-attendance-columns");
+  attendanceToggle.click();
+  await waitFor(".facts-attendance-columns:checked");
+  const exportIndex = downloads.length;
+  attendanceToggle.form.requestSubmit();
+  for (let i = 0; i < 50 && downloads.length === exportIndex; i++) await new Promise(resolve => setTimeout(resolve, 20));
+  if (!exportsRequested[exportIndex]?.[0].includes("includeAttendance=true")) throw Error("Missing date range attendance");
   const summary = await waitFor(".event-facts-attendance");
   if (!summary.textContent.includes("32 (24 adults, 8 children)") || summary.querySelector("button"))
     throw Error("Read-only attendance mismatch");

@@ -36,7 +36,7 @@ try {
       ids[i], department, date, { visitors: i + 1 }, i === 3 ? new Date() : null,
     ]);
   }
-  await db.query("ALTER TABLE service_events ADD title text DEFAULT 'Service'");
+  await db.query("ALTER TABLE service_events ADD title text DEFAULT 'Service', ADD attendance_recorded_at timestamptz, ADD attendance_adults int DEFAULT 0, ADD attendance_children int DEFAULT 0");
   const privateId = randomUUID(), own = randomUUID(), recurring = randomUUID();
   await db.query("INSERT INTO departments VALUES ($1,'UTC',ARRAY['church-calendar'])", [department]);
   await db.query(`INSERT INTO church_calendar_calendars VALUES
@@ -99,12 +99,24 @@ try {
   await db.query("UPDATE service_events SET recorded_facts=recorded_facts || $1::jsonb WHERE id=$2",
     [{ custom: { [custom]: "87" } }, ids[2]]);
   const boundary = [ids[2], outside, empty, ids[3], ...Array.from({length: 96}, () => randomUUID())];
+  const attendanceUrl = markedUrl + encodeURIComponent(boundary.join(",")) + "&includeEmpty=true&includeAttendance=true";
+  for (const adults of [23, 0]) {
+    await db.query("UPDATE service_events SET attendance_recorded_at=now(), attendance_adults=$1, attendance_children=$2 WHERE id=$3", [adults, adults ? 7 : 0, ids[2]]);
+    const result = await app.inject(attendanceUrl);
+    assert.equal(result.statusCode, 200, result.body);
+    const [header, ...lines] = result.body.trim().split(/\r?\n/);
+    assert.ok(header.endsWith('"Attendance adults","Attendance children","Attendance total"'));
+    assert.equal(lines.length, 2);
+    assert.ok(lines.find(row => row.includes(empty)).endsWith(',"","",""'));
+    assert.ok(lines.find(row => row.includes(ids[2])).endsWith(adults ? ',"23","7","30"' : ',"0","0","0"'));
+  }
   for (const includeEmpty of [true, false]) {
     const result = await app.inject(markedUrl + encodeURIComponent(boundary.join(",")) + "&includeEmpty=" + includeEmpty);
     assert.equal(result.statusCode, 200, result.body);
     assert.equal(result.body.trim().split(/\r?\n/).length, includeEmpty ? 3 : 2);
     assert.equal(result.body.includes(empty), includeEmpty);
     assert.ok(!result.body.includes(outside) && !result.body.includes(ids[3]));
+    assert.ok(!result.body.includes("Attendance total"));
     assert.match(result.body, /Meals \(plates\)/);
     assert.match(result.body, /CHF.*87/);
   }

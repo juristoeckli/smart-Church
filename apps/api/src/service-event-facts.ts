@@ -288,26 +288,29 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
     } finally { client.release(); }
   });
 
-  app.get<{ Querystring: { from: string; to: string; calendarId?: string; calendarIds?: string; eventIds?: string; includeEmpty?: boolean } }>("/api/events/recorded-facts-export", {
+  app.get<{ Querystring: { from: string; to: string; calendarId?: string; calendarIds?: string; eventIds?: string; includeEmpty?: boolean; includeAttendance?: boolean } }>("/api/events/recorded-facts-export", {
     schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
       from: { type: "string", format: "date" }, to: { type: "string", format: "date" },
       calendarId: { type: "string", format: "uuid" },
       calendarIds: { type: "string", maxLength: 739, pattern: `^${calendarIdPattern}(?:,${calendarIdPattern}){0,19}$` },
       eventIds: { type: "string", maxLength: 3699, pattern: `^${calendarIdPattern}(?:,${calendarIdPattern}){0,99}$` },
-      includeEmpty: { type: "boolean" },
+      includeEmpty: { type: "boolean" }, includeAttendance: { type: "boolean" },
     } } },
   }, async (request, reply) => {
     const departmentId = await scope(request, reply);
     if (!departmentId) return reply;
-    const { from, to, calendarId, calendarIds, eventIds, includeEmpty = false } = request.query;
+    const { from, to, calendarId, calendarIds, eventIds, includeEmpty = false, includeAttendance = false } = request.query;
     if (from > to) return reply.code(400).send({ error: "The end date must be on or after the start date." });
     if (calendarId && calendarIds) return reply.code(400).send({ error: "Use either calendarId or calendarIds." });
     const selectedCalendars = calendarIds ? [...new Set(calendarIds.toLowerCase().split(","))] : calendarId ? [calendarId] : [];
     const linkedEventIds = await calendarEventIds(departmentId, request.authenticatedUser?.id, selectedCalendars, from, to);
     if (linkedEventIds === undefined) return reply.code(404).send({ error: "Calendar filtering is unavailable." });
     const [events, definitions] = await Promise.all([
-      pool!.query<{ id: string; date: string; title: string; facts: ServiceEventFacts }>(
-        `SELECT id,event_date::text AS date,title,COALESCE(recorded_facts,'{}'::jsonb) AS facts FROM service_events event
+      pool!.query<{ id: string; date: string; title: string; facts: ServiceEventFacts; adults: number | null; children: number | null }>(
+        `SELECT id,event_date::text AS date,title,COALESCE(recorded_facts,'{}'::jsonb) AS facts,
+          CASE WHEN attendance_recorded_at IS NOT NULL THEN attendance_adults END AS adults,
+          CASE WHEN attendance_recorded_at IS NOT NULL THEN attendance_children END AS children
+          FROM service_events event
           WHERE department_id=$1 AND cancelled_at IS NULL AND event_date BETWEEN $2::date AND $3::date
             AND ($4::boolean OR (recorded_facts IS NOT NULL AND recorded_facts<>'{}'::jsonb))
             AND ($5::uuid[] IS NULL OR event.id=ANY($5))
@@ -322,12 +325,13 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
       .header("Content-Disposition", `attachment; filename="event-facts-${from}-to-${to}.csv"`)
       .send(csvDocument(
         ["Event ID", "Date", "Event", "Visitors", "First-time visitors", "Collection", "Currency",
-          ...definitions.rows.map(field => field.unit ? field.label + " (" + field.unit + ")" : field.label)],
-        events.rows.map(({ id, date, title, facts }) => [id, date, title, facts.visitors, facts.firstTimeVisitors,
+          ...definitions.rows.map(field => field.unit ? field.label + " (" + field.unit + ")" : field.label),
+          ...(includeAttendance ? ["Attendance adults", "Attendance children", "Attendance total"] : [])],
+        events.rows.map(({ id, date, title, facts, adults, children }) => [id, date, title, facts.visitors, facts.firstTimeVisitors,
           facts.collection?.amount, facts.collection?.currency, ...definitions.rows.map(field => {
             const value = facts.custom?.[field.id];
             return field.kind === "number" && value && numericValue.test(value) ? Number(value) : value;
-          })]),
+          }), ...(includeAttendance ? [adults, children, adults == null || children == null ? null : adults + children] : [])]),
       ));
   });
 
