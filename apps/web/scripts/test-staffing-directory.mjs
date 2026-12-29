@@ -53,6 +53,16 @@ assert.deepEqual(rotationSelection([
 
 const acceptedSlot = { name: "Ton", sourceResponseStatus: "accepted", sourceAssigneeName: "Test" };
 const pendingSlot = { name: "Bild", contactId: "pending", responseStatus: "pending" };
+const namedDirectory = new Map([["pending", "Visible Volunteer"]]);
+const namedRoster = slots => matchesRosterReadiness(slots, "allNamed", namedDirectory);
+assert.equal(namedRoster([]), false);
+assert.equal(namedRoster([pendingSlot, { name: "Pastor", sourceAssigneeName: "Alex" }, { name: "Band", guestAssigneeName: "Guest" }]), true);
+for (const slot of [
+  { name: "Audio" }, { name: "Audio", contactId: "unavailable" },
+  { ...pendingSlot, responseStatus: "declined" },
+  { ...pendingSlot, sourceAssigneeName: "Name hidden in ChurchTools" },
+  { ...pendingSlot, sourceAssigneeName: "Assigned in ChurchTools (name unavailable)" },
+]) assert.equal(namedRoster([pendingSlot, slot]), false);
 for (const filter of ["allFilled", "allConfirmed"]) {
   assert.equal(matchesRosterReadiness([], filter), false);
   assert.equal(matchesRosterReadiness([acceptedSlot], filter), true);

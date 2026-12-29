@@ -88,7 +88,7 @@ for (const [filter, count] of [["Audio", 2], ["Video", 1], ["Music", 1], ["Moder
   await waitFor(() => roleSelect.value === filter && document.querySelectorAll('button[aria-label="Edit Sunday"]').length === count);
 }
 const staffingSelect = await waitFor(() => document.querySelector('option[value="allConfirmed"]')?.parentElement);
-for (const [role, status, count] of [["", "allFilled", 2], ["", "allConfirmed", 1], ["Audio", "allConfirmed", 2], ["", "all", 3]]) {
+for (const [role, status, count] of [["", "allFilled", 2], ["", "allNamed", 2], ["Audio", "allNamed", 2], ["", "allConfirmed", 1], ["Audio", "allConfirmed", 2], ["", "all", 3]]) {
   roleSelect.value = role;
   roleSelect.dispatchEvent(new Event("change", { bubbles: true }));
   staffingSelect.value = status;

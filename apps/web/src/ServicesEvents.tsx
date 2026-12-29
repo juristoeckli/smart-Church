@@ -1981,6 +1981,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       en: "All visible roles filled (includes pending)", de: "Alle sichtbaren Dienste besetzt (inkl. ausstehender Antworten)",
       fr: "Tous les rôles visibles pourvus (réponses en attente incluses)", it: "Tutti i ruoli visibili coperti (incluse risposte in attesa)",
     }[getActiveLanguage()],
+    allNamed: {
+      en: "All visible roles filled with names", de: "Alle sichtbaren Dienste mit Namen besetzt",
+      fr: "Tous les rôles visibles pourvus avec un nom", it: "Tutti i ruoli visibili coperti con un nome",
+    }[getActiveLanguage()],
     allConfirmed: {
       en: "All visible roles confirmed", de: "Alle sichtbaren Dienste bestätigt",
       fr: "Tous les rôles visibles confirmés", it: "Tutti i ruoli visibili confermati",
@@ -2031,7 +2035,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const dutyPositionMatches = (position: ServicePosition) =>
     matchesRole(position)
 
-    && (!teamFilter || teamFilter === "allFilled" || teamFilter === "allConfirmed" || matchesTeamStaffing(position, teamFilter))
+    && (!teamFilter || teamFilter === "allFilled" || teamFilter === "allConfirmed" || teamFilter === "allNamed" || matchesTeamStaffing(position, teamFilter))
     && (!showMyDuties || Boolean(position.canRespond))
     && (!showMyConfirmed || (position.responseStatus ?? position.sourceResponseStatus) === "accepted")
     && (!showMyRequests || (position.responseStatus ?? position.sourceResponseStatus ?? "pending") === "pending");
@@ -2132,8 +2136,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   }
   const dutyRosterEvents = reviewRoster ? matchingResponsibleEvents.filter(event =>
     matchesChurchToolsRoster(event, staffingFilter, staffNames, isPastorServiceRole))
-    : teamFilter === "allFilled" || teamFilter === "allConfirmed"
-    ? matchingResponsibleEvents.filter(event => !event.cancelledAt && matchesRosterReadiness((event.positions ?? []).filter(matchesRole), teamFilter))
+    : teamFilter === "allFilled" || teamFilter === "allConfirmed" || teamFilter === "allNamed"
+    ? matchingResponsibleEvents.filter(event => !event.cancelledAt && matchesRosterReadiness((event.positions ?? []).filter(matchesRole), teamFilter, staffNames))
     : activeRole || roleCategoryFilter || teamFilter || showMyDuties
     ? matchingResponsibleEvents.filter((event) => (!(teamFilter || showMyRequests || showMyConfirmed) || !event.cancelledAt) && event.positions?.some(dutyPositionMatches))
     : matchingResponsibleEvents;

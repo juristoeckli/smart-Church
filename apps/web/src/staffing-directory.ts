@@ -388,13 +388,17 @@ export const teamStaffingFilters = {
 };
 export type TeamStaffingFilter = keyof typeof teamStaffingFilters;
 
-export const rosterReadiness = ["allFilled", "allConfirmed"] as const;
+export const rosterReadiness = ["allFilled", "allConfirmed", "allNamed"] as const;
 export type RosterReadiness = typeof rosterReadiness[number];
 
-export function matchesRosterReadiness(positions: readonly ServicePosition[], filter: RosterReadiness) {
+export function matchesRosterReadiness(positions: readonly ServicePosition[], filter: RosterReadiness, directory?: ReadonlyMap<string, string>) {
   return positions.length > 0 && positions.every(position => {
     const status = staffingStatus(position);
-    return filter === "allConfirmed" ? status === "Confirmed" : status !== "Unfilled" && status !== "Declined";
+    if (filter === "allConfirmed") return status === "Confirmed";
+    if (status === "Unfilled" || status === "Declined") return false;
+    if (filter === "allFilled") return true;
+    const label = staffingLabel(position);
+    return !isStaffingPlaceholder(label) && Boolean(label || (position.contactId && directory?.get(position.contactId)?.trim()));
   });
 }
 
