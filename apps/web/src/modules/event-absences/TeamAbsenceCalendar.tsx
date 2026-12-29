@@ -47,6 +47,7 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
     setPicker(undefined);
   }
   const [totals, setTotals] = useState(false);
+  const [splitRoles, setSplitRoles] = useState(false);
   const [reportDate, setReportDate] = useState("");
   const [reportResponse, setReportResponse] = useState("");
   const [reportRole, setReportRole] = useState("");
@@ -147,13 +148,29 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
   const [headings, ...summaryRows] = totals && count ? reportRows(true) : [];
   const comparison = new Map<string, Map<string, { people: number; duties: number }>>();
   const comparisonDays = new Set<string>();
-  if (totals && visible.length > 1) for (const group of visible) {
-    const id = teamId(group.name);
-    if (!comparison.has(id)) comparison.set(id, new Map());
+  const breakdown = new Map<string, { team: string; role: string; label: string }>();
+  const splitLabel = { en: "Compare roles within teams", de: "Dienste je Team vergleichen",
+    fr: "Comparer les rôles par équipe", it: "Confronta i ruoli per squadra" }[getActiveLanguage()];
+  const canCompare = visible.length > 1 || (visible.length === 1 &&
+    new Set(visible[0].duties.map(duty => roleId(duty.role))).size > 1);
+  if (totals && canCompare) for (const group of visible) {
+    const team = teamId(group.name);
     comparisonDays.add(group.day);
-    comparison.get(id)!.set(group.day, {
-      people: new Set(group.duties.map(duty => duty.key)).size,
-      duties: group.duties.length,
+    const buckets = new Map<string, { people: Set<string>; duties: number }>();
+    for (const duty of group.duties) {
+      const role = splitRoles ? roleId(duty.role) : "";
+      const id = JSON.stringify([team, role]);
+      if (!comparison.has(id)) {
+        comparison.set(id, new Map());
+        breakdown.set(id, { team, role, label: teams.get(team) + (splitRoles ? " · " + duty.role : "") });
+      }
+      const cell = buckets.get(id) ?? { people: new Set<string>(), duties: 0 };
+      cell.people.add(duty.key);
+      cell.duties++;
+      buckets.set(id, cell);
+    }
+    for (const [id, cell] of buckets) comparison.get(id)!.set(group.day, {
+      people: cell.people.size, duties: cell.duties,
     });
   }
   const [exportComparison, printComparison] = {
@@ -162,13 +179,14 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
     fr: ["Exporter la comparaison", "Imprimer la comparaison"],
     it: ["Esporta confronto", "Stampa confronto"],
   }[getActiveLanguage()];
+  const comparisonHeading = splitRoles ? columns[1] + " · " + columns[4] : columns[1];
   function comparisonRows(printing: boolean) {
     const days = [...comparisonDays];
     return [
-      [columns[1], totalLabel, ...days.flatMap(day => printing ? [formatUserDate(day)] :
+      [comparisonHeading, totalLabel, ...days.flatMap(day => printing ? [formatUserDate(day)] :
         [day + " " + peopleLabel, day + " " + totalLabel])],
       ...[...comparison].map(([id, cells]) => [
-        teams.get(id) ?? noCategory,
+        breakdown.get(id)!.label,
         String([...cells.values()].reduce((sum, cell) => sum + cell.duties, 0)),
         ...days.flatMap(day => {
           const cell = cells.get(day);
@@ -209,21 +227,29 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
     {blocked && <span role="alert">{allowPopup}</span>}
     {comparison.size > 0 && <div style={{ overflowX: "auto" }}>
       <div className="form-actions">
+        <label><input type="checkbox" className="comparison-roles" checked={splitRoles}
+          onChange={e => { closePicker(); setSplitRoles(e.currentTarget.checked); }} /> {splitLabel}</label>
         <button type="button" className="button button-secondary comparison-csv" onClick={() => report(false, true)}>{exportComparison}</button>
         <button type="button" className="button button-secondary comparison-print" onClick={() => report(true, true)}>{printComparison}</button>
       </div>
       <table className="conflict-comparison">
         <caption>{peopleLabel} / {totalLabel}</caption>
-        <thead><tr><th scope="col">{columns[1]}</th>
+        <thead><tr><th scope="col">{comparisonHeading}</th>
           {[...comparisonDays].map(day => <th key={day} scope="col">{formatUserDate(day)}</th>)}
         </tr></thead>
         <tbody>{[...comparison].map(([id, cells]) => <tr key={id}>
-          <th scope="row" data-no-translate>{teams.get(id)}</th>
+          <th scope="row" data-no-translate>{breakdown.get(id)!.label}</th>
           {[...comparisonDays].map(day => {
             const cell = cells.get(day);
             return <td key={day}>{cell ? <button type="button" className="button button-secondary"
-              aria-label={`${teams.get(id)}, ${formatUserDate(day)}, ${peopleLabel} ${cell.people}, ${totalLabel} ${cell.duties}`}
-              onClick={() => { closePicker(); setReportDate(day); setReportTeam(id); }}>
+              aria-label={`${breakdown.get(id)!.label}, ${formatUserDate(day)}, ${peopleLabel} ${cell.people}, ${totalLabel} ${cell.duties}`}
+              onClick={() => {
+                const row = breakdown.get(id)!;
+                closePicker();
+                setReportDate(day);
+                setReportTeam(row.team);
+                if (splitRoles) setReportRole(row.role);
+              }}>
               {cell.people} / {cell.duties}
             </button> : "—"}</td>;
           })}

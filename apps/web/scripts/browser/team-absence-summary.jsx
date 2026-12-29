@@ -203,7 +203,27 @@ async function test(){
   if (printed.querySelectorAll("tbody tr").length !== 3 || /Sam|Alex|midweek|third/.test(printed.body.textContent) ||
       !printed.body.textContent.includes("1 / 2") || !printed.body.textContent.includes("3 / 3"))
     throw Error("Incorrect comparison print");
-  music.click();
+  panel().querySelector(".comparison-roles").click();
+  await waitFor(()=>matrix()?.querySelector('button[aria-label^="Music · Keys,"]'));
+  const teamSelect = panel().querySelector('select[aria-label="All teams"]');
+  teamSelect.value = "team:tech";
+  teamSelect.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(()=>matrix()?.textContent.includes("Tech · Audio") && !matrix().textContent.includes("Music"));
+  teamSelect.value = "";
+  teamSelect.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(()=>matrix()?.textContent.includes("Music · Keys"));
+  const keys = matrix().querySelector('button[aria-label^="Music · Keys,"]');
+  if (keys.textContent.trim() !== "1 / 2" || !matrix().textContent.includes("Tech · Video") ||
+      !matrix().textContent.includes("Tech · Audio")) throw Error("Role comparison did not split teams");
+  panel().querySelector(".comparison-csv").click();
+  const roleCsv = await blob.text();
+  if (!roleCsv.includes('"Music · Keys","2","0","0","1","2"') || /Sam|Alex|midweek|third/.test(roleCsv))
+    throw Error("Wrong role matrix CSV");
+  panel().querySelector(".comparison-print").click();
+  if (!printed.body.textContent.includes("Tech · Video") || /Sam|Alex|midweek|third/.test(printed.body.textContent))
+    throw Error("Wrong role matrix print");
+  keys.click();
+  await waitFor(()=>panel().querySelector('select[aria-label="All conflict roles"]').value === "keys");
   await waitFor(()=>!matrix() && dateFilter.value === "2027-02-03" &&
     panel().querySelector('select[aria-label="All teams"]').value === "team:music");
   panel().querySelector('input[type="checkbox"]').click();
