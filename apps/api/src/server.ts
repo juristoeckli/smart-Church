@@ -69,7 +69,7 @@ import { normalizeGuestAssigneeName } from "./event-guest-staffing.js";
 import { canSwapDutyPositions, dutySwapPositionPolicySql, dutyTodaySql } from "./duty-swap-policy.js";
 import { cancelConflictingDutySwaps } from "./duty-swap-conflicts.js";
 import { canViewStaffingPosition, readStaffingCategoryMap, redactStaffingAgenda, registerEventStaffingCategories } from "./event-staffing-categories.js";
-import { listAgendaTemplateCalendars, validTemplateSermonSeries } from "./service-plan-template-metadata.js";
+import { listAgendaTemplateCalendars, servicePlanTemplateRevisionSql, validTemplateSermonSeries } from "./service-plan-template-metadata.js";
 import { registerEventVolunteerAbsenceRoutes } from "./event-volunteer-absences.js";
 import { registerRegistrationReceiptRoutes } from "./event-registration-notices.js";
 import { registerEventParticipantUpdateRoutes } from "./event-participant-updates.js";
@@ -1361,7 +1361,7 @@ async function persistWorshipSong(departmentId: string, userId: string, id: stri
   finally { client.release(); }
 }
 
-const servicePlanTemplateRevisionSql = "encode(sha256(convert_to(id::text || ':' || xmin::text || ':' || extract(epoch FROM updated_at)::text,'UTF8')),'hex') AS revision";
+
 const servicePlanTemplateColumns = 'id,name,description,calendar_id AS "calendarId",sermon_series AS "sermonSeries",event_defaults AS "eventDefaults",positions,items,active,' + servicePlanTemplateRevisionSql;
 function mapServicePlanTemplate({ calendarId, sermonSeries, description, eventDefaults, ...template }: ServicePlanTemplate): ServicePlanTemplate {
   return { ...template, ...(description ? { description } : {}), ...(calendarId ? { calendarId } : {}),

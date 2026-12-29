@@ -343,7 +343,7 @@ try {
     console.log("PASS calendar creation, read-only, cancelled and missing event rejection, event links and calendar index");
     const seriesId=randomUUID(), templateId=randomUUID();
     await db.query(`
-      CREATE TEMP TABLE service_plan_templates(id uuid,department_id uuid,positions jsonb,items jsonb,event_defaults jsonb,active boolean,calendar_id uuid);
+      CREATE TEMP TABLE service_plan_templates(id uuid,department_id uuid,positions jsonb,items jsonb,event_defaults jsonb,active boolean,calendar_id uuid,updated_at timestamptz DEFAULT now());
       ALTER TABLE church_calendar_appointment_exceptions ADD updated_by uuid, ADD updated_at timestamp, ADD UNIQUE(appointment_id,original_start);
       ALTER TABLE church_calendar_event_generations ADD id uuid, ADD template_id uuid, ADD actor_user_id uuid;
       ALTER TABLE service_events ADD kind text, ADD description text, ADD asset_ids uuid[], ADD time_plan jsonb,
@@ -372,8 +372,8 @@ try {
     await db.query(`INSERT INTO church_calendar_appointment_exceptions(appointment_id,original_start,cancelled,overrides) VALUES
       ($1,'2026-12-02 10:00',true,'{}'),($1,'2026-12-03 10:00',false,'{"title":"Advent","place":"Chapel","startsAt":"2026-12-04T12:00","endsAt":"2026-12-04T13:00"}')`,[seriesId]);
     await db.query("INSERT INTO church_calendar_extra_dates VALUES($1,'2026-12-03 15:00','2026-12-03 16:00')",[seriesId]);
-    const generate = (originalStartAt,preview=true,expectedSchedule,selectedSchedules,registrationEnabled,plan=templateId) => calendarApp.inject({method:"POST",url:base+"appointments/"+seriesId+"/service-events",
-      payload:{originalStartAt,expectedSchedule,selectedSchedules,registrationEnabled,throughDate:originalStartAt?.slice(0,10) ?? "2026-12-03",templateId:plan,kind:"service",preview}});
+    const generate = (originalStartAt,preview=true,expectedSchedule,selectedSchedules,registrationEnabled,plan=templateId,templateRevision) => calendarApp.inject({method:"POST",url:base+"appointments/"+seriesId+"/service-events",
+      payload:{originalStartAt,expectedSchedule,selectedSchedules,registrationEnabled,templateRevision,throughDate:originalStartAt?.slice(0,10) ?? "2026-12-03",templateId:plan,kind:"service",preview}});
     const selected="2026-12-03T10:00:00";
     const one=await generate(selected);
     assert.equal(one.statusCode,200,one.body);
@@ -388,7 +388,29 @@ try {
     assert.equal((await generate(selected,false,one.json().schedule)).statusCode,409);
     const refreshed=(await generate(selected)).json();
     assert.equal(refreshed.occurrence.endTime,"13:30");
-    const applied=await generate(selected,false,refreshed.schedule);
+    const {servicePlanTemplateRevisionSql}=await import("../src/service-plan-template-metadata.ts");
+    const revision=async()=> (await db.query("SELECT "+servicePlanTemplateRevisionSql+" FROM service_plan_templates WHERE id=$1",[templateId])).rows[0].revision;
+    const oldRevision=await revision();
+    await db.query("UPDATE service_plan_templates SET updated_at=updated_at+interval '1 second' WHERE id=$1",[templateId]);
+    for (const preview of [true,false]) {
+      const stale=await generate(selected,preview,refreshed.schedule,undefined,false,templateId,oldRevision);
+      assert.equal(stale.statusCode,409,stale.body);
+      assert.match(stale.body,/service template changed/);
+    }
+    assert.equal((await db.query("SELECT id FROM service_events WHERE recurrence_id=$1",[seriesId])).rowCount,0);
+    const newAppointment={requireUnlinkedCalendar:undefined,linkedEventId:undefined,internalOnly:false,createEventTemplateId:templateId,
+      title:"Template check",startsAt:"2026-12-22T10:00:00",endsAt:"2026-12-22T11:00:00"};
+    const staleAppointment=await create({...newAppointment,templateRevision:oldRevision});
+    assert.equal(staleAppointment.statusCode,409,staleAppointment.body);
+    assert.match(staleAppointment.body,/service template changed/);
+    assert.equal((await db.query("SELECT id FROM church_calendar_appointments WHERE title='Template check'")).rowCount,0);
+    const createdAppointment=await create({...newAppointment,templateRevision:await revision()});
+    assert.ok([200,201].includes(createdAppointment.statusCode),createdAppointment.body);
+    const newService=(await db.query("SELECT positions,time_plan FROM service_events WHERE id=$1",[createdAppointment.json().linkedEventId])).rows[0];
+    assert.deepEqual(newService.positions,[{name:"Audio",category:"Tech"}]);
+    assert.equal(newService.time_plan[0].position,"Audio");
+    assert.notEqual(newService.time_plan[0].agendaItemId,templateCueId);
+    const applied=await generate(selected,false,refreshed.schedule,undefined,false,templateId,await revision());
     assert.equal(applied.statusCode,200,applied.body);
     assert.equal(applied.json().created,1);
     const storedId=(await db.query("SELECT id FROM service_events WHERE recurrence_id=$1",[seriesId])).rows[0].id;

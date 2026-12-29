@@ -56,6 +56,7 @@ import { registerPublicWebsiteCalendarImage } from "./website-calendar-image.js"
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
 import { calendarReminderOccurrence, calendarReminderWindow, type CalendarReminderSchedule } from "../../calendar-reminders.js";
 import { appointmentInstants, appointmentWallTime, canonicalTimeZone } from "../../calendar-time.js";
+import { servicePlanTemplateRevisionSql } from "../../service-plan-template-metadata.js";
 import { servicePlanContactsBelongToLocation, servicePlanPositionsMatch } from "../../service-plan-responsibility.js";
 import { addDays, calendarBookingWindow, calendarOccurrenceExists, cleanLocalDateTime, localDateTime, occurrenceStarts, startOfDay, wallDate, type Recurrence } from "../../calendar-occurrences.js";
 
@@ -129,14 +130,17 @@ const roleSlotCountsSchema = { type: "array", maxItems: serviceRoleSlotLimit, it
 } } as const;
 
 async function loadCalendarEventTemplate(client: PoolClient, departmentId: string, actorId: string, templateId: string, calendarId: string,
-  roleSlotCounts: readonly StaffingRoleSlotCount[] = [],
+  roleSlotCounts: readonly StaffingRoleSlotCount[] = [], expectedRevision?: string,
 ) {
-  const templateResult = await client.query<{ positions: unknown; items: unknown; event_defaults: unknown }>(
-    "SELECT positions,items,event_defaults FROM service_plan_templates WHERE id=$1 AND department_id=$2 AND active=true AND (calendar_id IS NULL OR calendar_id=$3) FOR SHARE",
+  const templateResult = await client.query<{ revision: string; positions: unknown; items: unknown; event_defaults: unknown }>(
+    `SELECT positions,items,event_defaults,${servicePlanTemplateRevisionSql} FROM service_plan_templates WHERE id=$1 AND department_id=$2 AND active=true AND (calendar_id IS NULL OR calendar_id=$3) FOR SHARE`,
     [templateId, departmentId, calendarId],
   );
   const template = templateResult.rows[0];
   if (!template) { return { status: 404, error: "Active service-plan template not found for this calendar." } as const; }
+  if (expectedRevision && expectedRevision !== template.revision) {
+    return { status: 409, error: "The service template changed. Reload the calendar and review the staffing and run sheet again." } as const;
+  }
   const validPosition = (item: unknown): item is ServicePlanTemplate["positions"][number] => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return false;
     const position = item as Record<string, unknown>;
@@ -707,8 +711,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const templatesInstalled = await context.pool.query<{ present: boolean }>("SELECT to_regclass('public.service_plan_templates') IS NOT NULL AS present");
     const canManageEvents = canManageServiceEvents(request);
     const servicePlanTemplates = canManageEvents && templatesInstalled.rows[0]?.present
-      ? (await context.pool.query<Pick<ServicePlanTemplate, "id" | "name" | "positions" | "calendarId" | "sermonSeries">>(
-        `SELECT id,name,positions,calendar_id AS "calendarId",NULLIF(sermon_series,'') AS "sermonSeries"
+      ? (await context.pool.query<Pick<ServicePlanTemplate, "id" | "revision" | "name" | "positions" | "calendarId" | "sermonSeries">>(
+        `SELECT id,name,positions,${servicePlanTemplateRevisionSql},calendar_id AS "calendarId",NULLIF(sermon_series,'') AS "sermonSeries"
           FROM service_plan_templates WHERE department_id=$1 AND active=true ORDER BY lower(name),id LIMIT 250`, [departmentId],
       )).rows
       : [];
@@ -1620,9 +1624,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     finally { client.release(); }
   });
 
-  app.post<{ Params: { id: string }; Body: { originalStartAt?: string; expectedSchedule?: string; selectedSchedules?: string[]; throughDate: string; templateId: string; kind: "service" | "meeting" | "community" | "other"; preview?: boolean; registrationEnabled?: boolean; registrationCapacity?: number; roleSlotCounts?: StaffingRoleSlotCount[]; staffAssignments?: Array<{ positionIndex: number; positionName: string; contactId: string; expectedStaffingRoleId?: string | null }> } }>("/api/modules/church-calendar/appointments/:id/service-events", { schema: {
+  app.post<{ Params: { id: string }; Body: { originalStartAt?: string; expectedSchedule?: string; selectedSchedules?: string[]; throughDate: string; templateId: string; templateRevision?: string; kind: "service" | "meeting" | "community" | "other"; preview?: boolean; registrationEnabled?: boolean; registrationCapacity?: number; roleSlotCounts?: StaffingRoleSlotCount[]; staffAssignments?: Array<{ positionIndex: number; positionName: string; contactId: string; expectedStaffingRoleId?: string | null }> } }>("/api/modules/church-calendar/appointments/:id/service-events", { schema: {
     params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
-    body: { type: "object", additionalProperties: false, required: ["throughDate", "templateId", "kind"], properties: { originalStartAt: { type: "string", minLength: 16, maxLength: 19 }, expectedSchedule: { type: "string", maxLength: 100 }, selectedSchedules: { type: "array", minItems: 1, maxItems: 500, uniqueItems: true, items: { type: "string", maxLength: 100 } }, throughDate: { type: "string", format: "date" }, templateId: { type: "string", format: "uuid" }, kind: { type: "string", enum: ["service", "meeting", "community", "other"] }, preview: { type: "boolean" }, registrationEnabled: { type: "boolean" }, registrationCapacity: { type: "integer", minimum: 1, maximum: 100000 }, roleSlotCounts: roleSlotCountsSchema, staffAssignments: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["positionIndex", "positionName", "contactId"], properties: { positionIndex: { type: "integer", minimum: 0, maximum: 39 }, positionName: { type: "string", minLength: 1, maxLength: 80 }, contactId: { type: "string", format: "uuid" }, expectedStaffingRoleId: { type: ["string", "null"], format: "uuid" } } } } } },
+    body: { type: "object", additionalProperties: false, required: ["throughDate", "templateId", "kind"], properties: { originalStartAt: { type: "string", minLength: 16, maxLength: 19 }, expectedSchedule: { type: "string", maxLength: 100 }, selectedSchedules: { type: "array", minItems: 1, maxItems: 500, uniqueItems: true, items: { type: "string", maxLength: 100 } }, throughDate: { type: "string", format: "date" }, templateId: { type: "string", format: "uuid" }, templateRevision: { type: "string", pattern: "^[0-9a-f]{64}$" }, kind: { type: "string", enum: ["service", "meeting", "community", "other"] }, preview: { type: "boolean" }, registrationEnabled: { type: "boolean" }, registrationCapacity: { type: "integer", minimum: 1, maximum: 100000 }, roleSlotCounts: roleSlotCountsSchema, staffAssignments: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["positionIndex", "positionName", "contactId"], properties: { positionIndex: { type: "integer", minimum: 0, maximum: 39 }, positionName: { type: "string", minLength: 1, maxLength: 80 }, contactId: { type: "string", format: "uuid" }, expectedStaffingRoleId: { type: ["string", "null"], format: "uuid" } } } } } },
   } }, async (request, reply) => {
     if (!context.pool || !context.isDatabaseReady()) return unavailable(reply);
     if (!context.validateMutation(request, reply)) return reply;
@@ -1658,7 +1662,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (request.body.originalStartAt !== undefined && (!single || single.slice(0,10) !== throughDate)) {
         await client.query("ROLLBACK"); return responseError(reply, 400, "Select a valid original occurrence.");
       }
-      const template = await loadCalendarEventTemplate(client, departmentId, userId(request), request.body.templateId, row.calendar_id, request.body.roleSlotCounts);
+      const template = await loadCalendarEventTemplate(client, departmentId, userId(request), request.body.templateId, row.calendar_id, request.body.roleSlotCounts, request.body.templateRevision);
       if (template.error !== undefined) { await client.query("ROLLBACK"); return responseError(reply, template.status, template.error); }
       const { positions, items, qualificationIds, factDefinitionIds, builtInFactKeys, localResponsibleContactIds, delegateStaffing } = template;
       const requestedAssignments = request.body.staffAssignments ?? [];
@@ -1974,9 +1978,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       .header("X-Calendar-Image-Revision", file.revision).send(file.content);
   });
 
-  app.post<{ Body: AppointmentInput & { requireUnlinkedCalendar?: boolean; newImage?: CalendarImageUpload; seriesAdjustments?: NewCalendarSeriesAdjustmentsInput; createEventTemplateId?: string; roleSlotCounts?: StaffingRoleSlotCount[]; newResourceBookings?: ResourceSelection[]; newSignupGroup?: { templateGroupId?: string; throughDate?: string; leadDays?: number; autoPublish?: boolean; deactivateAfterDays?: number } } }>("/api/modules/church-calendar/appointments", { bodyLimit: calendarImageUploadBodyLimit, schema: { body: {
+  app.post<{ Body: AppointmentInput & { requireUnlinkedCalendar?: boolean; newImage?: CalendarImageUpload; seriesAdjustments?: NewCalendarSeriesAdjustmentsInput; createEventTemplateId?: string; templateRevision?: string; roleSlotCounts?: StaffingRoleSlotCount[]; newResourceBookings?: ResourceSelection[]; newSignupGroup?: { templateGroupId?: string; throughDate?: string; leadDays?: number; autoPublish?: boolean; deactivateAfterDays?: number } } }>("/api/modules/church-calendar/appointments", { bodyLimit: calendarImageUploadBodyLimit, schema: { body: {
     type: "object", additionalProperties: false, required: ["calendarId", "title", "startsAt", "endsAt"],
-    properties: { requireUnlinkedCalendar: { type: "boolean" }, newImage: calendarImageUploadSchema, seriesAdjustments: newCalendarSeriesAdjustmentsSchema, newSignupGroup: { type: "object", additionalProperties: false, properties: { templateGroupId: { type: "string", format: "uuid" }, throughDate: { type: "string", format: "date" }, leadDays: signupLeadDaysSchema, autoPublish: { type: "boolean" }, deactivateAfterDays: signupDeactivateDaysSchema } }, newResourceBookings: resourceSelectionListSchema, roleSlotCounts: roleSlotCountsSchema, createEventTemplateId: { type: "string", format: "uuid" }, calendarId: { type: "string", format: "uuid" }, title: { type: "string", minLength: 1, maxLength: 160 }, subtitle: { type: "string", maxLength: 240 }, ...calendarDescriptionProperties, startsAt: { type: "string", minLength: 16, maxLength: 25 }, endsAt: { type: "string", minLength: 16, maxLength: 25 }, allDay: { type: "boolean" }, place: { type: "string", maxLength: 200 }, url: { type: "string", maxLength: 1000 }, internalOnly: { type: "boolean" }, tags: { type: "array", maxItems: 30, items: { type: "string", maxLength: 40 } }, recurrence: { type: ["object", "null"] }, linkedEventId: { type: ["string", "null"], format: "uuid" }, resourceBookingIds: { type: "array", maxItems: 10, items: { type: "string", format: "uuid" } }, signupGroupId: { type: ["string", "null"], format: "uuid" }, responsibleContactId: { type: ["string", "null"], format: "uuid" }, timeZone: { type: ["string", "null"], maxLength: 80 } },
+    properties: { requireUnlinkedCalendar: { type: "boolean" }, newImage: calendarImageUploadSchema, seriesAdjustments: newCalendarSeriesAdjustmentsSchema, newSignupGroup: { type: "object", additionalProperties: false, properties: { templateGroupId: { type: "string", format: "uuid" }, throughDate: { type: "string", format: "date" }, leadDays: signupLeadDaysSchema, autoPublish: { type: "boolean" }, deactivateAfterDays: signupDeactivateDaysSchema } }, newResourceBookings: resourceSelectionListSchema, roleSlotCounts: roleSlotCountsSchema, createEventTemplateId: { type: "string", format: "uuid" }, templateRevision: { type: "string", pattern: "^[0-9a-f]{64}$" }, calendarId: { type: "string", format: "uuid" }, title: { type: "string", minLength: 1, maxLength: 160 }, subtitle: { type: "string", maxLength: 240 }, ...calendarDescriptionProperties, startsAt: { type: "string", minLength: 16, maxLength: 25 }, endsAt: { type: "string", minLength: 16, maxLength: 25 }, allDay: { type: "boolean" }, place: { type: "string", maxLength: 200 }, url: { type: "string", maxLength: 1000 }, internalOnly: { type: "boolean" }, tags: { type: "array", maxItems: 30, items: { type: "string", maxLength: 40 } }, recurrence: { type: ["object", "null"] }, linkedEventId: { type: ["string", "null"], format: "uuid" }, resourceBookingIds: { type: "array", maxItems: 10, items: { type: "string", format: "uuid" } }, signupGroupId: { type: ["string", "null"], format: "uuid" }, responsibleContactId: { type: ["string", "null"], format: "uuid" }, timeZone: { type: ["string", "null"], maxLength: 80 } },
   } } }, async (request, reply) => {
     if (!context.pool || !context.isDatabaseReady()) return unavailable(reply);
     if (!context.validateMutation(request, reply)) return reply;
@@ -2226,7 +2230,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           await client.query("ROLLBACK");
           return responseError(reply, 400, "The appointment must fit on one location calendar day to create a linked event.");
         }
-        const template = await loadCalendarEventTemplate(client, departmentId, userId(request), createEventTemplateId, normalized.calendarId, request.body.roleSlotCounts);
+        const template = await loadCalendarEventTemplate(client, departmentId, userId(request), createEventTemplateId, normalized.calendarId, request.body.roleSlotCounts, request.body.templateRevision);
         if (template.error !== undefined) {
           await client.query("ROLLBACK");
           return responseError(reply, template.status, template.error);

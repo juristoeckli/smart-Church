@@ -103,7 +103,7 @@ type Appointment = {
 };
 type ArchivedAppointment = { appointmentId: string; title: string; startsAt: string; calendarId: string; calendarName: string; calendarScope: Scope; ownerUserId: string | null };
 type ExtraDate = { startsAt: string; endsAt: string };
-type ChoiceSet = { registrationFormTemplates?: CalendarSignupTemplate[]; signupGroupsAvailable?: boolean; signupSchedulesAvailable?: boolean; groups: Array<{ id: string; name: string }>; signupGroups: Array<{ id: string; name: string; token: string }>; events: CalendarEventChoice[]; resourceBookings: BookingChoice[]; moreBookings?: boolean; servicePlanTemplates: Array<{ id: string; name: string; calendarId?: string | null; sermonSeries?: string; positions: ServicePosition[] }>; staffingRoles?: Array<StaffingRoleSlotDefinition & { onlyAssignFromGroups?: boolean }>; canSelectPeople?: boolean };
+type ChoiceSet = { registrationFormTemplates?: CalendarSignupTemplate[]; signupGroupsAvailable?: boolean; signupSchedulesAvailable?: boolean; groups: Array<{ id: string; name: string }>; signupGroups: Array<{ id: string; name: string; token: string }>; events: CalendarEventChoice[]; resourceBookings: BookingChoice[]; moreBookings?: boolean; servicePlanTemplates: Array<{ id: string; revision?: string; name: string; calendarId?: string | null; sermonSeries?: string; positions: ServicePosition[] }>; staffingRoles?: Array<StaffingRoleSlotDefinition & { onlyAssignFromGroups?: boolean }>; canSelectPeople?: boolean };
 type PersonChoice = { id: string; name: string; qualificationIds?: string[] };
 type Draft = AppointmentTimingDraft & { calendarId: string; title: string; subtitle: string; description: string; descriptionMarkdown?: string | null; place: string; url: string; internalOnly: boolean; tags: string; linkedEventId: string; resourceBookingIds: string[]; signupGroupId: string; responsibleContactId: string };
 const initialDraft = (): Draft => ({ timeZone: "", calendarId: "", title: "", subtitle: "", description: "", startsAt: "", endsAt: "", allDay: false, place: "", url: "", internalOnly: false, tags: "", repeat: false, frequency: "weekly", interval: 1, weekdays: [], weekday: 0, weekOfMonth: 1, endsOn: "", count: "", manualDates: "", linkedEventId: "", resourceBookingIds: [], signupGroupId: "", responsibleContactId: "" });
@@ -1339,7 +1339,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       linkedEventId: draft.linkedEventId || null,
       ...(canBookWithDraft && newResourceBookings.length ? { newResourceBookings } : {}),
       ...(createEventTemplateId
-        ? { createEventTemplateId, ...(appointmentRoleSlotCounts.length ? { roleSlotCounts: appointmentRoleSlotCounts } : {}) } : {}),
+        ? { createEventTemplateId, templateRevision: appointmentEventTemplate?.revision, ...(appointmentRoleSlotCounts.length ? { roleSlotCounts: appointmentRoleSlotCounts } : {}) } : {}),
       ...(!editing || scope === "future" || scope === "series" && draft.resourceBookingIds !== editing.resourceBookingIds ? { resourceBookingIds: draft.resourceBookingIds } : {}),
       ...(!editing?.recurrence || scope !== "series" || draft.signupGroupId !== (editing.signupGroupId ?? "")
         ? { signupGroupId: draft.signupGroupId || null } : {}),
@@ -1485,7 +1485,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     if (!selectedSchedules && !refreshSelection) setServiceDates([]);
     // Check assignments and public signup against the dates actually being reviewed.
     const choosingDates = !single && !selectedSchedules;
-    const body = { ...(selectedSchedules ? { selectedSchedules } : {}), throughDate: originalStartAt?.slice(0,10) ?? eventGenerationThrough, ...(originalStartAt ? { originalStartAt } : {}), templateId: eventTemplateId, kind: eventKind,
+    const body = { ...(selectedSchedules ? { selectedSchedules } : {}), throughDate: originalStartAt?.slice(0,10) ?? eventGenerationThrough, ...(originalStartAt ? { originalStartAt } : {}), templateId: eventTemplateId, templateRevision: selectedServiceTemplate?.revision, kind: eventKind,
       ...(seriesRoleSlotCounts.length ? { roleSlotCounts: seriesRoleSlotCounts } : {}),
       ...(!choosingDates && eventRegistrationEnabled ? { registrationEnabled: true, registrationCapacity } : {}),
       ...(!choosingDates && choices.canSelectPeople && staffAssignments.length ? { staffAssignments } : {}) };

@@ -2,6 +2,8 @@ import type { FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import { isServerModuleEnabled } from "./modules/module-sdk.js";
 
+export const servicePlanTemplateRevisionSql = "encode(sha256(convert_to(id::text || ':' || xmin::text || ':' || extract(epoch FROM updated_at)::text,'UTF8')),'hex') AS revision";
+
 type Database = Pick<PoolClient, "query">;
 type TemplateCalendar = { id: string; name: string };
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
