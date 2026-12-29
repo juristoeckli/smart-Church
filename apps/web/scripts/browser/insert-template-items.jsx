@@ -48,6 +48,20 @@ async function check() {
   if (applied.length !== 1 || applied[0][0] !== "t" || applied[0][1] !== document.querySelector("form")) throw Error("Wrong template target");
   showPicker(roster, true);
   await waitFor(() => document.querySelector("select").disabled && !button("Apply template"));
+  root.render(<form><PlanTemplatePicker templates={[{...template, eventDefaults: {location: "Hall"}}]}
+    positions={[{ name: "Welcome", category: "Hosts" }]} editing={false} itemCount={0} locked={false} applied=""
+    onApply={(...args) => applied.push(args)} /></form>);
+  await waitFor(() => !document.querySelector("select").disabled);
+  choose();
+  await waitFor(() => document.querySelector(".template-keep-positions"));
+  const review = () => document.querySelector('[role="status"]').textContent;
+  if (!review().includes("− #1 Hosts · Welcome") || !review().includes("3 / 40")) throw Error("Missing replacement warning");
+  document.querySelector(".template-keep-positions").click();
+  document.querySelector(".template-use-defaults").click();
+  await waitFor(() => review().includes("4 / 40") && !review().includes("Positions to remove"));
+  if (review().includes("defaults will") || !review().includes("+ #2 Audio")) throw Error("Incorrect preservation preview");
+  button("Apply template").click();
+  if (applied[1][2] !== true || applied[1][3] !== false) throw Error("Template application ignored choices");
   let result;
   function insertView(draft, positions) {
     root.render(<InsertTemplateItems templates={[template]} draft={draft} positions={positions}

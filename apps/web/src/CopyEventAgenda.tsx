@@ -13,13 +13,23 @@ const recentAgendaLimit = 20;
 
 export function PlanTemplatePicker({ templates, positions, editing, itemCount, locked, applied, onApply }: {
   templates: ServicePlanTemplate[]; positions: ServicePosition[]; editing: boolean; itemCount: number;
-  locked: boolean; applied: string; onApply: (id: string, form: HTMLFormElement | null) => void;
+  locked: boolean; applied: string; onApply: (id: string, form: HTMLFormElement | null, keepPositions?: boolean, useDefaults?: boolean) => void;
 }) {
   const [pending, setPending] = useState("");
+  const [keepPositions, setKeepPositions] = useState(false);
+  const [useDefaults, setUseDefaults] = useState(true);
+  const [keepLabel, removeLabel, defaultsLabel] = {
+    en: ["Keep existing positions", "Positions to remove", "Apply event defaults"],
+    de: ["Bestehende Dienste behalten", "Zu entfernende Dienste", "Veranstaltungsvorgaben übernehmen"],
+    fr: ["Conserver les postes existants", "Postes à supprimer", "Appliquer les paramètres de l’événement"],
+    it: ["Mantieni incarichi esistenti", "Incarichi da rimuovere", "Applica valori predefiniti dell’evento"],
+  }[getActiveLanguage()];
   const template = !locked && templates.find(entry => entry.id === pending);
   const preserve = editing || itemCount > 0 || positions.some(row => row.contactId || row.guestAssigneeName?.trim());
-  const next = template ? templateRoster(positions, template.positions, editing || itemCount > 0) : positions;
-  const additions = next.slice(preserve || !template || !template.positions.length ? positions.length : 0);
+  const canChoose = !preserve && positions.length > 0 && template && template.positions.length > 0;
+  const replace = canChoose && !keepPositions;
+  const next = template ? templateRoster(positions, template.positions, !replace) : positions;
+  const additions = next.slice(replace ? 0 : positions.length);
   const [apply, cancel, roster, plan, unchanged, defaults, limit] = {
     en: ["Apply template", "Cancel", "Positions after applying", "Replace run sheet", "Keep run sheet", "Event defaults will also be applied.", "Too many positions"],
     de: ["Vorlage anwenden", "Abbrechen", "Dienste danach", "Ablauf ersetzen", "Ablauf behalten", "Auch die Veranstaltungsvorgaben werden übernommen.", "Zu viele Dienste"],
@@ -28,23 +38,29 @@ export function PlanTemplatePicker({ templates, positions, editing, itemCount, l
   }[getActiveLanguage()];
   return <div className="event-plan-template-select">
     <label>{translate("events.planTemplate")}<select disabled={locked} value={template ? pending : applied}
-      onChange={e => { setPending(e.target.value); if (!e.target.value && !pending) onApply("", e.currentTarget.form); }}>
+      onChange={e => { setKeepPositions(false); setUseDefaults(true); setPending(e.target.value); if (!e.target.value && !pending) onApply("", e.currentTarget.form); }}>
       <option value="">{translate("events.chooseTemplate")}</option>
       {templates.map(entry => <option key={entry.id} value={entry.id}>{serviceTemplateLabel(entry)}</option>)}
     </select></label>
     {locked ? <small>Reopen and unlock the service plan before applying a template.</small> : template && <>
+      {canChoose && <label><input type="checkbox" className="template-keep-positions" checked={keepPositions}
+        onChange={e => setKeepPositions(e.currentTarget.checked)} /> {keepLabel}</label>}
+      {!editing && template.eventDefaults && <label><input type="checkbox" className="template-use-defaults" checked={useDefaults}
+        onChange={e => setUseDefaults(e.currentTarget.checked)} /> {defaultsLabel}</label>}
       <div role="status">
+        {replace && <><strong>{removeLabel}</strong><ul>{positions.map((slot, i) =>
+          <li key={i} data-no-translate>− #{i + 1} {[slot.category, slot.name].filter(Boolean).join(" · ")}</li>)}</ul></>}
         <strong>{roster} · {next.length} / 40</strong>
         {next.length > 40 && <p>{limit}</p>}
         {additions.length > 0 && <ul>{additions.map((slot, i) => <li key={i} data-no-translate>
           + #{next.length - additions.length + i + 1} {[slot.category, slot.name].filter(Boolean).join(" · ")}
         </li>)}</ul>}
         <p>{template.items.length ? plan + " · " + itemCount + " → " + template.items.length : unchanged}</p>
-        {!editing && template.eventDefaults && <p>{defaults}</p>}
+        {!editing && useDefaults && template.eventDefaults && <p>{defaults}</p>}
       </div>
       <div className="form-actions">
         <button type="button" className="button button-secondary" disabled={next.length > 40}
-          onClick={e => { onApply(template.id, e.currentTarget.form); setPending(""); }}>{apply}</button>
+          onClick={e => { onApply(template.id, e.currentTarget.form, Boolean(canChoose && keepPositions), useDefaults); setPending(""); }}>{apply}</button>
         <button type="button" className="button button-secondary" onClick={() => setPending("")}>{cancel}</button>
       </div>
     </>}

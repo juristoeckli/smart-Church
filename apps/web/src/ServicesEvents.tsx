@@ -2362,10 +2362,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const availablePlanTemplates = servicePlanTemplates.filter(template => !template.calendarId
     || Boolean(editingEvent && calendarIndex?.eventsByCalendar.get(template.calendarId)?.has(editingEvent.id)));
 
-  function applyServicePlanTemplate(templateId: string, form?: HTMLFormElement | null) {
+  function applyServicePlanTemplate(templateId: string, form?: HTMLFormElement | null, keepPositions = false, useDefaults = true) {
     const template = availablePlanTemplates.find((item) => item.id === templateId);
     if (!template) { setSelectedPlanTemplateId(""); return; }
-    const nextPositions = templateRoster(positions, template.positions, Boolean(editingEvent || timePlan.length));
+    const nextPositions = templateRoster(positions, template.positions, Boolean(editingEvent || timePlan.length || keepPositions));
     if (nextPositions.length > 40) {
       onNotice({
         en: "This template would exceed 40 positions. Remove unused positions before applying it.",
@@ -2376,7 +2376,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       return;
     }
     setSelectedPlanTemplateId(templateId);
-    if (!editingEvent) {
+    if (!editingEvent && useDefaults) {
       if (form && template.eventDefaults) {
         applyServiceEventDefaults(form, template.eventDefaults, isAllDay);
         if (template.eventDefaults.location) setDraftLocation(template.eventDefaults.location);
