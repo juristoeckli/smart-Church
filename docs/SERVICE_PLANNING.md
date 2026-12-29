@@ -50,6 +50,8 @@ In Services & Events, choose **Open positions** on a marked comparison to inspec
 
 In a staffing comparison, **Find role or category** matches every word in any order across both fields. For example, enter `audio technik` to narrow the results to Audio in the Technik category. The search combines with the gap and review filters. Refresh still applies to the whole event.
 
+For marked services, **Find services by role or category** narrows the compared events and the batch CSV. Each event still shows its complete roster for review. Choose a staffing gap after entering the search to narrow the results further. Changing the search clears the gap. Applying a comparison updates the entire roster of each matching event.
+
 Use **Export visible roles (CSV)** for the filtered rows of one comparison. For marked events, **Export matching roles across events (CSV)** uses the group and staffing gap selected above the event list. It skips failed comparisons and ignores filters inside individual previews. Each row identifies the event and role and compares total, assigned, vacant and unverified slots before and after the proposed refresh. When no specific gap is selected, assignments without usable role details appear in a separate row per event with a blank role, source count and review reasons. A blank count means the source did not supply it. The download contains no volunteer names and does not apply changes.
 
 ## Review assignments without a linked contact

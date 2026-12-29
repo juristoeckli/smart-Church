@@ -149,6 +149,23 @@ async function check() {
   const filter = document.querySelector("select");
   if (exportRows("Export matching roles").filter(row => row.includes("Missing role details (2)")).length !== 2)
     throw Error("Missing unclassified duties in marked export");
+  const batchSearch = document.querySelector(".marked-role-search");
+  async function findServices(value) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(batchSearch, value);
+    batchSearch.dispatchEvent(new Event("input", { bubbles: true }));
+    await tick();
+  }
+  await findServices("  AUDIO   tech ");
+  const matchingAudio = exportRows("Export matching roles");
+  if (matchingAudio.length !== 1 || !matchingAudio[0].includes('"Tech","Audio"') ||
+      !button("Apply compared rosters (1)") || button("Retry failed events") || rows().length !== 2 ||
+      !document.body.innerText.includes("Applying updates the entire event roster.")) throw Error("Wrong marked search " + matchingAudio);
+  await findServices("missing");
+  if (rows().length || button("Apply compared rosters") || button("Export matching roles")) throw Error("Empty search leaked results");
+  await findServices("predigt programm");
+  if (exportRows("Export matching roles").length !== 2 || !button("Apply compared rosters (2)") || calls.length !== 8)
+    throw Error("Pastor search missed a service");
+  await findServices("");
   const gaps = document.querySelectorAll("select")[1];
   const pastor = [...gaps.options].find(option => option.textContent === "Fewer saved positions · Programm · Predigt (2)");
   if (!pastor) throw Error("Missing combined pastor shortage");

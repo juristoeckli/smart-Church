@@ -273,6 +273,14 @@ export function StaffingCsv({ entries, t, batch = false }: {
   return <button type="button" className="button button-secondary" onClick={download}>{batch ? multiple : single} (CSV)</button>;
 }
 
+export function staffingRoleMatcher(query: string) {
+  const terms = query.normalize("NFC").toLowerCase().split(/\s+/u).filter(Boolean);
+  return (row: Comparison["roles"][number]) => {
+    const text = [row.category, row.role].join(" ").normalize("NFC").toLowerCase();
+    return terms.every(term => text.includes(term));
+  };
+}
+
 export function StaffingComparison({ comparison, t, eventLabel, positions, onPosition, disabled }: PositionLinks & {
   eventLabel: string; comparison: Comparison; t: (key: string) => string }) {
   const [roleSearch, setRoleSearch] = useState("");
@@ -291,12 +299,10 @@ export function StaffingComparison({ comparison, t, eventLabel, positions, onPos
   const selected = filters.find(filter => filter.id === gap);
   const hasIssues = comparison.roles.some(row => staffingReviewReasons(row.reviewReasons).length > 0);
   const review = hasIssues && issuesOnly;
-  const terms = roleSearch.normalize("NFC").toLowerCase().split(/\s+/u).filter(Boolean);
-  const filtered = selected || review || terms.length > 0;
+  const matches = staffingRoleMatcher(roleSearch);
+  const filtered = selected || review || Boolean(roleSearch.trim());
   const visible = (selected?.rows ?? comparison.roles).filter(row => {
-    if (review && !staffingReviewReasons(row.reviewReasons).length) return false;
-    const text = [row.category, row.role].join(" ").normalize("NFC").toLowerCase();
-    return terms.every(term => text.includes(term));
+    return (!review || staffingReviewReasons(row.reviewReasons).length > 0) && matches(row);
   });
   return <section>
     <p role="status">{t("Staffing preview. No changes saved.")}</p>
@@ -320,7 +326,7 @@ export function StaffingComparison({ comparison, t, eventLabel, positions, onPos
       <label><input type="checkbox" checked={issuesOnly} onChange={e => setIssuesOnly(e.currentTarget.checked)} />
         {{ en: "Only roles needing review", de: "Nur zu prüfende Dienste", fr: "Rôles à vérifier uniquement", it: "Solo ruoli da verificare" }[getActiveLanguage()]}
       </label>}
-    <StaffingCsv entries={[{ event: eventLabel, roles: visible, uncategorized: selected || terms.length ? undefined : comparison.uncategorized }]} t={t} />
+    <StaffingCsv entries={[{ event: eventLabel, roles: visible, uncategorized: selected || roleSearch.trim() ? undefined : comparison.uncategorized }]} t={t} />
     {filtered && <p>{scope}</p>}
     {!visible.length && filtered && <p role="status">{empty}</p>}
     {staffingReviewReasons(comparison.uncategorized).map(reason => <p key={reason}>{reason}</p>)}

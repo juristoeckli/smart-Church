@@ -3,7 +3,7 @@ import type { ServiceEvent } from "@smart-church/contracts";
 import { getActiveLanguage } from "../../i18n";
 import { formatUserDate } from "../../date-format";
 import { staffingReasonLabels } from "./staffing-review";
-import { responseChangeLabels, staffingGapCount, staffingGapKinds, compareStaffing, StaffingCsv, StaffingComparison, type Comparison, refreshEventStaffing, type StaffingRefreshReport } from "./EventStaffingRefresh";
+import { staffingRoleMatcher, responseChangeLabels, staffingGapCount, staffingGapKinds, compareStaffing, StaffingCsv, StaffingComparison, type Comparison, refreshEventStaffing, type StaffingRefreshReport } from "./EventStaffingRefresh";
 
 const resultLabels = {
   en: ["Staffing results", "All events", "Needs review", "Not checked", "Checked", "Recheck events needing review"],
@@ -28,6 +28,9 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   events: T[]; departmentId: string; csrfToken: string;
   t: (key: string) => string; onRefreshed?: (signal: AbortSignal) => Promise<void>;
 }) {
+  const [query, setQuery] = useState("");
+  const searching = Boolean(query.trim());
+  const matches = staffingRoleMatcher(query);
   const [gap, setGap] = useState("");
   const [reviewed, setReviewed] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number }>();
@@ -48,6 +51,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     if (running.current) stop.current = true;
     setFilter("all");
     setGap("");
+    setQuery("");
     setReports(previous => Object.keys(previous).every(id => ids.has(id))
       ? previous : Object.fromEntries(Object.entries(previous).filter(([id]) => ids.has(id))));
   }, [selection]);
@@ -86,8 +90,10 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   }[getActiveLanguage()];
   const gapLabels = { ...responseChangeLabels(), ...staffingReasonLabels(), positions, assignments, vacant, unverified };
   const gaps = new Map<string, { label: string; count: number; ids: Set<string> }>();
-  for (const event of groups[active]) {
+  const matching = searching ? groups[active].filter(event => reports[event.id]?.comparison?.roles.some(matches)) : groups[active];
+  for (const event of matching) {
     for (const row of reports[event.id]?.comparison?.roles ?? []) {
+      if (!matches(row)) continue;
       for (const kind of staffingGapKinds) {
         const count = staffingGapCount(row, kind);
         if (!count) continue;
@@ -100,7 +106,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
       }
     }
   }
-  const visible = gap ? groups[active].filter(event => gaps.get(gap)?.ids.has(event.id)) : groups[active];
+  const visible = gap ? matching.filter(event => gaps.get(gap)?.ids.has(event.id)) : matching;
   const ready = visible.filter(event => reports[event.id]?.comparison?.revision);
   const eventLabel = (item: T) => [item.eventDate, item.startTime, item.title].join(" · ");
   function openPositions(event: T, trigger: HTMLButtonElement, index?: number) {
@@ -118,6 +124,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     stop.current = false;
     setFilter("all");
     setGap("");
+    setQuery("");
     if (compare) setReviewed(true);
     if (restart) setReports({});
     try {
@@ -161,29 +168,36 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     <summary>{title} ({targets.length})</summary>
     {!progress && <StaffingCsv batch t={t} entries={ready.map(item => ({
       event: eventLabel(item),
-      uncategorized: gap ? undefined : reports[item.id].comparison!.uncategorized,
-      roles: reports[item.id].comparison!.roles.filter(row => !gap || staffingGapKinds.some(kind =>
+      uncategorized: gap || searching ? undefined : reports[item.id].comparison!.uncategorized,
+      roles: reports[item.id].comparison!.roles.filter(matches).filter(row => !gap || staffingGapKinds.some(kind =>
         JSON.stringify([kind, row.category, row.role]) === gap && staffingGapCount(row, kind) > 0))
     }))} />}
     {events.length > targets.length && <small>{skipped} · {events.length - targets.length}</small>}
     {!progress && remaining.length < targets.length && <label>{results}
-      <select value={active} onChange={e => { setGap(""); setFilter(e.currentTarget.value as keyof typeof groups); }}>
+      <select value={active} onChange={e => { setGap(""); setQuery(""); setFilter(e.currentTarget.value as keyof typeof groups); }}>
         {(Object.keys(groups) as Array<keyof typeof groups>).filter(key =>
           (key !== "empty" && key !== "changed" && key !== "unchanged") || groups[key].length > 0).map(key =>
           <option key={key} value={key} disabled={!groups[key].length}>{names[key]} ({groups[key].length})</option>)}
       </select>
     </label>}
-    {!progress && active === "empty" && <button type="button" className="button button-secondary"
+    {!progress && (searching || groups[active].some(event => reports[event.id]?.comparison?.roles.length)) && <label>
+      {{ en: "Find services by role or category", de: "Termine nach Dienst oder Kategorie suchen",
+        fr: "Rechercher des événements par rôle ou catégorie", it: "Cerca eventi per ruolo o categoria" }[getActiveLanguage()]}
+      <input type="search" className="marked-role-search" value={query}
+        onChange={e => { setGap(""); setQuery(e.currentTarget.value); }} />
+    </label>}
+    {!progress && !searching && active === "empty" && <button type="button" className="button button-secondary"
       disabled={disabled} onClick={() => void run(groups.empty, false, true)}>{t("Compare ChurchTools staffing")} ({groups.empty.length})</button>}
     {!progress && (gaps.size > 0 || gap) && <label>{coverageLabel}
       <select value={gap} onChange={e => setGap(e.currentTarget.value)}>
-        <option value="">{all} ({groups[active].length})</option>
+        <option value="">{all} ({matching.length})</option>
         {gap && !gaps.has(gap) && <option value={gap} disabled>— (0)</option>}
         {[...gaps].sort((a, b) => a[1].label.localeCompare(b[1].label)).map(([key, entry]) =>
           <option key={key} value={key} data-no-translate>{entry.label} ({entry.count})</option>)}
       </select>
     </label>}
-    {gap && <small>{wholeEvent}</small>}
+    {(gap || searching) && <small>{wholeEvent}</small>}
+    {searching && <p role="status">{results} ({visible.length})</p>}
     <ol aria-live="polite">{visible.map(event => <li key={event.id}>
       {formatUserDate(event.eventDate)} · {event.startTime} · <span data-no-translate>{event.title}</span>
       {reports[event.id]?.comparison?.positionsChanged !== undefined &&
@@ -202,16 +216,16 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     {progress ? <button type="button" className="button button-secondary" onClick={() => { stop.current = true; }}>
       {halt} ({progress.current}/{progress.total})
     </button> : <>
-      {!gap && (active === "all" || active === "review") && reviewEvents.length > 0 && <button type="button" className="button button-secondary"
+      {!gap && !searching && (active === "all" || active === "review") && reviewEvents.length > 0 && <button type="button" className="button button-secondary"
         disabled={disabled} onClick={() => void run(reviewEvents, false, true)}>{recheck} ({reviewEvents.length})</button>}
-      {!gap && active === "all" && <button type="button" className="button button-secondary" disabled={disabled}
+      {!gap && !searching && active === "all" && <button type="button" className="button button-secondary" disabled={disabled}
         onClick={() => void run(targets, true, true)}>{t("Compare ChurchTools staffing")} ({targets.length})</button>}
       {reviewed && ready.length > 0 && <button type="button" className="button button-secondary" disabled={disabled}
         onClick={() => void run(ready, false, false)}>{applyLabel} ({ready.length})</button>}
-      {!reviewed && active === "all" && <button type="button" className="button button-secondary" disabled={disabled} onClick={() => void run(targets, true)}>{start}</button>}
-      {!gap && (active === "all" || active === "failed") && failedEvents.length > 0 && <button type="button" className="button button-secondary"
+      {!searching && !reviewed && active === "all" && <button type="button" className="button button-secondary" disabled={disabled} onClick={() => void run(targets, true)}>{start}</button>}
+      {!gap && !searching && (active === "all" || active === "failed") && failedEvents.length > 0 && <button type="button" className="button button-secondary"
         disabled={disabled} onClick={() => void run(failedEvents)}>{retry} ({failedEvents.length})</button>}
-      {!gap && (active === "all" || active === "pending") && remaining.length > 0 && remaining.length < targets.length && <button type="button" className="button button-secondary"
+      {!gap && !searching && (active === "all" || active === "pending") && remaining.length > 0 && remaining.length < targets.length && <button type="button" className="button button-secondary"
         disabled={disabled} onClick={() => void run(remaining)}>{resume} ({remaining.length})</button>}
     </>}
   </details>;
