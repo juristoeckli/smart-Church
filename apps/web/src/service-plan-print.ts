@@ -1,4 +1,5 @@
-import { planArrangement, servicePlanSongDetails } from "./service-plan-song-details";
+import { songSegmentOverruns } from "./live-run-sheet-schedule";
+import { planArrangement, rehearsalSeconds, servicePlanSongDetails } from "./service-plan-song-details";
 import { scheduleServicePlan, servicePlanHeadingDurations, type ServicePlanItem, type WorshipSong } from "@smart-church/contracts";
 import { effectiveServicePlanRoles, servicePlanResponsibilityText } from "./service-plan-responsibility-ui";
 import { printHtml } from "./service-exports";
@@ -38,6 +39,19 @@ function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, r
   const timing = scheduleServicePlan(plan, eventStartTime);
   const headingDurations = servicePlanHeadingDurations(plan);
   const songById = new Map(songs.map(song => [song.id, song]));
+  const seconds = new Map<number, number>();
+  const music = plan.map((item, index) => {
+    if (item.isSectionHeading || item.songRestricted || !item.songId) return "";
+    const song = songById.get(item.songId);
+    if (!song) return "";
+    const selected = item.arrangementUnavailable ? null : item.arrangementId;
+    const version = planArrangement(song, selected);
+    const length = rehearsalSeconds(version);
+    if (length) seconds.set(index, length);
+    return [servicePlanSongDetails(song, version, selected), song.authors,
+      length && "Playing time: " + printSectionDuration(length)].filter(Boolean).join(" · ");
+  });
+  const overruns = songSegmentOverruns(plan, seconds);
   let number = 0;
   return plan.flatMap<ServicePlanPrintRow>((item, index) => {
     if (item.isSectionHeading) {
@@ -46,10 +60,8 @@ function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, r
       const title = item.songRestricted ? "Restricted song" : item.title;
       return [{ section: `${title} · ${label} ${duration}` }];
     }
-    const song = item.songRestricted || !item.songId ? undefined : songById.get(item.songId);
-    const selectedId = item.arrangementUnavailable ? null : item.arrangementId;
-    const arrangement = planArrangement(song, selectedId);
-    const songDetails = song ? [servicePlanSongDetails(song, arrangement, selectedId), song.authors].filter(Boolean).join(" · ") : "";
+    const excess = overruns.get(index);
+    const songDetails = music[index] + (excess ? " · Slot overrun: " + printSectionDuration(excess) : "");
     const roles = effectiveServicePlanRoles(item);
     const assignedNames = [...new Set([...roles.flatMap((role) => assigneesForRole?.(role) ?? []), ...(responsiblesForItem?.(item) ?? [])])];
     const responsibilityText = servicePlanResponsibilityText(item, assigneesForRole);

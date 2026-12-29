@@ -72,6 +72,17 @@ async function check() {
   if (/Hymn|Band version|119 BPM/.test(printSong({ songRestricted: true })))
     throw Error("Restricted song appeared in printed plan");
   const timedSong = { ...song, active: true, arrangements: [{ ...song.arrangements[0], durationSeconds: 165 }] };
+  const medley = (extra = {}) => servicePlanPrintHtml({ title: "Medley", songs: [timedSong], plan: [
+    { title: "First", durationMinutes: 5, songId: song.id },
+    { title: "Reprise", durationMinutes: 0, songId: song.id, ...extra }
+  ] });
+  const medleyHtml = medley();
+  if (medleyHtml.split("Playing time: 2 min 45 sec").length !== 3 || medleyHtml.split("Slot overrun: 0 min 30 sec").length !== 2 ||
+      medleyHtml.indexOf("Slot overrun") < medleyHtml.indexOf("Reprise")) throw Error("Incorrect printed medley timing");
+  for (const hidden of [{ songRestricted: true }, { arrangementUnavailable: true }, { arrangementId: "gone" }]) {
+    const output = medley(hidden);
+    if (output.includes("Slot overrun") || output.split("Playing time:").length !== 2) throw Error("Hidden timing in print");
+  }
   timedSong.arrangements.push({...timedSong.arrangements[0], id:"alternate", key:"F#", bpm:120, timeSignature:"4/4"});
   const cue = { title: "Reprise", durationMinutes: 0, songId: song.id };
   if ("durationMinutes" in servicePlanArrangementPatch(cue, timedSong, "band") ||
