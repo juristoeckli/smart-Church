@@ -228,9 +228,9 @@ await tick();
 label("Summarize by volunteer").querySelector("input").click();
 await tick();
 const weeklyInput = label("in a single week").querySelector("input");
-async function weeklyLimit(value) {
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(weeklyInput, value);
-  weeklyInput.dispatchEvent(new Event("input", { bubbles: true }));
+async function weeklyLimit(value, input = weeklyInput) {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
   await tick();
 }
 await checkOrder(12, "descending", "Lee Example");
@@ -260,6 +260,21 @@ if (!report.includes("in a single week 3") || report.includes("Pat Example")) th
 click("Reset filters");
 await tick();
 if (weeklyInput.value || !listed("Pat")) throw Error("Weekly reset");
+const cap = label("Maximum hours in the busiest week").querySelector("input");
+await weeklyLimit("1", cap);
+if (!listed("Pat") || listed("Lee")) throw Error("Weekly cap");
+click("Export weekly workload");
+const capped = await blob.text();
+if (capped.includes("Lee Example") || capped.split("Pat Example").length !== 3) throw Error("Weekly cap CSV");
+click("Print weekly workload");
+if (!report.includes("busiest week 1") || report.includes("Lee Example")) throw Error("Weekly cap print");
+await weeklyLimit("2");
+if (!document.querySelector('[role="alert"]') || listed("Pat") || listed("Lee")) throw Error("Invalid weekly range");
+await weeklyLimit("3", cap);
+if (!listed("Lee") || listed("Pat")) throw Error("Inclusive weekly cap");
+click("Reset filters");
+await tick();
+if (cap.value || !listed("Pat")) throw Error("Weekly cap reset");
 const imported = { ...events[0], id: "imported", importedFrom: "churchtools", positions: [
   { name: "Audio", sourceAssigneeName: "Name hidden in ChurchTools" },
   { name: "Audio", sourceAssigneeName: "External Example" },
