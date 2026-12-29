@@ -6,6 +6,18 @@ import { formatUserDate } from "./date-format";
 type Candidate = { id: string; date: string; endDate?: string; endTime?: string; title: string; time: string; allDay: boolean; place?: string; internalOnly: boolean; version: string };
 type Calendar = { id: string; name: string; canManage: boolean; scope: string };
 
+async function readCandidates(response: Response): Promise<Candidate[]> {
+  const rows = await response.json();
+  if (!Array.isArray(rows) || rows.some(row =>
+    !row || typeof row.id !== "string" || !row.id || typeof row.title !== "string" ||
+    typeof row.version !== "string" || !/^[0-9]{1,10}$/.test(row.version) ||
+    typeof row.date !== "string" || typeof row.time !== "string" ||
+    typeof row.internalOnly !== "boolean" || typeof row.allDay !== "boolean" ||
+    [row.place, row.endDate, row.endTime].some(value => value != null && typeof value !== "string")
+  )) throw new Error("Invalid calendar appointment list");
+  return rows;
+}
+
 export function EventCalendarCreate({ event, departmentId, csrfToken, index, onRefresh }: {
   event: ServiceEvent; departmentId: string; csrfToken: string; index: EventCalendarIndex; onRefresh: () => void;
 }) {
@@ -84,7 +96,7 @@ export function EventCalendarCreate({ event, departmentId, csrfToken, index, onR
         setChoice("");
         onRefresh();
       } else {
-        setReview({ calendar, items: await response.json() });
+        setReview({ calendar, items: await readCandidates(response) });
       }
     } catch { setError("Could not confirm the calendar links. Review them again."); }
     finally { setBusy(false); }
@@ -99,7 +111,7 @@ export function EventCalendarCreate({ event, departmentId, csrfToken, index, onR
     try {
       const result = await fetch(candidatesUrl, { headers: { "x-department-id": departmentId }, cache: "no-store" });
       if (!result.ok) throw Error();
-      setChoices(await result.json());
+      setChoices(await readCandidates(result));
     } catch { setError("Could not load appointments. Try again."); }
     finally { setBusy(false); }
   }

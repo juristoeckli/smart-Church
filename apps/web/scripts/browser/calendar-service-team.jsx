@@ -626,14 +626,18 @@ async function test() {
   async function testCalendarLinks() {
     const editor = createRoot(document.getElementById("root"));
     const writes = [];
+    let reviews = 0;
     const calendars = ["Music", "Tech", "Private"].map(id => ({ id, name: id, canManage: id !== "Private", scope: "community" }));
     window.fetch = async (url, options) => {
       if (url.endsWith("/calendars")) return Response.json(calendars);
       if (options.method === "POST" || options.method === "PUT") {
         writes.push([url, JSON.parse(options.body)]);
+        if (writes.length === 3) return Response.json({error:"Appointment changed"}, {status:409});
         return Response.json({});
       }
-      return Response.json([{ id:"tech-slot", version:"v2", date:"2027-02-01", time:"23:30", title:"Setup" }]);
+      if (url.endsWith("?mode=linked") && ++reviews === 1) return Response.json([{ title: null }]);
+      return Response.json([{ id:"tech-slot", version:String(2 + reviews), date:"2027-02-01", time:"23:30",
+        title:"Setup", allDay:false, internalOnly:true }]);
     };
     let refreshes = 0;
     editor.render(<EventCalendarCreate event={{id:"service",title:"Sunday",eventDate:"2027-02-01",startTime:"23:30",endTime:"00:30"}}
@@ -662,8 +666,33 @@ async function test() {
     action("Link existing").click();
     await waitFor(()=>refreshes===2);
     if (writes.length!==2 || writes[0][1].endsAt!=="2027-02-02T00:30:00" || !writes[0][1].internalOnly ||
-        !writes[1][0].endsWith("/Tech/candidates") || writes[1][1].version!=="v2" || writes[1][1].appointmentId!=="tech-slot" ||
+        !writes[1][0].endsWith("/Tech/candidates") || writes[1][1].version!=="2" || writes[1][1].appointmentId!=="tech-slot" ||
         document.querySelector("select")) throw Error("Incorrect multiple calendar links");
+    const reviewTech = async () => {
+      action("Review links · Tech").click();
+      await waitFor(()=>action("Unlink appointment"));
+      action("Unlink appointment").click();
+      await waitFor(()=>action("Confirm unlink"));
+    };
+    action("Review links · Tech").click();
+    await waitFor(()=>document.querySelector('[role="alert"]'));
+    if (action("Unlink appointment")) throw Error("Malformed calendar links usable");
+    await reviewTech();
+    action("Keep link").click();
+    await waitFor(()=>!action("Confirm unlink"));
+    if (writes.length !== 2) throw Error("Cancelled unlink was submitted");
+    action("Unlink appointment").click();
+    await waitFor(()=>action("Confirm unlink"));
+    action("Confirm unlink").click();
+    await waitFor(()=>document.body.textContent.includes("Appointment changed"));
+    if (action("Confirm unlink") || document.querySelector("select")) throw Error("Stale unlink still actionable");
+    await reviewTech();
+    action("Confirm unlink").click();
+    await waitFor(()=>document.querySelector('option[value="Tech"]'));
+    if (writes.length !== 4 || writes[2][1].version !== "4" || writes[3][1].version !== "5" ||
+        writes[3][1].action !== "unlink" || writes[3][1].appointmentId !== "tech-slot" ||
+        document.querySelector('option[value="Music"]') || !action("Review links · Music"))
+      throw Error("Unlink changed the wrong calendar or reused outdated appointment data");
     editor.unmount();
   }
   await testCalendarLinks();
