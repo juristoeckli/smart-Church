@@ -27,6 +27,28 @@ assert.deepEqual(merged.slice(3).map(row => row.name), ["Band", "Video"]);
 assert.deepEqual(templateRoster(merged, slots, true), merged);
 assert.deepEqual(templateRoster(roster, slots, false), merged);
 assert.equal(templateRoster(roster, [], true), roster);
+const leads = [
+  { name: "Lead", category: "Music", contactId: "one", responseStatus: "accepted", staffingRoleId: "music" },
+  { name: "Lead", category: "Welcome", guestAssigneeName: "Guest" },
+];
+const leadSlots = [
+  { name: "Lead", category: "Production", qualificationIds: ["audio"] },
+  { name: "Lead" },
+  { name: "Lead", category: " MUSIC ", staffingRoleId: "music" },
+  { name: "Lead", category: "Kids", swapAllowed: false },
+];
+const overlapping = [leads[0], { name: "Lead", category: "Music", staffingRoleId: "other" }];
+assert.deepEqual(templateRoster(overlapping, [
+  { name: "Lead", category: "Music" }, { name: "Lead", staffingRoleId: "music" },
+], true), overlapping);
+const expanded = templateRoster(leads, leadSlots, true);
+assert.deepEqual(expanded.slice(0, 2), leads);
+assert.deepEqual(expanded.slice(2).map(slot => slot.category), ["Production", "Kids"]);
+assert.deepEqual(expanded[2].qualificationIds, ["audio"]);
+assert.equal(expanded[3].swapAllowed, false);
+assert.deepEqual(templateRoster(expanded, leadSlots, true), expanded);
+assert.deepEqual(templateRoster(leads, [{ name: "Lead" }, { name: "Lead", category: "music" }], true), leads);
+assert.deepEqual(templateRoster(leads, [{ name: "Lead" }, { name: "Lead", staffingRoleId: "music" }], true), leads);
 assert.deepEqual(templateRoster([{ name: "Default" }], slots, false).map(row => row.name), slots.map(row => row.name));
 assert.equal(templateRoster(roster, [{ name: "Band", staffingRoleId: "different" }], true).length, 4);
 merged[4].qualificationIds.push("extra");

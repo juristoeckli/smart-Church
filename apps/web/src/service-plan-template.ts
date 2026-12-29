@@ -27,16 +27,32 @@ export function templateRoster(current: ServicePosition[], slots: ServicePlanTem
   if (!slots.length) return current;
   const preserve = editing || current.some(row => row.contactId || row.guestAssigneeName?.trim());
   const result = preserve ? [...current] : [];
-  const used = new Set<number>();
+  const matched = new Map<number, number>();
   const key = (value: string) => value.trim().normalize("NFC").toLowerCase();
-  for (const slot of slots) {
-    const index = preserve ? current.findIndex((row, i) => !used.has(i) && (slot.staffingRoleId
-      ? row.staffingRoleId === slot.staffingRoleId && key(row.name) === key(slot.name)
-      : key(row.name) === key(slot.name))) : -1;
-    if (index >= 0) {
-      used.add(index);
-      continue;
-    }
+  // A generic slot can move to another compatible row to leave room for
+  // a specific team or role. Only the matching changes, never the roster.
+  function match(index: number, visited: Set<number>): boolean {
+    const slot = slots[index];
+    const category = key(slot.category ?? "");
+    return current.some((row, i) => {
+      if (visited.has(i) || key(row.name) !== key(slot.name) ||
+          (slot.staffingRoleId && row.staffingRoleId !== slot.staffingRoleId) ||
+          (category && key(row.category ?? "") !== category)) return false;
+      visited.add(i);
+      const previous = matched.get(i);
+      if (previous !== undefined && !match(previous, visited)) return false;
+      matched.set(i, index);
+      return true;
+    });
+  }
+  if (preserve) {
+    const specificity = (slot: typeof slots[number]) => Number(Boolean(slot.staffingRoleId)) + Number(Boolean(slot.category?.trim()));
+    const order = slots.map((_, index) => index).sort((a, b) => specificity(slots[b]) - specificity(slots[a]));
+    for (const index of order) match(index, new Set());
+  }
+  const covered = new Set(matched.values());
+  for (const [index, slot] of slots.entries()) {
+    if (covered.has(index)) continue;
     result.push({ name: slot.name, staffingRoleId: slot.staffingRoleId,
       ...(slot.category?.trim() ? { category: slot.category.trim() } : {}),
       ...(slot.swapAllowed === false ? { swapAllowed: false } : {}),
