@@ -79,7 +79,8 @@ export function churchToolsAssigneeName(item: Record<string, unknown>, roleName:
   const attributes = isPerson ? [record(person.domainAttributes), record(person.domain_attributes)] : [];
   const named = text(item.personName) || text(item.person_name) || text(person.name) || text(person.displayName) || text(person.display_name)
     || (isPerson && text(person.title)) || fullName(person)
-    || attributes.map(entry => text(entry.displayName) || text(entry.display_name) || fullName(entry)).find(Boolean);
+    || attributes.map(entry => text(entry.displayName) || text(entry.display_name) || fullName(entry)).find(Boolean)
+    || attributes.map(entry => text(entry.name)).find(Boolean);
   if (named) return named.slice(0,160);
 
   // Older event services use name for either a role or a free-text assignee.
