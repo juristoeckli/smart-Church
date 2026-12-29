@@ -22,8 +22,17 @@ export function EventCalendarCreate({ event, departmentId, csrfToken, index, onR
   const selected = choices?.find(c => c.id === choice);
   const endpoint = (id: string) => "/api/modules/church-calendar/service-events/" + event.id + "/calendars/" + id + "/candidates";
   const candidatesUrl = endpoint(calendarId);
-  const [created, setCreated] = useState("");
+  const [pendingLinks, setPendingLinks] = useState<Calendar[]>([]);
+  useEffect(() => {
+    setPendingLinks(current => {
+      const remaining = current.filter(c => !index.eventsByCalendar.get(c.id)?.has(event.id));
+      return remaining.length === current.length ? current : remaining;
+    });
+  }, [index, event.id]);
   const linked = index.calendars.filter(c => index.eventsByCalendar.get(c.id)?.has(event.id));
+  for (const calendar of pendingLinks) {
+    if (!linked.some(item => item.id === calendar.id)) linked.push(calendar);
+  }
   const available = calendars?.filter(c => !linked.some(item => item.id === c.id));
   const target = available?.find(c => c.id === calendarId);
   const day = event.eventDate;
@@ -69,7 +78,7 @@ export function EventCalendarCreate({ event, departmentId, csrfToken, index, onR
         setError(data?.error || "Could not review or remove the calendar link.");
       } else if (remove) {
         setNotice("Link removed. Both the event and appointment were kept.");
-        setCreated("");
+        setPendingLinks(current => current.filter(c => c.id !== calendar.id));
         setCalendarId("");
         setChoices(undefined);
         setChoice("");
@@ -96,7 +105,7 @@ export function EventCalendarCreate({ event, departmentId, csrfToken, index, onR
   }
 
   async function create(existing?: Candidate) {
-    if (!target || busy || created) return;
+    if (!target || busy) return;
     setBusy(true);
     setError("");
     try {
@@ -115,7 +124,11 @@ export function EventCalendarCreate({ event, departmentId, csrfToken, index, onR
       }
       setReview(undefined);
       setNotice("");
-      setCreated(target.name);
+      setPendingLinks(current => [...current, target]);
+      setCalendarId("");
+      setChoice("");
+      setChoices(undefined);
+      setNotice("Appointment linked in " + target.name + ".");
       onRefresh();
     } catch {
       setError("Could not confirm the link. Check the calendar before trying again.");
@@ -164,7 +177,7 @@ export function EventCalendarCreate({ event, departmentId, csrfToken, index, onR
       </div>)}
       <small>Manage recurring or generated appointments in the calendar.</small>
     </div>}
-    {created ? <p role="status">Appointment linked in {created}.</p> : available?.length ?
+    {available?.length ?
       <>
         <label>Calendar<select value={target?.id ?? ""} disabled={busy} onChange={e => { setCalendarId(e.target.value); setChoice(""); setChoices(undefined); setError(""); }}>
           <option value="">Choose a calendar</option>

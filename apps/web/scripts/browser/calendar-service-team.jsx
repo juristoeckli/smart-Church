@@ -1,5 +1,6 @@
 import { EventListCalendarLinks } from "../../src/ServiceEventCalendarLinks";
 import React from "react";
+import { EventCalendarCreate } from "../../src/EventCalendarCreate";
 import { createRoot } from "react-dom/client";
 import { ServicesEvents } from "../../src/ServicesEvents";
 import { dutyLabels } from "../../src/modules/church-calendar/duty-labels";
@@ -622,6 +623,50 @@ async function test() {
       change.expectedStatus!=="approved" || change.leadInMinutes!==30 || change.cleanupMinutes!==15)
     throw Error("Incorrect calendar time alignment");
   root.unmount();
+  async function testCalendarLinks() {
+    const editor = createRoot(document.getElementById("root"));
+    const writes = [];
+    const calendars = ["Music", "Tech", "Private"].map(id => ({ id, name: id, canManage: id !== "Private", scope: "community" }));
+    window.fetch = async (url, options) => {
+      if (url.endsWith("/calendars")) return Response.json(calendars);
+      if (options.method === "POST" || options.method === "PUT") {
+        writes.push([url, JSON.parse(options.body)]);
+        return Response.json({});
+      }
+      return Response.json([{ id:"tech-slot", version:"v2", date:"2027-02-01", time:"23:30", title:"Setup" }]);
+    };
+    let refreshes = 0;
+    editor.render(<EventCalendarCreate event={{id:"service",title:"Sunday",eventDate:"2027-02-01",startTime:"23:30",endTime:"00:30"}}
+      departmentId="dept" csrfToken="test" index={{calendars,eventsByCalendar:new Map()}} onRefresh={()=>refreshes++} />);
+    await waitFor(()=>document.querySelector("summary"));
+    document.querySelector("summary").click();
+    await waitFor(()=>document.querySelector("select"));
+    const choose = (n,value) => {
+      const field = document.querySelectorAll("select")[n];
+      field.value = value;
+      field.dispatchEvent(new Event("change",{bubbles:true}));
+    };
+    const action = label => [...document.querySelectorAll("button")].find(el=>el.textContent.startsWith(label));
+    choose(0,"Music");
+    await waitFor(()=>action("Find existing"));
+    action("Create linked").click();
+    await waitFor(()=>refreshes===1);
+    if (!document.querySelector('option[value="Tech"]') || document.querySelector('option[value="Music"],option[value="Private"]'))
+      throw Error("Calendar selection after linking is incorrect");
+    choose(0,"Tech");
+    await waitFor(()=>action("Find existing"));
+    action("Find existing").click();
+    await waitFor(()=>document.querySelector('option[value="tech-slot"]'));
+    choose(1,"tech-slot");
+    await waitFor(()=>!action("Link existing").disabled);
+    action("Link existing").click();
+    await waitFor(()=>refreshes===2);
+    if (writes.length!==2 || writes[0][1].endsAt!=="2027-02-02T00:30:00" || !writes[0][1].internalOnly ||
+        !writes[1][0].endsWith("/Tech/candidates") || writes[1][1].version!=="v2" || writes[1][1].appointmentId!=="tech-slot" ||
+        document.querySelector("select")) throw Error("Incorrect multiple calendar links");
+    editor.unmount();
+  }
+  await testCalendarLinks();
   document.body.textContent = "PASS calendar service team";
 }
 test().catch(error => { document.body.textContent = String(error); });
