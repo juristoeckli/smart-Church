@@ -114,7 +114,7 @@ export function registerServiceEventFilesRoutes(app: FastifyInstance, context: C
       .header("Content-Disposition", `attachment; filename*=UTF-8''${filename}`).send(file.file_data);
   });
 
-  async function changeAttachment(request: FastifyRequest<{ Params: { id: string; fileId: string } }>, reply: FastifyReply, attach: boolean, reviewHash?: string) {
+  async function changeAttachment(request: FastifyRequest<{ Params: { id: string; fileId: string } }>, reply: FastifyReply, attach: boolean, reviewHash?: string, selectedIds?: string[]) {
     if (!context.validateMutation(request, reply)) return reply;
     const dept = await department(request, reply, true);
     if (!dept) return reply;
@@ -134,6 +134,14 @@ export function registerServiceEventFilesRoutes(app: FastifyInstance, context: C
           return reply.code(409).send({ error: "The matching events changed. Review the current list before attaching the file." });
         }
         eventIds = events.map((event) => event.id);
+        if (selectedIds) {
+          const selected = new Set(selectedIds);
+          eventIds = eventIds.filter(eventId => selected.has(eventId));
+          if (!eventIds.length || eventIds.length !== selectedIds.length) {
+            await client.query("ROLLBACK");
+            return reply.code(400).send({ error: "Select only events from the reviewed list." });
+          }
+        }
       } else if (!(await client.query(`${activeLocalEvent} FOR SHARE`, [dept, id])).rowCount) {
         await client.query("ROLLBACK");
         return reply.code(404).send({ error: "Active local event not found." });
@@ -162,6 +170,14 @@ export function registerServiceEventFilesRoutes(app: FastifyInstance, context: C
       reviewHash: { type: "string", pattern: "^[0-9a-f]{64}$" },
     } } },
   }, (request, reply) => changeAttachment(request, reply, true, request.body.reviewHash));
+  // A distinct route prevents older servers from silently ignoring the selection.
+  app.post<{ Params: { id: string; fileId: string }; Body: { reviewHash: string; eventIds: string[] } }>(
+    "/api/events/:id/files/:fileId/same-day/selected", {
+      schema: { params: fileParams, body: { type: "object", additionalProperties: false, required: ["reviewHash", "eventIds"], properties: {
+        reviewHash: { type: "string", pattern: "^[0-9a-f]{64}$" },
+        eventIds: { type: "array", minItems: 1, uniqueItems: true, items: uuid },
+      } } },
+    }, (request, reply) => changeAttachment(request, reply, true, request.body.reviewHash, request.body.eventIds));
   app.delete<{ Params: { id: string; fileId: string } }>("/api/events/:id/files/:fileId", { schema: { params: fileParams } },
     (request, reply) => changeAttachment(request, reply, false));
 }

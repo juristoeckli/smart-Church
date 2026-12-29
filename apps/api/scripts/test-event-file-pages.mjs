@@ -26,7 +26,12 @@ try {
   await db.query("INSERT INTO stored_files SELECT gen_random_uuid(),$1,'Chart',n||'.pdf',1,NULL FROM generate_series(1,103) n",[dept]);
   await db.query("INSERT INTO service_event_files SELECT department_id,$1,id FROM stored_files WHERE file_name='1.pdf'",[event]);
   await db.query("INSERT INTO wiki_page_files SELECT gen_random_uuid(),department_id,id,true FROM stored_files WHERE file_name='2.pdf'");
-  registerServiceEventFilesRoutes(app,{pool:db,available:()=>true,resolveScope:async req=>{
+  registerServiceEventFilesRoutes(app,{pool:{
+    query:db.query.bind(db),
+    connect:async()=>({release(){},query:(sql,args)=>db.query(
+      ({BEGIN:"SAVEPOINT mutation",COMMIT:"RELEASE SAVEPOINT mutation",ROLLBACK:"ROLLBACK TO SAVEPOINT mutation"})[sql] ?? sql,args)})
+  },validateMutation:()=>true,lockDepartmentForWrite:async()=>true,available:()=>true,resolveScope:async (req,reply,manage)=>{
+    if(manage && req.headers.volunteer){reply.code(403).send();return null;}
     req.authenticatedUser={id:user};req.activeDepartmentPermissions=req.headers.volunteer ? [] : ["events_manage"];return dept;
   }});
   async function read(query,status=200){
@@ -44,6 +49,23 @@ try {
   assert.ok(!files.has("2.pdf")&&!files.has("1.pdf"));
   assert.equal((await read("search=103.PDF")).available.length,1);
   await read("page=0",400);
+  await db.query(`ALTER TABLE service_events ADD title text DEFAULT 'Service', ADD event_date date DEFAULT CURRENT_DATE,
+    ADD kind text DEFAULT 'service', ADD start_time time DEFAULT '10:00', ADD is_all_day boolean DEFAULT false;
+    ALTER TABLE service_event_files ADD attached_by uuid`);
+  const other=randomUUID(),file=first.available[0].id;
+  await db.query("INSERT INTO service_events(id,department_id) VALUES ($1,$2)",[other,dept]);
+  const path="/api/events/"+event+"/files/";
+  const {reviewHash}= (await app.inject({url:path+"same-day-events"})).json();
+  const submit=(eventIds,headers={})=>app.inject({url:path+file+"/same-day/selected",method:"POST",headers,payload:{reviewHash,eventIds}});
+  for(const ids of [[],[other,other],[other,randomUUID()]]) assert.equal((await submit(ids)).statusCode,400);
+  assert.ok([403,404].includes((await submit([other],{volunteer:"yes"})).statusCode));
+  const saved=await submit([other]);
+  assert.equal(saved.statusCode,200,saved.body);
+  assert.equal(saved.json().eventCount,1);
+  await db.query("UPDATE service_events SET title='Changed' WHERE id=$1",[other]);
+  assert.equal((await submit([event])).statusCode,409);
+  assert.deepEqual((await db.query("SELECT event_id FROM service_event_files WHERE file_id=$1",[file])).rows,[{event_id:other}]);
+  console.log("PASS selected same-day attachments");
   const contactId=randomUUID();
   await db.query("ALTER TABLE stored_files ADD file_data bytea DEFAULT decode('616263','hex')");
   await db.query("INSERT INTO contacts VALUES ($1,$2,NULL)",[contactId,dept]);

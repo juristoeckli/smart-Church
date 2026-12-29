@@ -26,6 +26,7 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canMa
   const [busyId, setBusyId] = useState("");
   const [review, setReview] = useState<{ file: EventFile; batch: SameDayReview } | null>(null);
   const [feedback, setFeedback] = useState("");
+  const [targets, setTargets] = useState<string[]>([]);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const [error, setError] = useState("");
   const availableFiles = canManage ? data?.available ?? [] : [];
@@ -74,9 +75,9 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canMa
     setFeedback("");
     try {
       const headers = { "x-department-id": departmentId, "x-csrf-token": csrfToken };
-      const response = await fetch(`${path}/${file.id}${batch ? "/same-day" : ""}`, batch ? {
+      const response = await fetch(`${path}/${file.id}${batch ? "/same-day/selected" : ""}`, batch ? {
         method: "POST", headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({ reviewHash: batch.reviewHash }),
+        body: JSON.stringify({ reviewHash: batch.reviewHash, eventIds: targets }),
       } : { method: attach ? "PUT" : "DELETE", headers });
       if (!response.ok) {
         const detail = await response.json().catch(() => ({})) as { error?: string };
@@ -84,7 +85,7 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canMa
         throw new Error(detail.error ?? "Could not update the event attachment.");
       }
       setReview(null);
-      if (batch) setFeedback(`File attached to ${batch.events.length} events.`);
+      if (batch) setFeedback(`File attached to ${targets.length} ${targets.length === 1 ? "event" : "events"}.`);
       setRefresh((version) => version + 1);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not update the event attachment."); }
     finally { setBusyId(""); }
@@ -99,7 +100,10 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canMa
       const batch = await response.json() as SameDayReview & { error?: string };
       if (!response.ok) throw new Error(batch.error ?? "Could not load matching events.");
       if (batch.events.length < 2) setFeedback("There are no other active events of this type on the same day.");
-      else setReview({ file, batch });
+      else {
+        setTargets(batch.events.map(event => event.id));
+        setReview({ file, batch });
+      }
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not load matching events."); }
     finally { setBusyId(""); }
   }
@@ -109,11 +113,17 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canMa
       <button className="button button-quiet" type="button" disabled={Boolean(busyId) || Boolean(review)}
         onClick={() => void reviewSameDay(file)}>Attach to same-day events</button>
       {review?.file.id === file.id && <section aria-label="Review same-day attachments" className="event-details-summary">
-        <h3 ref={reviewHeading} tabIndex={-1}>Attach {review.file.title} to {review.batch.events.length} events</h3>
+        <h3 ref={reviewHeading} tabIndex={-1}>{review.file.title} · {targets.length} / {review.batch.events.length}</h3>
         <ul>{review.batch.events.map((event) => <li key={event.id}>
-          {event.allDay ? "All day" : event.startTime} · {event.title}
+          <label><input type="checkbox" disabled={Boolean(busyId)} checked={targets.includes(event.id)}
+            onChange={e => {
+              const checked = e.currentTarget.checked;
+              setTargets(ids => checked ? [...ids, event.id] : ids.filter(id => id !== event.id));
+            }} />
+            {event.allDay ? "All day" : event.startTime} · {event.title}
+          </label>
         </li>)}</ul>
-        <button className="button button-primary" type="button" disabled={Boolean(busyId)}
+        <button className="button button-primary" type="button" disabled={Boolean(busyId) || !targets.length}
           onClick={() => void change(review.file, true, review.batch)}>Attach to these events</button>
         <button className="button button-quiet" type="button" disabled={Boolean(busyId)} onClick={() => setReview(null)}>Cancel</button>
       </section>}

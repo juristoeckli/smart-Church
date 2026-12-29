@@ -4,11 +4,15 @@ import { ServiceEventFilesPanel } from "../../src/ServiceEventFilesPanel";
 
 const root = createRoot(document.getElementById("root"));
 const files = [{ id:"a", title:"Sunday Choir", fileName:"Hymn.pdf" }, { id:"b", title:"Sunday Audio", fileName:"Sound.txt" }];
+let selection;
 let reads = 0;
 const writes = [];
 window.fetch = async (url, options) => {
   if (options.headers["x-department-id"] !== "dept") throw Error("Wrong department");
+  if (url.endsWith("/same-day-events")) return Response.json({reviewHash:"review",events:[
+    {id:"service",title:"Morning",startTime:"10:00"},{id:"other",title:"Evening",startTime:"18:00"}]});
   if (options.method) {
+    if (options.body) selection = JSON.parse(options.body);
     writes.push([options.method, url, options.headers["x-csrf-token"]]);
     return Response.json({});
   }
@@ -54,6 +58,20 @@ async function check() {
   button("Detach").click();
   await waitFor(()=>writes.length===1 && reads===4);
   if (writes[0].join()!=="DELETE,/api/events/service/files/b,token") throw Error("Wrong filtered file");
+  button("Attach to same-day events").click();
+  const submit = () => button("Attach to these events");
+  await waitFor(()=>submit());
+  const boxes = document.querySelectorAll('section[aria-label="Review same-day attachments"] input');
+  if (boxes.length !== 2 || !boxes[0].checked || !boxes[1].checked) throw Error("Review defaults");
+  boxes[0].click();
+  boxes[1].click();
+  await waitFor(()=>submit().disabled);
+  boxes[1].click();
+  await waitFor(()=>!submit().disabled);
+  submit().click();
+  await waitFor(()=>writes.length===2 && document.body.innerText.includes("File attached to 1 event."));
+  if (selection.reviewHash !== "review" || selection.eventIds.join() !== "other" ||
+      writes[1].join() !== "POST,/api/events/service/files/b/same-day/selected,token") throw Error("Wrong attachment targets");
   root.unmount();
   document.body.textContent="PASS event attachments";
 }
