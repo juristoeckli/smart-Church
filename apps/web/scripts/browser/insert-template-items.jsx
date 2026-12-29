@@ -1,6 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { shiftedAgendaTimes, CopyEventAgenda, InsertTemplateItems, changedSongSlots, insertAgendaItems } from "../../src/CopyEventAgenda";
+import { PlanTemplatePicker, shiftedAgendaTimes, CopyEventAgenda, InsertTemplateItems, changedSongSlots, insertAgendaItems } from "../../src/CopyEventAgenda";
 
 const button = text => [...document.querySelectorAll("button")].find(el => el.textContent.includes(text));
 async function waitFor(condition) {
@@ -17,6 +17,37 @@ async function check() {
   const template = { id: "t", name: "Sunday", active: true, positions: [{ name: "Audio" }, { name: "Band" }, { name: "Lights" }],
     items: [{ title: "Music", notes: "Piano", position: "Band", agendaItemId: "source", responsibleContactIds: ["other"] },
       { title: "Sound", position: "Audio" }, { title: "Lights", position: "Lights" }, { title: "Secret", songRestricted: true }] };
+  const applied = [];
+  const showPicker = (positions, locked = false) => root.render(<form><PlanTemplatePicker
+    templates={[template]} positions={positions} editing itemCount={2} locked={locked} applied=""
+    onApply={(id, form) => applied.push([id, form])} /></form>);
+  showPicker(roster);
+  await waitFor(() => document.querySelector("select"));
+  function choose() {
+    const picker = document.querySelector("select");
+    picker.value = "t";
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  choose();
+  await waitFor(() => button("Apply template"));
+  const preview = document.querySelector('[role="status"]').textContent;
+  if (applied.length || !preview.includes("3 / 40") || !preview.includes("2 → 4") ||
+      !preview.includes("Band") || preview.includes("Audio")) throw Error("Wrong template preview " + preview);
+  button("Cancel").click();
+  await waitFor(() => !button("Apply template"));
+  if (applied.length) throw Error("Cancel applied template");
+  choose();
+  await waitFor(() => button("Apply template"));
+  showPicker(Array.from({ length: 39 }, () => ({ name: "Volunteer" })));
+  await waitFor(() => button("Apply template").disabled);
+  button("Apply template").click();
+  if (applied.length) throw Error("Excess duties applied");
+  showPicker(roster);
+  await waitFor(() => !button("Apply template").disabled);
+  button("Apply template").click();
+  if (applied.length !== 1 || applied[0][0] !== "t" || applied[0][1] !== document.querySelector("form")) throw Error("Wrong template target");
+  showPicker(roster, true);
+  await waitFor(() => document.querySelector("select").disabled && !button("Apply template"));
   let result;
   function insertView(draft, positions) {
     root.render(<InsertTemplateItems templates={[template]} draft={draft} positions={positions}

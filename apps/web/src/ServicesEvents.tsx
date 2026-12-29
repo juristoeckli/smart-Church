@@ -77,7 +77,7 @@ import { PersonalRunSheets, hasLiveRunSheet, LiveRunSheet, LiveRunSheetDialog, L
 import { RunSheetRowActions, useRunSheetOrdering } from "./RunSheetRowActions";
 import { normalizeServicePlanTiming, ServicePlanTimingBoundary, withoutSourceOffsets } from "./ServicePlanTimingBoundary";
 import { SharedEventAgenda } from "./SharedEventAgenda";
-import { CopyEventAgenda, InsertTemplateItems } from "./CopyEventAgenda";
+import { CopyEventAgenda, InsertTemplateItems, PlanTemplatePicker } from "./CopyEventAgenda";
 import { MultiEventStaffing } from "./MultiEventStaffing";
 import { isRestrictedStaffingRole, restrictedStaffingRoleIds, useStaffingRoleCandidates } from "./staffing-role-candidates";
 import { StaffingRoleSlotCounts, updateServicePlanRoleReference, updateStaffingSlotCount } from "./StaffingRoleSlotCounts";
@@ -102,7 +102,7 @@ import { EventStaffingRefresh, type StaffingRefreshReport } from "./modules/chur
 
 import { templateFromEventDraft, templateFromServiceAgenda, templateRoster, templateDraftSettings } from "./service-plan-template";
 import { SaveEventDraftTemplate } from "./SaveEventDraftTemplate";
-import { serviceTemplateLabel } from "./service-plan-template-metadata";
+
 
 type EventFilter = "upcoming" | "all" | "past" | "range";
 
@@ -3980,12 +3980,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           !editingEvent.cancelledAt && canEmailAssignedStaff([editingEvent], contacts) &&
           <ServiceStaffEmail key={"mail:" + departmentId + ":" + editingEvent.id} event={editingEvent}
             events={[editingEvent]} contacts={contacts} departmentId={departmentId} csrfToken={csrfToken} fromEditor />}
-        <form key={editingEvent?.id ?? "new-event"} onSubmit={saveEvent}>{availablePlanTemplates.length > 0 && <label className="event-plan-template-select">{translate("events.planTemplate")}<select disabled={Boolean(editingEvent?.agendaStatus?.locked)} value={selectedPlanTemplateId} onChange={(event) => applyServicePlanTemplate(event.target.value, event.currentTarget.form)}><option value="">{translate("events.chooseTemplate")}</option>{availablePlanTemplates.map(template => <option key={template.id} value={template.id}>{serviceTemplateLabel(template)}</option>)}</select><small>{editingEvent?.agendaStatus?.locked ? "Reopen and unlock the service plan before applying a template." : editingEvent || timePlan.length || positions.some(row => row.contactId || row.guestAssigneeName?.trim()) ? {
-          en: "Keeps existing positions and adds missing slots. Only templates with plan items replace the run sheet.",
-          de: "Bestehende Dienste bleiben erhalten, fehlende werden ergänzt. Nur Vorlagen mit Ablaufpunkten ersetzen den Ablauf.",
-          fr: "Les postes existants sont conservés et les postes manquants ajoutés. Seul un programme non vide remplace le déroulement.",
-          it: "Mantiene i ruoli esistenti e aggiunge quelli mancanti. Solo un programma non vuoto sostituisce la scaletta.",
-        }[getActiveLanguage()] : translate("events.selectPlanTemplate")}</small></label>}
+        <form key={editingEvent?.id ?? "new-event"} onSubmit={saveEvent}>{availablePlanTemplates.length > 0 && <PlanTemplatePicker templates={availablePlanTemplates} positions={positions} editing={Boolean(editingEvent)} itemCount={timePlan.length} locked={Boolean(editingEvent?.agendaStatus?.locked)} applied={selectedPlanTemplateId} onApply={applyServicePlanTemplate} />}
         <label>{translate("events.titleField")}<input name="title" autoFocus required maxLength={160} defaultValue={editingEvent?.title ?? ""} placeholder={translate("events.titlePlaceholder")} /></label>
         <div className="form-row"><label>{translate("events.typeField")}<select name="kind" defaultValue={editingEvent?.kind ?? "service"}>{eventKinds.map((kind) => <option value={kind.value} key={kind.value}>{translate(kind.label)}</option>)}</select></label><label>{translate("events.locationBuilding")}<input name="location" required maxLength={160} value={draftLocation} onChange={event => setDraftLocation(event.target.value)} placeholder={translate("events.locationPlaceholder")} /></label><label>{translate("events.roomField")}<input maxLength={160} value={room} onChange={(event) => setRoom(event.target.value)} placeholder={translate("events.roomPlaceholder")} /></label></div>
         <ServiceResponsiblePeopleFields contacts={contacts} ids={localResponsibleContactIds} onChange={setLocalResponsibleContactIds}
