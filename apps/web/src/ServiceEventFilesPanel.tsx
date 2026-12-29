@@ -4,7 +4,7 @@ import { Download, Paperclip, Plus, X } from "lucide-react";
 
 type EventFile = { id: string; title: string; fileName: string };
 type FileLists = { attached: EventFile[]; hasMore?: boolean; available?: EventFile[] };
-type SameDayReview = { reviewHash: string; events: { id: string; title: string; startTime: string; allDay: boolean }[] };
+type SameDayReview = { reviewHash: string; events: { id: string; title: string; startTime: string; allDay: boolean; alreadyAttached?: boolean }[] };
 
 export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canManage, initiallyOpen = false, savedDate }: { savedDate?: string; departmentId: string; csrfToken: string; eventId: string; canManage: boolean; initiallyOpen?: boolean }) {
   const [open, setOpen] = useState(initiallyOpen);
@@ -26,6 +26,12 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canMa
   const [busyId, setBusyId] = useState("");
   const [review, setReview] = useState<{ file: EventFile; batch: SameDayReview } | null>(null);
   const [feedback, setFeedback] = useState("");
+  const [alreadyAttached, newlyAdded] = {
+    en: ["Already attached", "New attachments"],
+    de: ["Bereits angehängt", "Neue Anhänge"],
+    fr: ["Déjà joint", "Nouvelles pièces jointes"],
+    it: ["Già allegato", "Nuovi allegati"],
+  }[getActiveLanguage()];
   const [targets, setTargets] = useState<string[]>([]);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const [error, setError] = useState("");
@@ -85,7 +91,13 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canMa
         throw new Error(detail.error ?? "Could not update the event attachment.");
       }
       setReview(null);
-      if (batch) setFeedback(`File attached to ${targets.length} ${targets.length === 1 ? "event" : "events"}.`);
+      if (batch) {
+        const result = await response.json() as { addedCount?: number };
+        if (typeof result.addedCount === "number") {
+          const skipped = targets.length - result.addedCount;
+          setFeedback(`${newlyAdded}: ${result.addedCount}` + (skipped ? ` · ${alreadyAttached}: ${skipped}` : ""));
+        } else setFeedback("Attachment review saved.");
+      }
       setRefresh((version) => version + 1);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not update the event attachment."); }
     finally { setBusyId(""); }
@@ -96,12 +108,13 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canMa
     setError("");
     setFeedback("");
     try {
-      const response = await fetch(`${path}/same-day-events`, { headers: { "x-department-id": departmentId } });
+      const response = await fetch(`${path}/same-day-events?fileId=${encodeURIComponent(file.id)}`, { headers: { "x-department-id": departmentId } });
       const batch = await response.json() as SameDayReview & { error?: string };
       if (!response.ok) throw new Error(batch.error ?? "Could not load matching events.");
       if (batch.events.length < 2) setFeedback("There are no other active events of this type on the same day.");
+      else if (batch.events.every(event => event.alreadyAttached)) setFeedback(`${alreadyAttached}: ${batch.events.length}`);
       else {
-        setTargets(batch.events.map(event => event.id));
+        setTargets(batch.events.filter(event => !event.alreadyAttached).map(event => event.id));
         setReview({ file, batch });
       }
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not load matching events."); }
@@ -113,14 +126,14 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canMa
       <button className="button button-quiet" type="button" disabled={Boolean(busyId) || Boolean(review)}
         onClick={() => void reviewSameDay(file)}>Attach to same-day events</button>
       {review?.file.id === file.id && <section aria-label="Review same-day attachments" className="event-details-summary">
-        <h3 ref={reviewHeading} tabIndex={-1}>{review.file.title} · {targets.length} / {review.batch.events.length}</h3>
+        <h3 ref={reviewHeading} tabIndex={-1}>{review.file.title} · {newlyAdded}: {targets.length} / {review.batch.events.filter(event => !event.alreadyAttached).length}</h3>
         <ul>{review.batch.events.map((event) => <li key={event.id}>
-          <label><input type="checkbox" disabled={Boolean(busyId)} checked={targets.includes(event.id)}
+          <label><input type="checkbox" disabled={Boolean(busyId) || event.alreadyAttached} checked={targets.includes(event.id)}
             onChange={e => {
               const checked = e.currentTarget.checked;
               setTargets(ids => checked ? [...ids, event.id] : ids.filter(id => id !== event.id));
             }} />
-            {event.allDay ? "All day" : event.startTime} · {event.title}
+            {event.allDay ? "All day" : event.startTime} · {event.title}{event.alreadyAttached && " · " + alreadyAttached}
           </label>
         </li>)}</ul>
         <button className="button button-primary" type="button" disabled={Boolean(busyId) || !targets.length}

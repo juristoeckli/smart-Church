@@ -51,7 +51,7 @@ try {
   await read("page=0",400);
   await db.query(`ALTER TABLE service_events ADD title text DEFAULT 'Service', ADD event_date date DEFAULT CURRENT_DATE,
     ADD kind text DEFAULT 'service', ADD start_time time DEFAULT '10:00', ADD is_all_day boolean DEFAULT false;
-    ALTER TABLE service_event_files ADD attached_by uuid`);
+    ALTER TABLE service_event_files ADD attached_by uuid, ADD PRIMARY KEY(department_id,event_id,file_id)`);
   const other=randomUUID(),file=first.available[0].id;
   await db.query("INSERT INTO service_events(id,department_id) VALUES ($1,$2)",[other,dept]);
   const path="/api/events/"+event+"/files/";
@@ -62,6 +62,14 @@ try {
   const saved=await submit([other]);
   assert.equal(saved.statusCode,200,saved.body);
   assert.equal(saved.json().eventCount,1);
+  assert.equal(saved.json().addedCount,1);
+  assert.equal((await submit([other])).json().addedCount,0);
+  const review=await app.inject({url:path+"same-day-events?fileId="+file});
+  assert.equal(review.statusCode,200,review.body);
+  assert.equal(review.json().reviewHash,reviewHash);
+  assert.deepEqual(review.json().events.filter(e=>e.alreadyAttached).map(e=>e.id),[other]);
+  const hidden=(await db.query("SELECT id FROM stored_files WHERE file_name='2.pdf'")).rows[0].id;
+  assert.equal((await app.inject({url:path+"same-day-events?fileId="+hidden})).statusCode,404);
   await db.query("UPDATE service_events SET title='Changed' WHERE id=$1",[other]);
   assert.equal((await submit([event])).statusCode,409);
   assert.deepEqual((await db.query("SELECT event_id FROM service_event_files WHERE file_id=$1",[file])).rows,[{event_id:other}]);

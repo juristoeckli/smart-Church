@@ -9,12 +9,12 @@ let reads = 0;
 const writes = [];
 window.fetch = async (url, options) => {
   if (options.headers["x-department-id"] !== "dept") throw Error("Wrong department");
-  if (url.endsWith("/same-day-events")) return Response.json({reviewHash:"review",events:[
-    {id:"service",title:"Morning",startTime:"10:00"},{id:"other",title:"Evening",startTime:"18:00"}]});
+  if (url.endsWith("/same-day-events?fileId=b")) return Response.json({reviewHash:"review",events:[
+    {id:"service",title:"Morning",startTime:"10:00",alreadyAttached:true},{id:"noon",title:"Noon",startTime:"12:00"},{id:"other",title:"Evening",startTime:"18:00"}]});
   if (options.method) {
     if (options.body) selection = JSON.parse(options.body);
     writes.push([options.method, url, options.headers["x-csrf-token"]]);
-    return Response.json({});
+    return Response.json({addedCount:0});
   }
   if (++reads === 1) return Response.json({ attached: [null] });
   return Response.json({ attached: files, available: [{id:"c",title:"Manager file",fileName:"new.pdf"}] });
@@ -62,14 +62,14 @@ async function check() {
   const submit = () => button("Attach to these events");
   await waitFor(()=>submit());
   const boxes = document.querySelectorAll('section[aria-label="Review same-day attachments"] input');
-  if (boxes.length !== 2 || !boxes[0].checked || !boxes[1].checked) throw Error("Review defaults");
-  boxes[0].click();
+  if (boxes.length !== 3 || boxes[0].checked || !boxes[0].disabled || !boxes[0].parentElement.textContent.includes("Already attached") || !boxes[1].checked || !boxes[2].checked) throw Error("Review defaults");
+  boxes[2].click();
   boxes[1].click();
   await waitFor(()=>submit().disabled);
-  boxes[1].click();
+  boxes[2].click();
   await waitFor(()=>!submit().disabled);
   submit().click();
-  await waitFor(()=>writes.length===2 && document.body.innerText.includes("File attached to 1 event."));
+  await waitFor(()=>writes.length===2 && document.body.innerText.includes("New attachments: 0 · Already attached: 1"));
   if (selection.reviewHash !== "review" || selection.eventIds.join() !== "other" ||
       writes[1].join() !== "POST,/api/events/service/files/b/same-day/selected,token") throw Error("Wrong attachment targets");
   root.unmount();

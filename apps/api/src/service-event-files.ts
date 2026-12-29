@@ -89,12 +89,24 @@ export function registerServiceEventFilesRoutes(app: FastifyInstance, context: C
     return { attached: visible.files.filter(file => file.attached), available: available.slice(0, 100), hasMore: available.length > 100 };
   });
 
-  app.get<{ Params: { id: string } }>("/api/events/:id/files/same-day-events", { schema: { params: eventParams } }, async (request, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { fileId?: string } }>("/api/events/:id/files/same-day-events", {
+    schema: { params: eventParams, querystring: { type: "object", properties: { fileId: uuid } } }
+  }, async (request, reply) => {
     const dept = await department(request, reply, true);
     if (!dept) return reply;
     const { rows: events } = await context.pool!.query<SameDayEvent>(sameDayEventsQuery, [dept, request.params.id]);
     if (!events.length) return reply.code(404).send({ error: "Active local event not found." });
-    return { events, reviewHash: attachmentReviewHash(events) };
+    const reviewHash = attachmentReviewHash(events);
+    if (!request.query.fileId) return { events, reviewHash };
+    const { rows } = await context.pool!.query<{ event_id: string | null }>(`
+      SELECT link.event_id FROM stored_files stored
+      LEFT JOIN service_event_files link ON link.department_id=stored.department_id
+        AND link.file_id=stored.id AND link.event_id=ANY($5::uuid[])
+      WHERE stored.department_id=$1 AND stored.id=$4 AND stored.deleted_at IS NULL AND ${storedFileWikiAudienceSql}`,
+    [dept, canManageStoredFileWikiAudience(request), request.authenticatedUser!.id, request.query.fileId, events.map(event => event.id)]);
+    if (!rows.length) return reply.code(404).send({ error: "File not found or unavailable." });
+    const linked = new Set(rows.map(row => row.event_id));
+    return { events: events.map(event => ({ ...event, alreadyAttached: linked.has(event.id) })), reviewHash };
   });
 
   app.get<{ Params: { id: string; fileId: string } }>("/api/events/:id/files/:fileId/download", { schema: { params: fileParams } }, async (request, reply) => {
@@ -153,12 +165,12 @@ export function registerServiceEventFilesRoutes(app: FastifyInstance, context: C
         await client.query("ROLLBACK");
         return reply.code(404).send({ error: "File not found or unavailable." });
       }
-      if (attach) await client.query(`INSERT INTO service_event_files(department_id,event_id,file_id,attached_by)
+      const result = attach ? await client.query(`INSERT INTO service_event_files(department_id,event_id,file_id,attached_by)
         SELECT $1,event_id,$3,$4 FROM unnest($2::uuid[]) AS selected(event_id)
-        ORDER BY event_id ON CONFLICT DO NOTHING`, [dept, eventIds, fileId, request.authenticatedUser!.id]);
-      else await client.query("DELETE FROM service_event_files WHERE department_id=$1 AND event_id=$2 AND file_id=$3", [dept, id, fileId]);
+        ORDER BY event_id ON CONFLICT DO NOTHING`, [dept, eventIds, fileId, request.authenticatedUser!.id])
+        : await client.query("DELETE FROM service_event_files WHERE department_id=$1 AND event_id=$2 AND file_id=$3", [dept, id, fileId]);
       await client.query("COMMIT");
-      return { attached: attach, ...(reviewHash !== undefined ? { eventCount: eventIds.length } : {}) };
+      return { attached: attach, ...(reviewHash !== undefined ? { eventCount: eventIds.length, addedCount: result.rowCount } : {}) };
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
   }
