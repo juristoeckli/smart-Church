@@ -352,13 +352,18 @@ export function matchesChurchToolsRoster(event: ServiceEvent, filter: ChurchTool
 
 export function withVisiblePastors(event: ServiceEvent, directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean) {
   const supplied = event.pastorNames?.filter(name => name.trim() && !isStaffingPlaceholder(name.trim()));
-  const names = new Set<string>(supplied);
+  const names = new Set<string>(supplied?.map(name => name.trim()));
   const initialCount = names.size;
   for (const position of event.positions ?? []) {
     if (!isPastor(position.name) || (position.responseStatus ?? position.sourceResponseStatus) === "declined") continue;
     const label = staffingLabel(position);
-    // The server summarizes named slots. A contact-only slot may resolve later in the directory.
-    if (isStaffingPlaceholder(label) || (initialCount && label)) continue;
+    // A partial summary may omit a public assignment. Do not add raw source aliases to a supplied summary.
+    if (isStaffingPlaceholder(label)) continue;
+    if (initialCount && label) {
+      const resolved = position.contactId && directory.get(position.contactId)?.trim();
+      if (position.assigneeName?.trim() && !(resolved && names.has(resolved))) names.add(label);
+      continue;
+    }
     const name = (position.contactId && directory.get(position.contactId)) || label;
     if (name && !isStaffingPlaceholder(name.trim())) names.add(name.trim());
   }

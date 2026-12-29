@@ -46,7 +46,7 @@ window.fetch = async (url, options) => {
     writes++;
     if (url.endsWith("/service/staffing/reviewed") && options.method === "POST" &&
         options.headers["x-staffing-revision"] === "a".repeat(64) && options.headers["x-department-id"] === "site") {
-      saved = { ...event, pastorNames: ["Dana Pastor", "Summary Only"], positions: [
+      saved = { ...event, pastorNames: ["Summary Only"], positions: [
         // The event endpoint resolves source names and omits private sync fields.
         ...event.positions.map(({ sourcePastorName, sourceAssigneeName, ...slot }) => ({
           ...slot, assigneeName: sourcePastorName ?? sourceAssigneeName, churchToolsManaged: true,
@@ -54,7 +54,7 @@ window.fetch = async (url, options) => {
         { name: "Audio", responseStatus: "declined", sourceAssigneeName: "Declined Example" },
         { name: "Band", sourceAssigneeName: "Name hidden in ChurchTools", contactId: "private" },
         { name: "Video", sourceAssigneeName: "Assigned in ChurchTools (name unavailable)" },
-        { name: "Pastor", sourcePastorName: "Dana Pastor", sourceResponseStatus: "pending" },
+        { name: "Pastor", assigneeName: "Dana Pastor", responseStatus: "pending" },
         { name: "Pfarrer", sourcePastorName: "Dana Pastor", category: "Music" },
         ...["Welcome", "Translation", "Children", "Coffee", "Setup"].map(name => ({name, category:"Community", sourceAssigneeName:"Team " + name})),
         { name:"Welcome", sourceAssigneeName:"Name hidden in ChurchTools" },

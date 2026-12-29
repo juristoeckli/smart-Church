@@ -199,6 +199,16 @@ assert.deepEqual(withVisiblePastors(incomplete, new Map([["p","Pat"],["secret","
 assert.deepEqual(incomplete.pastorNames, []);
 const complete = { ...incomplete, pastorNames: ["Server"] };
 assert.equal(withVisiblePastors(complete, new Map(), isPastorServiceRole), complete);
+const publicPastors = { pastorNames: ["Alex"], positions: [
+  { name: "Pastor", assigneeName: "Alex", contactId: "alternate" },
+  { name: "Pastor 2", assigneeName: " Dana " },
+  { name: "Pfarrer", assigneeName: "Dana" },
+  { name: "Pastor", assigneeName: "Private", sourceAssigneeName: "Name hidden in ChurchTools" },
+  { name: "Pastor", assigneeName: "Declined", responseStatus: "declined" },
+] };
+const publicSummary = withVisiblePastors(publicPastors, new Map([["alternate", "Alex alias"]]), isPastorServiceRole);
+assert.deepEqual(publicSummary.pastorNames, ["Alex", "Dana"]);
+assert.equal(withVisiblePastors(publicSummary, new Map(), isPastorServiceRole), publicSummary);
 const partialPastors = { ...complete, positions: [
   ...complete.positions, {name:"Pastor 2", contactId:"duplicate"},
   {name:"Pastor", contactId:"declined", sourceResponseStatus:"declined"},

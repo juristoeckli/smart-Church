@@ -906,6 +906,19 @@ async function test() {
     if (restored.querySelectorAll(".rehearsal-note-cue p").length !== (account === "planner" ? 2 : 0))
       throw Error("Team preference crossed accounts or failed to restore");
   }
+  const oldFetch = window.fetch;
+  window.fetch = (url, options) => url === "/api/events" ? Response.json([{ ...event, pastorNames: ["First Pastor"],
+    positions: [{ name: "Pastor", assigneeName: "First Pastor" }, { name: "Pastor 2", assigneeName: "Second Pastor" },
+      { name: "Pastor", assigneeName: "Declined Pastor", responseStatus: "declined" }] }]) : oldFetch(url, options);
+  root.render(<ServicesEvents key="pastors" departmentId="site" departmentLocation="Hall" departmentTimeZone="UTC"
+    canManage={false} accountId="pastor-viewer" contacts={[]} csrfToken="" onNotice={() => {}} />);
+  const monthNames = await waitFor(() => document.querySelector(".schedule-calendar-event .event-gathering-leaders"));
+  document.querySelector(".schedule-view-toggle button").click();
+  const listNames = await waitFor(() => document.querySelector(".event-list-speakers"));
+  for (const view of [monthNames, listNames]) {
+    if (!view.textContent.includes("First Pastor") || !view.textContent.includes("Second Pastor") ||
+        view.textContent.includes("Declined Pastor")) throw Error("Partial pastor summary " + view.textContent);
+  }
   root.unmount();
   document.body.textContent = "PASS personal duty month";
 }
