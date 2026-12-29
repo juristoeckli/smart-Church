@@ -84,7 +84,7 @@ export function churchToolsAssigneeName(item: Record<string, unknown>, roleName:
   if (named) return named.slice(0,160);
 
   // Older event services use name for either a role or a free-text assignee.
-  const fallback = text(item.name);
+  const fallback = text(item.assigneeName) || text(item.assignee_name) || text(item.name);
   const normalize = (value: string) => value.normalize("NFC").replace(/\s+/gu," ").trim().toLowerCase();
   if (!roleName || normalize(fallback) === normalize(roleName)) return "";
   return fallback.slice(0,160);

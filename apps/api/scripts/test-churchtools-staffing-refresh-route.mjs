@@ -211,6 +211,32 @@ try {
   await refresh();
   assert.deepEqual(await roster(), complete);
   console.log("PASS nested ChurchTools names for pastor, band, audio, video and moderation survive repeated refresh");
+  const guests = ["Guest speaker", "Guest vocals", "Sound desk", "Camera operator", "Guest host"];
+  for (const [index, label] of guests.entries()) {
+    services.push({ id: index + 10, name: team[index], serviceGroupId: 1 });
+    eventServices.push({ id: 100 + index, serviceId: index + 10, isValid: true,
+      [index % 2 ? "assignee_name" : "assigneeName"]: label });
+  }
+  assert.equal((await refresh()).sourcePositions, team.length + guests.length);
+  const expanded = await roster();
+  for (const [index, label] of guests.entries()) {
+    const slot = expanded.find(position => position.sourceAssigneeName === label);
+    assert.equal(slot?.name, team[index]);
+    assert.equal(slot.contactId, undefined);
+  }
+  await refresh();
+  assert.deepEqual(await roster(), expanded);
+  const guestSpeaker = eventServices.find(slot => slot.id === 100);
+  guestSpeaker.person = { domainAttributes: { icon: "user-shield" } };
+  await refresh();
+  const privateRoster = await roster();
+  assert.equal(JSON.stringify(privateRoster).includes(guests[0]), false);
+  assert.equal(privateRoster.filter(slot => slot.sourceAssigneeName === concealedChurchToolsAssigneeLabel).length, 1);
+  assert.equal(privateRoster.find(slot => slot.contactId === person)?.name, "Pastor");
+  delete guestSpeaker.person;
+  await refresh();
+  assert.deepEqual(await roster(), expanded);
+  console.log("PASS standalone staffing names without person IDs remain unlinked on refresh");
   console.log("PASS manual refresh queues mapped changes for eligible subscribers only");
   console.log("PASS newly visible ChurchTools pastor after concealment and idempotent refresh");
   console.log("PASS mounted staffing refresh, permissions, fill, repeat, concealment and local slot preservation");
