@@ -249,3 +249,24 @@ Bulk assignment checks each qualification against the event date. A qualificatio
 ## Role categories
 
 Managers can give each event or reusable service-plan role an optional category, such as Audio or Welcome. Categories are limited to 80 characters and can be left blank; existing event and template data continues to work. In the Events list, managers can filter the duty roster to one category or uncategorized roles. The staffing CSV follows the selected category and includes the category label as its own column. Applying a service-plan template carries category labels and qualification requirements forward while keeping matching volunteer assignments.
+
+## Review a service before publishing the roster
+
+1. In the event editor, choose a template to preview the changes. Select positions, the run sheet or both. New events also offer template defaults. To retain the current time, location and responsible people, clear **Apply event defaults**. For a new draft with only vacant positions and no plan, check the removal list and select **Keep existing positions** if needed. The editor blocks changes that exceed 40 positions.
+2. Check the assignments by team. A role called Lead can belong to more than one team. **All visible roles filled with names** includes pending replies. Use **All visible roles confirmed** when replies matter. Both filters respect the current role selection.
+3. Open **Staffing follow-up** to separate declined duties from vacancies. For imported services, distinguish a name hidden by ChurchTools from an assignment whose name is unavailable. Neither is proof of a vacancy. The CSV reflects the current filter.
+4. In the absence comparison, enable totals without names, then **Compare roles within teams**. Each cell shows people and duties for that role and date. One person with two conflicting assignments counts as one person and two duties. Open the cell to review the affected duties.
+5. In the run sheet, choose **Song items only** to keep linked songs and the selected teams' notes in the printout, CSV or PDF. Check the chosen arrangement before sharing.
+6. Preview staff email after choosing recipients and dates. If the preview expires or the included song list changes, preview again. The draft remains available.
+
+### Calendar links and files
+
+Calendar and attachment changes take effect immediately, even if you cancel the event editor. Save date and time changes first. Link an existing appointment or create an internal appointment in each destination calendar. **Review links** lets you remove a link without deleting either record. If an appointment changes, review the new version before trying again.
+
+**Search attached files** searches titles and filenames within the files you can access. Managers can use **Find a stored file** separately to find files to attach.
+
+### Compare attendance with recorded facts
+
+The monthly attendance table shows how many eligible events have recorded counts. For example, 2 / 3 means one event still lacks counts. Check that coverage before comparing totals with last year. An empty count differs from a recorded zero.
+
+Use **Use attendance total as visitors** only when your church counts visitors the same way as attendance. It fills an empty draft and requires a separate save. For the date-range or marked-event CSV, enable **Include attendance columns**. Include events without recorded facts as well to capture services with attendance alone.
