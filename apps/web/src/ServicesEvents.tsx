@@ -3909,7 +3909,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         const cueUrl = eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && !item.isSectionHeading && !item.songRestricted && item.agendaItemId
           ? serviceCueLinkUrl(window.location.href, departmentId, detailsEvent.id, item.agendaItemId) : null;
         return { itemId: item.agendaItemId, title: visiblePlanTitle(item), section, time, isHeading: item.isSectionHeading,
-          restricted: item.songRestricted,
+          restricted: item.songRestricted, song: Boolean(item.songId && !item.songRestricted),
           searchDetails: item.songRestricted ? undefined : [item.notes, songDetails, responsibilityText, ...assignees.map(person => person.name)].filter(Boolean).join(" "),
           people: canManage && onOpenStaffProfile && !item.songRestricted && !item.isSectionHeading
             ? assignees.flatMap(({ id, name }) => id ? [{ id, name }] : []) : [],

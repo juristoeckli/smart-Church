@@ -15,7 +15,7 @@ type ItemNote = { itemId: string; category: string; categoryKey?: string; note: 
 type NotesPayload = { notes: ItemNote[]; importedNotes?: ItemNote[]; canManage: boolean; error?: string;
   columns: Column[]; columnOptions: Column[]; columnSelection: string[] | null; ownerId: string };
 type AgendaRow = {
-  searchDetails?: string; restricted?: boolean;
+  searchDetails?: string; restricted?: boolean; song?: boolean;
   staffingIssues?: CueStaffingIssue[]; people?: { id: string; name: string }[]; mine?: boolean; roles?: string[]; itemId?: string; section?: string; isHeading?: boolean; time: string; duration: string;
   title: string; item: ReactNode; responsibility: ReactNode };
 type Edit = { sameTeam?: boolean; itemId: string; key: string; baseNote: string | null; value: string; review?: boolean };
@@ -70,7 +70,9 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     it: ["Cerca nella scaletta e nelle note visibili", "Risultati della ricerca"],
   }[getActiveLanguage()];
   const [assignment, setAssignment] = useState("");
-  const [jump, setJump] = useState<{ index: number; trigger: HTMLButtonElement | undefined; origin: "staffing" | "song" | "link" | "timing"; restore?: { query: string; notesOnly: typeof notesOnly; assignment: string } }>();
+  const [songsOnly, setSongsOnly] = useState(false);
+  const songsLabel = { en: "Song items only", de: "Nur Lieder", fr: "Chants uniquement", it: "Solo brani" }[getActiveLanguage()];
+  const [jump, setJump] = useState<{ index: number; trigger: HTMLButtonElement | undefined; origin: "staffing" | "song" | "link" | "timing"; restore?: { query: string; songsOnly: boolean; notesOnly: typeof notesOnly; assignment: string } }>();
   useLayoutEffect(() => {
     if (!jump) return;
     const row = table.current?.querySelector<HTMLTableRowElement>(`tr[data-cue-index="${jump.index}"]`);
@@ -82,6 +84,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
       setQuery(jump.restore.query);
       setNotesOnly(jump.restore.notesOnly);
       setAssignment(jump.restore.assignment);
+      setSongsOnly(jump.restore.songsOnly);
     }
     setJump(undefined);
     const target = jump?.trigger;
@@ -277,8 +280,8 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
   const gapsToFill: { itemId: string; key: string }[] = [];
   const [advance, setAdvance] = useState<{owner: string; path: string; department: string; team?: string}>();
   const filterNotes = Boolean(notesOnly) && choicesForView.length > 0;
-  const filtered = filterNotes || Boolean(assignment) || terms.length > 0;
-  const scope = [selection.label || all, assignments.get(assignment) ?? personOptions.get(assignment) ?? issueOptions.get(assignment), filterNotes && (notesOnly === "complete" ? completeLabel : notesOnly === "partial" ? partialLabel : notesOnly === "with" ? withNotes : withoutNotes), terms.length > 0 && filteredLabel].filter(Boolean).join(" · ");
+  const filtered = songsOnly || filterNotes || Boolean(assignment) || terms.length > 0;
+  const scope = [selection.label || all, songsOnly && songsLabel, assignments.get(assignment) ?? personOptions.get(assignment) ?? issueOptions.get(assignment), filterNotes && (notesOnly === "complete" ? completeLabel : notesOnly === "partial" ? partialLabel : notesOnly === "with" ? withNotes : withoutNotes), terms.length > 0 && filteredLabel].filter(Boolean).join(" · ");
   const visible = new Set<number>();
   const pendingSlots = new Set<number>();
   const sectionTitles = new Map<number, string>();
@@ -304,6 +307,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
       if (!terms.every(term => /^#\d+$/.test(term) ? term === "#" + (index + 1) : text.includes(term))) continue;
     }
     const id = row.itemId;
+    if (songsOnly && (!row.song || row.restricted)) continue;
     if (assignment === "mine" && !row.mine) continue;
     if (assignment.startsWith("issue:") && !row.staffingIssues?.some(matchesIssue)) continue;
     if (assignment.startsWith("person:") && !row.people?.some(person => "person:" + person.id === assignment)) continue;
@@ -436,11 +440,12 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     show(index, trigger, origin = "song") {
       if (!rows[index] || rows[index].isHeading) return;
       const hidden = filtered && !visible.has(index);
-      setJump({ index, trigger, origin, restore: jump?.restore ?? (hidden ? { query, notesOnly, assignment } : undefined) });
+      setJump({ index, trigger, origin, restore: jump?.restore ?? (hidden ? { query, notesOnly, assignment, songsOnly } : undefined) });
       if (hidden) {
         setQuery("");
         setNotesOnly("");
         setAssignment("");
+        setSongsOnly(false);
       }
     },
   }));
@@ -524,6 +529,10 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
             }
           }} />
       </label>
+      {(songsOnly || rows.some(row => row.song && !row.restricted && !row.isHeading)) && <label>
+        <input className="agenda-songs-only" type="checkbox" checked={songsOnly} disabled={managingColumns}
+          onChange={event => { setJump(undefined); setSongsOnly(event.currentTarget.checked); }} />{songsLabel}
+      </label>}
       {(assignments.size > 0 || personOptions.size > 0 || assignment) && <label>{responsibility}
         <select value={assignment} disabled={managingColumns} onChange={event => {
           setJump(undefined);

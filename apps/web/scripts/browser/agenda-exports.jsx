@@ -18,7 +18,7 @@ import { agendaPdfRows } from "../../src/print-agenda-view";
 
 const rows = ["Intro", "Solo", "Finale"].map((title, index) => ({
   people: [{ id: index === 1 ? "pat-solo" : "pat-other", name: "Pat" }],
-  title, item: title, mine: index === 1, roles: [index === 2 ? "Video" : "Audio"], itemId: "item" + index, section: index === 0 ? "Opening" : undefined,
+  title, item: title, song: index === 1, mine: index === 1, roles: [index === 2 ? "Video" : "Audio"], itemId: "item" + index, section: index === 0 ? "Opening" : undefined,
   time: "10:0" + index, duration: "1", responsibility: "Pat",
 }));
 const columns = [{ key: "audio", label: "Audio" }];
@@ -810,6 +810,9 @@ async function check() {
   }
   const options = [...assignmentPicker.querySelectorAll("optgroup option")];
   if (options.length !== 2 || options[0].textContent === options[1].textContent) throw Error("Ambiguous personal run sheets");
+  const songsOnly = document.querySelector(".agenda-songs-only");
+  songsOnly.click();
+  await waitFor(() => songsOnly.checked);
   chooseAssignment("person:pat-other");
   await waitFor(() => button("Export my view").disabled);
   chooseAssignment("person:pat-solo");
@@ -822,6 +825,16 @@ async function check() {
   await waitFor(() => !button("Export my view").disabled);
   filter.querySelector("input").click();
   await waitFor(() => !filter.querySelector("input").checked);
+  chooseAssignment("");
+  await waitFor(() => !assignmentPicker.value && songsOnly.checked);
+  if (document.querySelector("table").innerText.includes("Intro")) throw Error("Non-song in song cues");
+  button("Export my view").click();
+  button("Print my view").click();
+  if (!printed.includes("Song items only") || printed.includes("My assignments") ||
+      [printed, await blob.text(), JSON.stringify(agendaPdfRows(document.querySelector("table"), "Notes"))]
+        .some(value => !value.includes("Solo") || /Intro|Finale/.test(value))) throw Error("Song export mismatch");
+  chooseAssignment("mine");
+  await waitFor(() => assignmentPicker.value === "mine");
   button("Export my view").click();
   button("Print my view").click();
   for (const output of [await blob.text(), printed, JSON.stringify(agendaPdfRows(document.querySelector("table"), "Notes"))]) {
@@ -837,6 +850,10 @@ async function check() {
   if (!document.activeElement.innerText.includes("Finale") || filter.querySelector("input").checked) throw Error("Wrong repeat cue");
   button("Back to song list").click();
   await waitFor(() => document.activeElement === jumps[1] && !document.querySelector("table").innerText.includes("Finale"));
+  if (!songsOnly.checked) throw Error("Song filter lost on return");
+  songsOnly.click();
+  chooseAssignment("mine");
+  await waitFor(() => !songsOnly.checked);
   jumps[0].click();
   await waitFor(() => document.activeElement.dataset.cueIndex === "0");
   document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
