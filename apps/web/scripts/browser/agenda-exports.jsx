@@ -621,13 +621,17 @@ async function check() {
     { ...assignment.timePlan[0], title: "Hidden music", songId: song.id, songRestricted: true },
   ] };
   root.render(<PersonalRunSheets key="repeated" timeZone="UTC" formatDate={date => date}
-    events={[musicService]} catalog={new Map([[song.id, timedSong]])} onOpen={() => {}} />);
+    events={[musicService]} catalog={new Map([[song.id, {...timedSong, arrangements:[{
+      ...timedSong.arrangements[0], chartUrl:"https://example.test/live-chart", audioUrl:"http://example.test/unsafe"
+    }]}]])} onOpen={() => {}} />);
   await waitFor(() => document.querySelector(".personal-run-sheets")?.innerText.includes("Opening hymn"));
+  const musicLinks = document.querySelectorAll(".personal-run-sheets .event-song-links a");
+  if (musicLinks.length!==1 || musicLinks[0].href!=="https://example.test/live-chart") throw Error("Restricted or unsafe rehearsal link");
   scheduleButton("CSV").click();
   scheduleButton("Print my duties").click();
   for (const output of [await blob.text(), new DOMParser().parseFromString(printed, "text/html").body.textContent]) {
     if (!["Band version", "Key: F", "119 BPM", "7/8", "Selected arrangement unavailable"].every(value => output.split(value).length === 2)
-      || output.includes("Hidden music")) throw Error("Wrong assignment arrangement " + output.slice(-300));
+      || output.includes("example.test") || output.includes("Hidden music")) throw Error("Wrong assignment arrangement " + output.slice(-300));
   }
   const shortSong = { ...timedSong, arrangements: [{ ...timedSong.arrangements[0], durationSeconds: 121 }] };
   const missing = { ...cue, title: "Medley", durationMinutes: undefined };

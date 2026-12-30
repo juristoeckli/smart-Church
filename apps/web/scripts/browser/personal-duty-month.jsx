@@ -304,6 +304,9 @@ async function test() {
   await waitFor(() => assignments.innerText.includes("Line check"));
   const personalSongLink = await waitFor(() => [...assignments.querySelectorAll(".event-song-links button")]
     .find(button => button.textContent.includes("Hymn · Acoustic · Key: D · 90 BPM · 6/8")));
+  const cueLinks = [...personalSongLink.parentElement.querySelectorAll("a")];
+  if(cueLinks.map(link=>link.href).join()!=="https://example.org/chart,https://example.org/audio" ||
+     cueLinks.some(link=>link.target!=="_blank" || link.rel!=="noreferrer")) throw Error("Incorrect personal rehearsal links");
   personalSongLink.focus();
   personalSongLink.click();
   await waitFor(() => document.getElementById("worship-song-hymn"));

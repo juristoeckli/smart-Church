@@ -13,6 +13,13 @@ import { AgendaTeamPicker, AgendaTeamPreference, unavailableTeam } from "./Agend
 import { missingNoteTeams, viewLabels, type NoteView } from "./agenda-note-view";
 import { getActiveLanguage, translate } from "./i18n";
 
+function RehearsalLinks({ chart, audio }: { chart?: string; audio?: string }) {
+  return <>
+    {chart && <> · <a href={chart} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}
+    {audio && <> · <a href={audio} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}
+  </>;
+}
+
 function servicePlanDetails(item: NonNullable<ServiceEvent["timePlan"]>[number], event: ServiceEvent, contacts: Contact[], songs: WorshipSong[], teamNotes: ReturnType<typeof useLiveTeamNotes>, openPerson?: (id: string) => void, openSong?: LiveRunSheetProps["openSong"]) {
   if (item.isSectionHeading || item.songRestricted) return null;
   const song = item.songId ? songs.find(candidate => candidate.id === item.songId) : undefined;
@@ -27,8 +34,7 @@ function servicePlanDetails(item: NonNullable<ServiceEvent["timePlan"]>[number],
       {openSong ? <button type="button" className="staffing-person-link" data-no-translate
         onClick={() => openSong(song.id, item.arrangementUnavailable ? null : arrangement?.id ?? item.arrangementId, item)}>{servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage())}</button>
         : <span data-no-translate>{servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage())}</span>}
-      {chart && <> · <a href={chart} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}
-      {audio && <> · <a href={audio} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}
+      <RehearsalLinks chart={chart} audio={audio} />
     </span>}
     <CueRoleAssignments item={item} positions={event.positions ?? []} contacts={contacts} openPerson={openPerson} />
 
@@ -139,7 +145,7 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone,
       const arrangement = planArrangement(song, version);
       const songDetails = song && servicePlanSongDetails(song, arrangement, version, getActiveLanguage());
       return {
-        song, songDetails, version: arrangement?.id ?? version,
+        song, songDetails, links: rehearsalLinks(song, arrangement), version: arrangement?.id ?? version,
         index, date, event: name, time: slot ? scheduledLabel(slot) : untimed,
         title: [sections.get(item), item.title].filter(Boolean).join(" · "),
         roles: scope ? labels.get(scope)! : [...labels.values()].join(", "),
@@ -170,6 +176,7 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone,
             {row.song && row.songDetails && <div className="event-song-links" data-no-translate>
               {openSong ? <button type="button" className="staffing-person-link"
                 onClick={e => openSong(event.id, row.song!.id, row.version, e.currentTarget)}>{row.songDetails}</button> : row.songDetails}
+              <RehearsalLinks {...row.links} />
             </div>}
           </li>;
         })}</ul>
