@@ -180,6 +180,20 @@ async function test() {
   const teamCsv = await (await exportCues(".calendar-team-timeline","CSV")).text();
   if (!teamCsv.includes("Média · Video · #5") || !teamCsv.includes("10:15") || !teamCsv.includes("Camera change") ||
       /Stage|Band|Example|Restricted/.test(teamCsv)) throw Error("Incorrect team cue export " + teamCsv);
+  const cueFilter = document.querySelector(".calendar-team-timeline input[type=search]");
+  const filterCues = value => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(cueFilter,value);
+    cueFilter.dispatchEvent(new Event("input",{bubbles:true}));
+  };
+  filterCues("media #4 camera 10:15");
+  await waitFor(()=>timeline().length===1);
+  const filteredCsv = await (await exportCues(".calendar-team-timeline","CSV")).text();
+  if (!filteredCsv.includes("Camera change") || /Opening|Restricted/.test(filteredCsv)) throw Error("Cue filter export mismatch");
+  filterCues("#5");
+  await waitFor(()=>timeline().length===0);
+  if (document.querySelector(".calendar-team-timeline button")) throw Error("Empty selection still exportable");
+  cueFilter.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));
+  await waitFor(()=>timeline().length===2);
   timeline()[1].querySelector("button").click();
   if (cueNavigation.id!=="linked" || cueNavigation.cueTarget.role!=="Video" || cueNavigation.cueTarget.agendaItemId!=="camera-change")
     throw Error("Wrong filtered timeline link");

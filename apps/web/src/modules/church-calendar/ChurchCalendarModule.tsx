@@ -329,6 +329,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
     }).catch(() => { if (!controller.signal.aborted) setPositions(null); });
     return () => controller.abort();
   }, [eventId, headers, open, retry]);
+  const [cueSearch, setCueSearch] = useState("");
   const [teamSearch, setTeamSearch] = useState("");
   const [teamCategory, setTeamCategory] = useState("");
   const [categoryLabel, allCategories, uncategorized] = {
@@ -374,7 +375,17 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
       timeline.set(cue.index, entry);
     }
   }
-  const ordered = [...timeline.values()].sort((a, b) => a.index - b.index);
+  const cueSearchLabel = {
+    en: "Filter cues by number, title, time or role", de: "Ablauf nach Nummer, Titel, Zeit oder Dienst filtern",
+    fr: "Filtrer par numéro, titre, heure ou rôle", it: "Filtra per numero, titolo, ora o ruolo"
+  }[getActiveLanguage()];
+  const cueTerms = eventSearchTerms(cueSearch);
+  const ordered = [...timeline.values()].filter(cue => {
+    if (!cueTerms.length) return true;
+    const date = service && cueDate(service.date, cue.dayOffset);
+    const text = eventSearchTerms([cue.label, date, ...cue.slots].join(" ")).join(" ");
+    return cueTerms.every(term => /^#\d+$/.test(term) ? term === "#" + (cue.index + 1) : text.includes(term));
+  }).sort((a, b) => a.index - b.index);
   function exportCue(cue: Cue, roles: string[]) {
     return { eventId, index: cue.index, date: cueDate(service!.date, cue.dayOffset), event: service!.title, time: cue.clock,
       duration: cue.duration, title: "#" + (cue.index + 1) + " · " + cue.title, roles: roles.join(" / ") };
@@ -440,14 +451,25 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
           })}
           <button type="button" onClick={() => setRetry(value => value+1)}>{labels.refresh}</button>
           {timeline.size > 0 && <details className="calendar-team-timeline">
-            <summary>{timelineLabel} ({timeline.size})</summary>
+            <summary>{timelineLabel} ({cueTerms.length ? ordered.length + " / " : ""}{timeline.size})</summary>
+            <input type="search" aria-label={cueSearchLabel} placeholder={cueSearchLabel}
+              value={cueSearch} onChange={e => setCueSearch(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === "Enter") e.preventDefault();
+                if (e.key === "Escape" && cueSearch) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setCueSearch("");
+                }
+              }} />
+            {cueTerms.length > 0 && <span role="status">{ordered.length} / {timeline.size}</span>}
             <ol>{ordered.map(({ index, label, agendaItemId, role, slots }) =>
               <li key={index} data-no-translate>
                 {onOpenEventCue ? <button type="button" className="calendar-open-cue staffing-person-link"
                   onClick={() => onOpenEventCue(eventId, { label, agendaItemId, role })}>{label}</button> : label}
                 <div>{slots.join(" / ")}</div>
               </li>)}</ol>
-            {service && <PersonalDutyExports title={timelineLabel} context={service.date + " · " + service.title}
+            {service && ordered.length > 0 && <PersonalDutyExports title={timelineLabel} context={service.date + " · " + service.title}
               printAction={printTeam} schedule={ordered.map(cue => exportCue(cue, cue.slots))} />}
           </details>}
           {!shown.length && <p role="status">{terms.length || teamFilter !== "attention" ? labels.teamNoResults : labels.done}</p>}
