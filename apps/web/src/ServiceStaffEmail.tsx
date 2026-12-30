@@ -233,6 +233,15 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   }));
   // Compare only dates still in the draft. Unchecking an event is intentional.
   const dateKey = (contactId: string, eventId: string) => JSON.stringify([contactId, eventId]);
+  function focusRecipientDate(key: string, preferUnchecked = false) {
+    const target = reviewNodes.current.get(key);
+    const details = target?.closest("details");
+    if (!target || !details) return;
+    details.open = true;
+    const field = preferUnchecked ? target.querySelector<HTMLInputElement>("input:enabled:not(:checked)") : null;
+    (field ?? target).focus();
+    target.scrollIntoView({ block: "nearest" });
+  }
   const [reviewDatesByPerson, setReviewDatesByPerson] = useState(new Set<string>());
   const reviewNodes = useRef(new Map<string, HTMLLIElement>());
   const previousDates = useRef(new Map<string, string[]>());
@@ -414,6 +423,13 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     fr: ["Vérifier le contenu", "Tous les courriels prévus", "Aucun chant indiqué", "Voir l’aperçu", "Cette vue ne modifie pas les destinataires."],
     it: ["Controlla contenuto", "Tutte le email previste", "Nessun brano elencato", "Vedi anteprima", "Questa vista non modifica i destinatari."],
   }[getActiveLanguage()];
+  type EventLink = NonNullable<NonNullable<Preview["staffDeliveries"]>[number]["eventLinks"]>[number];
+  function missingContent(key: string, link: EventLink) {
+    if (key === "duties") return !link.duties;
+    if (key === "agenda") return link.agenda === false;
+    if (key === "attachments") return link.attachments === false;
+    return link.songCount === 0;
+  }
   const linkChecks = [
     { key: "duties", label: dutyStatus[1], enabled: includeDutyLinks },
     { key: "agenda", label: agendaNo, enabled: includeAgendaLinks },
@@ -422,7 +438,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   ].filter(check => check.enabled).map(check => ({
     ...check,
     rows: deliveries?.filter(row => row.eventLinks?.some(link =>
-      check.key === "duties" ? !link.duties : check.key === "agenda" ? link.agenda === false : check.key === "attachments" ? link.attachments === false : link.songCount === 0)) ?? [],
+      missingContent(check.key, link))) ?? [],
   })).filter(check => check.rows.length);
   const selectedCheck = linkChecks.find(check => check.key === linkFilter);
   const reviewedEmails = selectedCheck?.rows ?? deliveries ?? [];
@@ -1050,11 +1066,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
             const key = dateKey(id, item.id);
             if (!reviewDatesByPerson.has(key) || !duties.get(id)?.has(item.id)) return null;
             return <button key={key} type="button" className="button button-quiet" data-no-translate onClick={() => {
-              const target = reviewNodes.current.get(key);
-              const details = target?.closest("details");
-              if (!target || !details) return;
-              details.open = true;
-              (target.querySelector<HTMLInputElement>("input:enabled:not(:checked)") ?? target).focus();
+              focusRecipientDate(key, true);
             }}>{recipientName(id)} · {eventLabel(item)}</button>;
           }))}
         </div>}
@@ -1116,7 +1128,12 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
               onClick={() => void submit(false, row.contactId)}>{showSample}</button>}
             {row.eventIds?.map(id => {
               const selectedEvent = selectedEvents.find(candidate => candidate.id === id);
-              return selectedEvent && <div key={id}><span data-no-translate>{eventLabel(selectedEvent)}</span>{linkSummary(row, id)}</div>;
+              if (!selectedEvent || !duties.get(row.contactId)?.has(id)) return null;
+              const link = row.eventLinks?.find(item => item.eventId === id);
+              if (selectedCheck && (!link || !missingContent(selectedCheck.key, link))) return null;
+              return <div key={id}><button type="button" className="staffing-person-link" disabled={busy} data-no-translate
+                aria-label={[review, recipientName(row.contactId), eventLabel(selectedEvent)].join(" · ")}
+                onClick={() => focusRecipientDate(dateKey(row.contactId, id))}>{eventLabel(selectedEvent)}</button>{linkSummary(row, id)}</div>;
             })}
             {includeAgendaLinks && <span> · Run sheets ({row.agendaLinkCount})</span>}
             {includeAttachmentLinks && <span> · Attachment links ({row.attachmentLinkCount})</span>}

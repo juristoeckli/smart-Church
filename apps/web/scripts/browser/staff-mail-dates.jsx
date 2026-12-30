@@ -18,7 +18,8 @@ window.fetch = async (url, options) => {
   if (reviewContents) return Response.json({
     previewLifetimeMs, emailConfigured:true, emailEligibleCount:2, previewToken:"review", sampleContactId:requests.at(-1).eventStaff.sampleContactId ?? "Pat",
     sampleEmail:{subject:"Ready",text:"Preview"},
-    staffDeliveries:["Lee","Pat"].map((contactId,index)=>({contactId,eventIds:["Second"],eventLinks:[{
+    staffDeliveries:["Lee","Pat"].map((contactId,index)=>({contactId,eventIds:index ? ["Second"] : ["First","Second"],eventLinks:[
+      ...(index ? [] : [{eventId:"First",agenda:true,attachments:true,duties:true,songCount:1}]), {
       eventId:"Second",agenda:index===0,attachments:index===1,songCount:index, ...(index===0 ? {duties:true} : {})
     }],agendaLinkCount:1-index,attachmentLinkCount:index,songListCount:index}))
   });
@@ -165,7 +166,7 @@ async function check() {
   await showCoverage("");
   pickOne(1,"Add for this event · Pat").click();
   await tick();
-  pickOne(0,removeLee).click();
+  // Keep both dates for Lee so the missing-content filter must narrow the preview.
   await tick();
   reviewContents = true;
   document.querySelector('button[type="submit"]').click();
@@ -181,6 +182,14 @@ async function check() {
     if(review.querySelectorAll("li").length!==1 || !review.querySelector("li").textContent.includes(person))
       throw Error("Wrong missing mail content filter "+key);
   }
+  const dateLinks = review.querySelectorAll("li .staffing-person-link");
+  if (dateLinks.length !== 1 || !dateLinks[0].textContent.includes("Second")) throw Error("Included an unaffected date");
+  const previewCount = requests.length;
+  dateLinks[0].click();
+  await tick();
+  if (!document.activeElement.closest(".event-staff-email-review")?.open || !document.activeElement.textContent.includes("Second") ||
+      !document.activeElement.querySelector("input")?.checked || requests.length !== previewCount || !button("Queue email"))
+    throw Error("Date shortcut changed draft or focused wrong service");
   review.querySelector("li button").click();
   await tick();
   if(requests.at(-1).eventStaff.sampleContactId!=="Lee" || requests.at(-1).personIds.length!==2 ||
