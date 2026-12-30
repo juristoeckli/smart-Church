@@ -797,7 +797,7 @@ async function check() {
       {name:"Audio",contactId:"sam",sourceAssigneeName:"Sam",sourceResponseStatus:"pending"},
       {name:"Video",contactId:"former",sourceAssigneeName:"Former",sourceResponseStatus:"pending"}
     ]}));
-  const showDraftReview = services => root.render(<ServiceTeamReview events={services} contacts={[{id:"sam"},{id:"replacement"},{id:"former",archivedAt:"2026-01-01"}]}
+  const showDraftReview = (services, key="bulk") => root.render(<ServiceTeamReview key={key} events={services} contacts={[{id:"sam"},{id:"replacement"},{id:"former",archivedAt:"2026-01-01"}]}
     marked={new Set(["service-1","service-10","outside"])} directory={new Map()} pending="unconfirmed"
     onDraft={slots=>chosen=slots} />);
   showDraftReview(dates);
@@ -841,6 +841,20 @@ async function check() {
   currentDraft.click();
   if(chosen.length!==10 || !currentDraft.textContent.includes("(2)") || document.querySelector(".team-review-changed"))
     throw Error("Reviewed replacement could not be selected");
+  showDraftReview(dates.slice(0,2),"automatic");
+  await waitFor(()=>document.querySelectorAll(".team-review-date:checked").length===2);
+  const added = dates.slice(0,3).map((item,i)=> i!==0 ? item : {...item,positions:[...item.positions,
+    {name:"Audio",contactId:"replacement",sourceAssigneeName:"Replacement",sourceResponseStatus:"pending"}
+  ]});
+  showDraftReview(added,"automatic");
+  await waitFor(()=>document.querySelectorAll(".team-review-date").length===3);
+  document.querySelector(".team-review-email").click();
+  if(chosen.length!==1 || chosen[0].event.id!=="service-1" || !document.querySelector(".team-review-changed"))
+    throw Error("Automatic draft silently expanded after roster refresh");
+  button("Use all dates").click();
+  await tick();
+  document.querySelector(".team-review-email").click();
+  if(chosen.length!==4 || document.querySelector(".team-review-changed"))throw Error("Could not accept updated roster");
   document.body.textContent = "PASS imported service dialog";
 }
 check().catch(error => { document.body.textContent = String(error); });

@@ -44,7 +44,6 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
     fr: ["Imprimer le bilan des équipes", "Autorisez les fenêtres contextuelles pour imprimer le bilan des équipes."],
     it: ["Stampa il riepilogo delle squadre", "Consenti le finestre pop-up per stampare il riepilogo delle squadre."]
   }[getActiveLanguage()];
-  const [draftSelection, setDraftSelection] = useState<Map<string, string>>();
   const [teams, setTeams] = useState<ReviewTeam[]>([]);
   const [missingPrompt, resetTeams, noMatches] = {
     en: ["Show services missing every checked team", "Clear team filters", "No services match these team filters."],
@@ -100,7 +99,6 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
       return slots.length ? [{ team, issues, detail, slots }] : [];
     })
   })).filter(row => row.missing.length);
-  if (!entries.length) return null;
   function matches(row: typeof entries[number], issue: MissingTeamReason | "") {
     return row.missing.filter(item => (!issue || item.issues.includes(issue)) && (!teams.length || teams.includes(item.team)));
   }
@@ -145,7 +143,7 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
     positionLinks(event, missing).flatMap(({ index }) => linked(event, index) ? [{ event, index }] : [])) : [];
   const eligible = new Set(draftSlots.map(slot => slot.event.id));
   const markedDates = [...eligible].filter(id => marked.has(id));
-  // Remember the actual assignments behind a manually selected date.
+  // Freeze the initial selection too, so refreshing a roster cannot add recipients.
   const revisions = new Map<string, string[]>();
   for (const { event, index } of draftSlots) {
     const role = event.positions![index];
@@ -155,10 +153,12 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
     revisions.set(event.id, parts);
   }
   const revision = (id: string) => JSON.stringify(revisions.get(id));
-  const selectDates = (ids: Iterable<string>) => setDraftSelection(new Map(Array.from(ids, id => [id, revision(id)])));
-  const changedDates = new Set([...eligible].filter(id => draftSelection?.has(id) && draftSelection.get(id) !== revision(id)));
-  const selectedDates = new Set([...eligible].filter(id => draftSelection
-    ? draftSelection.has(id) && !changedDates.has(id) : eligible.size <= 10));
+  const snapshot = (ids: Iterable<string>) => new Map(Array.from(ids, id => [id, revision(id)] as const));
+  const [draftSelection, setDraftSelection] = useState(() => snapshot(eligible.size <= 10 ? eligible : []));
+  if (!entries.length) return null;
+  const selectDates = (ids: Iterable<string>) => setDraftSelection(snapshot(ids));
+  const changedDates = new Set([...eligible].filter(id => draftSelection.has(id) && draftSelection.get(id) !== revision(id)));
+  const selectedDates = new Set([...eligible].filter(id => draftSelection.has(id) && !changedDates.has(id)));
   const changedLabel = {
     en: "Matching duties changed. Review this service before selecting it again.",
     de: "Passende Dienste geändert. Prüfe diesen Gottesdienst vor der erneuten Auswahl.",
