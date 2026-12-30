@@ -529,3 +529,7 @@ Choose this personal filter to find your linked ChurchTools duties without a rec
 ### My declined duties
 
 Use this filter to review declined roles on services that have not been cancelled. The list and month views support CSV and print. Declined roles are excluded from active calendar downloads and personal run sheets and song lists.
+
+### Open roles for me
+
+Select Open roles for me to find services with a position you can claim. The list expands matching roles and the month view shows their names. Open an event to review the role before claiming. Imported and cancelled events are excluded. Availability can change before you claim a position.

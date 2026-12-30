@@ -1485,7 +1485,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const [staffingComparison, setStaffingComparison] = useState({ marked: new Set<string>(), onlyMarked: false });
   const [responsibleFilter, setResponsibleFilter] = useState("");
   const [onlyWithVacancies, setOnlyWithVacancies] = useState(false);
-  const [staffingFilter, setStaffingFilter] = useState<"all" | "mine" | "requested" | "myConfirmed" | "myAssigned" | "myDeclined" | ChurchToolsRosterFilter | TeamStaffingFilter | RosterReadiness>("all");
+  const [staffingFilter, setStaffingFilter] = useState<"all" | "mine" | "requested" | "myConfirmed" | "myAssigned" | "myDeclined" | "claimable" | ChurchToolsRosterFilter | TeamStaffingFilter | RosterReadiness>("all");
   const [chosenView, setChosenView] = useState<ScheduleView>(() => readScheduleView(accountId, departmentId, canManage));
   const scheduleView = allowedScheduleView(chosenView, canManage);
   const filter = scheduleView === "month" ? monthDateFilter : listDateFilter;
@@ -2041,7 +2041,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     en: "ChurchTools events without roles", de: "ChurchTools-Veranstaltungen ohne Dienste",
     fr: "Événements ChurchTools sans rôle", it: "Eventi ChurchTools senza ruoli",
   }[getActiveLanguage()];
-  const teamFilter = canManage && !isChurchToolsRosterFilter(staffingFilter) && staffingFilter !== "all" && staffingFilter !== "mine" && staffingFilter !== "requested" && staffingFilter !== "myConfirmed" && staffingFilter !== "myAssigned" && staffingFilter !== "myDeclined" ? staffingFilter : undefined;
+  const teamFilter = canManage && !isChurchToolsRosterFilter(staffingFilter) && staffingFilter !== "all" && staffingFilter !== "mine" && staffingFilter !== "requested" && staffingFilter !== "myConfirmed" && staffingFilter !== "myAssigned" && staffingFilter !== "myDeclined" && staffingFilter !== "claimable" ? staffingFilter : undefined;
   const staffingFilterLabels = {
     ...teamStaffingFilters,
     allFilled: {
@@ -2061,17 +2061,21 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const showUnfilledRoles = teamFilter === "unfilled";
   const showMyConfirmed = staffingFilter === "myConfirmed";
   const showMyAssigned = staffingFilter === "myAssigned";
+  const claimableSlots = useMemo(() => {
+    if (staffingFilter !== "claimable") return null;
+    return new Set(events.flatMap(event => (event.positions ?? []).filter(position => canClaimServiceDuty(event, position))));
+  }, [events, staffingFilter]);
   const showMyDeclined = staffingFilter === "myDeclined";
   const showMyDuties = staffingFilter === "mine" || staffingFilter === "requested" || showMyConfirmed || showMyAssigned || showMyDeclined;
   const showMyRequests = staffingFilter === "requested";
   const personalScope = showMyRequests ? "pending" : showMyConfirmed ? "confirmed" : showMyAssigned ? "assigned" : showMyDeclined ? "declined" : "all";
   const roleView = canManage && (showStatus || scheduleView === "workload") && !reviewRoster;
   const visibleRole = (position: ServicePosition) => roleCategoryMatches(position)
-    && (scheduleView === "workload" || showMyDuties || Boolean(roleCategoryFilter) || showHiddenStaffingColumns || columnVisible(staffingCategoryKey(position.category)));
+    && (scheduleView === "workload" || showMyDuties || Boolean(claimableSlots) || Boolean(roleCategoryFilter) || showHiddenStaffingColumns || columnVisible(staffingCategoryKey(position.category)));
   const roleOptions = new Map<string, string>();
   if (roleView && eventsDepartmentId === departmentId) {
     for (const event of events) for (const position of event.positions ?? []) {
-      if (!visibleRole(position) || !position.name.trim() || (showMyDuties && !position.canRespond)) continue;
+      if ((claimableSlots && !claimableSlots.has(position)) || !visibleRole(position) || !position.name.trim() || (showMyDuties && !position.canRespond)) continue;
       const name = position.name.trim().normalize("NFC");
       roleOptions.set(name.toLowerCase(), name);
     }
@@ -2096,6 +2100,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     matchesRole(position)
 
     && (!teamFilter || teamFilter === "allFilled" || teamFilter === "allConfirmed" || teamFilter === "allNamed" || matchesTeamStaffing(position, teamFilter))
+    && (!claimableSlots || claimableSlots.has(position))
     && (!showMyDuties || Boolean(position.canRespond))
     && (!showMyConfirmed || (position.responseStatus ?? position.sourceResponseStatus) === "accepted")
     && (!showMyDeclined || dutyResponse(position) === "declined")
@@ -2114,7 +2119,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     const own = row.staffing === "mine" || row.staffing === "requested" || row.staffing === "myConfirmed" || row.staffing === "myAssigned" || row.staffing === "myDeclined";
     return events.some(event => event.positions?.some(position =>
       roleCategoryMatches(position, row.category) && (!own || position.canRespond)
-      && (own || row.category || row.showHidden || columnVisible(staffingCategoryKey(position.category)))
+      && (row.staffing !== "claimable" || canClaimServiceDuty(event, position))
+      && (own || row.staffing === "claimable" || row.category || row.showHidden || columnVisible(staffingCategoryKey(position.category)))
       && (allRoleGroups.get(row.role)?.matches(position.name) ?? (position.name.trim().normalize("NFC").toLowerCase() === row.role))));
   }
   function applyPreset(row: StaffingPreset) {
@@ -2152,10 +2158,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const hasScheduleFilters = Boolean(query || calendarFilter || scheduleIssue || appointmentTags.size || reviewActive || eventStatus ||
     roleCategoryFilter || exactRole || responsibleFilter || staffingFilter !== "all" || staffingComparison.onlyMarked);
   const scheduleUi = {
-    en: { personal: "My duties & availability", manage: "Manage events & staffing", filters: "More filters", active: "Filters active", tools: "Staffing tools", details: "Details", edit: "Edit event", remove: "Delete event", staffing: "Staffing", agenda: "Agenda & resources", mine: "My assignments", requested: "My pending requests", myConfirmed: "My confirmed duties", myAssigned: "My duties without a request", myDeclined: "My declined duties", all: "All events", assigned: "assigned" },
-    de: { personal: "Meine Dienste & Verfügbarkeit", manage: "Anlässe & Dienste verwalten", filters: "Weitere Filter", active: "Filter aktiv", tools: "Dienstplanung", details: "Details", edit: "Anlass bearbeiten", remove: "Anlass löschen", staffing: "Dienste", agenda: "Ablauf & Ressourcen", mine: "Meine Dienste", requested: "Meine offenen Anfragen", myConfirmed: "Meine bestätigten Dienste", myAssigned: "Meine Dienste ohne Anfrage", myDeclined: "Meine abgelehnten Dienste", all: "Alle Anlässe", assigned: "besetzt" },
-    fr: { personal: "Mes services et disponibilités", manage: "Gérer les événements et les équipes", filters: "Plus de filtres", active: "Filtres actifs", tools: "Planification des équipes", details: "Détails", edit: "Modifier", remove: "Supprimer", staffing: "Équipe", agenda: "Déroulé et ressources", mine: "Mes services", requested: "Mes demandes en attente", myConfirmed: "Mes services confirmés", myAssigned: "Mes services sans demande", myDeclined: "Mes services refusés", all: "Tous les événements", assigned: "attribués" },
-    it: { personal: "I miei servizi e disponibilità", manage: "Gestisci eventi e servizi", filters: "Altri filtri", active: "Filtri attivi", tools: "Pianificazione dei servizi", details: "Dettagli", edit: "Modifica", remove: "Elimina", staffing: "Servizi", agenda: "Programma e risorse", mine: "I miei servizi", requested: "Le mie richieste in sospeso", myConfirmed: "I miei servizi confermati", myAssigned: "I miei servizi senza richiesta", myDeclined: "I miei servizi rifiutati", all: "Tutti gli eventi", assigned: "assegnati" },
+    en: { personal: "My duties & availability", manage: "Manage events & staffing", filters: "More filters", active: "Filters active", tools: "Staffing tools", details: "Details", edit: "Edit event", remove: "Delete event", staffing: "Staffing", agenda: "Agenda & resources", mine: "My assignments", requested: "My pending requests", myConfirmed: "My confirmed duties", myAssigned: "My duties without a request", myDeclined: "My declined duties", claimable: "Open roles for me", all: "All events", assigned: "assigned" },
+    de: { personal: "Meine Dienste & Verfügbarkeit", manage: "Anlässe & Dienste verwalten", filters: "Weitere Filter", active: "Filter aktiv", tools: "Dienstplanung", details: "Details", edit: "Anlass bearbeiten", remove: "Anlass löschen", staffing: "Dienste", agenda: "Ablauf & Ressourcen", mine: "Meine Dienste", requested: "Meine offenen Anfragen", myConfirmed: "Meine bestätigten Dienste", myAssigned: "Meine Dienste ohne Anfrage", myDeclined: "Meine abgelehnten Dienste", claimable: "Offene Dienste für mich", all: "Alle Anlässe", assigned: "besetzt" },
+    fr: { personal: "Mes services et disponibilités", manage: "Gérer les événements et les équipes", filters: "Plus de filtres", active: "Filtres actifs", tools: "Planification des équipes", details: "Détails", edit: "Modifier", remove: "Supprimer", staffing: "Équipe", agenda: "Déroulé et ressources", mine: "Mes services", requested: "Mes demandes en attente", myConfirmed: "Mes services confirmés", myAssigned: "Mes services sans demande", myDeclined: "Mes services refusés", claimable: "Services ouverts pour moi", all: "Tous les événements", assigned: "attribués" },
+    it: { personal: "I miei servizi e disponibilità", manage: "Gestisci eventi e servizi", filters: "Altri filtri", active: "Filtri attivi", tools: "Pianificazione dei servizi", details: "Dettagli", edit: "Modifica", remove: "Elimina", staffing: "Servizi", agenda: "Programma e risorse", mine: "I miei servizi", requested: "Le mie richieste in sospeso", myConfirmed: "I miei servizi confermati", myAssigned: "I miei servizi senza richiesta", myDeclined: "I miei servizi rifiutati", claimable: "Servizi aperti per me", all: "Tutti gli eventi", assigned: "assegnati" },
   }[getActiveLanguage()];
   function clearScheduleFilters() {
     setQuery("");
@@ -2203,7 +2209,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     matchesChurchToolsRoster(event, staffingFilter, staffNames, isPastorServiceRole))
     : teamFilter === "allFilled" || teamFilter === "allConfirmed" || teamFilter === "allNamed"
     ? matchingResponsibleEvents.filter(event => !event.cancelledAt && matchesRosterReadiness((event.positions ?? []).filter(matchesRole), teamFilter, staffNames))
-    : activeRole || roleCategoryFilter || teamFilter || showMyDuties
+    : activeRole || roleCategoryFilter || teamFilter || showMyDuties || claimableSlots
     ? matchingResponsibleEvents.filter(event =>
         (!(teamFilter || personalScope !== "all" || vacancyFilter) || !event.cancelledAt) &&
         event.positions?.some(dutyPositionMatches) &&
@@ -3434,7 +3440,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           <div className="event-toolbar-main">
             <div className="search-field"><Search size={17} /><input aria-label={translate("events.searchLabel")} placeholder={translate("events.searchPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)} /></div>
             {scheduleView !== "attendance" && scheduleView !== "workload" && <div className="event-duty-quick-filters" role="group" aria-label={scheduleUi.personal}>
-              {(["all", "mine", "requested", "myConfirmed", "myAssigned", "myDeclined"] as const).map(mode => <button key={mode} type="button" className="button button-secondary" aria-pressed={staffingFilter === mode} onClick={() => setStaffingFilter(mode)}>{scheduleUi[mode]}</button>)}
+              {(["all", "mine", "requested", "myConfirmed", "myAssigned", "myDeclined", "claimable"] as const).map(mode => <button key={mode} type="button" className="button button-secondary" aria-pressed={staffingFilter === mode} onClick={() => setStaffingFilter(mode)}>{scheduleUi[mode]}</button>)}
               {canManage && showMyDuties && <label>
                 <input className="personal-duty-vacancies" type="checkbox" checked={onlyWithVacancies}
                   onChange={e => setOnlyWithVacancies(e.currentTarget.checked)} />
@@ -3476,7 +3482,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                 {(scheduleView === "list" || scheduleView === "month" || scheduleView === "roster") && <label className="event-role-category-filter">Staffing<select value={(!canManage && staffingFilter in teamStaffingFilters) || (isChurchToolsRosterFilter(staffingFilter) && !allowRosterReview) ? "all" : staffingFilter} onChange={(event) => {
                   if (isChurchToolsRosterFilter(event.target.value)) { setRoleCategoryFilter(""); setExactRole(""); }
                   setStaffingFilter(event.target.value as typeof staffingFilter);
-                }}><option value="all">All roles</option><option value="mine">My assignments</option><option value="requested">My pending requests</option><option value="myConfirmed">{scheduleUi.myConfirmed}</option><option value="myAssigned">{scheduleUi.myAssigned}</option><option value="myDeclined">{scheduleUi.myDeclined}</option>{allowRosterReview && <><option value="emptyChurchTools">{emptyRosterLabel}</option><option value="missingPreaching">{missingPreachingLabel}</option>{Object.entries(missingTeamLabels).map(([value, label]) =>
+                }}><option value="all">All roles</option><option value="mine">My assignments</option><option value="requested">My pending requests</option><option value="myConfirmed">{scheduleUi.myConfirmed}</option><option value="myAssigned">{scheduleUi.myAssigned}</option><option value="myDeclined">{scheduleUi.myDeclined}</option><option value="claimable">{scheduleUi.claimable}</option>{allowRosterReview && <><option value="emptyChurchTools">{emptyRosterLabel}</option><option value="missingPreaching">{missingPreachingLabel}</option>{Object.entries(missingTeamLabels).map(([value, label]) =>
                   <option key={value} value={value}>{label[getActiveLanguage()]}</option>)}</>}{canManage && Object.entries(staffingFilterLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>}
                 {hasHiddenStaffingCategories && !roleCategoryFilter && (scheduleView === "list" || scheduleView === "month" || scheduleView === "roster") && !showMyDuties && <button className="button button-secondary" type="button" aria-pressed={showHiddenStaffingColumns} onClick={() => setShowHiddenStaffingColumns(current => !current)}>{translateEventText("Show hidden staffing categories")}</button>}
                 {columnOptions.length > 0 && !roleCategoryFilter && !showMyDuties && (scheduleView === "list" || scheduleView === "roster") &&
@@ -3628,7 +3634,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
 
 
 
-        {scheduleView === "list" && !showMyDeclined && !isLoading && !loadError && eventsDepartmentId === departmentId &&
+        {scheduleView === "list" && !claimableSlots && !showMyDeclined && !isLoading && !loadError && eventsDepartmentId === departmentId &&
           <PersonalRunSheets key={departmentId} catalog={searchSongs} contacts={contacts} openPerson={onOpenStaffProfile}
             openSong={(eventId, songId, arrangementId, trigger) => openServiceSong(eventId, songId, arrangementId, false, trigger)}
             matchesPosition={dutyPositionMatches} confirmedOnly={showMyConfirmed} assignedOnly={showMyAssigned} pendingOnly={showMyRequests} events={showMyDuties ? personalPlanEvents : dutyRosterEvents} formatDate={formatEventDate} timeZone={departmentTimeZone}
@@ -3761,7 +3767,9 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
               {eventsDepartmentId === departmentId && <>{gatheringLeaders(event)}<OwnCalendarDuty event={event} matches={showMyDuties ? dutyPositionMatches : undefined} />
                 {overlapIds.has(event.id) && <span className="calendar-staffing is-open">{overlapLabel}</span>}
                 {hasPersonalConflict(event) && <span className="calendar-staffing is-open">{absenceConflictLabel}</span>}
-                <CalendarStaffing event={event} matches={canManage ? dutyPositionMatches : undefined} /></>}
+                {claimableSlots ? <span className="calendar-staffing is-open" data-no-translate>
+                  {event.positions?.filter(dutyPositionMatches).map(position => position.name).join(" · ")}
+                </span> : <CalendarStaffing event={event} matches={canManage ? dutyPositionMatches : undefined} />}</>}
             </button>
             {canManage && day.inMonth && eventsDepartmentId === departmentId && !isLoading && !loadError &&
               <CompareStaffingEvent event={event} checked={staffingComparison.marked.has(event.id)} onToggle={toggleStaffingEvent} />}
@@ -3787,7 +3795,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             const assignedPositions = visiblePositions.filter(({ position }) =>
               (position.responseStatus ?? position.sourceResponseStatus) !== "declined" &&
               (position.contactId || staffingLabel(position))).length;
-            const expandStaffing = showMyDuties || Boolean(activeRole || roleCategoryFilter || teamFilter) || visiblePositions.some(({ position }) => position.canRespond);
+            const expandStaffing = showMyDuties || Boolean(claimableSlots || activeRole || roleCategoryFilter || teamFilter) || visiblePositions.some(({ position }) => position.canRespond);
             return <tr key={event.id} className="event-clickable-row" onClick={(clickEvent) => { if (clickEvent.target instanceof Element && clickEvent.target.closest("button, a, input, select, textarea, label, details")) return; openScheduleEvent(event); }}><td><div className="event-date-badge"><strong>{date.day}</strong><span>{date.month}</span></div></td><td><div className="event-name-cell"><div className="event-row-title"><button className="event-name-trigger" type="button" onClick={() => openScheduleEvent(event)}>{event.title}</button><CompareStaffingEvent event={event} checked={staffingComparison.marked.has(event.id)} onToggle={toggleStaffingEvent} /></div>{responsible.length > 0 && <small className="event-responsible-people">{translateEventText("Responsible")} · <ServicePlanPeople people={responsible} openPerson={onOpenStaffProfile} /></small>}{event.cancelledAt && <small className="event-cancelled-badge">Cancelled · {event.cancellationReason}</small>}{event.seriesId && <small className="event-series-badge"><Repeat2 size={11} />{translate("events.recurring")}</small>}{event.importedFrom && <small>{translate("events.importedReadOnly")}</small>}<EventSpeakers event={event} directory={staffNames} preachingLabel={preachingLabel} open={index => openRosterSlot(event, index)} />{event.description && <small>{event.description}</small>}<small className="event-attendance-summary">{event.attendanceRecordedAt ? translate("events.attendance").replace("{adults}", String(event.attendanceAdults ?? 0)).replace("{children}", String(event.attendanceChildren ?? 0)) : translate("events.attendanceNotRecorded")}</small>{(event.registrationEnabled || (canManage && (event.registrationCount ?? 0) > 0)) && <small className="event-registration-summary">{translate("events.registration").replace("{count}", String(event.registrationCount ?? 0))}{event.registrationCapacity ? ` / ${event.registrationCapacity}` : ` ${translate("events.registered")}`}{eventRegistrationCapacityLabel(event)}</small>}{onOpenCalendarAppointment && calendarIndex?.linkedEvents.has(event.id) &&
                 <><ScheduleIssueLinks targets={issueMatches.get(scheduleIssue)?.get(event.id)} onOpen={onOpenCalendarAppointment} />
                 <EventListCalendarLinks service={event} departmentId={departmentId} eventId={event.id} onOpen={onOpenCalendarAppointment}

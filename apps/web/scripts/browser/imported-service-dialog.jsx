@@ -22,7 +22,7 @@ let savedNote;
 let memberResponse;
 const local = { ...event, id: "local", eventDate: "2099-11-27", importedFrom: undefined, rosterRevision: "123.456",
   positions: [{ name: "Audio", category: "Tech" }, { name: "Audio", category: "Band" },
-    { name: "Video", category: " tech ", staffingRoleId:"video", onlyAssignFromGroups:true }, { name: "Mix", category: "Tech", qualificationIds: ["sound", "console", "venue", "retired"] },
+    { name: "Video", category: " tech ", staffingRoleId:"video", onlyAssignFromGroups:true, canClaim:true }, { name: "Mix", category: "Tech", qualificationIds: ["sound", "console", "venue", "retired"] },
     { name: "Lighting", category: "Tech", staffingRoleId:"lighting", onlyAssignFromGroups:true },
     { name: "Imported", category: "Tech", churchToolsManaged: true }] };
 let membershipChecks = 0;
@@ -400,6 +400,13 @@ async function check() {
   let csv = "";
   URL.createObjectURL = blob => { csv = blob.content; return "blob:mock"; };
   HTMLAnchorElement.prototype.click = () => {};
+  filter.value = "claimable";
+  filter.dispatchEvent(new Event("change",{bubbles:true}));
+  await tick();
+  const openSlots = document.querySelectorAll(".event-clickable-row .event-position-row");
+  if(openSlots.length!==1 || !openSlots[0].textContent.includes("Video") ||
+    !openSlots[0].querySelector('button[aria-label*="Video"]') || !openSlots[0].closest("details")?.open)
+    throw Error("Wrong claimable list "+[...openSlots].map(el=>el.textContent));
   filter.value = "myAssigned";
   filter.dispatchEvent(new Event("change", { bubbles:true }));
   await tick();

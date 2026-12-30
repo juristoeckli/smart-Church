@@ -17,6 +17,7 @@ const event = { viewerAgendaContactId: "me", attendanceRecordedAt: today + "T10:
   timePlan: [{ title: "Line check", songId: "hymn", arrangementId: "live", startTime: "09:45", position: "Audio", responsiblePositions: ["audio", "Video", "Moderation"], durationMinutes: 10 },
     { title: "Hidden", songId: "hymn", songRestricted: true },
     { title: "Reprise", notes: "Prepare lectern", responsibleContactIds: ["me", "singer"], songId: "hymn", arrangementId: "live" }] };
+let includeOpenRole = true;
 let calendarReads = 0, openedAppointment, factsParams;
 const originalStartAt = "2026-01-01T10:00:00";
 window.fetch = async (url, options) => {
@@ -64,7 +65,7 @@ window.fetch = async (url, options) => {
       timePlan: [{ title: "Alternate", responsiblePositions: ["Piano", "Choir"], responsibleContactIds: ["me"], songId: "hymn", arrangementId: "alternate" }, { title: "Unknown", songId: "hymn", arrangementUnavailable: true }] },
     { ...event, id: "cancelled", title: "Cancelled report", eventDate: "2001-01-02", cancelledAt: today + "T10:00:00Z" },
     { ...event, id: "parallel", title: "Rehearsal", room: "Stage", startTime: "10:30", endTime: "11:30",
-      positions: [{ ...audio, name: "Lighting", responseStatus: "accepted" }] },
+      positions: [{ ...audio, name: "Lighting", responseStatus: "accepted" }, ...(includeOpenRole ? [{ name:"Usher", staffingRoleId:"usher", canClaim:true }] : [])] },
     { ...event, id: "other", title: "Next gathering", eventDate: next.toISOString().slice(0, 10), positions: [{ ...audio, responseStatus: "accepted" }, audio] }]);
   if (url.includes("agenda-group-notes")) return Response.json({ ownerId: event.id, columns: [], columnOptions: [], notes: [], importedNotes: [] });
   return Response.json([]);
@@ -126,6 +127,13 @@ async function test() {
   await waitFor(() => document.querySelector(".schedule-calendar-event"));
   if (document.querySelector(".schedule-calendar .event-comparison-toggle, .calendar-roster-toggle, .month-roster-export, .month-roster-print")) throw Error("Manager roster shown to member");
   if (exportButton()) throw Error("Unexpected personal export");
+  const quick = document.querySelectorAll(".event-toolbar-main .event-duty-quick-filters button");
+  [...quick].find(b=>b.textContent==="Open roles for me").click();
+  await waitFor(()=>document.querySelector(".schedule-calendar-event")?.textContent.includes("Usher"));
+  if(document.querySelectorAll(".schedule-calendar-event").length!==1 || exportButton()) throw Error("Wrong member claim scope");
+  includeOpenRole = false;
+  quick[0].click();
+  await waitFor(()=>document.querySelectorAll(".schedule-calendar-event").length>1);
   const search = document.querySelector('input[aria-label="Search services and events"]');
   function findServices(query) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(search, query);
