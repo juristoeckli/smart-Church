@@ -63,24 +63,32 @@ function inWorkloadRange(event: ServiceEvent, from: string, to: string) {
 /** Group local calendar dates into Monday–Sunday weeks without daylight-saving offsets.
  * Prefer the most recent stretch on a tie. */
 export function consecutiveDutyWeeks(dates: readonly string[]) {
-  const weeks = new Map<number, Set<string>>();
+  return consecutiveDutyPeriods(dates, day => Math.floor((day + 3) / 7));
+}
+
+export function consecutiveDutyDays(dates: readonly string[]) {
+  return consecutiveDutyPeriods(dates, day => day);
+}
+
+function consecutiveDutyPeriods(dates: readonly string[], period: (day: number) => number) {
+  const periods = new Map<number, Set<string>>();
   for (const date of dates) {
     const day = Date.parse(date + "T00:00:00Z") / 86400000;
     if (!Number.isFinite(day)) continue;
-    const week = Math.floor((day + 3) / 7);
-    const days = weeks.get(week) ?? new Set<string>();
+    const key = period(day);
+    const days = periods.get(key) ?? new Set<string>();
     days.add(date);
-    weeks.set(week, days);
+    periods.set(key, days);
   }
-  const ordered = [...weeks.keys()].sort((a, b) => a - b);
+  const ordered = [...periods.keys()].sort((a, b) => a - b);
   let count = 0;
   let longest = 0;
   let end = 0;
-  for (const [index, week] of ordered.entries()) {
-    count = ordered[index - 1] === week - 1 ? count + 1 : 1;
+  for (const [index, key] of ordered.entries()) {
+    count = ordered[index - 1] === key - 1 ? count + 1 : 1;
     if (count >= longest) { longest = count; end = index + 1; }
   }
-  return { count: longest, dates: new Set(ordered.slice(end - longest, end).flatMap(week => [...weeks.get(week)!])) };
+  return { count: longest, dates: new Set(ordered.slice(end - longest, end).flatMap(key => [...periods.get(key)!])) };
 }
 
 /** Use the local times printed on the rota. A missing end is not a one-minute shift. */
@@ -229,7 +237,8 @@ export function buildWorkload(
     return [{
       ...person, rows,
       time, confirmedMinutes: committed.minutes, confirmedByWeek, additionalEvents: additionalDutyEvents(time, committed),
-      stretch: consecutiveDutyWeeks(active.map(row => row.event.eventDate)),
+      stretch: consecutiveDutyWeeks([...daily.keys()]),
+      consecutiveDays: consecutiveDutyDays([...daily.keys()]),
       dutyDates: daily.size,
       peak,
       peakDates: new Set([...daily].filter(([, ids]) => ids.size === peak).map(([date]) => date)),

@@ -33,6 +33,20 @@ async function hours(field, value) {
   await tick();
 }
 const listed = name => document.querySelector('button[aria-label*="' + name + ' Example · Busiest day"]');
+const consecutive = label("Minimum consecutive duty days").querySelector("input");
+async function filterDays(value) {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(consecutive, value);
+  consecutive.dispatchEvent(new Event("input", { bubbles: true }));
+  await tick();
+}
+await filterDays("3");
+if (!listed("Lee") || listed("Pat")) throw Error("Consecutive day threshold");
+document.querySelector('button[aria-label="Lee Example · Consecutive duty days · 3"]').click();
+await tick();
+const run = [...document.querySelectorAll("tbody li button")];
+if (run.length !== 6 || run.some(el => el.textContent === "Event 5") || !run.some(el => el.textContent === "Event 4"))
+  throw Error("Consecutive days excluded a role or included a decline");
+await filterDays("");
 await hours("Maximum", "1.5");
 if (listed("Lee") || !listed("Pat")) throw Error("Maximum hours");
 await hours("Minimum", "3");
@@ -77,7 +91,7 @@ window.open = () => ({ document: { open() {}, write(html) { report = html; }, cl
 const click = text => [...document.querySelectorAll("button")].find(el => el.textContent === text).click();
 click("Export workload");
 const csv = await blob.text();
-if (!csv.includes("Busiest day") || !csv.includes("Lee Example") || csv.includes("Pat Example")) throw Error("Incorrect export");
+if (!csv.includes("Consecutive duty days") || !csv.includes("Busiest day") || !csv.includes("Lee Example") || csv.includes("Pat Example")) throw Error("Incorrect export");
 click("Export weekly workload");
 const weekly = await blob.text();
 if (!weekly.includes("2026-12-28") || !weekly.includes("2027-01-03") || !weekly.includes("3:00") || weekly.includes("Pat Example")) throw Error("Weekly CSV");
@@ -87,7 +101,7 @@ if (weeklyPrint.querySelectorAll("tbody tr").length !== 1 || weeklyPrint.querySe
 click("Print workload");
 const print = new DOMParser().parseFromString(report, "text/html");
 if (print.querySelectorAll("thead th")[3].textContent !== "Busiest day" ||
-  print.querySelector("tbody tr").cells[3].textContent !== "2") throw Error("Incorrect print columns");
+  print.querySelector("tbody tr").cells[16].textContent !== "3" || print.querySelector("tbody tr").cells[3].textContent !== "2") throw Error("Incorrect print columns");
 click("Reset filters");
 await tick();
 if (minimum.value || !document.querySelector('button[aria-label="Pat Example · Busiest day · 1"]')) throw Error("Threshold not reset");
@@ -98,6 +112,8 @@ const checkOrder = async (column, direction, first) => {
   if (header(column).getAttribute("aria-sort") !== direction || document.querySelector("tbody th").textContent !== first)
     throw Error("Incorrect sort " + column + " " + direction);
 };
+await checkOrder(16, "descending", "Lee Example");
+await checkOrder(16, "ascending", "Pat Example");
 await checkOrder(3, "descending", "Lee Example");
 await checkOrder(3, "ascending", "Pat Example");
 click("Export workload");

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { scheduledDutyTime, consecutiveDutyWeeks, buildWorkload, previousVolunteers, workloadEvents, workloadEventCount, workloadShare } from "../src/event-workload.ts";
+import { scheduledDutyTime, consecutiveDutyDays, consecutiveDutyWeeks, buildWorkload, previousVolunteers, workloadEvents, workloadEventCount, workloadShare } from "../src/event-workload.ts";
 
 const shift = (id, startTime, endTime, eventDate = "2026-03-29") => ({ id, eventDate, startTime, endTime });
 const time = scheduledDutyTime([
@@ -17,6 +17,10 @@ assert.deepEqual(time.weeks.map(w => [w.monday, w.sunday, w.minutes, [...w.event
 assert.equal(scheduledDutyTime([shift("midnight", "23:00", "00:00")]).weeks.length, 1);
 assert.deepEqual([...time.unknown], ["open", "zero", "day"]);
 assert.equal(time.known.size, 4);
+const dayRun = consecutiveDutyDays(["2027-01-01","2026-03-29","2026-12-31","2026-03-30","2026-12-31"]);
+assert.equal(dayRun.count, 2);
+assert.deepEqual([...dayRun.dates], ["2026-12-31", "2027-01-01"]);
+assert.equal(consecutiveDutyDays([]).count, 0);
 const stretch = consecutiveDutyWeeks(["2026-01-12", "2025-12-28", "2026-01-19", "2026-01-18", "2025-12-29", "2026-01-12"]);
 assert.equal(stretch.count, 2);
 assert.deepEqual([...stretch.dates].sort(), ["2026-01-12", "2026-01-18", "2026-01-19"]);
