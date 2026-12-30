@@ -68,6 +68,8 @@ Use an event manager account with access to the ChurchTools integration. This ch
 
 ## Compare staffing before refreshing
 
+In the mixed-roster review, **Exact team** and the role search must match the same catalog entry. Results show the whole event for review. Older summaries without a team label appear under **No team** until the next sync.
+
 Under **Events with unresolved assignees**, use **Exact team** with a role or select **No team** for uncategorized assignments. Selecting a frequent role applies its exact role and team across all result pages.
 
 In ChurchTools sync settings, expand **Roles added to mixed rosters** after a sync. **Filter added roles** counts positions across services by team and role. For example, **Production · Video × 2** means two Video positions were added to the Production team for that service. A Video position on another team appears separately. Select the service to review its roster.

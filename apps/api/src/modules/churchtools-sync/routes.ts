@@ -1862,7 +1862,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const appendedEvents: { id: string; title: string; date: string; time: string; roles: string[]; roleDetails: { name: string; category: string }[] }[] = [];
         let staffing;
         let mixedEventsForReview = 0;
-        const reviewEvents: { id: string; title: string; date: string; time: string; unmatched: number; roles?: { name: string; count: number }[] }[] = [];
+        const reviewEvents: { id: string; title: string; date: string; time: string; unmatched: number; roles?: { name: string; category?: string; count: number }[] }[] = [];
         let groupVisibilityChanged = false;
         let bookingCount = 0;
         const db = await pool.connect();
@@ -2131,14 +2131,20 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                   mixedEventsForReview++;
                   // Only catalog labels are safe here. Legacy position names can contain personal data.
                   const applied = new Set(next);
-                  const counts = new Map<string, number>();
+                  const counts = new Map<string, { name: string; category?: string; count: number }>();
                   syncedPositions.forEach((slot, index) => {
                     if (applied.has(slot)) return;
                     const serviceId = event.positions[index].sourceServiceId;
-                    const name = serviceId && serviceCatalog.roles.get(serviceId)?.name?.trim().slice(0, 160);
-                    if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+                    const catalogRole = serviceId ? serviceCatalog.roles.get(serviceId) : undefined;
+                    const name = catalogRole?.name?.trim().slice(0, 160);
+                    const category = catalogRole?.category?.trim().slice(0, 80);
+                    if (!name) return;
+                    const key = JSON.stringify([category, name]);
+                    const group = counts.get(key) ?? { name, ...(category ? { category } : {}), count: 0 };
+                    group.count++;
+                    counts.set(key, group);
                   });
-                  const roles = [...counts].map(([name, count]) => ({ name, count }));
+                  const roles = [...counts.values()];
                   reviewEvents.push({
                     ...(roles.length ? { roles } : {}),
                     id: migrated.id, title: migrated.title, date: migrated.date, time: migrated.time, unmatched: mixed.unmatched,
@@ -4401,10 +4407,11 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           WHERE e.cancelled_at IS NULL
             AND ($5::text = '' OR strpos(lower(e.title), lower($5)) > 0)
             AND ($6::text IS NULL OR e.event_date::text = $6)
-            AND ($7::text = '' OR EXISTS (
+            AND (($7::text = '' AND $9::text IS NULL) OR EXISTS (
               SELECT 1 FROM jsonb_array_elements(item.roles) AS role
-              WHERE CASE WHEN $8::boolean THEN lower(role->>'name')=lower($7)
-                ELSE strpos(lower(role->>'name'),lower($7))>0 END
+              WHERE ($9::text IS NULL OR lower(trim(coalesce(role->>'category','')))=lower($9))
+                AND ($7::text='' OR CASE WHEN $8::boolean THEN lower(role->>'name')=lower($7)
+                  ELSE strpos(lower(role->>'name'),lower($7))>0 END)
             ))
         ), selected AS (
           SELECT * FROM visible ORDER BY date,time,id LIMIT 50 OFFSET $4
@@ -4413,7 +4420,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           COALESCE(jsonb_agg(selected ORDER BY date,time,id),'[]'::jsonb) AS events FROM selected`,
           [dept, JSON.stringify(staffing.reviewEvents), row.instance_url, ((request.query.reviewPage ?? 1) - 1) * 50,
             request.query.reviewTitle?.trim() ?? "", request.query.reviewDate ?? null,
-            request.query.reviewRole?.trim() ?? "", request.query.reviewExactRole === true]);
+            request.query.reviewRole?.trim() ?? "", request.query.reviewExactRole === true, request.query.reviewTeam?.trim() ?? null]);
         staffing.reviewEvents = page.events;
         staffing.reviewTotal = page.total;
       }

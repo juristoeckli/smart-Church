@@ -125,7 +125,7 @@ try {
     const responses = {
       "/api/persons": [], "/api/groups": [], "/api/resources": [],
       "/api/events/101": events[0], "/api/events/102": events[1],
-      "/api/services": [{ id: 1, name: "Pastor" }, { id: 2, name: "Audio" }],
+      "/api/services": [{ id: 1, name: "Pastor" }, { id: 2, name: "Audio", serviceGroupName: "Production" }],
       "/api/servicegroups": [{ id: 27, name: "Production" }],
     };
     assert.ok(responses[pathname], url);
@@ -181,7 +181,7 @@ try {
   assert.deepEqual(mixed[0], local);
   assert.equal(mixed[1].sourceAssigneeName, "Test Pastor");
   const saved = (await query("SELECT last_staffing_summary FROM churchtools_sync_settings")).rows[0].last_staffing_summary;
-  const audioRoles = [{name:"Audio",count:1}];
+  const audioRoles = [{name:"Audio",category:"Production",count:1}];
   assert.deepEqual(staffing.reviewEvents[0].roles,audioRoles);
   assert.deepEqual(saved.reviewEvents, [{ id: second, unmatched: 1, roles:audioRoles }]);
   assert.doesNotMatch(JSON.stringify(saved.reviewEvents),/Test Tech|Pastor|Local guest/);
@@ -192,7 +192,15 @@ try {
   assert.equal((await filterMixed("audio&reviewExactRole=true")).reviewTotal,1);
   assert.equal((await filterMixed("Pastor")).reviewTotal,0);
   assert.equal((await filterMixed("%25")).reviewTotal,0);
-  console.log("PASS mixed roster review by verified service, exact role, partial and literal searches");
+  assert.equal((await filterMixed("&reviewTeam=production")).reviewTotal,1);
+  assert.equal((await filterMixed("Audio&reviewTeam=Prod")).reviewTotal,0);
+  const extraRoles = [...audioRoles,{name:"Video",category:"Kids",count:1}];
+  await query("UPDATE churchtools_sync_settings SET last_staffing_summary=$1::jsonb",
+    [JSON.stringify({...saved,reviewEvents:[{id:second,unmatched:2,roles:extraRoles}]})]);
+  assert.equal((await filterMixed("Audio&reviewTeam=Kids")).reviewTotal,0);
+  assert.equal((await filterMixed("Video&reviewTeam=Kids")).reviewTotal,1);
+  await query("UPDATE churchtools_sync_settings SET last_staffing_summary=$1::jsonb",[JSON.stringify(saved)]);
+  console.log("PASS mixed roster review by verified service, exact team and role, partial and literal searches");
   await query("UPDATE service_events SET title='Current title' WHERE id=$1", [second]);
   const settings = async () => {
     const result = await app.inject({ method: "GET", url: "/api/modules/sync/churchtools", headers: { admin: "yes" } });

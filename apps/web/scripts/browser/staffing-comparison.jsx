@@ -499,6 +499,23 @@ async function check() {
   await tick();
   if (requested.get("reviewTeam") !== "" || !document.querySelector("input[maxlength='80']").disabled)
     throw Error("Uncategorized shortcut included other teams");
+  root.render(<StaffingReviewEvents key="mixed" departmentId="site" initial={{reviewEvents:[
+    {id:"m",date:"2026-11-29",time:"10:00",title:"Mixed",unmatched:1,roles:[{name:"Audio",category:"Kids",count:1}]}
+  ]}} reload={async () => {}} />);
+  await tick();
+  document.querySelector("summary").click();
+  const setSearch = (limit, value) => {
+    const input = document.querySelector('input[maxlength="' + limit + '"]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,value);
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+  };
+  setSearch(80," Kids ");
+  setSearch(160,"Audio");
+  await tick();
+  document.querySelector("form button[type=submit]").click();
+  await tick();
+  if (requested.has("unresolved") || requested.get("reviewTeam") !== "Kids" || requested.get("reviewRole") !== "Audio")
+    throw Error("Mixed roster team search");
   document.body.textContent = "PASS staffing comparison";
 }
 check().catch(error => { document.body.textContent = String(error); });

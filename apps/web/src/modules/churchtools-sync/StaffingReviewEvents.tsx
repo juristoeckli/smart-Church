@@ -101,18 +101,16 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
       const params = new URLSearchParams();
       if (title.trim()) params.set("reviewTitle", title.trim());
       if (role.trim()) params.set("reviewRole", role.trim());
-      if (unresolved && (team === null || team.trim())) params.set("reviewTeam", team?.trim() ?? "");
+      if (team === null || team.trim()) params.set("reviewTeam", team?.trim() ?? "");
       if (exact && role.trim()) params.set("reviewExactRole", "true");
       if (date) params.set("reviewDate", date);
       void move(1, params.size ? "&" + params.toString() : "");
     }}>
       <label>{t.title}<input type="search" maxLength={200} value={title} onChange={event => setTitle(event.target.value)} /></label>
       <label>{roleLabels[getActiveLanguage()]}<input type="search" maxLength={160} value={role} onChange={event => setRole(event.target.value)} /></label>
-      {unresolved && <>
-        <label>{teamLabel}<input type="search" maxLength={80} value={team ?? ""} disabled={team === null}
-          onChange={event => setTeam(event.target.value)} /></label>
-        <label><input type="checkbox" checked={team === null} onChange={event => setTeam(event.target.checked ? null : "")} />{noTeam}</label>
-      </>}
+      <label>{teamLabel}<input type="search" maxLength={80} value={team ?? ""} disabled={team === null}
+        onChange={event => setTeam(event.target.value)} /></label>
+      <label><input type="checkbox" checked={team === null} onChange={event => setTeam(event.target.checked ? null : "")} />{noTeam}</label>
       <label><input type="checkbox" checked={exact} onChange={event => setExact(event.target.checked)} />{review.exact}</label>
       {!unresolved && <small>{{ en: "Role search covers verified service names from the last sync.", de: "Die Suche berücksichtigt bestätigte Dienstnamen der letzten Synchronisierung.", fr: "La recherche porte sur les noms de services vérifiés lors de la dernière synchronisation.", it: "La ricerca include i nomi dei servizi verificati durante l’ultima sincronizzazione." }[getActiveLanguage()]}</small>}
       <label>{t.date}<input type="date" value={date} onChange={event => setDate(event.target.value)} /></label>
