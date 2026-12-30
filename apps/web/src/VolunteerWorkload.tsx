@@ -377,7 +377,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
     fr: ["Charge hebdomadaire", "Exporter la charge hebdomadaire", "Imprimer la charge hebdomadaire", "Lundi", "Dimanche", "Événements avec horaire"],
     it: ["Carico settimanale", "Esporta carico settimanale", "Stampa carico settimanale", "Lunedì", "Domenica", "Eventi con orario"],
   }[getActiveLanguage()];
-  const weeklyColumns = [t.columns[0], mondayLabel, sundayLabel, hoursLabel, timedLabel, unknownLabel, linkTitle, confirmedHours, extraHours];
+  const weeklyColumns = [t.columns[0], mondayLabel, sundayLabel, hoursLabel, timedLabel, unknownLabel, linkTitle, confirmedHours, extraHours, overlapHours];
   const hasWeeks = ranked.some(person => person.time.known.size || person.time.unknown.size);
   function weeklyRows(print: boolean) {
     const date = (value: string) => print ? formatUserDate(value) : value;
@@ -385,7 +385,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
       person.name, date(week.monday), date(week.sunday), hours(week.minutes),
       String(week.events.size), String(week.untimed.size), links[person.link],
       hours(person.confirmedByWeek.get(week.monday) ?? 0),
-      hours(week.minutes - (person.confirmedByWeek.get(week.monday) ?? 0)),
+      hours(week.minutes - (person.confirmedByWeek.get(week.monday) ?? 0)), hours(week.overlapMinutes),
     ]));
   }
   function exportWorkload() {
@@ -614,7 +614,8 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
               <details key={week.monday} className="workload-week" open={weeks.length === 1}>
                 <summary>{formatUserDate(week.monday)} – {formatUserDate(week.sunday)} · {hours(week.minutes)} · {eventLabel} ({week.events.size})
                   {" · "}{confirmedHours} {hours(person.confirmedByWeek.get(week.monday) ?? 0)}
-                  {" · "}{extraHours} {hours(week.minutes - (person.confirmedByWeek.get(week.monday) ?? 0))}</summary>
+                  {" · "}{extraHours} {hours(week.minutes - (person.confirmedByWeek.get(week.monday) ?? 0))}
+                  {" · "}{overlapHours} {hours(week.overlapMinutes)}</summary>
                 {dutyList(person, "hours", week.events)}
               </details>) : dutyList(person, expanded.metric)}
           </td></tr>}

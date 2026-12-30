@@ -11,6 +11,12 @@ const time = scheduledDutyTime([
 ]);
 assert.equal(time.minutes, 225);
 assert.equal(time.overlapMinutes, 35);
+assert.deepEqual(time.weeks.map(w => w.overlapMinutes), [5,30]);
+const sunday = scheduledDutyTime([
+  shift("early","22:00","01:00"), shift("late","23:15","02:00"), shift("third","23:45","00:15"),
+]);
+assert.deepEqual(sunday.weeks.map(w=>w.overlapMinutes), [45,60]);
+assert.equal(sunday.overlapMinutes,105);
 assert.deepEqual([...time.overlapEvents].sort(), ["nested", "next", "night"]);
 const triple = scheduledDutyTime([
   shift("a","08:00","10:00"), shift("b","08:30","09:30"), shift("c","09:00","11:00"),

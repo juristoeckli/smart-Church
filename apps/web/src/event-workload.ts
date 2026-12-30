@@ -97,11 +97,11 @@ export function scheduledDutyTime(events: readonly ServiceEvent[]) {
   const known = new Set<string>();
   const unknown = new Set<string>();
   const intervals: [number, number, string][] = [];
-  const weeks = new Map<number, { monday: string; sunday: string; minutes: number; events: Set<string>; untimed: Set<string> }>();
+  const weeks = new Map<number, { monday: string; sunday: string; minutes: number; overlapMinutes: number; events: Set<string>; untimed: Set<string> }>();
   const date = (day: number) => new Date(day * 86400000).toISOString().slice(0, 10);
   const mondayOf = (day: number) => Math.floor((day + 3) / 7) * 7 - 3;
   function weekFor(monday: number) {
-    const week = weeks.get(monday) ?? { monday: date(monday), sunday: date(monday + 6), minutes: 0, events: new Set<string>(), untimed: new Set<string>() };
+    const week = weeks.get(monday) ?? { monday: date(monday), sunday: date(monday + 6), minutes: 0, overlapMinutes: 0, events: new Set<string>(), untimed: new Set<string>() };
     weeks.set(monday, week);
     return week;
   }
@@ -132,9 +132,6 @@ export function scheduledDutyTime(events: readonly ServiceEvent[]) {
     // Starts are sorted. Intersect with the furthest previous end and count
     // the union of those intersections, even when three services coincide.
     if (start < through && longestId !== undefined) {
-      const stop = Math.min(end, through);
-      overlapMinutes += Math.max(0, stop - Math.max(start, overlapThrough));
-      overlapThrough = Math.max(overlapThrough, stop);
       overlapEvents.add(longestId);
       overlapEvents.add(id);
     }
@@ -146,6 +143,11 @@ export function scheduledDutyTime(events: readonly ServiceEvent[]) {
       const week = weekFor(monday);
       const added = Math.max(0, stop - Math.max(cursor, through));
       week.events.add(id);
+      const overlapEnd = Math.min(stop, through);
+      const shared = Math.max(0, overlapEnd - Math.max(cursor, overlapThrough));
+      week.overlapMinutes += shared;
+      overlapMinutes += shared;
+      overlapThrough = Math.max(overlapThrough, overlapEnd);
       week.minutes += added;
       minutes += added;
       cursor = stop;

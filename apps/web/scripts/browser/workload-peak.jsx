@@ -394,8 +394,8 @@ if (opened.event !== overlap[1] || opened.target.roleNumber !== 1 || opened.targ
   throw Error("Additional hours opened the wrong roster slot");
 click("Print weekly workload");
 const breakdown = [...new DOMParser().parseFromString(report, "text/html").querySelectorAll("tbody tr")]
-  .filter(row => row.cells[0].textContent.includes("Lee")).map(row => [row.cells[7].textContent,row.cells[8].textContent].join("/"));
-if (breakdown.join() !== "1:00/0:00,0:30/1:00") throw Error("Weekly confirmation hours " + breakdown);
+  .filter(row => row.cells[0].textContent.includes("Lee")).map(row => [row.cells[7].textContent,row.cells[8].textContent,row.cells[9].textContent].join("/"));
+if (breakdown.join() !== "1:00/0:00/0:30,0:30/1:00/0:30") throw Error("Weekly confirmation hours " + breakdown);
 click("Export workload");
 const hoursCsv = await blob.text();
 if (!hoursCsv.includes("Overlapping time (h:mm)") || !hoursCsv.split("\n").find(row=>row.includes("Lee Example"))?.trim().endsWith('"1:00"')) throw Error("Overlap CSV " + hoursCsv);
@@ -425,6 +425,7 @@ if (document.querySelectorAll(".workload-week").length !== 1 || !document.queryS
   throw Error("Missing weekly review duties");
 click("Export weekly workload");
 const crossingCsv = await blob.text();
+if (!crossingCsv.includes("Overlapping time (h:mm)") || !crossingCsv.trim().endsWith('"0:30"')) throw Error("Wrong weekly overlap " + crossingCsv);
 if (!crossingCsv.includes("2027-01-04") || crossingCsv.includes("2026-12-28")) throw Error("Weekly risk CSV");
 await chooseMode("exceeded");
 if (listed("Lee")) throw Error("Exact confirmed limit counted as exceeded");
