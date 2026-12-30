@@ -653,6 +653,22 @@ async function check() {
   await tick();
   if (!document.querySelector(".event-staff-email-recipients")?.textContent.includes("Pat"))
     throw Error("Explicit external roster email unavailable");
+  root.render(<ServiceStaffEmail key="unreported" event={mixed} events={[mixed]} contacts={contacts}
+    departmentId="site" csrfToken="" />);
+  await tick();
+  const assignedFilter = document.querySelector('option[value="assigned"]')?.parentElement;
+  if (!assignedFilter) throw Error("Missing assignment-only filter");
+  assignedFilter.value = "assigned";
+  assignedFilter.dispatchEvent(new Event("change",{bubbles:true}));
+  await tick();
+  const assignedText = document.querySelector(".event-staff-email-recipients")?.textContent;
+  if (!assignedText?.includes("Pat") || assignedText.includes("Lee") || !assignedText.includes("Assigned"))
+    throw Error("Wrong assignment-only recipients " + assignedText);
+  root.render(<ServiceStaffEmail key="pending-filter" event={mixed} events={[mixed]} contacts={contacts}
+    departmentId="site" csrfToken="" pendingOnly rosterMatches={()=>true} />);
+  await tick();
+  const pendingText = document.querySelector(".event-staff-email-recipients")?.textContent;
+  if (!pendingText?.includes("Lee") || pendingText.includes("Pat")) throw Error("Unreported duties treated as pending");
   const reminderRef = React.createRef();
   root.render(<ServiceStaffEmail key="agenda" reminderRef={reminderRef} event={events[1]} events={events}
     contacts={contacts} departmentId="site" csrfToken="" />);

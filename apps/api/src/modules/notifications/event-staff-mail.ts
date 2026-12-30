@@ -1,4 +1,4 @@
-import { identifiableAssignmentSql } from "../churchtools-sync/visible-staffing.js";
+import { dutyFeedStatusSql, identifiableAssignmentSql } from "../churchtools-sync/visible-staffing.js";
 import { concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel } from "../churchtools-sync/event-assignee.js";
 import type { PoolClient } from "pg";
 import type { UserLanguage } from "@smart-church/contracts";
@@ -28,7 +28,7 @@ const eligiblePositions = `
     AND person.department_id=event.department_id AND person.archived_at IS NULL
   LEFT JOIN event_position_responses response ON response.event_id=event.id
     AND response.position_index=position.ordinal-1 AND response.contact_id=person.id
- WHERE COALESCE(response.status,position.item->>'sourceResponseStatus','pending')<>'declined'
+ WHERE ${dutyFeedStatusSql("position.item")}<>'declined'
    AND ${identifiableAssignmentSql("position.item", "$3", "$4")}`;
 
 const eligibleStaffSql = `SELECT DISTINCT person.id ${eligiblePositions}`;
@@ -61,10 +61,10 @@ export async function loadEventStaffMail(
       (SELECT COALESCE(jsonb_agg(jsonb_build_object(
         'contactId',person.id,'name',position.item->>'name','index',position.ordinal-1,
         'category',position.item->>'category','roleId',position.item->>'staffingRoleId',
-        'pending',COALESCE(response.status,position.item->>'sourceResponseStatus','pending')='pending',
+        'pending',${dutyFeedStatusSql("position.item")}='pending',
         'canRespond',event.source_system IS NULL AND COALESCE(position.item->>'churchToolsManaged','false')='false'
-          AND COALESCE(response.status,position.item->>'sourceResponseStatus','pending')='pending',
-        'accepted',COALESCE(response.status,position.item->>'sourceResponseStatus','pending')='accepted'
+          AND ${dutyFeedStatusSql("position.item")}='pending',
+        'accepted',${dutyFeedStatusSql("position.item")}='accepted'
       ) ORDER BY position.ordinal),'[]'::jsonb) ${eligiblePositions}) AS duties
       FROM service_events event
      WHERE event.department_id=$1 AND event.id=ANY($2::uuid[]) AND event.cancelled_at IS NULL
@@ -203,6 +203,7 @@ function includedDuty(duty: StaffDuty, eventId: string, contactId: string, selec
 
 export function staffDutyText(events: ReadonlyMap<string, EventStaffMail>, eventIds: readonly string[], contactId: string, language: UserLanguage,
   selection?: readonly PendingDuty[]) {
+  const assigned = { en: "Assigned", de: "Eingeteilt", fr: "Affecté", it: "Assegnato" }[language];
   const [heading, accepted, pending] = {
     en: ["Your duties", "Confirmed", "Awaiting response"],
     de: ["Deine Dienste", "Bestätigt", "Antwort ausstehend"],
@@ -221,7 +222,7 @@ export function staffDutyText(events: ReadonlyMap<string, EventStaffMail>, event
       const repeated = event.duties.some(other => other.index !== duty.index && other.contactId === duty.contactId
         && songListText(other.name, 120).normalize("NFC").toLowerCase() === name.normalize("NFC").toLowerCase());
       const label = repeated ? name + " · #" + (duty.index + 1) : name;
-      return ["• " + label + " · " + (duty.accepted ? accepted : pending)];
+      return ["• " + label + " · " + (duty.accepted ? accepted : duty.pending === false ? assigned : pending)];
     });
     if (lines.length) sections.push([labels.get(id) ?? staffEventLabel(event), ...lines].join("\n"));
   }

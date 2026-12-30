@@ -2360,11 +2360,11 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     if (!dates.length || dates.length > 10) return onNotice(translate("events.markedMailLimit"));
     const key = (position: ServicePosition, item: ServiceEvent, index: number) =>
       JSON.stringify([item.id, index, position.contactId, position.name, position.staffingRoleId, position.category?.trim(),
-        position.responseStatus ?? position.sourceResponseStatus ?? "pending"]);
+        dutyResponse(position) ?? "assigned"]);
     const selected = new Set(slots.map(({ event, index }) => key(event.positions![index], event, index)));
     setRosterMail({ department: departmentId, ids: dates.map(item => item.id), dutyScope: response,
       matches: (position, item, index) => selected.has(key(position, item, index))
-        && (response === "mixed" || (position.responseStatus ?? position.sourceResponseStatus ?? "pending") === response) });
+        && (response === "mixed" || (dutyResponse(position) ?? "assigned") === response) });
     setDetailsEvent(dates[0]);
   }
   function openListCue(event: ServiceEvent, index: number, trigger: HTMLButtonElement) {

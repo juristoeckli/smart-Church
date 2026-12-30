@@ -1,5 +1,6 @@
 import { registerModuleRoutes } from "../src/modules/church-calendar/routes.ts";
 import Fastify from "fastify";
+import { loadEventStaffMail, staffDutyText } from "../src/modules/notifications/event-staff-mail.ts";
 import { registerUpcomingDuties } from "../src/event-upcoming-duties.ts";
 import { registerPersonalDutyCalendar, personalDutyFeedPath } from "../src/personal-duty-calendar.ts";
 import { hashFeedToken } from "../src/calendar-feed-format.ts";
@@ -138,7 +139,7 @@ try {
   assert.deepEqual(await duties(viewer),[{name:"Video",status:"pending"},{name:"Band",status:"accepted"},{name:"Audio",status:"declined"}]);
   assert.deepEqual(await duties(randomUUID()),[]);
   await db.query(`
-    ALTER TABLE service_events ADD end_time time, ADD is_all_day boolean DEFAULT false, ADD room text;
+    ALTER TABLE service_events ADD end_time time, ADD is_all_day boolean DEFAULT false, ADD room text, ADD time_plan jsonb;
     ALTER TABLE contacts ADD first_name text DEFAULT 'Test', ADD last_name text DEFAULT 'Volunteer';
     CREATE TEMP TABLE app_users(id uuid,is_enabled boolean DEFAULT true,is_service_user boolean DEFAULT false,
       must_change_password boolean DEFAULT false,can_change_password boolean DEFAULT true,support_managed boolean DEFAULT false);
@@ -182,9 +183,16 @@ try {
     await db.query("UPDATE service_events SET source_system=null, positions=jsonb_set(positions,'{1,churchToolsManaged}','true') WHERE id=$1",[event]);
     assert.deepEqual(await importedHome(), importedRoles);
     assert.match(await readFeed(), /Video — Assigned/);
+    const mail = await loadEventStaffMail(db,dept,[event]);
+    assert.deepEqual(mail.get(event).duties.map(slot=>[slot.name,slot.pending,slot.accepted,slot.canRespond]),
+      [["Video",false,false,false],["Band",false,true,false]]);
+    assert.match(staffDutyText(mail,[event],me,"en"),/Video · Assigned/);
+    assert.doesNotMatch(staffDutyText(mail,[event],me,"en"),/Awaiting response|Hidden|Secret/);
     assert.deepEqual(await duties(viewer),calendarRoles);
     await db.query("UPDATE service_events SET positions=positions #- '{1,churchToolsManaged}' WHERE id=$1",[event]);
     await db.query("UPDATE service_events SET source_system=null WHERE id=$1",[event]);
+    const localMail = await loadEventStaffMail(db,dept,[event]);
+    assert.ok(localMail.get(event).duties[0].pending && localMail.get(event).duties[0].canRespond);
     feedContext.webOrigin = "https://church.example/?secret=not-allowed";
     assert.doesNotMatch(await readFeed(), /URL:|not-allowed/);
     assert.match(feed.body,/Video/);
@@ -374,7 +382,7 @@ try {
       CREATE TEMP TABLE service_plan_templates(id uuid,department_id uuid,positions jsonb,items jsonb,event_defaults jsonb,active boolean,calendar_id uuid,updated_at timestamptz DEFAULT now());
       ALTER TABLE church_calendar_appointment_exceptions ADD updated_by uuid, ADD updated_at timestamp, ADD UNIQUE(appointment_id,original_start);
       ALTER TABLE church_calendar_event_generations ADD id uuid, ADD template_id uuid, ADD actor_user_id uuid;
-      ALTER TABLE service_events ADD kind text, ADD description text, ADD asset_ids uuid[], ADD time_plan jsonb,
+      ALTER TABLE service_events ADD kind text, ADD description text, ADD asset_ids uuid[],
         ADD recurrence_id uuid, ADD registration_enabled boolean, ADD registration_capacity integer, ADD registration_token text,
         ADD fact_definition_ids uuid[], ADD built_in_fact_keys text[], ADD responsible_contact_id uuid,
         ADD additional_responsible_contact_ids uuid[], ADD delegate_staffing boolean, ADD description_markdown text`);

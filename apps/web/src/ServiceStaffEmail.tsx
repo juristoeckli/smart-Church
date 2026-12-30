@@ -4,7 +4,7 @@ import { type Ref, useImperativeHandle, useEffect, useLayoutEffect, useMemo, use
 import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { getActiveLanguage, translate } from "./i18n";
 import { csvCell } from "./service-exports";
-import { eventSearchTerms } from "./staffing-directory";
+import { dutyResponse, eventSearchTerms } from "./staffing-directory";
 
 const reviewLabels = {
   en: ["Review selected recipients", "Remove", "Outside current filters"],
@@ -39,7 +39,7 @@ function staffAssignments(events: ServiceEvent[], matches?: (position: ServicePo
   return events.filter(event => !event.cancelledAt).flatMap(event => (event.positions ?? []).flatMap((role, index) =>
     (!matches || matches(role, event, index)) && role.contactId && (role.responseStatus ?? role.sourceResponseStatus) !== "declined" && ![role.assigneeName, role.guestAssigneeName, role.sourceAssigneeName, role.sourcePastorName]
       .some(name => name?.trim() === "Name hidden in ChurchTools" || name?.trim() === "Assigned in ChurchTools (name unavailable)")
-      ? [{ event, index, contactId: role.contactId, name: role.name, response: role.responseStatus ?? role.sourceResponseStatus ?? "pending", category: role.category?.trim() ?? "" }] : []));
+      ? [{ event, index, contactId: role.contactId, name: role.name, response: dutyResponse(role) ?? "assigned", category: role.category?.trim() ?? "" }] : []));
 }
 
 function canRemind(event: ServiceEvent, index: number) {
@@ -88,6 +88,8 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   const [dateChoices, setDateChoices] = useState(new Map<string, string[]>());
   const [selected, setSelected] = useState<string[]>([]);
   const labels = filterLabels[getActiveLanguage()];
+  const assignedLabel = { en: "Assigned", de: "Eingeteilt", fr: "Affecté", it: "Assegnato" }[getActiveLanguage()];
+  const responseLabel = (status: string) => status === "assigned" ? assignedLabel : labels[status === "accepted" ? 3 : 4];
   const [serviceFilter, setServiceFilter] = useState("");
   const [recipientQuery, setRecipientQuery] = useState("");
   const [linkFilter, setLinkFilter] = useState("");
@@ -136,7 +138,9 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     : confirmedOnly ? (role: ServicePosition, item: ServiceEvent, index: number) =>
       (role.responseStatus ?? role.sourceResponseStatus) === "accepted" && Boolean(rosterMatches?.(role, item, index))
     : rosterPending || limitToRoster ? rosterMatches : undefined;
-  const assignments = staffAssignments(selectedEvents, matchPosition).filter(slot => !reminder || canRemind(slot.event, slot.index));
+  const assignments = staffAssignments(selectedEvents, matchPosition).filter(slot =>
+    (!reminder || canRemind(slot.event, slot.index)) &&
+    (!rosterPending || slot.response === "pending") && (!mixed || slot.response !== "assigned"));
   const assigned = new Set(assignments.map(role => role.contactId));
   const recipients = contacts.filter(person => assigned.has(person.id) && !person.archivedAt);
   const recipientIds = new Set(recipients.map(person => person.id));
@@ -166,7 +170,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   for (const role of assignments) {
     const person = eligiblePeople.get(role.contactId);
     if (!person) continue;
-    const statusLabel = labels[role.response === "accepted" ? 3 : 4];
+    const statusLabel = responseLabel(role.response);
     const description = [eventLabel(role.event), role.category, role.name, statusLabel].filter(Boolean).join(" · ");
     const byEvent = duties.get(person.id) ?? new Map<string, string[]>();
     const list = byEvent.get(role.event.id) ?? [];
@@ -584,7 +588,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   function recipientRoles(id: string, eventId: string) {
     return scopedDuties
       ? pendingByDate.get(dateKey(id, eventId))?.filter(included).map(slot =>
-        [slot.category, slot.name, "#" + (slot.index + 1), labels[slot.response === "accepted" ? 3 : 4]].filter(Boolean).join(" · ")).join(", ") || "—"
+        [slot.category, slot.name, "#" + (slot.index + 1), responseLabel(slot.response)].filter(Boolean).join(" · ")).join(", ") || "—"
       : duties.get(id)?.get(eventId)?.join(", ") ?? "";
   }
   const reviewDates = coverage.filter(row => !currentCoverage || row.state === currentCoverage.value);
@@ -600,7 +604,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   const dutyRows = () => scopedDuties ? reviewDates.flatMap(({ item, ids, eligible }) => ids.flatMap(id =>
     (pendingByDate.get(dateKey(id, item.id)) ?? []).filter(included).map(slot => [
       eventLabel(item), recipientName(id), slot.category, String(slot.index + 1), slot.name,
-      labels[slot.response === "accepted" ? 3 : 4], !eligible ? pendingCheck : eligible.includes(id) ? eligibleLabel : unavailableLabel
+      responseLabel(slot.response), !eligible ? pendingCheck : eligible.includes(id) ? eligibleLabel : unavailableLabel
     ]))) : [];
   function exportReview(unreachableOnly = false) {
     const rows = [[byEvent, recipientColumn, rolesColumn, eligibilityColumn]];
@@ -908,6 +912,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
             <option value="">{labels[2]}</option>
             <option value="accepted">{labels[3]}</option>
             <option value="pending">{labels[4]}</option>
+            {assignments.some(slot => slot.response === "assigned") && <option value="assigned">{assignedLabel}</option>}
           </select></label>
           <button className="button button-secondary" type="button" disabled={!activeService && !recipientQuery && !responseFilter && !effectiveCategory && !effectiveRole}
             onClick={() => { setServiceFilter(""); setRecipientQuery(""); setRoleCategory(""); setRoleFilter(""); setResponseFilter(""); }}>{labels[6]}</button>
@@ -1076,7 +1081,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
                 </label>
                 {showSlots && slots.map(slot => {
                   const key = slotKey(slot.event, slot.index);
-                  const duty = [slot.category, slot.name, "#" + (slot.index + 1), mixed && labels[slot.response === "accepted" ? 3 : 4]].filter(Boolean).join(" · ");
+                  const duty = [slot.category, slot.name, "#" + (slot.index + 1), mixed && responseLabel(slot.response)].filter(Boolean).join(" · ");
                   return <label key={key}><input type="checkbox" disabled={!dates.includes(eventId)}
                     aria-label={[name, label, duty].join(" · ")} checked={included(slot)}
                     onChange={change => {
