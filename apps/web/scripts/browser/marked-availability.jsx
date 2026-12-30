@@ -251,12 +251,13 @@ async function check() {
       reasons: previews.length === 1 ? [] : [["absence", "qualification"], ["qualification"], []][Number(eventId)],
     })) });
   };
-  flushSync(() => root.render(<MultiEventStaffing qualifications={[
+  const refreshPlanner = items => flushSync(() => root.render(<MultiEventStaffing qualifications={[
     { id: "dated", active: true, name: "Sound", contactIds: ["lee"], expirations: { lee: dates[0].eventDate } },
     { id: "pending", active: true, name: "Safety", contactIds: ["lee"], requiresVerification: true },
-  ]} schedule={[...dates, otherDuty]} onOpenSlot={(event, index) => { openedConflict = [event.id, index]; }} markedEvents={dates} eventIds={[...dates.map(e => e.id), "missing"]}
+  ]} schedule={[...items, otherDuty]} onOpenSlot={(event, index) => { openedConflict = [event.id, index]; }} markedEvents={items} eventIds={[...dates.map(e => e.id), "missing"]}
     roles={[{ id: "audio", name: "Audio" }]} groups={[]} contacts={[{ id: "lee", firstName: "Lee", lastName: "Example" }, { id: "zoe", firstName: "Zoe", lastName: "Example" }, { id: "old", firstName: "Archived", archivedAt: "2026-01-01" }]}
     departmentId="site" csrfToken="test" t={key => key} onApplied={(_, keep) => { kept = keep; }} />));
+  refreshPlanner(dates);
   async function until(find) {
     for (let i = 0; i < 100; i++) { const result = find(); if (result) return result; await delay(10); }
     throw Error("Missing " + find + " " + document.body.textContent);
@@ -467,6 +468,16 @@ async function check() {
   if (appliedInput.expectedRevision !== "1" || appliedInput.eventIds.join() !== "1,2" ||
       checkedDates().join() !== "1,2" || !scope.checked || volunteer.value !== "")
     throw Error("Applying changed rotation or retained the previous volunteer");
+  refreshPlanner(dates.map(row => row.id==="1" ? {...row, positions:row.positions.map(slot=>({...slot,canEditAssignment:false}))} : row));
+  if (bulk.querySelector(".staffing-retry-skipped") || !bulk.querySelector(".staffing-revisit"))
+    throw Error("Retry ignored current roster access");
+  refreshPlanner(dates.map(row => ({...row,rosterRevision:"2"})));
+  const skippedButton = await until(()=>bulk.querySelector(".staffing-retry-skipped"));
+  if (!skippedButton.textContent.includes("(1)")) throw Error("Skipped assignment scope");
+  skippedButton.click();
+  await until(()=>checkedDates().join()==="1");
+  if (volunteer.value || bulk.querySelector("tbody") || previews.length!==8 || bulk.querySelector(".staffing-retry-skipped"))
+    throw Error("Skipped-date review reused an assignment");
   const revisit = await until(()=>bulk.querySelector(".staffing-revisit"));
   if (!revisit.textContent.includes("(1)")) throw Error("Unexpected number of excluded exceptions");
   revisit.click();

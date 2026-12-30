@@ -476,6 +476,7 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
   const [contactSearch, setContactSearch] = useState("");
   const [occupied, setOccupied] = useState<OccupiedMode>(coverageRoleId ? "cover" : "skip");
   const [confirm, setConfirm] = useState(false);
+  const [skippedIds, setSkippedIds] = useState<string[]>([]);
   const [keepSelection, setKeepSelection] = useState(true);
   const [manualSlots, setSlots] = useState<Record<string, number>>({});
   const slots = fixedSlots ?? manualSlots;
@@ -642,11 +643,25 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
     return !coverageRoleId && review?.key === key && (row.status === "ineligible" || row.status === "choose-slot" || row.status === "occupied" || row.pendingSwaps)
       ? { ...row, deferredRole: staffingRoleId } : row;
   }
+  function retryable(id: string) {
+    const event = currentEvents.get(id);
+    return event && loadedIds.includes(id) && event.positions?.some((_, index) =>
+      editableRole(event, index) === staffingRoleId.toLowerCase());
+  }
+  const skippedDates = skippedIds.filter(retryable);
   const deferredDates = excluded.filter(row => {
-    const event = currentEvents.get(row.eventId);
-    return row.deferredRole === staffingRoleId && event && !event.cancelledAt && !event.importedFrom &&
-      loadedIds.includes(event.id) && hasRole(event.id, staffingRoleId);
+    return row.deferredRole === staffingRoleId && retryable(row.eventId);
   });
+  function retryDates(ids: string[]) {
+    chooseDates(ids, batchSource, true);
+    setSelectedOnly(true);
+    setSlots({});
+    setContactId("");
+    setContactSearch("");
+    setConfirm(false);
+    setOccupied("skip");
+    setIssueFilter("");
+  }
   function excludeReviewed(rows: PreviewRow[]) {
     if (busy || review?.key !== key || rows.length >= included.length) return;
     setExcluded(current => [...current, ...rows.map(deferred)]);
@@ -763,10 +778,11 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
     setError("");
   }
 
-  function chooseDates(ids: readonly string[], source: string[] = []) {
+  function chooseDates(ids: readonly string[], source: string[] = [], preserveExceptions = false) {
     setBatchSource(source);
     const chosen = new Set(ids);
     setExcluded(dates.filter(item => !chosen.has(item.id)).map(item => ({
+      deferredRole: preserveExceptions ? excluded.find(row => row.eventId === item.id)?.deferredRole : undefined,
       eventId: item.id, title: item.title, eventDate: item.eventDate, startTime: item.startTime,
       endTime: item.endTime, allDay: item.isAllDay, location: item.location, status: "unavailable",
     })));
@@ -812,7 +828,13 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
       else if (kind === "apply" && "applied" in result) {
         setReview(undefined);
         setSlots({});
-        if (keepSelection && (selectedOnly || deferredDates.length > 0) && !coverageRoleId) {
+        const skipped = previewRows.filter(row => row.status !== "ready");
+        const retry = keepSelection && !coverageRoleId && skipped.length === result.skipped &&
+          previewRows.length === result.applied + result.skipped
+          ? skipped.filter(row => row.status === "ineligible" || row.status === "choose-slot" || row.status === "occupied")
+            .map(row => row.eventId) : [];
+        setSkippedIds(retry);
+        if (keepSelection && (selectedOnly || deferredDates.length > 0 || retry.length) && !coverageRoleId) {
           // Keep the reviewed dates for another role, without reusing the previous volunteer.
           setContactId("");
           setContactSearch("");
@@ -851,7 +873,7 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
         {included.length > maxEvents && <p role="status">{translate("events.multiStaffLimit").replace("{count}", String(maxEvents))}</p>}
         <fieldset disabled={Boolean(busy)} className="event-multi-staffing-fields">
           <label>{translate("events.multiStaffRole")}<select required disabled={Boolean(coverageRoleId)} value={staffingRoleId} onChange={event => {
-            setStaffingRoleId(event.currentTarget.value); setContactId(""); setSlots({}); clearReview();
+            setStaffingRoleId(event.currentTarget.value); setSkippedIds([]); setContactId(""); setSlots({}); clearReview();
           }}>
             <option value="">{translate("events.multiStaffChooseRole")}</option>
             {roleOptions.map(role => <option value={role.id} key={role.id}>{role.name}{role.category ? " · " + role.category : ""} ({dates.filter(item => hasRole(item.id, role.id)).length}/{dates.length})</option>)}
@@ -957,17 +979,16 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
         <button className="button button-secondary" type="submit" disabled={!canReview || Boolean(busy)}>{translate("events.multiStaffPreview")}</button>
       </form>
       {error && <p role="alert" className="user-access-feedback user-access-feedback-error">{error}</p>}
-      {deferredDates.length > 0 && <button type="button" className="button button-secondary staffing-revisit"
+      {skippedDates.length > 0 && <button type="button" className="button button-secondary staffing-retry-skipped"
         disabled={Boolean(busy)} onClick={() => {
-          chooseDates(deferredDates.map(row => row.eventId), batchSource);
-          setSelectedOnly(true);
-          setSlots({});
-          setContactId("");
-          setContactSearch("");
-          setConfirm(false);
-          setOccupied("skip");
-          setIssueFilter("");
+          retryDates(skippedDates);
+          setSkippedIds([]);
         }}>
+        {{en:"Review dates skipped during assignment", de:"Bei der Einteilung übersprungene Termine prüfen",
+          fr:"Vérifier les dates ignorées lors de l’affectation", it:"Verifica le date saltate durante l’assegnazione"}[getActiveLanguage()]} ({skippedDates.length})
+      </button>}
+      {deferredDates.length > 0 && <button type="button" className="button button-secondary staffing-revisit"
+        disabled={Boolean(busy)} onClick={() => retryDates(deferredDates.map(row => row.eventId))}>
         {{en:"Choose another volunteer for excluded exceptions", de:"Andere Person für ausgeschlossene Ausnahmen wählen",
           fr:"Choisir un autre bénévole pour les exceptions exclues", it:"Scegli un altro volontario per le eccezioni escluse"}[getActiveLanguage()]} ({deferredDates.length})
       </button>}
