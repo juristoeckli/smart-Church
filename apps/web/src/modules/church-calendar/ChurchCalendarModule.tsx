@@ -306,8 +306,18 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
     return () => controller.abort();
   }, [eventId, headers, open, retry]);
   const [teamSearch, setTeamSearch] = useState("");
+  const [teamCategory, setTeamCategory] = useState("");
+  const [categoryLabel, allCategories, uncategorized] = {
+    en: ["Role category", "All categories", "No category"],
+    de: ["Dienstkategorie", "Alle Kategorien", "Ohne Kategorie"],
+    fr: ["Catégorie de service", "Toutes les catégories", "Sans catégorie"],
+    it: ["Categoria di servizio", "Tutte le categorie", "Senza categoria"]
+  }[getActiveLanguage()];
+  const categoryKey = (position: ServicePosition) => "category:" + (position.category?.trim() || "");
+  const categories = new Map((positions ?? []).map(row => [categoryKey(row), row.category?.trim() || uncategorized]));
   const terms = eventSearchTerms(teamSearch);
   const matching = (positions ?? []).filter(row => {
+    if (teamCategory && categoryKey(row) !== teamCategory) return false;
     if (!terms.length) return true;
     const label = staffingLabel(row);
     const response = row.responseStatus ?? row.sourceResponseStatus;
@@ -333,7 +343,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
     if (!event.currentTarget.open) setPositions(undefined);
   }}>
     <summary className="church-calendar-signup-link">{labels.team}</summary>
-    {open && positions && speakers && (!positions.length || (!terms.length && teamFilter === "all")) &&
+    {open && positions && speakers && (!positions.length || (!teamCategory && !terms.length && teamFilter === "all")) &&
       (speakers.pastors.length > 0 || speakers.preachers.length > 0) &&
       <div className="calendar-event-speakers">
         {speakers.pastors.length > 0 && <div>{pastorLabel} · <strong data-no-translate>{speakers.pastors.join(", ")}</strong></div>}
@@ -362,6 +372,12 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
                 setTeamSearch("");
               }
             }} />
+          {(categories.size > 1 || teamCategory) && <select className="calendar-team-category" aria-label={categoryLabel}
+            value={teamCategory} onChange={event => setTeamCategory(event.target.value)}>
+            <option value="">{allCategories}</option>
+            {teamCategory && !categories.has(teamCategory) && <option value={teamCategory} disabled>{labels.teamNoResults}</option>}
+            {[...categories].map(([key, name]) => <option key={key} value={key} data-no-translate>{name}</option>)}
+          </select>}
           <select className="calendar-team-status" aria-label={labels.assignments}
             value={teamFilter} onChange={event => setTeamFilter(event.target.value as typeof teamFilter)}>
             <option value="all">{labels.show} ({matching.length})</option>
@@ -391,7 +407,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
         return <div key={JSON.stringify([position.slot,position.name,position.contactId,position.responseStatus])}>
           {onOpenEventRole ? <button type="button" className="church-calendar-event-link"
             aria-label={labels.openEvent + " · " + position.name + " #" + (position.slot + 1)}
-            onClick={() => onOpenEventRole(eventId, { roleNumber: position.slot + 1, role: position.name,
+            onClick={() => onOpenEventRole(eventId, { roleNumber: position.slot + 1, role: position.name, category: position.category?.trim() ?? "",
               contactId: position.contactId, staffingRoleId: position.staffingRoleId ?? null, assignmentLabel: label ?? null })}>
             <bdi data-no-translate>{[position.category,position.name].filter(Boolean).join(" · ")} #{position.slot + 1}</bdi>
           </button> : <strong>{[position.category,position.name].filter(Boolean).join(" · ")}</strong>}

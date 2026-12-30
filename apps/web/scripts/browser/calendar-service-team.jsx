@@ -73,7 +73,7 @@ async function test() {
       { name: "Predigt", contactId: "pastor", sourcePastorName: "Alex Example", sourceResponseStatus: "accepted" },
       { name: "Band", staffingRoleDescription: "Bring cables\nSoundcheck at 09:00", contactId: "archived", sourceAssigneeName: "Sam Example", sourceResponseStatus: calls.length === 1 ? "pending" : "accepted" },
       { name: "Audio", contactId: "hidden", sourceResponseStatus: "accepted", sourceAssigneeName: "Name hidden in ChurchTools", assigneeName: "Private person" },
-      { name: "Video", category: "Média", staffingRoleId: "camera" },
+      { name: "Video", category: "Stage", staffingRoleId: "camera" },
       { name: "Video", category: "Média", staffingRoleId: "camera" },
       { name: "Moderation", sourceAssigneeName: "Jo Example", responseStatus: "declined", sourceResponseStatus: "accepted" },
     ] }]);
@@ -134,6 +134,13 @@ async function test() {
     throw Error("Incorrect outstanding positions");
   [...document.querySelectorAll("button")].find(b => b.textContent === "Refresh team").click();
   await waitFor(() => !team().includes("Band"));
+  const categoryPicker = document.querySelector(".calendar-team-category");
+  categoryPicker.value = "category:Média";
+  categoryPicker.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>document.querySelectorAll(".church-calendar-event-link").length===1);
+  if (!document.querySelector(".church-calendar-event-link").textContent.includes("Média · Video #5") ||
+      !statusPicker.querySelector("option[value=unfilled]").textContent.includes("(1)") ||
+      team().includes("Moderation")) throw Error("Calendar category filter ignored");
   find("media #5");
   await waitFor(() => document.querySelectorAll(".church-calendar-event-link").length === 1);
   if (calls.length !== 2 || team().includes("Moderation")) throw Error("Filter scope or unexpected fetch");
@@ -142,7 +149,7 @@ async function test() {
   cues[1].click();
   if (cueNavigation.id !== "linked" || cueNavigation.cueTarget.agendaItemId !== "camera-change") throw Error("Wrong agenda target");
   document.querySelector('button[aria-label$="Video #5"]').click();
-  if (navigation.id !== "linked" || navigation.roleTarget.roleNumber !== 5 || navigation.roleTarget.staffingRoleId !== "camera")
+  if (navigation.id !== "linked" || navigation.roleTarget.roleNumber !== 5 || navigation.roleTarget.category !== "Média" || navigation.roleTarget.staffingRoleId !== "camera")
     throw Error("Wrong calendar target");
   find("Video");
   await waitFor(() => !document.querySelector(".calendar-event-speakers"));
@@ -156,6 +163,8 @@ async function test() {
     linkedEventNavigation={{ id: navigation.id, roleTarget: target, requestId }} />);
   showRoster(1, navigation.roleTarget);
   await waitFor(() => document.activeElement.id === "event-role-row-4");
+  showRoster(102, { ...navigation.roleTarget, category: "Another team" });
+  await waitFor(() => document.activeElement.id === "event-detail-roles");
   showRoster(2, { ...navigation.roleTarget, assignmentLabel: "Previous volunteer" });
   await waitFor(() => document.activeElement.id === "event-detail-roles");
   const jump = (requestId, cueTarget) => root.render(<ServicesEvents key={requestId} departmentId="site"
