@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { AlertTriangle, CalendarDays, CalendarOff, Pencil, Plus, RotateCcw } from "lucide-react";
 import type { ModuleContext } from "../../module-registry";
 import { AbsenceDateReasonFields, absenceReasons as reasons, newAbsenceDraft, type AbsenceReason as Reason, type AbsenceRecord } from "./AbsenceDateReasonFields";
+import { printAgendaView } from "../../print-agenda-view";
 import { downloadServiceCsv } from "../../service-exports";
 import { dutyTime, DutyResponseFilter, TeamAbsenceCalendar } from "./TeamAbsenceCalendar";
 import { StaffAbsencePanel } from "./StaffAbsencePanel";
@@ -25,12 +26,22 @@ function distinctDuties(rows: RoleConflict[]) {
   ])).values()];
 }
 
-function AllConflictDuties({ query, headers, save }: {
+function AllConflictDuties({ query, headers, save, refresh, timeZone }: {
+  refresh: () => void; timeZone: string;
   query: string; headers: HeadersInit; save: (rows: DutyRow[]) => void;
 }) {
   const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [preview, setPreview] = useState<DutyRow[]>();
+  const [blocked, setBlocked] = useState(false);
+  const [prepare, print, close, popup] = {
+    en: ["Preview all duties", "Print duties", "Close preview", "Allow pop-ups to print duties."],
+    de: ["Alle Dienste anzeigen", "Dienste drucken", "Vorschau schliessen", "Zum Drucken Pop-ups erlauben."],
+    fr: ["Aperçu des services", "Imprimer les services", "Fermer l’aperçu", "Autorisez les fenêtres pour imprimer."],
+    it: ["Anteprima degli incarichi", "Stampa incarichi", "Chiudi anteprima", "Consenti i pop-up per stampare."]
+  }[getActiveLanguage()];
+  const table = useRef<HTMLTableElement>(null);
   const [label, cancel, error] = {
     en: ["All matching duties", "Cancel export", "Export incomplete. Refresh the conflicts and try again."],
     de: ["Alle passenden Dienste", "Export abbrechen", "Export unvollständig. Konflikte aktualisieren und erneut versuchen."],
@@ -38,11 +49,13 @@ function AllConflictDuties({ query, headers, save }: {
     it: ["Tutti gli incarichi corrispondenti", "Annulla esportazione", "Esportazione incompleta. Aggiorna i conflitti e riprova."]
   }[getActiveLanguage()];
   useEffect(() => () => active.current?.abort(), []);
-  async function download() {
+  async function download(showPreview = false) {
     if (active.current) return;
     const controller = new AbortController();
     active.current = controller;
     setFailed(false);
+    setBlocked(false);
+    setPreview(undefined);
     const params = new URLSearchParams(query);
     params.delete("page");
     params.set("exportDuties", "true");
@@ -54,8 +67,10 @@ function AllConflictDuties({ query, headers, save }: {
       if (!result.ok) throw Error();
       const { duties } = await result.json() as { duties: DutyRow[] };
       if (controller.signal.aborted) return;
-      if (!Array.isArray(duties) || !duties.length) throw Error();
-      save(duties);
+      if (!Array.isArray(duties)) throw Error();
+      if (!duties.length) return refresh();
+      if (showPreview) setPreview(duties);
+      else save(duties);
     } catch {
       if (!controller.signal.aborted) setFailed(true);
     } finally {
@@ -70,6 +85,26 @@ function AllConflictDuties({ query, headers, save }: {
       if (!busy) void download();
       else { active.current?.abort(); active.current = null; setBusy(false); }
     }}>{busy ? cancel : label + " · CSV"}</button>
+    {!busy && !preview && <button type="button" className="button button-secondary absence-preview-duties"
+      onClick={() => void download(true)}>{prepare}</button>}
+    {preview && <section className="absence-duty-preview">
+      <h3>{label} ({preview.length}) · {timeZone}</h3>
+      <button type="button" className="button button-secondary" onClick={() => {
+        if (table.current) setBlocked(!printAgendaView(table.current, label, timeZone));
+      }}>{print}</button>
+      <button type="button" className="button button-secondary" onClick={() => save(preview)}>CSV</button>
+      <button type="button" className="button button-quiet" onClick={() => setPreview(undefined)}>{close}</button>
+      {blocked && <p role="alert">{popup}</p>}
+      <div className="event-conflict-table-wrap"><table ref={table}>
+        <thead><tr><th>Date</th><th>Event</th><th>Role</th><th>Category</th><th>Person</th><th>Response</th></tr></thead>
+        <tbody>{preview.map((row, index) => <tr key={index}>
+          <td>{formatUserDate(row.eventDate)} · {conflictTime(row)}</td>
+          <td data-no-translate>{[row.eventTitle, row.location, row.room].filter(Boolean).join(" · ")}</td>
+          <td data-no-translate>{conflictRole(row)}</td><td data-no-translate>{row.category}</td>
+          <td data-no-translate>{row.personName}</td><td>{row.responseStatus}</td>
+        </tr>)}</tbody>
+      </table></div>
+    </section>}
     {failed && <p className="absence-export-error" role="alert">{error}</p>}
   </>;
 }
@@ -78,7 +113,7 @@ function conflictTime(row: DutyRow) {
   return dutyTime(row.isAllDay ? null : row.startTime ?? null, row.endTime);
 }
 
-function conflictRole(row: RoleConflict) {
+function conflictRole(row: DutyRow) {
   return row.roleNumber ? row.role + " · #" + row.roleNumber : row.role;
 }
 
@@ -346,8 +381,9 @@ function EventAbsencesPanel({ onOpenEventRole, absenceEvent, department, departm
         <><button type="button" className="button button-secondary absence-duties-csv" onClick={() => exportDuties(pageDuties, "page-" + page)}>
           {exportLabel} · CSV ({pageDuties.length})
         </button>
-        {(page > 1 || hasMoreConflicts) && <AllConflictDuties key={conflictQuery + ":" + conflictRevision}
-          query={conflictQuery} headers={headers} save={rows => exportDuties(rows, "all")} />}</>}
+        <AllConflictDuties key={conflictQuery + ":" + conflictRevision}
+          query={conflictQuery} headers={headers} save={rows => exportDuties(rows, "all")} timeZone={department.timeZone}
+          refresh={() => { setPage(1); setConflictRevision(current => current + 1); }} /></>}
       {validConflictRange && conflictsError && <p className="event-absences-message is-error" role="alert">{conflictsError}</p>}
       {validConflictRange && conflictsLoading && <p role="status">Loading staffing conflicts…</p>}
       {!validConflictRange ? <p className="event-absences-empty">Choose a valid date range.</p> : conflicts.length ? <div className="event-conflict-table-wrap"><table><thead><tr><th>Date</th><th>Event</th><th>Role</th><th>Category</th><th>Person</th><th>Response</th>{calendarScope ? <th>Unavailable · Reason</th> : <><th>Unavailable</th><th>Reason</th></>}</tr></thead><tbody>{conflicts.map((conflict) => <tr key={`${conflict.eventId}:${conflict.roleNumber ?? conflict.role}:${conflict.contactId}:${conflict.absenceId}`}><td>{formatUserDate(conflict.eventDate)}

@@ -421,6 +421,7 @@ async function test(){
       if(standalone.get("exportDuties")==="true"){
         if(standalone.has("page"))throw Error("Paged snapshot");
         if(standalone.get("response")!=="accepted" || standalone.has("calendar"))throw Error("Wrong export scope");
+        if(exportMode==="empty")return Response.json({duties:[]});
         if(exportMode==="fail")return Response.json([],{status:503});
         if(exportMode==="wait"){
           exportSignal=options.signal;
@@ -429,7 +430,7 @@ async function test(){
         const {absenceId,contactId,eventId,reason,absenceStartsOn,absenceEndsOn,...row}=duty;
         return Response.json({duties:[row,{...row,roleNumber:5},{...row,roleNumber:7}]});
       }
-      return Response.json(standalone.get("response")==="accepted" ? [
+      return Response.json(exportMode!=="empty" && standalone.get("response")==="accepted" ? [
         duty,{...duty,absenceId:"second-id"},{...duty,roleNumber:5}
       ] : [],{headers:{"x-smart-church-has-more":"true"}});
     }
@@ -482,6 +483,24 @@ async function test(){
   const combinedDuties=await blob.text();
   if(combinedDuties.split("\r\n").length!==4 || !combinedDuties.includes('"7","Monitor"') ||
       /vacation|private-id|third-id/.test(combinedDuties)) throw Error("Wrong combined duty export");
+  document.querySelector(".absence-preview-duties").click();
+  await waitFor(()=>document.querySelectorAll(".absence-duty-preview tbody tr").length===3);
+  const previewPanel=document.querySelector(".absence-duty-preview");
+  const reportDoc=document.implementation.createHTMLDocument();
+  const beforePrint=window.open;
+  let didPrint=false;
+  window.open=()=>({document:reportDoc,focus(){},print(){didPrint=true;}});
+  try { previewPanel.querySelector("button").click(); } finally {window.open=beforePrint;}
+  if(!didPrint || reportDoc.querySelectorAll("tbody tr").length!==3 ||
+      !reportDoc.body.textContent.includes("Monitor · #7") || /vacation|private-id|2027-02-04/.test(reportDoc.body.textContent))
+    throw Error("Wrong absence print snapshot");
+  exportMode="empty";
+  previewPanel.querySelectorAll("button")[1].click();
+  if(await blob.text()!==combinedDuties)throw Error("Preview CSV changed after roster edits");
+  const lastBlob=blob;
+  allDuties.click();
+  await waitFor(()=>!document.querySelector(".absence-all-duties") && document.body.textContent.includes("No assigned role conflicts"));
+  if(blob!==lastBlob || document.querySelector(".absence-export-error"))throw Error("Stale empty export");
   root.unmount();
   document.body.textContent="PASS team absence summary";
 }
