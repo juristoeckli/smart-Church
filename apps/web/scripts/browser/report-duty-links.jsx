@@ -1,0 +1,67 @@
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { ReportsModule } from "../../src/modules/reports/ReportsModule";
+import { matchesEventRoleTarget } from "../../src/staffing-directory";
+
+const root = createRoot(document.getElementById("root"));
+const day = "2027-04-11";
+const row = { eventDate: day, eventTitle: "Sunday", category: "Tech", role: "Audio", response: "confirmed", person: "Alex", roleNumber: 7 };
+const definitions = ["event-staffing","event-absence-conflicts"].map(key=>({key,title:key,description:""}));
+let target, eventLink;
+window.fetch = async url => {
+  if (url === "/api/modules/reports/catalog") return Response.json(definitions);
+  if (!url.startsWith("/api/modules/reports/run?")) return Response.json([]);
+  const params = new URL(url,location.href).searchParams;
+  const reportKey = params.get("reportKey");
+  const rows = reportKey === "event-absence-conflicts" || params.get("dutyState")==="confirmed" ? [row] :
+    [{...row,person:"Sam",roleNumber:2,response:"requested"},row,{...row,cancelled:true}];
+  return Response.json({reportKey,title:reportKey,generatedAt:new Date().toISOString(),rows,
+    eventLinks:rows.map(item=>item.cancelled?"cancelled":"service"),
+    columns:["eventTitle","roleNumber","role","person","response"].map(key=>({key,label:key}))});
+};
+async function wait(check) {
+  for(let n=0;n<100;n++) {
+    if(check())return;
+    await new Promise(resolve=>setTimeout(resolve,20));
+  }
+  throw Error("Timeout "+check+" "+document.body.innerText.slice(-230));
+}
+function set(control,value) {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(control),"value").set.call(control,value);
+  control.dispatchEvent(new Event(control.tagName==="SELECT"?"change":"input",{bubbles:true}));
+}
+async function test() {
+  root.render(<ReportsModule department={{timeZone:"UTC"}} departmentId="dept" csrfToken=""
+    onNavigateEntity={(...args)=>eventLink=args} onOpenEventRole={(...args)=>target=args}/>);
+  const run=()=>[...document.querySelectorAll("button")].find(b=>b.textContent==="Run report" && !b.disabled);
+  const roles=()=>[...document.querySelectorAll("td button")].filter(b=>b.textContent==="Audio");
+  await wait(run);
+  run().click();
+  await wait(()=>roles().length===2);
+  roles()[1].click();
+  const event={eventDate:day,positions:Array.from({length:7},()=>({name:"Audio",category:"Tech",contactId:"local",assigneeName:"Alex",responseStatus:"accepted"}))};
+  if(target[0]!=="service" || target[1].roleNumber!==7 || !matchesEventRoleTarget(event,target[1]))throw Error("Duplicate slot");
+  roles()[0].click();
+  if(target[1].roleNumber!==2 || matchesEventRoleTarget(event,target[1]))throw Error("Stale slot");
+  const titles=[...document.querySelectorAll("td button")].filter(b=>b.textContent==="Sunday");
+  titles[2].click();
+  if(eventLink.join()!=="event,cancelled")throw Error("Cancelled event link");
+  set(document.querySelector('option[value="confirmed"]').parentElement,"confirmed");
+  await wait(()=>!roles().length && run());
+  run().click();
+  await wait(()=>roles().length===1);
+  roles()[0].click();
+  if(target[1].roleNumber!==7)throw Error("Renumbered filtered duty");
+  set(document.querySelector('option[value="event-absence-conflicts"]').parentElement,"event-absence-conflicts");
+  await wait(()=>!roles().length && document.querySelectorAll('input[type="date"]').length>=2);
+  for(const input of document.querySelectorAll('input[type="date"]')) set(input,day);
+  await wait(run);
+  target=null;
+  run().click();
+  await wait(()=>roles().length===1);
+  roles()[0].click();
+  if(target?.[1]?.roleNumber!==7 || !matchesEventRoleTarget(event,target[1]))throw Error("Conflict link");
+  root.unmount();
+  document.body.textContent="PASS report duty links";
+}
+test().catch(error=>document.body.textContent=String(error));
