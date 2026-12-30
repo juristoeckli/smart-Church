@@ -1,6 +1,13 @@
 import { liveSegments, isZeroDurationSong, type ServicePlanItem, type TimedRunSheetItem } from "@smart-church/contracts";
 export { timedRunSheet } from "@smart-church/contracts";
 
+export function cueDate(serviceDate: string, dayOffset: number) {
+  if (!dayOffset) return serviceDate;
+  const day = new Date(serviceDate + "T00:00:00Z");
+  day.setUTCDate(day.getUTCDate() + dayOffset);
+  return day.toISOString().slice(0, 10);
+}
+
 export function nextTeamCue(plan: ServicePlanItem[], index: number, title: string, agendaItemId: string | undefined,
   cues: readonly ServicePlanItem[]) {
   const active = plan[index];

@@ -49,6 +49,7 @@ import { restrictedStaffingRoleIds, useStaffingRoleCandidates } from "../../staf
 import { getActiveLanguage, translate, translateFor } from "../../i18n";
 import { personalRoleKeys, roleKey } from "../../service-plan-responsibility-ui";
 import { PersonalDutyExports } from "../../PersonalDutyExports";
+import { cueDate } from "../../live-run-sheet-schedule";
 import { scheduledRoleCues } from "../../RunSheetStaffing";
 import { eventPreachers, withVisiblePastors, eventSearchTerms, matchesTeamStaffing, staffingLabel } from "../../staffing-directory";
 import { staffingPlaceholder } from "../../StaffingPerson";
@@ -375,9 +376,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   }
   const ordered = [...timeline.values()].sort((a, b) => a.index - b.index);
   function exportCue(cue: Cue, roles: string[]) {
-    const day = new Date(service!.date + "T00:00:00Z");
-    day.setUTCDate(day.getUTCDate() + cue.dayOffset);
-    return { eventId, index: cue.index, date: day.toISOString().slice(0, 10), event: service!.title, time: cue.clock,
+    return { eventId, index: cue.index, date: cueDate(service!.date, cue.dayOffset), event: service!.title, time: cue.clock,
       duration: cue.duration, title: "#" + (cue.index + 1) + " · " + cue.title, roles: roles.join(" / ") };
   }
   return <details onToggle={event => {

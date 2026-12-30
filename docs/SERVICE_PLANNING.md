@@ -319,6 +319,8 @@ In the list and month views, **Export staffing** and **Print staffing** include 
 
 Use **Search my cues** to find assignments by service, date, exact cue number (such as **#2**), section, title, role, notes or song details. Every word must match the same cue and its service. Exports use only matching cues. Searching a note does not include it in exports.
 
+Personal run sheets accept both service dates and cue dates in search. For example, a 00:15 cue during an overnight service is searchable by the next day's date. Personal and calendar schedule exports pair each cue's calendar date with its local clock time. The on-screen timeline keeps day offsets relative to the service.
+
 Use the service selector in personal run sheets to limit your cues and exports to one service. Times, rooms and numbered labels distinguish same-day services in the selector, headings and combined exports. Choose **All services** to clear the selection.
 
 Personal run sheets and exports show cue durations in minutes. **Shared slot** means the song is included in a scheduled block and has no separate time allocation.

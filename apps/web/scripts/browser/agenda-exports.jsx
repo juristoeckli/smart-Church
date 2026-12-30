@@ -818,6 +818,21 @@ async function check() {
   for(const report of [await blob.text(),printed]){
     if(!report.includes(windowLabel) || /Early service|Welcome|Private/.test(report))throw Error("Wrong filtered overlap window");
   }
+  const midnightService = {...lateService,timePlan:[...lateService.timePlan,
+    {...assignment.timePlan[0],title:"After midnight",startTime:"00:15",durationMinutes:5}]};
+  root.render(<PersonalRunSheets key="midnight-search" timeZone="UTC" formatDate={date=>date}
+    events={[midnightService]} onOpen={()=>{}} onCue={()=>{}} />);
+  await waitFor(()=>!overlapPanel.isConnected && document.querySelector(".personal-run-sheets summary"));
+  document.querySelector(".personal-run-sheets summary").click();
+  await waitFor(()=>document.querySelector(".personal-run-sheets")?.textContent.includes("After midnight"));
+  const midnightSearch = document.querySelector(".personal-cue-search");
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(midnightSearch,"2099-01-02");
+  midnightSearch.dispatchEvent(new Event("input",{bubbles:true}));
+  await waitFor(()=>document.querySelectorAll(".personal-run-sheets li").length===1);
+  scheduleButton("CSV").click();
+  const midnightCsv = await blob.text();
+  if (!midnightCsv.includes("2099-01-02") || !midnightCsv.includes("00:15") || !midnightCsv.includes("After midnight") ||
+      /Closing|\+1d/.test(midnightCsv)) throw Error("Wrong cue date " + midnightCsv);
   let chosenIndex;
   const repeated = { ...assignment, id: "repeated", timePlan: [assignment.timePlan[0],
     { ...assignment.timePlan[0], songRestricted: true }, assignment.timePlan[0]] };

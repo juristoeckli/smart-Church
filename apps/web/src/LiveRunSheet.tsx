@@ -9,7 +9,7 @@ import { PersonalDutyExports } from "./PersonalDutyExports";
 import { LiveRunSheetSession } from "./LiveRunSheetSession";
 import { liveSegments } from "@smart-church/contracts";
 import { formatArrangementDuration, rehearsalTiming } from "./WorshipArrangementDuration";
-import { missingSlotLabels, songsWithoutScheduledMinutes, songTimingWarnings, nextTeamCue, scheduledTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } from "./live-run-sheet-schedule";
+import { cueDate, missingSlotLabels, songsWithoutScheduledMinutes, songTimingWarnings, nextTeamCue, scheduledTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } from "./live-run-sheet-schedule";
 import { overlapTimeLabel } from "./staffing-directory";
 import { serviceLabels } from "./service-labels";
 import { useLiveTeamNotes } from "./use-live-team-notes";
@@ -160,13 +160,14 @@ export function PersonalRunSheets({ contacts = [], openPerson, events, formatDat
       }
       if (scope && !labels.has(scope)) return [];
       const slot = times.get(item);
+      const startDate = cueDate(event.eventDate, slot ? Math.floor(slot.start / 1440) : 0);
       const song = item.songId ? catalog?.get(item.songId) : undefined;
       const version = item.arrangementUnavailable ? null : item.arrangementId;
       const arrangement = planArrangement(song, version);
       const songDetails = song && servicePlanSongDetails(song, arrangement, version, getActiveLanguage());
       return {
         notes: item.notes?.trim(), song, songDetails, links: rehearsalLinks(song, arrangement), version: arrangement?.id ?? version,
-        slot, index, date, event: name, time: slot ? scheduledLabel(slot) : untimed, duration: cueDuration(item, slot),
+        slot, index, startDate, date: formatDate(startDate), event: name, time: slot ? scheduledLabel(slot) : untimed, duration: cueDuration(item, slot),
         title: [sections.get(item), item.title].filter(Boolean).join(" · "),
         roles: scope ? labels.get(scope)! : [...labels.values()].join(", "),
       };
@@ -215,7 +216,7 @@ export function PersonalRunSheets({ contacts = [], openPerson, events, formatDat
   const groups = !terms.length && !overlapsOnly ? selected : selected.flatMap(group => {
     const rows = group.rows.filter(row => {
       if (overlapsOnly && !overlaps.has(row)) return false;
-      const text = normalize([row.date, group.event.eventDate, row.event, row.time, row.title, row.roles,
+      const text = normalize([row.date, row.startDate, group.date, group.event.eventDate, row.event, row.time, row.title, row.roles,
         row.songDetails, row.notes].filter(Boolean).join(" "));
       return terms.every(term => /^#\d+$/.test(term) ? term === "#" + (row.index + 1) : text.includes(term));
     });
@@ -252,7 +253,7 @@ export function PersonalRunSheets({ contacts = [], openPerson, events, formatDat
     {expanded && !groups.length && <p role="status">{empty}</p>}
     {groups.length > 0 && <label><input type="checkbox" className="personal-show-team" checked={showTeam}
       onChange={event => setShowTeam(event.target.checked)} />{teamLabel}</label>}
-    {groups.length > 0 && <PersonalDutyExports title={title} context={timeZone} schedule={groups.flatMap(group => group.rows.map(row => ({ ...row, eventId: group.event.id, title: exportCueTitle(row) })))} />}
+    {groups.length > 0 && <PersonalDutyExports title={title} context={timeZone} schedule={groups.flatMap(group => group.rows.map(row => ({ ...row, time: row.slot?.scheduledTime ?? row.slot?.item.startTime ?? row.time, eventId: group.event.id, title: exportCueTitle(row) })))} />}
     {groups.map(({ event, date, name, rows }) => {
       return <section key={event.id}>
         <button type="button" className="staffing-person-link" onClick={() => onOpen(event)}>
