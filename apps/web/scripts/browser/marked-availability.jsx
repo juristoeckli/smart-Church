@@ -324,6 +324,14 @@ async function check() {
       || serviceTwo.includes("Lee") || !serviceTwo.includes("Service 2") || !serviceTwo.includes("Audio #2")
       || dateRows[3].querySelectorAll("button").length !== 2 || inputs.length)
     throw Error("Wrong per-service coverage " + dateRows.map(row => row.textContent));
+  if (!dateRows[0].textContent.includes("Read-only positions") || !dateRows[1].textContent.includes("All editable positions occupied"))
+    throw Error("Unavailable positions must explain why no volunteer can be selected");
+  refreshPlanner(dates.map((event, i) => i === 5 ? { ...event, positions: [{ ...audio, qualificationIds: ["pending"] }] } : event));
+  const unavailable = await until(() => [...comparison.querySelectorAll(".rotation-date-options")].find(row =>
+    row.textContent.includes("Service 5") && row.textContent.includes("Qualifications not verified (1)")));
+  if (!unavailable.textContent.includes("Absent (1)") || /Lee|Zoe/.test(unavailable.textContent))
+    throw Error("Missing or identifying exclusion reasons");
+  refreshPlanner(dates);
   const away = comparison.querySelector(".rotation-absence");
   if (!away.textContent.includes("Service 5")) throw Error("Wrong affected service");
   away.querySelector("summary").click();

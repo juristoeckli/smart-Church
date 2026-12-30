@@ -124,20 +124,27 @@ const reasonKey = {
 } as const;
 const personName = (person: Contact) => [person.firstName, person.lastName].filter(Boolean).join(" ");
 
-function rotationMatches(events: ServiceEvent[], roleId: string, personId: string, qualifications: VolunteerQualification[],
-  fixed: Readonly<Record<string, number>> | undefined, blocked: (id: string) => boolean) {
-  const role = roleId.toLowerCase();
-  return events.flatMap(event => {
-    const positions = event.positions ?? [];
-    if (blocked(event.id) || positions.some(slot => slot.staffingRoleId?.toLowerCase() === role &&
-      slot.contactId?.toLowerCase() === personId.toLowerCase())) return [];
-    const matches = positions.flatMap((position, index) => {
-      if ((fixed && fixed[event.id] !== index) || editableRole(event, index) !== role) return [];
-      const declined = Boolean(position.contactId && position.responseStatus === "declined");
-      if (!declined && (position.contactId || position.assigneeName || position.responseStatus)) return [];
-      if (!hasQualifications(personId, position.qualificationIds ?? [], qualifications, event.eventDate)) return [];
-      return [{ event, index, declined, name: position.name }];
-    });
+function rotationSlots(event: ServiceEvent, role: string, fixed?: Readonly<Record<string, number>>) {
+  const positions = event.positions ?? [];
+  const roleSlots = positions.flatMap((position, index) =>
+    (!fixed || fixed[event.id] === index) && position.staffingRoleId?.toLowerCase() === role ? [{ position, index }] : []);
+  const editable = roleSlots.filter(({ index }) => editableRole(event, index) === role);
+  const slots = editable.flatMap(({ position, index }) => {
+    const declined = Boolean(position.contactId && position.responseStatus === "declined");
+    if (!declined && (position.contactId || position.assigneeName || position.responseStatus)) return [];
+    return [{ event, index, declined, name: position.name }];
+  });
+  const assigned = new Set(positions.filter(slot => slot.staffingRoleId?.toLowerCase() === role && slot.contactId)
+    .map(slot => slot.contactId!.toLowerCase()));
+  return { event, slots, assigned, hasRole: roleSlots.length > 0, canEdit: editable.length > 0 };
+}
+
+function rotationMatches(plans: ReturnType<typeof rotationSlots>[], personId: string, qualifications: VolunteerQualification[],
+  blocked: (id: string) => boolean) {
+  return plans.flatMap(({ event, slots, assigned }) => {
+    if (blocked(event.id) || assigned.has(personId.toLowerCase())) return [];
+    const matches = slots.filter(({ index }) =>
+      hasQualifications(personId, event.positions?.[index]?.qualificationIds ?? [], qualifications, event.eventDate));
     // Prefer an empty slot over displacing a declined volunteer.
     const match = matches.find(slot => !slot.declined) ?? matches[0];
     return match ? [match] : [];
@@ -336,9 +343,10 @@ function RotationComparison({ labels, people, targets, schedule, selected, choos
     it: ["Ordina i volontari verificati per numero di servizi compatibili", "Servizi compatibili"],
   }[getActiveLanguage()];
   // Rank only the checked page so changing the order cannot change the absence request.
+  const plans = expanded ? targets.map(event => rotationSlots(event, roleId.toLowerCase(), fixedSlots)) : [];
   const candidates = (expanded ? visible : []).map(row => {
     const affected = typeof current === "object" ? current.absent.get(row.person.id) : undefined;
-    const matches = rotationMatches(targets, roleId, row.person.id, qualifications, fixedSlots,
+    const matches = rotationMatches(plans, row.person.id, qualifications,
       id => Boolean(affected?.has(id) || row.workload?.conflicts.has(id)));
     const capacity = verified && rankCoverage ? rotationSelection(matches).selected.size : 0;
     return { ...row, affected, matches, capacity };
@@ -351,11 +359,29 @@ function RotationComparison({ labels, people, targets, schedule, selected, choos
     fr: ["Bénévoles vérifiés par événement", "Chaque événement est évalué séparément. Choisissez une personne pour préparer l’aperçu de ce seul événement.", "Remplace un refus"],
     it: ["Volontari verificati per evento", "Ogni evento viene valutato separatamente. Scegli una persona per preparare l’anteprima solo per questo evento.", "Sostituisce un rifiuto"],
   }[getActiveLanguage()];
-  const optionsByDate = new Map((verified && byDate ? targets : []).map(event => [event.id, { event, options: [] as {
+  const optionsByDate = new Map((verified && byDate ? plans : []).map(plan => [plan.event.id, { ...plan, options: [] as {
     person: typeof people[number]; match: ReturnType<typeof rotationMatches>[number];
   }[] }]));
   if (verified && byDate) for (const { person, matches } of candidates) {
     for (const match of matches) optionsByDate.get(match.event.id)?.options.push({ person, match });
+  }
+  function noOptions(plan: ReturnType<typeof rotationSlots>) {
+    const [missing, locked, occupied, requirements, already] = {
+      en: ["No matching role", "Read-only positions", "All editable positions occupied", "Qualifications not verified", "Already in this role"],
+      de: ["Kein passender Dienst", "Schreibgeschützte Positionen", "Alle bearbeitbaren Positionen besetzt", "Qualifikationen nicht bestätigt", "Bereits für diesen Dienst eingeteilt"],
+      fr: ["Aucun rôle correspondant", "Postes en lecture seule", "Tous les postes modifiables sont occupés", "Qualifications non vérifiées", "Déjà affecté à ce rôle"],
+      it: ["Nessun ruolo corrispondente", "Posti in sola lettura", "Tutti i posti modificabili sono occupati", "Qualifiche non verificate", "Già in questo ruolo"],
+    }[getActiveLanguage()];
+    if (!plan.hasRole) return missing;
+    if (!plan.canEdit) return locked;
+    if (!plan.slots.length) return occupied;
+    const counts = new Map<string, number>();
+    for (const { person, affected, workload } of candidates) {
+      const reason = affected?.has(plan.event.id) ? away : workload?.conflicts.has(plan.event.id) ? conflicts
+        : plan.assigned.has(person.id.toLowerCase()) ? already : requirements;
+      counts.set(reason, (counts.get(reason) ?? 0) + 1);
+    }
+    return [...counts].map(([reason, count]) => reason + " (" + count + ")").join(" · ");
   }
   async function checkAbsences() {
     if (pending.current) return;
@@ -395,9 +421,11 @@ function RotationComparison({ labels, people, targets, schedule, selected, choos
         <summary>{dateLabel} ({ids.length})</summary>
         {byDate && <>
           <p>{dateAdvice}</p>
-          {[...optionsByDate.values()].sort((a, b) => a.options.length - b.options.length).map(({ event, options }) => {
+          {[...optionsByDate.values()].sort((a, b) => a.options.length - b.options.length).map(plan => {
+            const { event, options } = plan;
             return <details key={event.id} className="rotation-date-options">
-              <summary><span data-no-translate>{eventDetails({ ...event, allDay: event.isAllDay })} · {event.title}</span> ({options.length})</summary>
+              <summary><span data-no-translate>{eventDetails({ ...event, allDay: event.isAllDay })} · {event.title}</span> ({options.length})
+                {!options.length && <small> · {noOptions(plan)}</small>}</summary>
               {options.map(({ person, match }) => <button key={person.id} type="button" className="button button-secondary"
                 onClick={() => selectMatches(person.id, [match])}>
                 {selectLabel} · <bdi data-no-translate>{labels.get(person.id) ?? personName(person)} · {match.name} #{match.index + 1}</bdi>
