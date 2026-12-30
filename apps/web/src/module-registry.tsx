@@ -25,6 +25,7 @@ export type EventRoleTarget = {
 
 export interface ModuleContext {
   staffProfileIds?: ReadonlySet<string>;
+  onOpenSongArrangement?: (songId: string, arrangementId: string | null) => void;
   onOpenRunSheetItem?: (eventId: string, itemId: string) => void;
   onOpenEventCue?: (eventId: string, target: EventCueTarget) => void;
   onOpenEventRole?: (eventId: string, target: EventRoleTarget) => void;

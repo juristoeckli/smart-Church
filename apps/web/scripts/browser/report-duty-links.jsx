@@ -15,8 +15,8 @@ window.fetch = async url => {
   lastQuery = params;
   const reportKey = params.get("reportKey");
   if(reportKey==="event-service-plan") return Response.json({reportKey,title:reportKey,generatedAt:new Date().toISOString(),
-    rows:[{eventTitle:"Sunday",itemTitle:"Welcome"},{eventTitle:"Sunday",itemTitle:"Restricted song"}],
-    eventLinks:["service","service"],cueLinks:["cue",null],columns:[{key:"itemTitle",label:"Plan item"}]});
+    rows:[{eventTitle:"Sunday",itemTitle:"Welcome",songTitle:"Hymn",arrangement:"Acoustic"},{eventTitle:"Sunday",itemTitle:"Restricted song"}],
+    eventLinks:["service","service"],cueLinks:["cue",null],songLinks:["song",null],arrangementLinks:[{id:"acoustic"},null],columns:[{key:"itemTitle",label:"Plan item"},{key:"songTitle",label:"Song"}]});
   const rows = reportKey === "event-absence-conflicts" || params.get("dutyState")==="confirmed" ? [row] :
     [{...row,person:"Sam",roleNumber:2,response:"requested"},row,{...row,cancelled:true}];
   return Response.json({reportKey,title:reportKey,generatedAt:new Date().toISOString(),rows,
@@ -36,7 +36,7 @@ function set(control,value) {
 }
 async function test() {
   root.render(<ReportsModule department={{timeZone:"UTC"}} departmentId="dept" csrfToken=""
-    onOpenRunSheetItem={(...args)=>target=args} onNavigateEntity={(...args)=>eventLink=args} onOpenEventRole={(...args)=>target=args}/>);
+    onOpenSongArrangement={(...args)=>target=args} onOpenRunSheetItem={(...args)=>target=args} onNavigateEntity={(...args)=>eventLink=args} onOpenEventRole={(...args)=>target=args}/>);
   const run=()=>[...document.querySelectorAll("button")].find(b=>b.textContent==="Run report" && !b.disabled);
   const roles=()=>[...document.querySelectorAll("td button")].filter(b=>b.textContent==="Audio");
   await wait(run);
@@ -86,7 +86,9 @@ async function test() {
   await wait(cue);
   if(lastQuery.get("dutyState")!=="cover" || lastQuery.has("dutyPerson"))throw Error("Wrong role coverage filter");
   cue().click();
-  if(lastQuery.get("dutyRole")!=="Host" || target.join()!=="service,cue" || document.querySelectorAll("td button").length!==1)throw Error("Wrong run-sheet link");
+  if(lastQuery.get("dutyRole")!=="Host" || target.join()!=="service,cue" || document.querySelectorAll("td button").length!==2)throw Error("Wrong run-sheet link");
+  document.querySelector('button[aria-label="Hymn · Acoustic"]').click();
+  if(target.join()!=="song,acoustic")throw Error("Lost service arrangement");
   root.unmount();
   document.body.textContent="PASS report duty links";
 }

@@ -353,7 +353,7 @@ function WorkspaceApp() {
     departmentId: string; kind: GroupDirectoryFacet; id: string; requestId: number;
   } | null>(null);
   const [pendingGroupCreateRequestId, setPendingGroupCreateRequestId] = useState(0);
-  const [pendingSongNavigation, setPendingSongNavigation] = useState<{ id: string; requestId: number } | null>(null);
+  const [pendingSongNavigation, setPendingSongNavigation] = useState<{ id: string; requestId: number; arrangementId?: string | null } | null>(null);
   const [workspaceHash, setWorkspaceHash] = useState(window.location.hash);
   const openedSharedPlan = useRef("");
   const openedCalendarLink = useRef("");
@@ -2048,6 +2048,11 @@ function WorkspaceApp() {
   const moduleContext = {
     staffProfileIds: page === calendarPage && canSearchPeople
       ? new Set(contacts.filter(person => !person.archivedAt).map(person => person.id)) : undefined,
+    onOpenSongArrangement: page === modulePage("reports") && canManageEvents ? (id: string, arrangementId: string | null) => {
+      setPendingDirectorySearch(null);
+      setPendingSongNavigation({ id, arrangementId, requestId: ++entityNavigationRequestId.current });
+      setPage("Services & events");
+    } : undefined,
     onOpenRunSheetItem: page === modulePage("reports") && canManageEvents ? (id: string, itemId: string) => {
       setPendingDirectorySearch(null);
       setPendingEventNavigation({ id, requestId: ++entityNavigationRequestId.current, linkedCueId: itemId.toLowerCase() });

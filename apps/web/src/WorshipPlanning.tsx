@@ -491,7 +491,7 @@ export function SongArrangementDetails({ song, initialArrangementId, planned, ar
   const arrangementLabel = `${translate("events.arrangement")} · ${song.title}`;
 
   return <>
-    {(initialArrangementId === null || (unavailablePlan && !missingLink)) && <small role="status">{translate("events.agendaSongUnavailable")}</small>}
+    {(missingLink || unavailablePlan) && <small role="status">{translate("events.agendaSongUnavailable")}</small>}
     {listArrangements ? <ul className="worship-arrangements-list" aria-label={arrangementLabel}>
       {arrangements.map(arrangement => <li key={arrangement.id}>
         <button className="button button-quiet" type="button" aria-pressed={arrangement.id === selected?.id}
@@ -523,7 +523,7 @@ export function SongArrangementDetails({ song, initialArrangementId, planned, ar
 const emptyPlan = (): PlanDraft => ({ name: "", description: "", positions: [], items: [], active: true });
 const localizedError = (message: string) => translateModuleMessage("core-events", getActiveLanguage(), message);
 
-export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcliReport, canLookupSongSelect, canViewChurchToolsArrangementFiles, onClose, onChanged, onNotice, selectedSongId, directorySearch, selectedSongRequestId, onSelectedSongHandled, initialTemplate, contacts, staffingRoleCatalog, usageEvents, calendarIndex, today, onOpenUsageEvent, agenda, initialAgendaSong, worshipFileAccess }: { departmentId: string; csrfToken: string; canManage: boolean; onOpenCcliReport?: () => void; canLookupSongSelect?: boolean; canViewChurchToolsArrangementFiles?: boolean; contacts: Contact[]; staffingRoleCatalog: Parameters<typeof MissingRunSheetRoles>[0]["catalog"]; usageEvents?: readonly ServiceEvent[]; calendarIndex?: EventCalendarIndex; today: string; worshipFileAccess?: { canUpload: boolean }; agenda?: Pick<ServiceEvent, "title" | "timePlan">; initialAgendaSong?: { id: string; arrangementId?: string | null }; onOpenUsageEvent: (eventId: string, cue?: { index: number; songId: string }) => void; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void; selectedSongId?: string; directorySearch?: DirectorySearchNavigation; selectedSongRequestId?: number; onSelectedSongHandled?: (requestId: number) => void; initialTemplate?: Omit<ServicePlanTemplate, "id"> }) {
+export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcliReport, canLookupSongSelect, canViewChurchToolsArrangementFiles, onClose, onChanged, onNotice, selectedSongId, selectedArrangementId, directorySearch, selectedSongRequestId, onSelectedSongHandled, initialTemplate, contacts, staffingRoleCatalog, usageEvents, calendarIndex, today, onOpenUsageEvent, agenda, initialAgendaSong, worshipFileAccess }: { departmentId: string; csrfToken: string; canManage: boolean; onOpenCcliReport?: () => void; canLookupSongSelect?: boolean; canViewChurchToolsArrangementFiles?: boolean; contacts: Contact[]; staffingRoleCatalog: Parameters<typeof MissingRunSheetRoles>[0]["catalog"]; usageEvents?: readonly ServiceEvent[]; calendarIndex?: EventCalendarIndex; today: string; worshipFileAccess?: { canUpload: boolean }; agenda?: Pick<ServiceEvent, "title" | "timePlan">; initialAgendaSong?: { id: string; arrangementId?: string | null }; onOpenUsageEvent: (eventId: string, cue?: { index: number; songId: string }) => void; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void; selectedSongId?: string; selectedArrangementId?: string | null; directorySearch?: DirectorySearchNavigation; selectedSongRequestId?: number; onSelectedSongHandled?: (requestId: number) => void; initialTemplate?: Omit<ServicePlanTemplate, "id"> }) {
   const staffingRoles = staffingRoleCatalog.roles;
   const filePermissions = worshipFileAccess ? {
     departmentId, csrfToken, canManage, canUpload: canManage && worshipFileAccess.canUpload,
@@ -613,6 +613,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const handledSongRequestId = useRef<number | null>(null);
+  const [reportVersion, setReportVersion] = useState<{ songId: string; id: string | null; request: number }>();
   const [linkedSongId, setLinkedSongId] = useState(initialAgendaSong?.id ?? "");
 
   async function load(signal?: AbortSignal) {
@@ -695,11 +696,13 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
       setKeyFilter(""); setSourceFilter(""); setBpmFilter(""); setMeterFilter(""); setAgendaOnly(false); setUsageAppointmentTags(new Set()); setRequireAllTags(false);
       setSongStatus(song.active ? "active" : "archived");
       setPracticeOnly(false); setMarkedOnly(false);
+      setReportVersion(selectedArrangementId === undefined ? undefined :
+        { songId: song.id, id: selectedArrangementId, request: selectedSongRequestId });
       setLinkedSongId(song.id);
     }
     handledSongRequestId.current = selectedSongRequestId;
     onSelectedSongHandled?.(selectedSongRequestId);
-  }, [selectedSongId, selectedSongRequestId, loading, songs, onSelectedSongHandled]);
+  }, [selectedSongId, selectedArrangementId, selectedSongRequestId, loading, songs, onSelectedSongHandled]);
 
   useEffect(() => {
     if (!directorySearch) return;
@@ -1310,7 +1313,9 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
           {!!song.tags?.length && <small>{translate("events.songTags")} · {song.tags.join(", ")}</small>}
           {songFiles && <WorshipFiles id={song.id} target="songs" {...songFiles} />}
           {songComments && <WorshipSongComments key={`${departmentId}:${song.id}`} songId={song.id} {...songComments} />}
-          <SongArrangementDetails song={song} planned={planned?.get(song.id)} initialArrangementId={initialAgendaSong?.id === song.id ? initialAgendaSong.arrangementId : undefined} showAll={showAllArrangements} arrangements={availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter, bpmFilter, meterFilter)}
+          <SongArrangementDetails key={reportVersion?.songId === song.id ? reportVersion.request : "catalog"}
+            song={song} planned={planned?.get(song.id)} initialArrangementId={reportVersion?.songId === song.id ? reportVersion.id :
+              initialAgendaSong?.id === song.id ? initialAgendaSong.arrangementId : undefined} showAll={showAllArrangements} arrangements={availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter, bpmFilter, meterFilter)}
             files={songFiles} comments={songComments}
             churchToolsFiles={song.active && canViewChurchToolsArrangementFiles ? { departmentId, csrfToken } : undefined} />
           </div><div className="worship-song-actions">

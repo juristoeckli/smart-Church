@@ -676,9 +676,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       ? rows.map(row => typeof row.songRef === "string" ? row.songRef : null) : undefined;
     const cueLinks = reportKey === "event-service-plan" && rows.some(row => typeof row.cueRef === "string")
       ? rows.map(row => typeof row.cueRef === "string" ? row.cueRef : null) : undefined;
-    if (eventLinks || songLinks) rows = rows.map(({ eventRef: _event, songRef: _song, cueRef: _cue, ...cells }) => cells);
+    const arrangementLinks = reportKey === "event-service-plan" && songLinks
+      ? rows.map(row => typeof row.arrangementRef === "string" ? { id: row.arrangementRef }
+        : row.missingArrangement === true ? { id: null } : null) : undefined;
+    if (eventLinks || songLinks || reportKey === "event-service-plan") rows = rows.map(({ eventRef: _event, songRef: _song, cueRef: _cue,
+      arrangementRef: _arrangement, missingArrangement: _missing, ...cells }) => cells);
     return { reportKey, title: catalog.find((item) => item.key === reportKey)!.title,
-      generatedAt: new Date().toISOString(), columns, rows, ...(eventLinks ? { eventLinks } : {}), ...(songLinks ? { songLinks } : {}), ...(cueLinks ? { cueLinks } : {}) };
+      generatedAt: new Date().toISOString(), columns, rows, ...(eventLinks ? { eventLinks } : {}), ...(songLinks ? { songLinks } : {}), ...(cueLinks ? { cueLinks } : {}), ...(arrangementLinks ? { arrangementLinks } : {}) };
   }
 
   app.get("/api/modules/reports/catalog", async (request, reply) => {

@@ -168,6 +168,9 @@ export const servicePlanReportSql = `WITH policy AS (
     CASE WHEN scope.restricted OR NULLIF(plan.value->>'songId','') IS NULL THEN ''
       ELSE COALESCE(song.title,plan.value->>'title') END AS "songTitle",
     CASE WHEN NOT scope.restricted THEN song.id END AS "songRef",
+    CASE WHEN NOT scope.restricted AND song.id IS NOT NULL THEN arrangement.id END AS "arrangementRef",
+    CASE WHEN NOT scope.restricted AND song.id IS NOT NULL AND arrangement.id IS NULL THEN
+      (plan.value->>'arrangementUnavailable'='true' OR plan.value->>'arrangementId' IS NOT NULL) END AS "missingArrangement",
     CASE WHEN NOT scope.restricted THEN arrangement.name END AS arrangement,
     CASE WHEN NOT scope.restricted AND plan.value->>'arrangementUnavailable' IS DISTINCT FROM 'true'
                   AND (plan.value->>'arrangementId' IS NULL OR arrangement.id IS NOT NULL) THEN COALESCE(NULLIF(trim(arrangement.musical_key),''),song.default_key) END AS "musicalKey",

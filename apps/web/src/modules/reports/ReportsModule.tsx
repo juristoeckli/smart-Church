@@ -12,7 +12,7 @@ import "./reports.css";
 type ReportKey = "people-directory" | "people-consent-history" | "people-status-changes" | "people-first-contact-trend" | "people-membership-growth" | "upcoming-birthdays" | "upcoming-anniversaries" | "group-summary" | "group-roster" | "group-growth" | "group-type-development" | "group-meeting-attendance" | "group-attendance-by-role" | "group-meeting-feedback" | "group-lifecycle" | "event-attendance" | "event-recorded-facts-monthly" | "event-staffing" | "event-absence-conflicts" | "event-service-plan" | "event-registration-summary" | "event-registration-details" | "check-in-trend" | "visitor-follow-up" | "worship-song-usage" | "worship-ccli-usage" | "resource-bookings" | "resource-utilization" | "finance-account-summary" | "finance-budget-vs-actual" | "finance-donor-giving";
 type ReportDefinition = { key: ReportKey; title: string; description: string; permission: string };
 type ReportColumn = { key: string; label: string };
-type ReportResult = { cueLinks?: (string | null)[]; eventLinks?: string[]; songLinks?: (string | null)[]; reportKey: ReportKey; title: string; generatedAt: string; columns: ReportColumn[]; rows: Array<Record<string, string | number | boolean | null>> };
+type ReportResult = { arrangementLinks?: ({ id: string | null } | null)[]; cueLinks?: (string | null)[]; eventLinks?: string[]; songLinks?: (string | null)[]; reportKey: ReportKey; title: string; generatedAt: string; columns: ReportColumn[]; rows: Array<Record<string, string | number | boolean | null>> };
 type GroupOption = { id: string; name: string };
 type Filters = { dutyState?: string; dutyRole?: string; dutyCategory?: string; dutyPerson?: string; from?: string; to?: string; groupId?: string; groupType?: string; status?: string; followUpStatus?: string; accountingYear?: string; period?: string; milestones?: string; songBreakdown?: string; includeUnusedSongs?: string; songSearch?: string; missingCcli?: string; songCategoryId?: string; songCalendarId?: string };
 type ScheduleStatus = "ready" | "unavailable" | "failed" | "too_large";
@@ -112,7 +112,7 @@ function CcliEventList({ songId, filters, request, onNavigateEntity, reviewedOnl
   </>;
 }
 
-export function ReportsModule({ department, departmentId, csrfToken, canManageSite, onNavigateEntity, onOpenEventRole, onOpenRunSheetItem, state, onStateChange }: ModuleContext) {
+export function ReportsModule({ department, departmentId, csrfToken, canManageSite, onNavigateEntity, onOpenEventRole, onOpenRunSheetItem, onOpenSongArrangement, state, onStateChange }: ModuleContext) {
   const [definitions, setDefinitions] = useState<ReportDefinition[]>([]);
   const [groups, setGroups] = useState<GroupOption[]>([]);
   const [historicalGroupTypes, setHistoricalGroupTypes] = useState<string[]>([]);
@@ -679,6 +679,7 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
             report: { date: row.eventDate, response: row.response }
           } : undefined;
         const songId = result.songLinks?.[index];
+        const arrangement = result.arrangementLinks?.[index];
         return <Fragment key={index}><tr>
           {canSelectSongs && <td><label><input type="checkbox" checked={selectedRows.has(index)}
             aria-label={`${index + 1} · ${row.songTitle}`} onChange={event => {
@@ -707,7 +708,7 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
             : column.key === "songTitle" && songId && row.songTitle && onNavigateEntity
               ? <button type="button" className="button button-quiet" data-no-translate
                   aria-label={[row.songTitle, row.arrangement, row.eventDate, row.calendar].filter(Boolean).join(" · ")}
-                  onClick={() => onNavigateEntity("song", songId)}>{row.songTitle}</button>
+                  onClick={() => arrangement && onOpenSongArrangement ? onOpenSongArrangement(songId, arrangement.id) : onNavigateEntity("song", songId)}>{row.songTitle}</button>
               : row[column.key] == null ? "—" : String(row[column.key])}
         </td>)}</tr>
         {canSelectSongs && songId && usageSong?.id === songId && ccliFilters.current && <tr>

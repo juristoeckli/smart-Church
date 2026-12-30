@@ -411,6 +411,19 @@ async function test() {
   if (filename !== "song-occurrences.csv" || report.trim().split("\r\n").length !== 3 ||
       !report.includes("23:55") || !report.includes("00:05") || !report.includes("2026-01-01") ||
       !report.includes("Reprise") || report.includes("Hidden")) throw Error("Incorrect occurrence report " + report);
+  function openVersion(request, version) {
+    root.render(<WorshipPlanning departmentId="site" canManage today="2026-01-02" contacts={[]}
+      selectedSongId="hymn" selectedSongRequestId={request} selectedArrangementId={version}
+      staffingRoleCatalog={{ roles: [] }} csrfToken="" onOpenUsageEvent={() => {}} onChanged={() => {}}
+      usageEvents={[evening]} onClose={() => {}} onNotice={() => {}} />);
+  }
+  const selectedVersion = () => document.querySelector('#worship-song-hymn select[aria-label*="Hymn"]');
+  openVersion(1, "alternate");
+  await waitFor(()=>selectedVersion()?.value==="alternate");
+  openVersion(2, "removed");
+  await waitFor(()=>selectedVersion()?.value==="" && document.querySelector('#worship-song-hymn small[role="status"]'));
+  openVersion(3, "live");
+  await waitFor(()=>selectedVersion()?.value==="live");
   const libraryFetch = window.fetch;
   let attempts = 0, savedTemplate;
   window.fetch = async (url, options) => {

@@ -185,6 +185,9 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   const result=(await run()).json();
   assert.deepEqual(result.eventLinks,[eventId,eventId,eventId]);
   assert.deepEqual(result.songLinks,[null,song,song]);
+  assert.deepEqual(result.arrangementLinks,[null,{id:arrangement},{id:null}]);
+  assert.ok(result.rows.every(row=>!("arrangementRef" in row) && !("missingArrangement" in row)));
+  assert.ok(!JSON.stringify(result).includes(foreign));
   assert.deepEqual(result.cueLinks,[welcomeId,songCueId,null]);
   assert.ok(!JSON.stringify(result.rows).includes(welcomeId));
   assert.ok(!worksheet((await run("&format=xlsx")).rawPayload).includes(songCueId));
@@ -224,7 +227,10 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   console.log("PASS unavailable imported arrangement keeps only the song title in staff mail and reports");
   const restrictedItem={songId:song,title:"Private hymn",position:"Secret part",responsibleContactIds:[people[0]],notes:"Secret notes",songRestricted:true};
   await db.query("UPDATE service_events SET time_plan=$1 WHERE id=$2",[JSON.stringify([{title:"Default",songId:song},restrictedItem]),eventId]);
-  const planned=(await run()).json().rows;
+  const linkedPlan=(await run()).json();
+  const planned=linkedPlan.rows;
+  assert.deepEqual(linkedPlan.arrangementLinks,[{id:arrangement},null]);
+  assert.deepEqual(linkedPlan.songLinks,[song,null]);
   assert.equal(planned[0].arrangement,"Acoustic");
   assert.equal(planned[0].musicalKey,"G");
   assert.equal(planned[1].itemTitle,"Restricted song");
@@ -441,7 +447,7 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   await db.query("UPDATE service_events SET event_date='2027-03-01' WHERE id=$1",[eventId]);
   await db.query("INSERT INTO worship_song_category_settings VALUES ($1,true)",[dept]);
   for(const text of [(await run()).body,await excel()]){
-    assert.ok(!text.includes(song) && !text.includes("songLinks") && !text.includes(songCueId));
+    assert.ok(!text.includes(song) && !text.includes("songLinks") && !text.includes(songCueId) && !text.includes(arrangement));
     assert.match(text,/Restricted song/);
     assert.doesNotMatch(text,/Hymn|Acoustic|Opening song|Guitar intro|Song cue|Reprise|6\/8/);
   }
