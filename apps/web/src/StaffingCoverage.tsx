@@ -103,11 +103,35 @@ function SummaryPlanner({ roleId, gaps, renderPlanner }: {
     const current = slots.find(slot => slot.index === saved?.index && slot.event === saved.event);
     return current ?? slots.find(slot => !declined(slot)) ?? slots[0];
   });
+  const [vacancyFirst, declineFirst] = {
+    en: ["Choose vacant slots first", "Choose declined slots first"],
+    de: ["Offene Dienste zuerst auswählen", "Abgelehnte Dienste zuerst auswählen"],
+    fr: ["Choisir les postes vacants en priorité", "Choisir les postes refusés en priorité"],
+    it: ["Scegli prima i posti vacanti", "Scegli prima gli incarichi rifiutati"],
+  }[getActiveLanguage()];
+  function alternatives(preferDeclined: boolean) {
+    const changes = new Map<string, CoverageSlot>();
+    for (const slot of selected) {
+      if (declined(slot) === preferDeclined) continue;
+      const replacement = grouped.get(slot.event.id)?.find(other => declined(other) === preferDeclined);
+      if (replacement) changes.set(slot.event.id, replacement);
+    }
+    return changes;
+  }
+  const vacancies = alternatives(false);
+  const declines = alternatives(true);
   const fixed = Object.fromEntries(selected.map(slot => [slot.event.id, slot.index]));
   const planner = renderPlanner(roleId, selected.map(slot => slot.event), fixed);
   if (!planner) return null;
   const labels = copy[getActiveLanguage()];
   return <>
+    {(vacancies.size > 0 || declines.size > 0) && <div className="button-row coverage-slot-priority">
+      {[vacancies, declines].map((changes, index) => <button type="button" key={index}
+        className="button button-secondary" disabled={!changes.size}
+        onClick={() => setChoices(current => new Map([...current, ...changes]))}>
+        {index ? declineFirst : vacancyFirst} ({changes.size})
+      </button>)}
+    </div>}
     {selected.map(({ event, index }) => {
       const slots = grouped.get(event.id)!;
       if (slots.length < 2) return null;

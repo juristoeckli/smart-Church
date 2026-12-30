@@ -755,6 +755,15 @@ async function check() {
   if (summarySlots?.a !== 2 || summarySlots?.b !== 1 || chooser?.options.length !== 2 ||
       !chooser.options[0].textContent.includes("Declined") || !chooser.options[1].textContent.includes("Unfilled"))
     throw Error("Summary planner included hidden roles or ignored vacancies " + JSON.stringify(summarySlots));
+  const [vacanciesFirst, declinesFirst] = coveragePanel.querySelectorAll(".coverage-slot-priority button");
+  if (!vacanciesFirst.disabled || !declinesFirst.textContent.includes("(1)")) throw Error("Wrong change count");
+  declinesFirst.click();
+  await pause();
+  if (summarySlots.a !== 1 || summarySlots.b !== 1 || !declinesFirst.disabled || chooser.value !== "1")
+    throw Error("Decline priority changed unrelated or hidden positions");
+  vacanciesFirst.click();
+  await pause();
+  if (summarySlots.a !== 2 || summarySlots.b !== 1 || !vacanciesFirst.disabled) throw Error("Vacancy priority failed");
   chooser.value = "1";
   chooser.dispatchEvent(new Event("change", { bubbles: true }));
   await pause();
