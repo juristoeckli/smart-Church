@@ -1,6 +1,6 @@
 export function isPastorServiceRole(name: string) {
   const role = name.normalize("NFC").trim().replace(/\s+/gu, " ")
-    .replace(/ (?:#?[1-9]\d?|\([1-9]\d?\))$/u, "");
+    .replace(/ ?(?:# ?[1-9]\d?|\([1-9]\d?\)|[1-9]\d?)$/u, "");
   // Two titles and the separator can use at most three slashes (including gender suffixes).
   if (role.split(/[\/|]/u, 5).length === 5) return false;
   if (pastorTitle(role)) return true;

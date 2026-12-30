@@ -115,10 +115,10 @@ const names = staffingDirectory([
   {id:"2", firstName:"Sam", lastName:"Test"},
   {id:"3", firstName:"Archived", archivedAt:"2025-12-12"},
 ]);
-for (const role of ["Pastor", "Gastpastor", "Pastor/in", "Pfarrer:in", "Senior Pastor", "Pasteure", "Pastore", "Pastor 2", "Pastor #1", "Pfarrer / Pastor", "Pasteur|Pastor (2)", "Pfarrer/in / Pastor/in"]) {
+for (const role of ["Pastor", "Gastpastor", "Pastor/in", "Pfarrer:in", "Senior Pastor", "Pasteure", "Pastore", "Pastor 2", "Pastor #1", "Pastor#2", "Pfarrer/in(3)", "Pastor2", "Pasteur | Pastor # 3", "Pfarrer / Pastor", "Pasteur|Pastor (2)", "Pfarrer/in / Pastor/in"]) {
   assert.equal(isPastorServiceRole(role), true, role);
 }
-for (const role of ["Predigt", "Preacher", "Pastor assistant", "Pastor microphone", "Audio", "Pastor / Audio", "Pastor microphone 2", "Pastor 2026", "Predigt / Pastor"]) {
+for (const role of ["Predigt", "Preacher", "Pastor assistant", "Pastor microphone", "Audio", "Pastor / Audio", "Pastor microphone 2", "Pastor 2026", "Pastor#0", "Pastor#123", "Pastor / Audio(2)", "Predigt / Pastor"]) {
   assert.equal(isPastorServiceRole(role), false, role);
 }
 assert.deepEqual(eventPreachers({ positions: [
