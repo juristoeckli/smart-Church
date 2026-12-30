@@ -342,6 +342,8 @@ To check the calculation, assign two simultaneous one-hour duties to one volunte
 
 ## Staffing slot counts
 
+In the duty roster, open **Upcoming assignments needing qualification review** and select **Only unfilled positions with unavailable requirements** to find open slots that need attention. Search by team, role or event and select a result to open the exact position. For an editable event, check the requirements in the event editor. Select replacements and explicitly remove unavailable requirements before saving. If the qualification list fails to load, retry before changing requirements.
+
 When merging a template into an existing roster, check the preview for additional positions. An existing position must cover all qualifications required by the template and disable swaps if the template does. Otherwise Smart-Church keeps the existing assignment and adds an open position with the required settings. Applying the same template again reuses matching positions.
 
 Set the number of people needed for each catalog role in an event or its reusable template. Additional slots inherit the first slot’s category, qualifications, and swap setting. Reducing a count removes unassigned slots first. Clear any additional assignments individually before reducing the count further. Run-sheet items stay linked to a role while any slot with that name remains. New recurring gatherings use the same slot counts throughout the series. When Calendar generates an event or a series from a service-plan template, the manager can adjust the role counts for that generation and keep the original template.

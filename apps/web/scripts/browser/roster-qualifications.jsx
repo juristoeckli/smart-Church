@@ -13,6 +13,8 @@ const service = { id: "service", eventDate: "2027-06-01", startTime: "10:00", ti
   { ...role, responseStatus: "declined" }, { ...role, contactId: "archived" },
   { ...role, name: "Band", responseStatus: "pending", qualificationIds: ["music", "unknown"] },
   { ...role, name: "Video", qualificationIds: ["video"] }, { ...role, contactId: undefined },
+  { name: "Audio", category: "Stream", qualificationIds: ["unknown", "training"] },
+  { name: "Audio", qualificationIds: ["sound"] },
 ] };
 const events = [service, { ...service, id: "cancelled", cancelledAt: "2027-05-01" },
   { ...service, id: "past", eventDate: "2027-05-30" }];
@@ -51,8 +53,17 @@ async function test() {
   await tick();
   document.querySelector("summary").click();
   const rows = () => [...document.querySelectorAll("li")];
-  if (rows().length !== 2 || !["Audio #2", "Mixer · Expired", "Safety · Verification required", "Band #5", "Rehearsal · Not held",
+  if (rows().length !== 3 || !["Audio #2", "Mixer · Expired", "Safety · Verification required", "Band #5", "Rehearsal · Not held",
     "Requirement unavailable"].every(value => document.body.textContent.includes(value))) throw Error(document.body.textContent);
+  const openFilter = document.querySelector('.qualification-verification input[type="checkbox"]');
+  openFilter.click();
+  await tick();
+  if (rows().length !== 1 || !rows()[0].textContent.includes("Stream · Audio #8 · Unfilled") ||
+      rows()[0].textContent.includes("Safety") || rows()[0].querySelectorAll("button").length !== 1) throw Error("Invalid open slot review");
+  rows()[0].querySelector("button").click();
+  if (opened?.join() !== "service,7") throw Error("Wrong open slot");
+  openFilter.click();
+  await tick();
   const input = document.querySelector("input");
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "sAfEtY");
   input.dispatchEvent(new Event("input", { bubbles: true }));

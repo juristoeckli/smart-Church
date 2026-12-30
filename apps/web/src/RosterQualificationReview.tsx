@@ -22,6 +22,13 @@ export function RosterQualificationReview({ matrix, qualifications, today, onOpe
   onOpenSlot: (event: ServiceEvent, index: number) => void;
 }) {
   const [search, setSearch] = useState("");
+  const [openOnly, setOpenOnly] = useState(false);
+  const [openLabel, openFilter] = {
+    en: ["Unfilled", "Only unfilled positions with unavailable requirements"],
+    de: ["Unbesetzt", "Nur unbesetzte Dienste mit nicht verfügbaren Anforderungen"],
+    fr: ["Non pourvu", "Postes vacants avec exigences indisponibles uniquement"],
+    it: ["Vacante", "Solo incarichi vacanti con requisiti non disponibili"],
+  }[getActiveLanguage()];
   const [limit, setLimit] = useState(20);
   const [title, find, more, empty, expired, verification, missing, unavailable] = labels[getActiveLanguage()];
   const reasons = { expired, verification, missing, unavailable };
@@ -29,26 +36,30 @@ export function RosterQualificationReview({ matrix, qualifications, today, onOpe
   const assignments = matrix.rows.flatMap(({ event, date, time, roles }) => {
     if (event.cancelledAt || event.eventDate < today) return [];
     return [...roles.values()].flat().flatMap(({ contactId, assignee, name, index, status }) => {
-      if (!contactId || status === "Declined") return [];
+      const open = status === "Unfilled";
+      if ((!contactId && !open) || status === "Declined") return [];
       const problems = (event.positions?.[index]?.qualificationIds ?? []).flatMap(id => {
         const item = catalog.get(id);
-        const issue = qualificationIssue(contactId, item, event.eventDate);
+        const issue = contactId ? qualificationIssue(contactId, item, event.eventDate) : item?.active ? undefined : "unavailable";
         if (!issue) return [];
-        const expiry = issue === "expired" && item?.expirations?.[contactId];
+        const expiry = contactId && issue === "expired" && item?.expirations?.[contactId];
         const text = [item?.name, reasons[issue], expiry && formatUserDate(expiry)].filter(Boolean).join(" · ");
-        const target = item?.active ? { qualificationId: id, contactId, verify: issue === "verification" } : undefined;
+        const target = contactId && item?.active ? { qualificationId: id, contactId, verify: issue === "verification" } : undefined;
         return [{ text, target }];
       });
-      const label = [date, time, event.title, name + " #" + (index + 1), assignee].filter(Boolean).join(" · ");
-      return problems.length ? [{ event, index, label, problems }] : [];
+      const label = [date, time, event.title, event.positions?.[index]?.category, name + " #" + (index + 1), open ? openLabel : assignee].filter(Boolean).join(" · ");
+      return problems.length ? [{ event, index, label, problems, open }] : [];
     });
   }).sort((a, b) => a.event.eventDate.localeCompare(b.event.eventDate) || a.event.startTime.localeCompare(b.event.startTime));
   if (!assignments.length) return null;
   const query = search.trim().toLocaleLowerCase();
-  const matches = assignments.filter(row => [row.label, ...row.problems.map(problem => problem.text)].some(value => value.toLocaleLowerCase().includes(query)));
+  const openCount = assignments.filter(row => row.open).length;
+  const matches = assignments.filter(row => (!openOnly || row.open) && [row.label, ...row.problems.map(problem => problem.text)].some(value => value.toLocaleLowerCase().includes(query)));
   return <details className="qualification-verification">
     <summary>{title} ({assignments.length})</summary>
     <label>{find}<input type="search" value={search} onChange={e => { setSearch(e.currentTarget.value); setLimit(20); }} /></label>
+    {(openCount > 0 || openOnly) && <label><input type="checkbox" checked={openOnly}
+      onChange={event => { setOpenOnly(event.currentTarget.checked); setLimit(20); }} /> {openFilter} ({openCount})</label>}
     {!matches.length && <p role="status">{empty}</p>}
     <ul className="qualification-review-list">
       {matches.slice(0, limit).map(({ event, index, label, problems }) => <li key={event.id + ":" + index}>
