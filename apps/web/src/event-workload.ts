@@ -132,7 +132,27 @@ export function scheduledDutyTime(events: readonly ServiceEvent[]) {
   const allWeeks = [...weeks.keys()].sort((a, b) => a - b).map(key => weeks.get(key)!);
   const peakMinutes = allWeeks.reduce((peak, week) => Math.max(peak, week.minutes), 0);
   const peakWeeks = allWeeks.filter(week => peakMinutes > 0 && week.minutes === peakMinutes);
-  return { minutes, known, unknown, peakMinutes, peakWeeks, weeks: allWeeks.filter(week => week.minutes > 0), allWeeks };
+  return { minutes, intervals, known, unknown, peakMinutes, peakWeeks, weeks: allWeeks.filter(week => week.minutes > 0), allWeeks };
+}
+
+// Both lists are sorted by start time. Merge touching confirmed duties before
+// deciding whether an unconfirmed event extends outside the confirmed schedule.
+function additionalDutyEvents(all: ReturnType<typeof scheduledDutyTime>, confirmed: ReturnType<typeof scheduledDutyTime>) {
+  const ids = new Set<string>();
+  if (all.minutes === confirmed.minutes) return ids;
+  const windows: [number, number][] = [];
+  for (const [start, end] of confirmed.intervals) {
+    const last = windows.at(-1);
+    if (last && last[1] >= start) last[1] = Math.max(last[1], end);
+    else windows.push([start, end]);
+  }
+  let cursor = 0;
+  for (const [start, end, id] of all.intervals) {
+    while (cursor < windows.length && windows[cursor][1] <= start) cursor++;
+    const window = windows[cursor];
+    if (!window || window[0] > start || window[1] < end) ids.add(id);
+  }
+  return ids;
 }
 
 export function workloadEvents(events: readonly ServiceEvent[], from: string, to: string,
@@ -208,7 +228,7 @@ export function buildWorkload(
     }
     return [{
       ...person, rows,
-      time, confirmedMinutes: committed.minutes, confirmedByWeek,
+      time, confirmedMinutes: committed.minutes, confirmedByWeek, additionalEvents: additionalDutyEvents(time, committed),
       stretch: consecutiveDutyWeeks(active.map(row => row.event.eventDate)),
       dutyDates: daily.size,
       peak,

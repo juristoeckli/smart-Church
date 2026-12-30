@@ -23,6 +23,18 @@ assert.deepEqual([...stretch.dates].sort(), ["2026-01-12", "2026-01-18", "2026-0
 assert.equal(consecutiveDutyWeeks(["2026-03-29", "2026-03-30"]).count, 2);
 assert.equal(consecutiveDutyWeeks([]).count, 0);
 const contacts = [{ id: "a", firstName: "Sam", lastName: "Jones" }];
+const timedDuty = (id, start, end, responseStatus = "pending") => ({
+  ...shift(id, start, end), title:id, positions:[{name:"Audio",contactId:"a",responseStatus}]
+});
+const [split] = buildWorkload([
+  timedDuty("first","09:00","10:00","accepted"), timedDuty("next","10:00","11:00","accepted"),
+  timedDuty("covered","09:30","10:30"), timedDuty("later","12:00","13:00","accepted"),
+  timedDuty("bridge","10:30","12:30"), timedDuty("extra","11:15","11:45"),
+  timedDuty("decline","13:00","15:00","declined"), timedDuty("unknown","08:00"),
+], contacts, () => true, {query:"", status:"", fromDate:"", toDate:""});
+assert.deepEqual([...split.additionalEvents], ["bridge","extra"]);
+assert.equal(split.confirmedMinutes,180);
+assert.equal(split.time.minutes - split.confirmedMinutes,60);
 const prior = { id: "past", eventDate: "2025-02-02", positions: [
   { name: "Audio", contactId: "a", sourceResponseStatus: "accepted" },
   { name: "Audio", contactId: "b", responseStatus: "accepted" },

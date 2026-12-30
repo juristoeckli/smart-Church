@@ -236,7 +236,7 @@ Managers can use **Show in run sheet** beside an unavailable catalog link. The l
 
 ## Review weekly volunteer hours
 
-In the workload report, choose **Summarize by volunteer**. Sort by **Confirmed (h:mm)** to compare accepted duties or **Additional unconfirmed (h:mm)** to see how much more time each person could spend if all other active assignments are confirmed. These columns follow the current filters. An overlapping request adds only the minutes outside confirmed duties. Declined and untimed events contribute no hours. The weekly breakdown, CSV and print reports use the same calculation.
+In the workload report, choose **Summarize by volunteer**. Sort by **Confirmed (h:mm)** to compare accepted duties or **Additional unconfirmed (h:mm)** to see how much more time each person could spend if all other active assignments are confirmed. These columns follow the current filters. Select either time to see the relevant duties and open an event at its roster position. An overlapping request adds only the minutes outside confirmed duties. The additional-hours list shows every request extending beyond confirmed time, including overlapping requests, but counts each minute only once. Declined and untimed events contribute no hours. The weekly breakdown, CSV and print reports use the same calculation.
 
 In the volunteer summary, sort by **Busiest week (h:mm)** and select a time to see every Monday–Sunday week tied for that person's highest scheduled hours. Expand a week and select an event to inspect the duty. The **Scheduled (h:mm)** column covers the entire selected period.
 

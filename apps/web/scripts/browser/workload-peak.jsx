@@ -304,7 +304,7 @@ const overlap = [
   { ...events[5], eventDate:"2027-01-04" },
 ];
 root.render(<VolunteerWorkload key="commitment" events={overlap} history={overlap} contacts={contacts}
-  today="2027-01-01" matchesCategory={() => true} onOpenEvent={() => {}} onNotice={() => {}} />);
+  today="2027-01-01" matchesCategory={() => true} onOpenEvent={(event,target) => { opened = { event, target }; }} onNotice={() => {}} />);
 await tick();
 label("Summarize by volunteer").querySelector("input").click();
 await tick();
@@ -312,6 +312,17 @@ await checkOrder(14, "descending", "Lee Example");
 const lee = document.querySelector("tbody tr").cells;
 if (lee[5].textContent !== "2:30" || lee[14].textContent !== "1:30" || lee[15].textContent !== "1:00")
   throw Error("Overlapping hours split");
+lee[14].querySelector("button").click();
+await tick();
+if (lee[14].closest("tr").nextElementSibling.querySelectorAll("li").length !== 1) throw Error("Pending duty in confirmed hours");
+lee[15].querySelector("button").click();
+await tick();
+const extra = lee[15].closest("tr").nextElementSibling;
+if (extra.querySelectorAll("li").length !== 1 || !extra.textContent.includes("Event 1") || !extra.textContent.includes("23:30–01:30"))
+  throw Error("Fully covered request or declined duty in additional hours");
+extra.querySelector("li button").click();
+if (opened.event !== overlap[1] || opened.target.roleNumber !== 1 || opened.target.snapshot !== overlap[1].positions[0])
+  throw Error("Additional hours opened the wrong roster slot");
 click("Print weekly workload");
 const breakdown = [...new DOMParser().parseFromString(report, "text/html").querySelectorAll("tbody tr")]
   .filter(row => row.cells[0].textContent.includes("Lee")).map(row => [row.cells[7].textContent,row.cells[8].textContent].join("/"));

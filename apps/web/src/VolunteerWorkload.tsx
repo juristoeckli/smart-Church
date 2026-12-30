@@ -245,10 +245,12 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
       ? left - right : String(left).localeCompare(String(right), getActiveLanguage(), { numeric: true });
     return sort.descending ? -difference : difference;
   }).map(row => row.person) : [];
-  const metricLabels = { ...t, peak: peakLabel, peakWeek: peakWeekLabel, share: shareLabel, weeks: weeksLabel, hours: hoursLabel, untimed: unknownLabel };
-  type Metric = "peakWeek" | "peak" | "share" | "weeks" | "hours" | "untimed" | typeof statuses[number];
+  const metricLabels = { ...t, confirmedHours, extraHours, peak: peakLabel, peakWeek: peakWeekLabel, share: shareLabel, weeks: weeksLabel, hours: hoursLabel, untimed: unknownLabel };
+  type Metric = "confirmedHours" | "extraHours" | "peakWeek" | "peak" | "share" | "weeks" | "hours" | "untimed" | typeof statuses[number];
   const [expanded, setExpanded] = useState<{ id: string; metric: Metric }>();
   function matchesMetric(person: Person, row: Person["rows"][number], metric: Metric) {
+    if (metric === "confirmedHours") return row.status === "Confirmed" && person.time.known.has(row.event.id);
+    if (metric === "extraHours") return (row.status === "Requested" || row.status === "Assigned") && person.additionalEvents.has(row.event.id);
     if (metric === "peakWeek") return row.status !== "Declined" && person.time.peakWeeks.some(week => week.events.has(row.event.id));
     if (metric === "hours" || metric === "untimed") {
       const ids = metric === "hours" ? person.time.known : person.time.unknown;
@@ -265,11 +267,11 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
           const snapshot = event.positions?.[index];
           onOpenEvent(event, snapshot ? { role, roleNumber: index + 1, snapshot } : undefined, e.currentTarget);
         }}>{event.title}</button>
-        <span>{formatUserDate(event.eventDate)}{metric === "hours" && " · " + event.startTime.slice(0, 5) + "–" + event.endTime?.slice(0, 5)} · <span data-no-translate>{category && category + " · "}{role}</span> · {t[status]}</span>
+        <span>{formatUserDate(event.eventDate)}{(metric === "hours" || metric === "confirmedHours" || metric === "extraHours") && " · " + event.startTime.slice(0, 5) + "–" + event.endTime?.slice(0, 5)} · <span data-no-translate>{category && category + " · "}{role}</span> · {t[status]}</span>
       </li>)}</ul>;
   }
   function metricCell(person: Person, metric: Metric, count: number) {
-    const value = metric === "share" ? workloadShare(count, eventCount) : metric === "hours" || metric === "peakWeek" ? hours(count) : count;
+    const value = metric === "share" ? workloadShare(count, eventCount) : metric === "hours" || metric === "peakWeek" || metric === "confirmedHours" || metric === "extraHours" ? hours(count) : count;
     const label = metricLabels[metric];
     const open = expanded?.id === person.id && expanded.metric === metric;
     return <td>{count ? <button type="button" className="staffing-person-link"
@@ -505,8 +507,8 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
           {metricCell(person, "Declined", person.declined)}
           {metricCell(person, "peakWeek", person.time.peakMinutes)}
           <td>{links[person.link]}</td>
-          <td>{hours(person.confirmedMinutes)}</td>
-          <td>{hours(person.time.minutes - person.confirmedMinutes)}</td>
+          {metricCell(person, "confirmedHours", person.confirmedMinutes)}
+          {metricCell(person, "extraHours", person.time.minutes - person.confirmedMinutes)}
         </tr>
         {expanded?.id === person.id && person.rows.some(row => matchesMetric(person, row, expanded.metric))
           && <tr><td colSpan={columns.length}>
