@@ -77,6 +77,34 @@ async function test(){
   const page = await blob.text();
   if (!file.startsWith("duty-conflicts-page-") || page.split("\r\n").length !== 4 ||
       /Lights|Hidden|first|second/.test(page)) throw Error("Incorrect page export " + page);
+  const startFilter = () => panel().querySelector(".conflict-time");
+  if ([...startFilter().options].map(option => option.value).join("|") !== "|10:00|10:15|all-day")
+    throw Error("Hidden or missing conflict times");
+  const chooseStart = async value => {
+    startFilter().value = value;
+    startFilter().dispatchEvent(new Event("change", { bubbles:true }));
+    await waitFor(() => panel().querySelector(".conflict-csv").textContent.includes(value ? "(1)" : "(3)"));
+  };
+  await chooseStart("10:15");
+  panel().querySelector(".conflict-csv").click();
+  const timedReport = await blob.text();
+  if (!timedReport.includes("Video") || /Host|Audio/.test(timedReport) ||
+      !panel().querySelector(".conflict-response option[value=accepted]").disabled) throw Error("Wrong timed conflict scope");
+  const anonymousTime = panel().querySelector('input[type="checkbox"]');
+  anonymousTime.click();
+  await waitFor(() => anonymousTime.checked && !panel().textContent.includes("Alex Example"));
+  panel().querySelector(".conflict-csv").click();
+  const timedTotals = await blob.text();
+  if (startFilter() || /10:15|Alex Example/.test(timedTotals) || !panel().querySelector(".conflict-csv").textContent.includes("(3)")) throw Error("Time filter leaked into anonymous totals");
+  anonymousTime.click();
+  await waitFor(() => panel().textContent.includes("Alex Example"));
+  if (startFilter()?.value !== "10:15") throw Error("Named report lost its time selection");
+  await chooseStart("all-day");
+  await waitFor(() => panel().querySelector(".conflict-response option[value=pending]").disabled);
+  panel().querySelector(".conflict-csv").click();
+  const allDayReport = await blob.text();
+  if (!allDayReport.includes("Host") || /Video|Audio/.test(allDayReport)) throw Error("Wrong all-day scope");
+  await chooseStart("");
   const groups=panel().querySelectorAll("details");
   if(groups.length!==2 || !panel().querySelector("summary").textContent.includes("(3)") ||
      groups[0].querySelectorAll("button").length!==4 || panel().textContent.includes("Hidden"))throw Error("Wrong conflict grouping");

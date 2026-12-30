@@ -49,6 +49,7 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
   const [totals, setTotals] = useState(false);
   const [splitRoles, setSplitRoles] = useState(false);
   const [reportDate, setReportDate] = useState("");
+  const [reportTime, setReportTime] = useState("");
   const [reportResponse, setReportResponse] = useState("");
   const [reportRole, setReportRole] = useState("");
   const [reportTeam, setReportTeam] = useState("");
@@ -99,12 +100,23 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
     const duties = group.duties.filter(duty => roleId(duty.role) === reportRole);
     return duties.length ? [{ ...group, duties }] : [];
   }) : matching;
-  const responseCounts = { accepted: 0, pending: 0 };
-  for (const group of byRole) for (const duty of group.duties) responseCounts[duty.accepted ? "accepted" : "pending"]++;
-  const visible = reportResponse ? byRole.flatMap(group => {
-    const duties = group.duties.filter(duty => duty.accepted === (reportResponse === "accepted"));
+  const allTimes = { en: "All start times", de: "Alle Startzeiten", fr: "Toutes les heures de début", it: "Tutti gli orari di inizio" }[getActiveLanguage()];
+  const timeLabel = (value: string) => value === "all-day" ? translate("events.allDay") : value;
+  const timeCounts = new Map<string, number>();
+  for (const group of byRole) for (const duty of group.duties) {
+    const time = duty.start ?? "all-day";
+    timeCounts.set(time, (timeCounts.get(time) ?? 0) + 1);
+  }
+  const byTime = !totals && reportTime ? byRole.flatMap(group => {
+    const duties = group.duties.filter(duty => (duty.start ?? "all-day") === reportTime);
     return duties.length ? [{ ...group, duties }] : [];
   }) : byRole;
+  const responseCounts = { accepted: 0, pending: 0 };
+  for (const group of byTime) for (const duty of group.duties) responseCounts[duty.accepted ? "accepted" : "pending"]++;
+  const visible = reportResponse ? byTime.flatMap(group => {
+    const duties = group.duties.filter(duty => duty.accepted === (reportResponse === "accepted"));
+    return duties.length ? [{ ...group, duties }] : [];
+  }) : byTime;
   const responseTotal = responseCounts.accepted + responseCounts.pending;
   const count = visible.reduce((sum, group) => sum + group.duties.length, 0);
   const [totalsLabel, peopleLabel, totalLabel] = {
@@ -214,13 +226,19 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
           {option.label} ({option.count})
         </option>)}
       </select>
+      {!totals && (timeCounts.size > 1 || reportTime) && <select className="conflict-time" aria-label={allTimes} value={reportTime}
+        onChange={e => { closePicker(); setReportTime(e.currentTarget.value); }}>
+        <option value="">{allTimes}</option>
+        {reportTime && !timeCounts.has(reportTime) && <option value={reportTime} disabled>{timeLabel(reportTime)} (0)</option>}
+        {[...timeCounts.keys()].sort().map(time => <option key={time} value={time}>{timeLabel(time)} ({timeCounts.get(time)})</option>)}
+      </select>}
       <select className="conflict-response" aria-label={columns[5]} value={reportResponse}
         onChange={e => { closePicker(); setReportResponse(e.currentTarget.value); }}>
         <option value="">{allResponsesLabel()} ({responseTotal})</option>
         <option value="accepted" disabled={!responseCounts.accepted}>{translate("events.accepted")} ({responseCounts.accepted})</option>
         <option value="pending" disabled={!responseCounts.pending}>{translate("events.awaitingResponse")} ({responseCounts.pending})</option>
       </select>
-      <label><input type="checkbox" checked={totals} onChange={e => { closePicker(); setTotals(e.target.checked); }} /> {totalsLabel}</label>
+      <label><input type="checkbox" checked={totals} onChange={e => { closePicker(); setTotals(e.target.checked); }} /> {totalsLabel}{(totals || reportTime) && ` · ${allTimes}`}</label>
       <button type="button" className="button button-secondary conflict-csv" disabled={!count} onClick={() => report(false)}>{download} ({count})</button>
       <button type="button" className="button button-secondary conflict-print" disabled={!count} onClick={() => report(true)}>{print} ({count})</button>
     </div>
