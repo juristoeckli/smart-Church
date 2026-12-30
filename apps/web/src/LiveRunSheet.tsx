@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Clock3, X } from "lucide-react";
 import { planArrangement, rehearsalLinks, servicePlanSongDetails } from "./service-plan-song-details";
-import type { Contact, ServiceEvent, ServicePosition, WorshipSong } from "@smart-church/contracts";
+import type { Contact, ServiceEvent, ServicePosition, WorshipSong, LiveRunSheetStatus } from "@smart-church/contracts";
 import { staffingPlaceholder } from "./StaffingPerson";
 import { CueRoleAssignments, cueTeamLines } from "./ServicePlanPeople";
 import { visiblePlanTitle, personalPlanMatcher, personalRoleKeys, roleKey, effectiveServicePlanRoles, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
@@ -394,13 +394,19 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
     en: "Next song block", de: "Nächster Liedblock", fr: "Prochain bloc de chants", it: "Prossimo blocco di canti"
   }[getActiveLanguage()];
   const songCues = visible ? event.timePlan.filter(item => item.songId && !item.songRestricted && !item.isSectionHeading) : [];
-  function upcomingCue(index: number, title: string, agendaItemId?: string) {
+  function upcomingCue(active: NonNullable<LiveRunSheetStatus["active"]>) {
+    const { index, title, agendaItemId } = active;
     if (!event.timePlan) return null;
     const team = teamNotes.active && !teamNotes.missing && cues.length
       ? nextTeamCue(event.timePlan, index, title, agendaItemId, cues) : undefined;
     const own = personal.length ? nextTeamCue(event.timePlan, index, title, agendaItemId, personal) : undefined;
     const music = songCues.length ? nextTeamCue(event.timePlan, index, title, agendaItemId, songCues) : undefined;
-    return <>{renderCue(own, undefined, nextLabel)}{renderCue(team)}{renderCue(music, undefined, nextSongLabel)}</>;
+    const shown = [{ index: active.nextIndex, title: active.nextTitle, agendaItemId: active.nextAgendaItemId },
+      ...(active.nextSongCues ?? [])];
+    const alreadyShown = music?.items.every(item => shown.some(cue =>
+      cue.index !== undefined && event.timePlan?.[cue.index] === item && cue.title === item.title &&
+      (!cue.agendaItemId || cue.agendaItemId === item.agendaItemId)));
+    return <>{renderCue(own, undefined, nextLabel)}{renderCue(team)}{!alreadyShown && renderCue(music, undefined, nextSongLabel)}</>;
   }
   function renderCue(cue: ReturnType<typeof nextTeamCue>, minutesUntil?: number, personalTitle?: string) {
     if (!cue) return null;

@@ -551,6 +551,31 @@ async function check() {
   await waitFor(() => blob?.type === "application/pdf");
   if ((await blob.slice(0, 5).text()) !== "%PDF-") throw Error("Invalid personal PDF");
   let selected;
+  let running = false;
+  window.fetch = async (url, options) => {
+    if (!url.endsWith("/live-run-sheet")) return Response.json({ columns:[], notes:[] });
+    if (options?.method === "PUT") running = JSON.parse(options.body).action === "start";
+    return Response.json({canControl:true,revision:1,active:running ? {
+      mode:"running",index:1,title:"Reading",remainingMs:null,nextIndex:2,nextTitle:"Closing song",
+      nextSongCues:[{index:3,title:"Closing reprise"}]
+    } : null});
+  };
+  root.render(<LiveRunSheet key="switch" expanded event={{id:"switch",title:"Switch",eventDate:"2099-01-02",startTime:"10:00",
+    positions:[],timePlan:[
+      { title:"Welcome",startTime:"10:00",durationMinutes:5 },
+      { title:"Reading",startTime:"10:05",durationMinutes:5 },
+      { title:"Closing song",startTime:"10:10",durationMinutes:3,songId:song.id },
+      { ...cue,title:"Closing reprise" }
+    ]}} noteView={{focus:""}} songs={[timedSong]} contacts={[]} timeZone="UTC" departmentId="demo" csrfToken="" canManage />);
+  const scheduledPreview = () => document.querySelector('section[aria-label="Next song block"]')?.textContent;
+  await waitFor(()=>button("Start live run sheet") && !button("Start live run sheet").disabled);
+  if(!scheduledPreview()?.includes("Closing reprise")) throw Error("No scheduled preview");
+  button("Start live run sheet").click();
+  await waitFor(()=>button("Stop live run sheet"));
+  if(scheduledPreview() || !document.body.textContent.includes("Closing reprise")) throw Error("Duplicated or missing live block");
+  button("Stop live run sheet").click();
+  await waitFor(()=>scheduledPreview()?.includes("Closing song"));
+  window.fetch = previousFetch;
   const assignment = { id: "one", title: "Direct only", eventDate: "2099-01-02", startTime: "11:00",
     viewerAgendaContactId: "self", timePlan: [{ title: "Read", startTime: "11:00", durationMinutes: 5, responsibleContactIds: ["self"] }] };
   root.render(<PersonalRunSheets timeZone="UTC" formatDate={date => date} onOpen={event => { selected = event; }}
