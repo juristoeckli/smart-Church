@@ -337,6 +337,57 @@ function printCalendar(popup: Window, title: string, rows: string[][]) {
   popup.print();
 }
 
+function AbsenceTeamCounts({ people, dates, complete, onBlocked }: {
+  people: Calendar["people"]; dates: string[]; complete: boolean; onBlocked: (value: boolean) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [heading, all, page, missing, distinct, help, print] = {
+    en: ["Absences by team", "All matching people", "Current page only", "No category", "People", "Partial days count once. Each person counts once per team and day, even without a duty conflict.", "Print team counts"],
+    de: ["Abwesenheiten nach Team", "Alle Treffer", "Nur aktuelle Seite", "Ohne Kategorie", "Personen", "Teiltage zählen einmal. Jede Person zählt pro Team und Tag einmal, auch ohne Dienstkonflikt.", "Teamzahlen drucken"],
+    fr: ["Absences par équipe", "Tous les résultats", "Page actuelle uniquement", "Sans catégorie", "Personnes", "Chaque personne compte une fois par équipe et par jour, même pour une absence partielle ou sans conflit.", "Imprimer les totaux"],
+    it: ["Assenze per gruppo", "Tutti i risultati", "Solo pagina corrente", "Senza categoria", "Persone", "Ogni persona conta una volta per gruppo e giorno, anche per assenze parziali o senza conflitti.", "Stampa i totali"],
+  }[getActiveLanguage()];
+  const title = heading + " · " + (complete ? all : page);
+  const groups = new Map<string, { name: string; people: number; counts: number[] }>();
+  if (open) for (const person of people) {
+    const teams = new Map<string, string>();
+    for (const category of person.categories) {
+      const name = category.trim().normalize("NFC");
+      if (name) teams.set(name.toLowerCase(), name);
+    }
+    if (!teams.size) teams.set("", missing);
+    for (const [key, name] of teams) {
+      const row = groups.get(key) ?? { name, people: 0, counts: dates.map(() => 0) };
+      row.people++;
+      dates.forEach((day, index) => { if (person.dayKeys?.[day]) row.counts[index]++; });
+      groups.set(key, row);
+    }
+  }
+  const rows = [...groups.values()].sort((a,b) => a.name.localeCompare(b.name))
+    .map(row => [row.name, String(row.people), ...row.counts.map(String)]);
+  const table = [[heading, distinct, ...dates.map(day => formatUserDate(day))], ...rows];
+  return <details className="absence-team-counts" onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary>{title}</summary>
+    {open && <>
+      <p>{help}</p>
+      <div className="event-absence-actions">
+        <button className="button button-secondary" type="button" onClick={() =>
+          downloadServiceCsv("team-absence-counts-" + (complete ? "all-" : "page-") + dates[0] + ".csv", [[title, distinct, ...dates], ...rows])}>{heading} · CSV</button>
+        <button className="button button-secondary" type="button" onClick={() => {
+          const popup = window.open("", "_blank", "width=1100,height=760");
+          onBlocked(!popup);
+          if (popup) { popup.opener = null; printCalendar(popup, title, table); }
+        }}>{print}</button>
+      </div>
+      <div style={{ overflowX: "auto" }}><table>
+        <thead><tr>{table[0].map((cell,i) => <th key={i} scope="col">{cell}</th>)}</tr></thead>
+        <tbody>{rows.map(([name,...values],i) => <tr key={i}><th scope="row" data-no-translate>{name}</th>
+          {values.map((value,j) => <td key={j}>{value}</td>)}</tr>)}</tbody>
+      </table></div>
+    </>}
+  </details>;
+}
+
 function CalendarExport({ departmentId, parameters, dates, time, expected, showConflicts, current, onReview, onOpenEventRole }: {
   onOpenEventRole?: OpenRole;
   current: Calendar; onReview?: ReviewConflict;
@@ -482,12 +533,17 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
     {progress === null ? <>
       <button type="button" className="button button-secondary" onClick={() => download()}>{label} · CSV ({expected})</button>
       <button type="button" className="button button-secondary" onClick={() => download(true)}>{printLabel} ({expected})</button>
-      {showConflicts && expected > current.people.length && <button type="button" className="button button-secondary"
-        onClick={() => combined ? setCombined(undefined) : void download(false, true)}>{combined ? reset : allLabel}</button>}
+      {expected > current.people.length && <button type="button" className="button button-secondary"
+        onClick={() => combined ? setCombined(undefined) : void download(false, true)}>{combined ? reset : showConflicts ? allLabel : ({
+          en: "Compare absences across all pages", de: "Abwesenheiten aller Seiten vergleichen",
+          fr: "Comparer les absences de toutes les pages", it: "Confronta le assenze di tutte le pagine",
+        })[language]}</button>}
     </>
       : <button type="button" className="button button-secondary" onClick={() => active.current?.abort()}>{reviewing ? stopReview : cancel} ({progress}/{expected})</button>}
-    {error && <span role="alert">{reviewing ? reviewFailed : failed}</span>}
+    {error && <span role="alert">{reviewing && showConflicts ? reviewFailed : failed}</span>}
   </div>
+    {(combined ?? current).people.every(person => person.dayKeys) && <AbsenceTeamCounts
+      people={(combined ?? current).people} dates={dates} complete={Boolean(combined) || current.people.length === expected} onBlocked={setBlocked} />}
     {showConflicts && <ConflictSummary key={combined ? "all" : "page"} data={combined ?? current} dates={dates}
       allLabel={combined ? allLabel : undefined} cancelLookup={() => lookup.current?.abort()} onReview={onReview} onPosition={onOpenEventRole && onReview ? openPosition : undefined} />}
   </>;

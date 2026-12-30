@@ -25,7 +25,7 @@ window.fetch=async (path, options)=>{
   });
   if(page2 && mode!=="duplicate")return Response.json({
     categories:["Tech"],hasMore:false,total:3,conflictsTruncated:mode==="truncated",
-    people:[{displayName:"=Sam",categories:["Tech"],dayKeys:{[day]:"third"},absences:[{startsOn:day,endsOn:day}]}],
+    people:[{displayName:"=Sam",categories:["Tech","tech","Music"],dayKeys:{[day]:"third"},absences:[{startsOn:day,endsOn:day}]}],
     conflicts:{third:[{role:"Lights",category:"Tech",accepted:true,start:"11:00"}]}
   });
   return Response.json({
@@ -55,6 +55,15 @@ async function test(){
   await waitFor(()=>document.querySelector(".team-calendar table"));
   const panel=()=>document.querySelector(".team-calendar-summary");
   if(panel())throw Error("Conflicts displayed without opting in");
+  const teamCounts = () => document.querySelector(".absence-team-counts");
+  teamCounts().querySelector("summary").click();
+  await waitFor(()=>teamCounts()?.querySelector("tbody tr"));
+  if (!teamCounts().textContent.includes("Current page only") || teamCounts().querySelector("tbody tr").cells[1].textContent !== "2")
+    throw Error("Wrong absence count for people with matching names");
+  [...document.querySelectorAll(".team-calendar button")].find(button=>button.textContent==="Compare absences across all pages").click();
+  await waitFor(()=>teamCounts()?.textContent.includes("All matching people"));
+  if (panel() || teamCounts().querySelectorAll("tbody tr").length !== 2) throw Error("Team totals depend on conflict view");
+  teamCounts().querySelector("summary").click();
   document.querySelector(".team-calendar input[type=checkbox]").click();
   await waitFor(panel);
   let file, blob, printed;
@@ -108,6 +117,15 @@ async function test(){
   const all=()=>action("Duty conflicts across all pages");
   all().click();
   await waitFor(()=>panel()?.textContent.includes("Lights"));
+  teamCounts().querySelector("summary").click();
+  await waitFor(()=>teamCounts()?.querySelector("tbody tr"));
+  action("Absences by team · CSV").click();
+  const countsCsv = await blob.text();
+  if (/Sam|Alex|third|first|second/.test(countsCsv) || !countsCsv.includes('"Tech","3","3"') || !countsCsv.includes('"Music","1","1"'))
+    throw Error("Unexpected absence totals " + countsCsv);
+  action("Print team counts").click();
+  if (printed.querySelectorAll("tbody tr").length !== 2 || /Sam|Alex/.test(printed.body.textContent)) throw Error("Team totals print");
+  teamCounts().querySelector("summary").click();
   if(!panel().textContent.includes("(4)") || panel().textContent.includes("Hidden"))throw Error("Wrong totals across pages");
   [...panel().querySelectorAll("button")].find(b=>b.textContent.includes("Lights")).click();
   if(target[5]!=="third"||target[6]!=="Lights")throw Error("Wrong second-page target");

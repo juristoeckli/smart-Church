@@ -159,6 +159,12 @@ If the event already has the right positions under different names, open its edi
 
 For local events, use **Review new vacancy** for one catalog match. If the catalog has no match, choose **Event-only position** to draft a vacancy without adding a catalog role. This option requires an explicit choice in a batch. For several matches, open **Prepare vacancies**, choose **Select unique matches**, then choose the team for any ambiguous names. Review the editor before saving. To verify the workflow without changing the event, cancel the editor. Imported services must be corrected at their source.
 
+### Compare team absences
+
+Expand **Absences by team** to see the number of distinct people away during the selected period and on each day. A partial day counts once. A person on several teams counts once in each team, even without a scheduled duty. The underlying calendar still shows names. The summary, its CSV and its printout omit names and reasons.
+
+If the results span several pages, choose **Compare absences across all pages** before exporting. When duty conflicts are enabled, **Duty conflicts across all pages** loads both summaries together. Check the page scope in the heading before using the totals.
+
 ### Export duty conflicts from the absence calendar
 
 Enable duty conflicts in the team absence calendar. The summary starts with the current page. Choose **Duty conflicts across all pages** to load the full filtered result. Check the scope in the summary heading before exporting.
