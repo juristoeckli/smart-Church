@@ -78,7 +78,7 @@ window.fetch = async (url, options) => {
       { name: "Predigt", sourceAssigneeName: "Name hidden in ChurchTools", contactId: "private" },
       { name: "Predigt", sourceAssigneeName: "Declined Example", sourceResponseStatus: "declined" },
       { name: "Predigt" }, { name: "Predigt", sourceAssigneeName: "Assigned in ChurchTools (name unavailable)" }, { category:"Technik", name:"Audio" }] },
-    { ...event, title: "Covered roster", positions: event.positions.map((p,i) => i < 2 ? {...p, sourceResponseStatus:"pending"} : i === 2 ? {...p, sourceResponseStatus:"accepted"} : p).concat({ name:"Video", category:"Technik", sourceAssigneeName:"Second Example", sourceResponseStatus:"pending" }), id: "covered", eventDate: "2099-11-30" }]);
+    { ...event, title: "Covered roster", positions: event.positions.map((p,i) => i < 2 ? {...p, sourceResponseStatus:"pending"} : i === 2 ? {...p, contactId:"alex", sourceResponseStatus:"accepted"} : p).concat({ name:"Video", category:"Technik", contactId:"second", sourceAssigneeName:"Second Example", sourceResponseStatus:"pending" }), id: "covered", eventDate: "2099-11-30" }]);
   if (url === "/api/events/service") return Response.json(saved);
   if (url.endsWith("/empty/staffing/comparison")) return Response.json({ roles: [], sourcePositions: 0, reviewRequired: 0, revision: "b".repeat(64) });
   if (url.endsWith("/service/staffing/comparison")) return Response.json({
@@ -122,7 +122,7 @@ async function waitFor(find) {
 async function check() {
   const root = createRoot(document.getElementById("root"));
   root.render(<ServicesEvents accountId="manager" departmentId="site"
-    departmentLocation="Hall" departmentTimeZone="Europe/Zurich" contacts={[{id:"alex", firstName:"Alex", lastName:"Test"}]} canManage canViewChurchToolsAttachments
+    departmentLocation="Hall" departmentTimeZone="Europe/Zurich" contacts={[{id:"alex", firstName:"Alex", lastName:"Test"},{id:"second", firstName:"Second",lastName:"Operator"}]} canManage canEmailStaff canViewChurchToolsAttachments
     csrfToken="test" onNotice={() => {}} linkedEventNavigation={{ id: event.id, requestId: 1 }} onLinkedEventHandled={() => {}} />);
   const button = label => [...document.querySelectorAll("button")].find(el => el.textContent.includes(label));
   const initial = await waitFor(() => button("Compare ChurchTools staffing"));
@@ -475,6 +475,15 @@ async function check() {
   await tick();
   if (mixedReview.querySelector('[role="alert"]') || !outstandingPrint.includes("Video · #6") ||
       /Example|#3|Audio|Predigt/.test(outstandingPrint)) throw Error("Outstanding request print included unrelated duties");
+  if (pendingSummary.querySelector(".team-review-email")) throw Error("Unlinked duties offered mail");
+  const draftAction = mixedReview.querySelector(".team-review-email");
+  if (!draftAction?.textContent.includes("(1)")) throw Error("Missing pending draft");
+  draftAction.click();
+  const pendingRecipients = await waitFor(() => document.querySelector(".event-staff-email-recipients"));
+  if (!pendingRecipients.textContent.includes("Second Operator") || pendingRecipients.textContent.includes("Alex Test"))
+    throw Error("Wrong pending email recipients");
+  escape();
+  await tick();
   filter.value = "pendingPreacher";
   filter.dispatchEvent(new Event("change", { bubbles:true }));
   await tick();

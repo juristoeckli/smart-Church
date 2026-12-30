@@ -1,12 +1,14 @@
 import { useState } from "react";
-import { isPastorServiceRole, type ServiceEvent } from "@smart-church/contracts";
-import { getActiveLanguage } from "../../i18n";
+import { isPastorServiceRole, type Contact, type ServiceEvent } from "@smart-church/contracts";
+import { getActiveLanguage, translate } from "../../i18n";
 import { formatUserDate } from "../../date-format";
 import { printAgendaView } from "../../print-agenda-view";
 import { downloadServiceCsv } from "../../service-exports";
 import { partialTeamIssues, pendingTeamPositions, churchToolsTeamIssues, serviceTeamChecks, type MissingTeamReason, type ReviewTeam } from "../../staffing-directory";
 
-export function ServiceTeamReview({ partial, pending, focus, events, directory, openEvent, openSlot, marked, mark }: {
+export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, events, directory, openEvent, openSlot, marked, mark }: {
+  contacts: Contact[];
+  onDraft?: (slots: { event: ServiceEvent; index: number }[]) => void;
   partial: boolean;
   pending: false | "mixed" | "unconfirmed";
   focus?: ReviewTeam;
@@ -123,6 +125,18 @@ export function ServiceTeamReview({ partial, pending, focus, events, directory, 
     const context = [teams.map(team => labels[team]).join(", "), reason && reasons[reason]].filter(Boolean).join(" · ");
     setPrintBlocked(!printAgendaView(table, title + " (" + rows.length + ")", context));
   }
+  const activeContacts = new Set(pending && onDraft ? contacts.filter(person => !person.archivedAt).map(person => person.id) : []);
+  const draftSlots = pending && onDraft ? rows.flatMap(({ event, missing }) =>
+    positionLinks(event, missing).flatMap(({ index }) => {
+      const id = event.positions?.[index]?.contactId;
+      return id && activeContacts.has(id) ? [{ event, index }] : [];
+    })) : [];
+  const draftCount = new Set(draftSlots.map(({ event, index }) => event.positions![index].contactId)).size;
+  const tooManyDates = new Set(draftSlots.map(({ event }) => event.id)).size > 10;
+  const draftLabel = {
+    en: "Draft email to linked volunteers", de: "E-Mail an verknüpfte Mitarbeitende vorbereiten",
+    fr: "Préparer un e-mail aux bénévoles liés", it: "Prepara email per i volontari collegati"
+  }[getActiveLanguage()];
   const unmarked = rows.map(row => row.event.id).filter(id => !marked.has(id));
   return <details className="event-schedule-disclosure service-team-review">
     <summary>{title} ({rows.length})</summary>
@@ -153,6 +167,10 @@ export function ServiceTeamReview({ partial, pending, focus, events, directory, 
       {printBlocked && <p role="alert">{blockedLabel}</p>}
       <button type="button" className="button button-secondary" disabled={!unmarked.length}
         onClick={() => mark(unmarked)}>{markMatches} ({unmarked.length})</button>
+      {onDraft && draftCount > 0 && (tooManyDates ? <p role="status">{translate("events.markedMailLimit")}</p> :
+        <button type="button" className="button button-secondary team-review-email" onClick={() => onDraft(draftSlots)}>
+          {draftLabel} ({draftCount})
+        </button>)}
       <ul>{rows.map(({ event, start, missing }) => <li key={event.id}>
         <button type="button" className="button button-quiet" data-no-translate onClick={() => openEvent(event)}>
           {[formatUserDate(event.eventDate), start, event.title].filter(Boolean).join(" · ")}

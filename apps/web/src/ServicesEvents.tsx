@@ -3491,7 +3491,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
               </div>
             </details>
             {reviewRoster && staffingFilter !== "emptyChurchTools" && visibleRosterIds.length > 0 &&
-              <ServiceTeamReview key={staffingFilter} partial={staffingFilter === "partialTeam"} pending={staffingFilter === "pendingMixed" ? "mixed" : staffingFilter.startsWith("pending") ? "unconfirmed" : false}
+              <ServiceTeamReview contacts={contacts} onDraft={canEmailStaff ? preparePendingDraft : undefined} key={staffingFilter} partial={staffingFilter === "partialTeam"} pending={staffingFilter === "pendingMixed" ? "mixed" : staffingFilter.startsWith("pending") ? "unconfirmed" : false}
                 focus={staffingFilter === "pendingMixed" || staffingFilter === "partialTeam" || staffingFilter === "pendingTeam" || staffingFilter === "missingAnyTeam" ? undefined :
                   staffingFilter === "pendingPastor" ? "missingPastor" : staffingFilter === "pendingPreacher" ? "missingPreacher" : staffingFilter} events={scheduleView === "month" ? calendarEvents : dutyRosterEvents}
                 directory={staffNames} openEvent={openScheduleEvent} openSlot={openRosterSlot} marked={staffingComparison.marked}
