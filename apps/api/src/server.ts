@@ -941,6 +941,7 @@ type ServiceEventRow = {
   registration_waitlist_mode?: EventWaitlistMode;
   registration_token?: string | null;
   registration_count?: number;
+  registration_waitlist_count?: number | null;
   churchtools_attachment_source?: boolean;
   duty_claim_future?: boolean;
   cancelled_at?: Date | string | null;
@@ -1136,6 +1137,7 @@ function mapServiceEvent(row: ServiceEventRow): ServiceEvent {
     ...(row.delegate_staffing !== undefined ? { delegateStaffing: row.delegate_staffing } : {}),
     ...(row.registration_enabled && row.registration_token ? { registrationToken: row.registration_token } : {}),
     registrationCount: row.registration_count ?? 0,
+    ...(row.registration_waitlist_count != null ? { registrationWaitlistCount: row.registration_waitlist_count } : {}),
     ...(row.cancelled_at ? { cancelledAt: new Date(row.cancelled_at).toISOString() } : {}),
     ...(row.cancelled_by_name ? { cancelledBy: row.cancelled_by_name } : {}),
     ...(row.cancellation_reason ? { cancellationReason: row.cancellation_reason } : {}),
@@ -4115,6 +4117,8 @@ app.get<{ Querystring: { eventId?: string; openDuties?: boolean } }>("/api/event
             CASE WHEN $4::boolean THEN ${archivedResponsiblesSql} END AS archived_responsibles,
             cancelled_at, cancellation_reason,
             (SELECT display_name FROM app_users WHERE id=service_events.cancelled_by) AS cancelled_by_name,
+            CASE WHEN $4::boolean THEN (SELECT count(*)::int FROM event_registrations registration
+              WHERE registration.event_id=service_events.id AND registration.status='waitlisted') END AS registration_waitlist_count,
             (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count
        FROM service_events
       WHERE department_id = $1 AND ($3::uuid IS NULL OR id=$3)
@@ -4272,12 +4276,12 @@ app.post<{ Params: { id: string }; Body: { reason: string; scope?: "single" | "f
     body: { type: "object", additionalProperties: false, required: ["reason"], properties: { reason: { type: "string", minLength: 1, maxLength: 1000 }, scope: { type: "string", enum: ["single", "following", "all", "selected"] },
       reviewedEvents: { type: "array", minItems: 1, items: {
         type: "object", additionalProperties: false, required: ["id", "rosterRevision"],
-        properties: { id: { type: "string", format: "uuid" }, registrationCount: { type: "integer", minimum: 0 }, rosterRevision: { type: "string", minLength: 1, maxLength: 64 } },
+        properties: { id: { type: "string", format: "uuid" }, registrationCount: { type: "integer", minimum: 0 }, registrationWaitlistCount: { type: "integer", minimum: 0 }, rosterRevision: { type: "string", minLength: 1, maxLength: 64 } },
       } },
       selectedEvents: { type: "array", minItems: 2, maxItems: 50, items: {
         type: "object", additionalProperties: false, required: ["id", "title", "eventDate", "startTime"],
         properties: { id: { type: "string", format: "uuid" }, title: { type: "string" },
-          registrationCount: { type: "integer", minimum: 0 },
+          registrationCount: { type: "integer", minimum: 0 }, registrationWaitlistCount: { type: "integer", minimum: 0 },
           rosterRevision: { type: "string", minLength: 1, maxLength: 64 },
           eventDate: { type: "string", format: "date" }, startTime: { type: "string", pattern: "^[0-9]{2}:[0-9]{2}$" } },
       } },

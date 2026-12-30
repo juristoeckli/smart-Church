@@ -95,7 +95,7 @@ import { buildOwnDutyRows, OwnDutyExports } from "./OwnDutyExports";
 import { DutyCalendarSubscription } from "./DutyCalendarSubscription";
 import { OpenDutyDigestSettings } from "./OpenDutyDigestSettings";
 import { DutyEmailSettings } from "./DutyEmailSettings";
-import { CancellationImpact, MarkedEventCancellation } from "./MarkedEventCancellation";
+import { CancellationImpact, MarkedEventCancellation, waitingLabel } from "./MarkedEventCancellation";
 import { ServiceTeamReview } from "./modules/churchtools-sync/ServiceTeamReview";
 import { MarkedStaffingRefresh } from "./modules/churchtools-sync/MarkedStaffingRefresh";
 import { EventStaffingRefresh, type StaffingRefreshReport } from "./modules/churchtools-sync/EventStaffingRefresh";
@@ -2645,7 +2645,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       const response = await fetch(`/api/events/${cancellationEvent.id}/cancel`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken },
-        body: JSON.stringify({ reason, scope, reviewedEvents: cancellationDates.map(({ id, rosterRevision, registrationCount }) => ({ id, rosterRevision, registrationCount: registrationCount ?? 0 })) }),
+        body: JSON.stringify({ reason, scope, reviewedEvents: cancellationDates.map(({ id, rosterRevision, registrationCount, registrationWaitlistCount }) =>
+          ({ id, rosterRevision, registrationCount: registrationCount ?? 0, registrationWaitlistCount: registrationWaitlistCount ?? 0 })) }),
       });
       const result = await response.json() as { error?: string; cancelledAt?: string; cancelledEventIds?: string[] };
       if ([403, 404, 409].includes(response.status)) {
@@ -3972,6 +3973,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
               <strong>{{ en: "Dates to cancel", de: "Abzusagende Termine", fr: "Dates à annuler", it: "Date da annullare" }[getActiveLanguage()]} ({cancellationDates.length})</strong>
               <ol style={{ maxHeight: "24vh", overflowY: "auto" }}>{cancellationDates.map(item => <li key={item.id} data-no-translate>
                 {formatEventDate(item.eventDate)} · {eventTimeLabel(item)} · {item.title}
+                {Boolean(item.registrationWaitlistCount) && <strong className="cancellation-waitlist-count"> · {waitingLabel()} ({item.registrationWaitlistCount})</strong>}
                 {Boolean(item.registrationCount) && <strong className="cancellation-registration-count"> · {item.registrationCount} {translate("events.registered")}</strong>}
               </li>)}</ol>
               <CancellationImpact affected={cancellationDates} directory={staffNames} swaps={positionSwaps} />

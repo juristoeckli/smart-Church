@@ -11,7 +11,11 @@ const labels = {
   it: ["Annulla eventi selezionati", "Saranno annullate solo le date selezionate. Il motivo sarà incluso negli avvisi.", "Eventi importati o già annullati ignorati", "Motivo", "Conferma annullamento", "Seleziona al massimo 50 eventi idonei.", "Annullamento non riuscito. Aggiorna il calendario prima di riprovare."],
 };
 
-type Target = Pick<ServiceEvent, "id" | "title" | "eventDate" | "startTime" | "rosterRevision" | "registrationCount">;
+type Target = Pick<ServiceEvent, "id" | "title" | "eventDate" | "startTime" | "rosterRevision" | "registrationCount" | "registrationWaitlistCount">;
+
+export function waitingLabel() {
+  return { en: "Waiting list", de: "Warteliste", fr: "Liste d’attente", it: "Lista d’attesa" }[getActiveLanguage()];
+}
 
 export function MarkedEventCancellation({ events, directory, swaps, visibleIds, departmentId, csrfToken, onCancelled }: {
   directory: ReadonlyMap<string, string>;
@@ -56,6 +60,8 @@ export function MarkedEventCancellation({ events, directory, swaps, visibleIds, 
     fr: ["Inscriptions actives", "Décocher les dates avec inscriptions"],
     it: ["Iscrizioni attive", "Deseleziona date con iscrizioni"],
   }[getActiveLanguage()];
+  const waitingDates = selected.filter(item => item.registrationWaitlistCount);
+  const totalWaiting = waitingDates.reduce((sum, item) => sum + (item.registrationWaitlistCount ?? 0), 0);
   const registeredDates = selected.filter(item => (item.registrationCount ?? 0) > 0);
   const totalRegistered = registeredDates.reduce((sum, item) => sum + (item.registrationCount ?? 0), 0);
   async function submit() {
@@ -85,8 +91,8 @@ export function MarkedEventCancellation({ events, directory, swaps, visibleIds, 
       setError("");
       setReason("");
       setChecked(new Set(eligible.filter(item => visible.has(item.id)).map(item => item.id)));
-      setPreview(eligible.map(({ id, title, eventDate, startTime, rosterRevision, registrationCount }) =>
-        ({ id, title, eventDate, startTime, rosterRevision, registrationCount: registrationCount ?? 0 }))
+      setPreview(eligible.map(({ id, title, eventDate, startTime, rosterRevision, registrationCount, registrationWaitlistCount }) =>
+        ({ id, title, eventDate, startTime, rosterRevision, registrationCount: registrationCount ?? 0, registrationWaitlistCount: registrationWaitlistCount ?? 0 }))
         .sort((a, b) => a.eventDate.localeCompare(b.eventDate) || a.startTime.localeCompare(b.startTime)));
     }}>{title} ({eligible.length})</button>
     {preview.length > 0 && <dialog ref={dialog} className="modal" aria-labelledby="marked-cancel-title"
@@ -103,11 +109,20 @@ export function MarkedEventCancellation({ events, directory, swaps, visibleIds, 
           setError("");
         }} />
           <span data-no-translate>{formatUserDate(item.eventDate)} · {item.startTime} · {item.title}</span>
+          {Boolean(item.registrationWaitlistCount) && <strong> · {waitingLabel()} ({item.registrationWaitlistCount})</strong>}
           {Boolean(item.registrationCount) && <strong> · {registered} ({item.registrationCount})</strong>}
           {swapDates.has(item.id) && <strong> · {swapLabel}</strong>}
           {!visible.has(item.id) && <strong> · {outside}</strong>}
         </label>
       </li>)}</ol>
+      {waitingDates.length > 0 && <div className="cancellation-waiting">
+        <p role="status">{waitingLabel()} ({totalWaiting})</p>
+        <button type="button" className="button button-secondary" disabled={busy} onClick={() => {
+          setChecked(new Set(selected.filter(item => !item.registrationWaitlistCount).map(item => item.id)));
+          setError("");
+        }}>{{en:"Uncheck dates with people waiting", de:"Termine mit Wartenden abwählen",
+          fr:"Décocher les dates avec des personnes en attente", it:"Deseleziona date con persone in attesa"}[getActiveLanguage()]} ({waitingDates.length})</button>
+      </div>}
       {registeredDates.length > 0 && <div className="cancellation-registrations">
         <p role="status">{registered} ({totalRegistered})</p>
         <button type="button" className="button button-secondary" disabled={busy} onClick={() => {

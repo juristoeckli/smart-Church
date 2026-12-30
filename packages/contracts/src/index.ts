@@ -396,6 +396,7 @@ export interface ServiceEvent extends ServiceEventFactSelection {
   registrationCapacity?: number;
   registrationToken?: string;
   registrationCount?: number;
+  registrationWaitlistCount?: number;
   registrationWaitlistMode?: EventRegistrationWaitlistMode;
   cancelledAt?: string;
   cancelledBy?: string;

@@ -20,6 +20,11 @@ export async function checkSelectedCancellation(db) {
     const counts = [{...a,registrationCount:0},{...b,registrationCount:1}];
     await db.query("INSERT INTO event_registrations VALUES ($1,'waitlisted'),($2,'registered'),($3,'registered')",[a.id,b.id,c.id]);
     assert.deepEqual(await lock(counts), [a.id,b.id].sort());
+    const withWaiting = counts.map((item,i) => ({...item,registrationWaitlistCount:i===0 ? 1 : 0}));
+    assert.deepEqual(await lock(withWaiting), [a.id,b.id].sort());
+    await db.query("INSERT INTO event_registrations VALUES ($1,'waitlisted')",[b.id]);
+    assert.equal(await lock(withWaiting), null, "waiting list changed with registered count unchanged");
+    assert.deepEqual(await lock(counts), [a.id,b.id].sort(), "legacy active-only review remains supported");
     await db.query("UPDATE event_registrations SET status='registered' WHERE event_id=$1",[a.id]);
     assert.equal(await lock(counts), null, "new registration blocks the whole selection");
     await db.query("UPDATE event_registrations SET status='cancelled'");

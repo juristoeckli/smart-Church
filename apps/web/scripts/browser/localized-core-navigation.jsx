@@ -50,7 +50,7 @@ window.fetch = async (input, options) => {
     ] : [],
     positions: [hiddenRole ? { name: "" } : { name: "Audio", staffingRoleId: audioId, contactId: "me", canRespond: true, responseStatus: "pending" }],
   }, ...["02", "04", "05", ...(cancellations.length ? ["06"] : [])].map(day => ({
-    id: "date-" + day, registrationCount: Number(day), seriesId: "series", rosterRevision: "1234567.123456", title: "Service " + day,
+    id: "date-" + day, registrationCount: Number(day), registrationWaitlistCount: day === "04" ? 2 : 0, seriesId: "series", rosterRevision: "1234567.123456", title: "Service " + day,
     eventDate: "2027-01-" + day, startTime: "10:00", endTime: "11:00", positions: [],
     cancelledAt: day === "05" ? "2026-12-01T10:00:00Z" : null,
   }))]);
@@ -203,6 +203,8 @@ try {
         scope.value = value;
         scope.dispatchEvent(new Event("change", { bubbles: true }));
         await waitFor(() => review.querySelectorAll("ol > li").length === count);
+        if (Boolean(review.querySelector(".cancellation-waitlist-count")) !== (value !== "single"))
+          throw Error("Waiting list did not follow cancellation scope");
         if (review.querySelectorAll(".cancellation-registration-count").length !== count - 1)
           throw Error("Registration counts did not follow cancellation scope");
         if (review.textContent.includes("Service 05") || !review.textContent.includes("Linked service") ||
@@ -213,6 +215,7 @@ try {
       form.requestSubmit();
       await waitFor(() => form.textContent.includes("Review the updated dates") && review.textContent.includes("Service 06"));
       if (form.elements.reason.value !== "Weather" || scope.value !== "following" || cancellations.length !== 1 ||
+          cancellations[0].reviewedEvents.map(item => item.registrationWaitlistCount).join() !== "0,2" ||
           cancellations[0].reviewedEvents.map(item => item.registrationCount).join() !== "0,4" ||
           cancellations[0].reviewedEvents.map(item => item.id).join() !== [eventId, "date-04"].join()) throw Error("Stale cancellation review");
       form.requestSubmit();
