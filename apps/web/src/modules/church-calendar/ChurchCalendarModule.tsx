@@ -375,7 +375,9 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   }
   const ordered = [...timeline.values()].sort((a, b) => a.index - b.index);
   function exportCue(cue: Cue, roles: string[]) {
-    return { eventId, index: cue.index, date: service!.date, event: service!.title, time: cue.time,
+    const day = new Date(service!.date + "T00:00:00Z");
+    day.setUTCDate(day.getUTCDate() + cue.dayOffset);
+    return { eventId, index: cue.index, date: day.toISOString().slice(0, 10), event: service!.title, time: cue.clock,
       duration: cue.duration, title: "#" + (cue.index + 1) + " · " + cue.title, roles: roles.join(" / ") };
   }
   return <details onToggle={event => {

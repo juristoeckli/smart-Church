@@ -55,14 +55,14 @@ async function test() {
     if (options.headers["x-department-id"] !== "site")
       return Response.json({}, { status: 404 });
     if (combined) return Response.json([{ id:"linked", title:"Service", kind:"service", eventDate:"2099-01-01",
-      startTime:"10:00", endTime:"11:00", viewerAgendaContactId:"me",
+      startTime:"00:05", endTime:"01:00", viewerAgendaContactId:"me",
       positions:[{name:"Band", canRespond:true, responseStatus:"accepted"}, {name:"Band", canRespond:true},
         {name:"Video",canRespond:true,sourceResponseStatus:"declined"}, {name:"Host",canRespond:true}],
       timePlan:[
-        {title:"Opening",agendaItemId:"first",startTime:"10:00",position:"Host"},
-        {title:"Shared",agendaItemId:"shared",startTime:"10:10",responsiblePositions:["Band","Host"],responsibleContactIds:["me"]},
-        {title:"Skip",position:"Video"}, {title:"Private",position:"Band",songRestricted:true},
-        {title:"Direct",agendaItemId:"last",startTime:"10:30",position:"Video",responsibleContactIds:["me"]}
+        {title:"Opening",agendaItemId:"first",timing:"before-service",durationMinutes:10,position:"Host"},
+        {title:"Shared",agendaItemId:"shared",timing:"before-service",songId:"song",durationMinutes:0,responsiblePositions:["Band","Host"],responsibleContactIds:["me"]},
+        {title:"Skip",timing:"service",position:"Video"}, {title:"Private",timing:"service",position:"Band",songRestricted:true},
+        {title:"Direct",agendaItemId:"last",timing:"service",sourceOffsetMinutes:1445,position:"Video",responsibleContactIds:["me"]}
       ] }]);
     if (personal) return Response.json([{ id: "linked", title: "Service", kind: "service", eventDate: "2099-01-01",
       startTime: "10:00", endTime: "11:00", location: "Hall", assetIds: [], positions: [
@@ -256,7 +256,7 @@ async function test() {
   ownCues[1].querySelector("button").click();
   if (cueNavigation.cueTarget.role || cueNavigation.cueTarget.agendaItemId!=="shared") throw Error("Shared cue lost direct link");
   const ownCsv = await (await exportCues(".calendar-direct-cues","CSV")).text();
-  if (!ownCsv.includes("10:30") || ownCsv.split("Shared").length !== 2 || /Private|Skip|Video/.test(ownCsv))
+  if (ownCsv.split("2098-12-31").length !== 3 || ownCsv.split("23:55").length !== 3 || !ownCsv.includes("2099-01-02") || !ownCsv.includes("00:10") || ownCsv.split("Shared").length !== 2 || /Private|Skip|Video/.test(ownCsv))
     throw Error("Personal calendar cue export " + ownCsv);
   const ownPdf = await exportCues(".calendar-direct-cues","PDF");
   if ((await ownPdf.slice(0,5).text())!=="%PDF-") throw Error("Invalid calendar PDF");

@@ -1,5 +1,6 @@
 import { Fragment, useLayoutEffect, useState } from "react";
-import { scheduleServicePlan, type ServiceEvent, type ServicePlanItem } from "@smart-church/contracts";
+import { scheduledSongGroups, timedRunSheet } from "./live-run-sheet-schedule";
+import { type ServiceEvent, type ServicePlanItem } from "@smart-church/contracts";
 import { runSheetSections } from "./live-run-sheet-schedule";
 import { effectiveServicePlanRoles, roleKey } from "./service-plan-responsibility-ui";
 import { matchesTeamStaffing, staffingAssignment } from "./staffing-directory";
@@ -38,15 +39,22 @@ export function runSheetRoleCues(plan: ServicePlanItem[], timeAt: (item: Service
   });
 }
 
-export function scheduledRoleCues(event: Pick<ServiceEvent, "timePlan" | "isAllDay" | "startTime" | "viewerAgendaContactId">) {
+export function scheduledRoleCues(event: Pick<ServiceEvent, "timePlan" | "isAllDay" | "startTime" | "endTime" | "viewerAgendaContactId">) {
   const plan = event.timePlan ?? [];
-  const schedule = event.isAllDay ? null : scheduleServicePlan(plan, event.startTime);
-  return runSheetRoleCues(plan, (item, index) => {
-    const timing = schedule?.[index];
-    if (!timing) return item.startTime ?? "";
-    const day = timing.dayOffset;
-    return (day ? (day > 0 ? "+" : "") + day + "d " : "") + timing.startTime;
-  }, event.viewerAgendaContactId);
+  const slots = new Map(timedRunSheet(event).map(row => [row.item, row]));
+  for (const [anchor, songs] of scheduledSongGroups(plan)) {
+    const slot = slots.get(anchor);
+    if (slot) for (const song of songs) slots.set(song, slot);
+  }
+  const times = plan.map(item => {
+    const slot = slots.get(item);
+    const clock = slot?.scheduledTime ?? slot?.item.startTime ?? item.startTime ?? "";
+    const dayOffset = slot ? Math.floor(slot.start / 1440) : 0;
+    const prefix = dayOffset ? (dayOffset > 0 ? "+" : "") + dayOffset + "d " : "";
+    return { clock, dayOffset, display: prefix + clock };
+  });
+  const cues = runSheetRoleCues(plan, (_, index) => times[index].display, event.viewerAgendaContactId);
+  return (name?: string) => cues(name).map(cue => ({ ...cue, ...times[cue.index] }));
 }
 
 export function useRunSheetStaffing(event: ServiceEvent | null, timeAt: (item: ServicePlanItem, index: number) => string,
