@@ -43,6 +43,11 @@ assert.ok(event.omitted.includes("unavailable_role_names"));
 assert.ok(event.omitted.includes("default_event_facts"));
 assert.deepEqual(event.eventDefaults, { title: "Actual event title", startTime: "09:30", endTime: "11:30" });
 assert.deepEqual(event.sourceAdminIds, ["12345"]);
+for (const [durationInSeconds, expected] of [[1800,"00:00"],[5400,"01:00"],[86400,undefined],[90000,undefined]]) {
+  const [night] = readChurchToolsServiceTemplates("event",list([{...sourceEvent,hour:23,minute:30,durationInSeconds}]),roles);
+  assert.equal(night.eventDefaults?.endTime,expected);
+  assert.equal(Boolean(night.unsupportedTime),expected===undefined);
+}
 const {adminIds: originalAdmins, ...withoutAdmins} = sourceEvent;
 for (const key of ["eventAdminIds","admin_ids","event_admin_ids"]) {
   const [alias] = readChurchToolsServiceTemplates("event",list([{...withoutAdmins,[key]:[12345,"12345",12346]}]),roles);

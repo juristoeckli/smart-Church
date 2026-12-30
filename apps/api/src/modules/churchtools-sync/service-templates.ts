@@ -170,7 +170,7 @@ function eventDefaults(row: Raw, roles: Map<string, CatalogPosition>, template: 
     defaults.startTime = clock(start);
     if (typeof durationInSeconds === "number" && Number.isInteger(durationInSeconds) && durationInSeconds > 0 && durationInSeconds % 60 === 0) {
       const end = start + durationInSeconds / 60;
-      if (end < 24 * 60) defaults.endTime = clock(end);
+      if (durationInSeconds < 86400) defaults.endTime = clock(end % (24 * 60));
     }
   }
   if ((hour != null || minute != null || hasDuration) && (!defaults.startTime || hasDuration && !defaults.endTime)) template.unsupportedTime = true;

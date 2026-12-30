@@ -1051,6 +1051,30 @@ async function check() {
     if(reads!==before+1 || claims!==outcomes.indexOf(status)+1 || claim.isConnected)
       throw Error("Claim did not refresh exactly once "+status);
   }
+  let submitted;
+  window.fetch = async (url, options) => {
+    if(url==="/api/events" && options?.method==="POST") {
+      submitted=JSON.parse(options.body);
+      return Response.json({error:"Fixture stops after submission"},{status:400});
+    }
+    return previousFetch(url,options);
+  };
+  root.render(<ServicesEvents key="night" accountId="planner" departmentId="site" departmentLocation="Hall"
+    departmentTimeZone="Europe/Zurich" contacts={[]} canManage csrfToken="test" onNotice={()=>{}} />);
+  (await waitFor(()=>button("Add event"))).click();
+  const start = await waitFor(()=>document.querySelector('input[name="startTime"]'));
+  const form=start.form;
+  form.elements.title.value="Night service";
+  for(const [field,value] of [["startTime","23:00"],["endTime","00:30"]]) {
+    const input=form.elements[field];
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,value);
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+    await tick();
+  }
+  if(!form.textContent.includes("Ends the next day")) throw Error("Missing overnight notice");
+  form.requestSubmit();
+  await waitFor(()=>submitted);
+  if(submitted.startTime!=="23:00" || submitted.endTime!=="00:30") throw Error("Wrong overnight times");
   document.body.textContent = "PASS imported service dialog";
 }
 check().catch(error => { document.body.textContent = String(error); });

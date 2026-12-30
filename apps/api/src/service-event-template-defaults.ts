@@ -57,7 +57,7 @@ export function normalizeEventTemplateDefaults(input: unknown): ServiceEventTemp
     if (typeof value !== "string" || !clockPattern.test(value)) return undefined;
     result[field] = value;
   }
-  if (result.endTime && (!result.startTime || result.endTime <= result.startTime)) return undefined;
+  if (result.endTime && (!result.startTime || result.endTime === result.startTime)) return undefined;
   if (values.localResponsibleContactIds !== undefined) {
     const ids = values.localResponsibleContactIds;
     if (!Array.isArray(ids) || ids.length > 20 || ids.some(id => typeof id !== "string" || !contactIdPattern.test(id))) return undefined;

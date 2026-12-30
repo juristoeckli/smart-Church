@@ -9,6 +9,9 @@ export function churchToolsEventEnd(start: { date: string; time: string }, value
   const parsed = parseChurchToolsEventDateTime(value, start.date, clock, timeZone);
   if (!parsed) return { end: null };
   if (parsed.date === start.date && parsed.time > start.time) return { end: parsed.time };
+  if (parsed.time < start.time && Date.parse(parsed.date) - Date.parse(start.date) === 86_400_000) {
+    return { end: parsed.time };
+  }
   return { end: null, omitted: { date: start.date, start: start.time, endDate: parsed.date, end: parsed.time } };
 }
 

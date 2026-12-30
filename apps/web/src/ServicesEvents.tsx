@@ -218,7 +218,7 @@ function eventRegistrationCapacityLabel(event: ServiceEvent) {
 }
 
 function eventTimeLabel(event: ServiceEvent) {
-  return event.isAllDay ? translate("events.allDay") : `${event.startTime}${event.endTime ? `–${event.endTime}` : ""}`;
+  return event.isAllDay ? translate("events.allDay") : `${event.startTime}${event.endTime ? `–${event.endTime}${event.endTime < event.startTime ? " (+1)" : ""}` : ""}`;
 }
 
 function formatShortDate(value: string) {
@@ -4154,7 +4154,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         </ServiceResponsiblePeopleFields>
         <ServiceStaffingDelegationField value={delegateStaffingByDefault} onChange={setDelegateStaffingByDefault} />
         <div className="form-row event-time-row"><label>{translate("events.dateField")}<input type="date" name="eventDate" required value={draftEventDate}
-          onChange={(event) => setDraftEventDate(event.target.value)} /></label>{!isAllDay && <><label>{translate("events.startsAt")}<input type="time" name="startTime" required value={draftClock.startTime} onChange={e => setDraftClock({ ...draftClock, startTime: e.target.value })} /></label><label>{translate("events.endsAt")} <span className="optional-label">{translate("events.optional")}</span><input type="time" name="endTime" value={draftClock.endTime} onChange={e => setDraftClock({ ...draftClock, endTime: e.target.value })} /></label></>}</div>
+          onChange={(event) => setDraftEventDate(event.target.value)} /></label>{!isAllDay && <><label>{translate("events.startsAt")}<input type="time" name="startTime" required value={draftClock.startTime} onChange={e => setDraftClock({ ...draftClock, startTime: e.target.value })} /></label><label>{translate("events.endsAt")} <span className="optional-label">{translate("events.optional")}</span><input type="time" name="endTime" value={draftClock.endTime} onChange={e => setDraftClock({ ...draftClock, endTime: e.target.value })} />
+          {draftClock.startTime && draftClock.endTime && draftClock.endTime < draftClock.startTime && <small role="status">
+            {{ en: "Ends the next day", de: "Endet am Folgetag", fr: "Se termine le lendemain", it: "Termina il giorno successivo" }[getActiveLanguage()]}
+          </small>}</label></>}</div>
         <label className="event-all-day-toggle"><input type="checkbox" name="isAllDay" checked={isAllDay} onChange={(event) => setIsAllDay(event.target.checked)} />{translate("events.allDay")}</label>
         <EventDescriptionEditor name="description" label={translate("events.descriptionField")}
           placeholder={translate("events.descriptionPlaceholder")} value={descriptionDraft.value} formatted={descriptionDraft.formatted}
@@ -4292,7 +4295,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           buildDraft={(form, name, calendarId) => {
             const draft = eventPayload(form, descriptionDraft);
             if (!draft.title) throw new Error(translate("events.templateDraftNeedsTitle"));
-            if (draft.endTime && draft.endTime <= draft.startTime) throw new Error(translate("events.templateDraftTime"));
+            if (draft.endTime && draft.endTime === draft.startTime) throw new Error(translate("events.templateDraftTime"));
             return templateFromEventDraft({ ...draft, ...factSelection, localResponsibleContactIds,
               positions: positions.filter(position => position.name.trim()), timePlan: timePlan.filter(item => item.title.trim()),
             }, name, calendarId);

@@ -533,3 +533,9 @@ Use this filter to review declined roles on services that have not been cancelle
 ### Open roles for me
 
 Select Open roles for me to find services with a position you can claim. The list expands matching roles and the month view shows their names. Open an event to review the role before claiming. Imported and cancelled events are excluded. Availability can change before you claim a position.
+
+### Services crossing midnight
+
+Enter the service date and start time as usual. An earlier finish means the next calendar day, indicated by (+1) in the schedule. Equal start and finish times are invalid. Use All day for an all-day service.
+
+ChurchTools sync accepts an explicit next-day finish earlier on the clock than the start. A same-day end before the start or an interval of 24 hours or more cannot be represented. Imported template durations must be whole minutes and shorter than 24 hours.

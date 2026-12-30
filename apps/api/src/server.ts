@@ -1165,7 +1165,7 @@ function validateServiceEvent(event: CreateServiceEvent) {
   if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
     return "Choose a valid event date.";
   }
-  if (!event.isAllDay && event.endTime && event.endTime <= event.startTime) return "The end time must be later than the start time.";
+  if (!event.isAllDay && event.endTime && event.endTime === event.startTime) return "Start and end times must be different.";
   if (!event.title.trim()) return "Enter an event title.";
   if (!event.location.trim()) return "Enter a location.";
   if (event.registrationCapacity !== undefined && event.registrationCapacity !== null && (!Number.isInteger(event.registrationCapacity) || event.registrationCapacity < 1 || event.registrationCapacity > 100000)) return "Registration capacity must be a positive whole number.";

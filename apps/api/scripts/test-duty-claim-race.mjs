@@ -80,10 +80,12 @@ try {
     await pool.query(`INSERT INTO service_events(id,department_id,title,event_date,start_time,end_time,location,kind,positions)
       VALUES ($1,$4,'Overlap',current_date+10,'10:59','11:30','Hall','service',$5),
         ($2,$4,'Adjacent',current_date+10,'11:00','12:00','Hall','service',$5),
-        ($3,$4,'Away',current_date+12,'09:00','10:00','Hall','service',$5)`,
+        ($3,$4,'Overnight',current_date+11,'23:00','00:30','Hall','service',$5)`,
       [overlap,adjacent,away,dept,JSON.stringify(slots)]);
     await pool.query(`INSERT INTO event_volunteer_absences(id,department_id,contact_id,starts_on,ends_on)
       VALUES($1,$2,$3,current_date+12,current_date+12)`,[randomUUID(),dept,winner]);
+    await assert.rejects(pool.query("UPDATE service_events SET end_time=start_time WHERE id=$1",[away]),
+      {code:"23514",constraint:"service_events_distinct_times"});
     const candidates = [overlap,adjacent,away];
     assert.deepEqual(await availableClaimEvents(pool,dept,winner,candidates),new Set([adjacent]));
     assert.deepEqual(await availableClaimEvents(pool,dept,other,candidates),new Set(candidates));
