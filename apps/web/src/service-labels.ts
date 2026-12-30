@@ -1,13 +1,17 @@
 import type { ServiceEvent } from "@smart-church/contracts";
 import { translate } from "./i18n";
 
+export function serviceTimeLabel(event: Pick<ServiceEvent, "startTime" | "endTime" | "isAllDay">) {
+  if (event.isAllDay) return translate("events.allDay");
+  const start = event.startTime?.slice(0, 5) ?? "";
+  const end = event.endTime?.slice(0, 5);
+  return start && end ? start + "–" + end + (end < start ? " (+1)" : "") : start;
+}
+
 export function serviceLabels(events: ServiceEvent[], separateDate = false) {
   const groups = new Map<string, { label: string; ids: string[] }>();
   for (const event of events) {
-    const start = event.startTime?.slice(0, 5);
-    const end = event.endTime?.slice(0, 5);
-    const time = event.isAllDay ? translate("events.allDay") :
-      start && end ? start + "–" + end + (end < start ? " (+1)" : "") : start;
+    const time = serviceTimeLabel(event);
     const label = [separateDate ? undefined : event.eventDate, event.title, time, event.location?.trim(), event.room?.trim()].filter(Boolean).join(" · ");
     const key = JSON.stringify([event.eventDate, label]);
     const group = groups.get(key) ?? { label, ids: [] };

@@ -76,7 +76,7 @@ async function check() {
   if (opened.join() !== "a,0") throw Error("Wrong first duty");
   duties[1].click();
   if (opened.join() !== "b,1") throw Error("Wrong second duty");
-  const both = [early, { ...late, title: "=Late" }];
+  const both = [early, { ...late, title: "=Late", endTime: "01:00" }];
   render(buildStaffingMatrix(both, [{ id: "person", firstName: "Lee", lastName: "Example" }],
     () => true, d => d, event => event.startTime), both);
   await pause();
@@ -87,7 +87,7 @@ async function check() {
   review.querySelector("button").click();
   const text = await csv.text();
   if (filename !== "overlapping-duties.csv" || text.split("\r\n").length !== 2 ||
-      !text.includes("'=Late") || !text.includes("Video") || !text.includes("Audio") || text.includes("Band")) {
+      !text.includes("10:00–01:00 (+1)") || !text.includes("'=Late") || !text.includes("Video") || !text.includes("Audio") || text.includes("Band")) {
     throw Error("Incorrect overlap export " + text);
   }
   toggle.click();

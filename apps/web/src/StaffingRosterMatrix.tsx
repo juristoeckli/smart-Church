@@ -1,3 +1,4 @@
+import { serviceTimeLabel } from "./service-labels";
 import { useLayoutEffect, useMemo, useState } from "react";
 import { RosterAbsences } from "./modules/event-absences/RosterAbsences";
 import { StaffingCoverage } from "./StaffingCoverage";
@@ -232,8 +233,7 @@ export function CompareStaffingEvent({ event, checked, onToggle }: {
 type Duty = { event: ServiceEvent; index: number; role: string; status: string };
 type Overlap = { minutes?: number; name: string; first: Duty; second: Duty };
 const dutyKey = (duty: Duty) => duty.event.id + ":" + duty.index;
-const dutyTime = ({ event }: Duty) => event.isAllDay ? "" : [event.startTime, event.endTime]
-  .filter(Boolean).map(time => time?.slice(0, 5)).join("–");
+const dutyTime = ({ event }: Duty) => event.isAllDay ? "" : serviceTimeLabel(event);
 
 function overlapCsv(pairs: Overlap[]) {
   const columns = ["Event", "Date", "Time", "Role", "Position"];
