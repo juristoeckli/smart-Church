@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { storedZip } from "./stored-zip";
 import { getActiveLanguage } from "./i18n";
 import { Download, Paperclip, Plus, X } from "lucide-react";
 
@@ -143,6 +144,62 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canMa
     </>;
   }
 
+  const archive = useRef<AbortController | null>(null);
+  const [progress, setProgress] = useState(0);
+  const [zipLabel, cancelZip, zipFailed, zipLimit] = {
+    en: ["Download matching files", "Cancel", "Could not download every file. No ZIP was created.", "ZIP limit is 64 MiB. Narrow the search or download individually."],
+    de: ["Passende Dateien herunterladen", "Abbrechen", "Nicht alle Dateien konnten geladen werden. Keine ZIP erstellt.", "ZIP-Limit 64 MiB. Suche einschränken oder einzeln herunterladen."],
+    fr: ["Télécharger les fichiers affichés", "Annuler", "Téléchargement incomplet. Aucune archive créée.", "Limite ZIP de 64 Mio. Affinez la recherche ou téléchargez séparément."],
+    it: ["Scarica i file visualizzati", "Annulla", "Download incompleto. Nessun archivio creato.", "Limite ZIP di 64 MiB. Restringi la ricerca o scarica separatamente."],
+  }[getActiveLanguage()];
+  useEffect(() => () => { archive.current?.abort(); }, [departmentId, path, canManage]);
+  async function downloadArchive() {
+    if (busyId || !attached.length || archive.current) return;
+    const controller = new AbortController();
+    archive.current = controller;
+    setBusyId("zip");
+    setProgress(0);
+    setError("");
+    const entries = new Map<string, Uint8Array<ArrayBuffer>>();
+    let remaining = 64 * 1024 * 1024;
+    let tooLarge = false;
+    try {
+      for (const [index, file] of attached.entries()) {
+        controller.signal.throwIfAborted();
+        const response = await fetch(`${path}/${encodeURIComponent(file.id)}/download`, {
+          headers: { "x-department-id": departmentId }, signal: controller.signal, redirect: "error",
+        });
+        if (!response.ok || !response.body) throw Error();
+        const reader = response.body.getReader();
+        const chunks: Uint8Array<ArrayBuffer>[] = [];
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          remaining -= value.byteLength;
+          if (remaining < 0) {
+            tooLarge = true;
+            await reader.cancel();
+            throw Error();
+          }
+          chunks.push(value);
+        }
+        const name = file.fileName.replace(/[\\/:*?"<>|\x00-\x1f\u202a-\u202e]/gu, "_").replace(/[. ]+$/u, "") || "file";
+        entries.set(String(index + 1).padStart(3, "0") + "-" + name, new Uint8Array(await new Blob(chunks).arrayBuffer()));
+        setProgress(index + 1);
+      }
+      controller.signal.throwIfAborted();
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(storedZip(entries));
+      link.download = "event-files-" + (savedDate ?? eventId) + ".zip";
+      try { link.click(); } finally { window.setTimeout(() => URL.revokeObjectURL(link.href), 1000); }
+    } catch {
+      if (!controller.signal.aborted) setError(tooLarge ? zipLimit : zipFailed);
+    } finally {
+      archive.current = null;
+      setBusyId("");
+    }
+  }
+
   async function download(file: EventFile) {
     setBusyId(file.id);
     setError("");
@@ -180,6 +237,12 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canMa
         <input type="search" className="event-attached-search" value={attachedSearch} disabled={Boolean(busyId)}
           onChange={event => { setReview(null); setAttachedSearch(event.currentTarget.value); }} />
       </label>}
+      {data && data.attached.length > 1 && attached.length > 0 && <div className="actions">
+        <button type="button" className="button button-secondary event-attachments-zip" disabled={Boolean(busyId)}
+          onClick={() => void downloadArchive()}><Download size={14} /> {zipLabel} · ZIP ({attached.length})</button>
+        {archive.current && <><span role="status">{progress} / {attached.length}</span>
+          <button type="button" className="button button-quiet" onClick={() => archive.current?.abort()}>{cancelZip}</button></>}
+      </div>}
       {data && (attached.length ? <ul>{attached.map((file) => <li key={file.id}>
         <span>{file.title} · {file.fileName}</span>
         <button className="button button-quiet" type="button" disabled={Boolean(busyId)} onClick={() => void download(file)}>
