@@ -2,6 +2,7 @@ import { useState } from "react";
 import { isPastorServiceRole, type ServiceEvent } from "@smart-church/contracts";
 import { getActiveLanguage } from "../../i18n";
 import { formatUserDate } from "../../date-format";
+import { printAgendaView } from "../../print-agenda-view";
 import { downloadServiceCsv } from "../../service-exports";
 import { partialTeamIssues, pendingTeamPositions, churchToolsTeamIssues, serviceTeamChecks, type MissingTeamReason, type ReviewTeam } from "../../staffing-directory";
 
@@ -34,6 +35,13 @@ export function ServiceTeamReview({ partial, pending, focus, events, directory, 
     it: ["Motivo", "Nessun ruolo corrispondente", "Vacante", "Rifiutato", "Nome nascosto", "Nome non disponibile"]
   }[getActiveLanguage()];
   const reasons = { absent, vacant, declined, hidden, unknown };
+  const [printBlocked, setPrintBlocked] = useState(false);
+  const [printLabel, blockedLabel] = {
+    en: ["Print team review", "Allow pop-ups to print the team review."],
+    de: ["Teamübersicht drucken", "Erlaube Pop-ups, um die Teamübersicht zu drucken."],
+    fr: ["Imprimer le bilan des équipes", "Autorisez les fenêtres contextuelles pour imprimer le bilan des équipes."],
+    it: ["Stampa il riepilogo delle squadre", "Consenti le finestre pop-up per stampare il riepilogo delle squadre."]
+  }[getActiveLanguage()];
   const [teams, setTeams] = useState<ReviewTeam[]>([]);
   const [missingPrompt, resetTeams, noMatches] = {
     en: ["Show services missing every checked team", "Clear team filters", "No services match these team filters."],
@@ -92,6 +100,29 @@ export function ServiceTeamReview({ partial, pending, focus, events, directory, 
       return { index, label: [slot.category, slot.name, "#" + (index + 1)].filter(Boolean).join(" · ") };
     });
   }
+  const columns = [date, time, service, title, why, positionColumn];
+  function reportRows() {
+    return rows.map(({ event, start, missing }) => [
+      event.eventDate, start, event.title, missing.map(item => labels[item.team]).join(", "),
+      missing.map(item => item.detail).join(" · "), positionLinks(event, missing).map(link => link.label).join(" / ")
+    ]);
+  }
+  function printReview() {
+    const table = document.createElement("table");
+    const header = table.createTHead().insertRow();
+    for (const column of columns) {
+      const cell = document.createElement("th");
+      cell.textContent = column;
+      header.append(cell);
+    }
+    const body = table.createTBody();
+    for (const fields of reportRows()) {
+      const line = body.insertRow();
+      for (const field of fields) line.insertCell().textContent = field;
+    }
+    const context = [teams.map(team => labels[team]).join(", "), reason && reasons[reason]].filter(Boolean).join(" · ");
+    setPrintBlocked(!printAgendaView(table, title + " (" + rows.length + ")", context));
+  }
   const unmarked = rows.map(row => row.event.id).filter(id => !marked.has(id));
   return <details className="event-schedule-disclosure service-team-review">
     <summary>{title} ({rows.length})</summary>
@@ -117,11 +148,9 @@ export function ServiceTeamReview({ partial, pending, focus, events, directory, 
         const count = rows.filter(row => row.missing.some(item => item.team === team)).length;
         return count ? labels[team] + " (" + count + ")" : "";
       }).filter(Boolean).join(" · ")}</p>
-      <button type="button" className="button button-secondary" disabled={!rows.length} onClick={() => downloadServiceCsv(pending === "mixed" ? "service-team-outstanding.csv" : partial ? "service-team-partial.csv" : pending ? "service-team-pending.csv" : "service-team-review.csv", [
-        [date, time, service, title, why, positionColumn], ...rows.map(({ event, start, missing }) =>
-          [event.eventDate, start, event.title, missing.map(item => labels[item.team]).join(", "), missing.map(item => item.detail).join(" · "),
-            positionLinks(event, missing).map(link => link.label).join(" / ")])
-      ])}>{title} (CSV)</button>
+      <button type="button" className="button button-secondary" disabled={!rows.length} onClick={() => downloadServiceCsv(pending === "mixed" ? "service-team-outstanding.csv" : partial ? "service-team-partial.csv" : pending ? "service-team-pending.csv" : "service-team-review.csv", [columns, ...reportRows()])}>{title} (CSV)</button>
+      <button type="button" className="button button-secondary" disabled={!rows.length} onClick={printReview}>{printLabel}</button>
+      {printBlocked && <p role="alert">{blockedLabel}</p>}
       <button type="button" className="button button-secondary" disabled={!unmarked.length}
         onClick={() => mark(unmarked)}>{markMatches} ({unmarked.length})</button>
       <ul>{rows.map(({ event, start, missing }) => <li key={event.id}>

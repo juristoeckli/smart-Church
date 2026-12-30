@@ -458,6 +458,23 @@ async function check() {
       !mixedReview.querySelector(".team-review-position").textContent.includes("Video · #6") ||
       !csv.includes("Covered roster") || !csv.includes("Video · #6") || /Example|#3|Audio|Predigt/.test(csv))
     throw Error("Wrong outstanding team requests " + csv);
+  const beforeReviewPrint = window.open;
+  const printReview = () => {
+    const report = document.implementation.createHTMLDocument();
+    let printed = false;
+    window.open = () => ({ document:report, focus() {}, print() { printed = true; } });
+    try { button("Print team review").click(); } finally { window.open = beforeReviewPrint; }
+    if (!printed || report.querySelectorAll("tbody tr").length !== 1) throw Error("Wrong printed team count");
+    return report.body.textContent;
+  };
+  window.open = () => null;
+  try { button("Print team review").click(); } finally { window.open = beforeReviewPrint; }
+  await tick();
+  if (!mixedReview.querySelector('[role="alert"]')) throw Error("Blocked print missing feedback");
+  const outstandingPrint = printReview();
+  await tick();
+  if (mixedReview.querySelector('[role="alert"]') || !outstandingPrint.includes("Video · #6") ||
+      /Example|#3|Audio|Predigt/.test(outstandingPrint)) throw Error("Outstanding request print included unrelated duties");
   filter.value = "pendingPreacher";
   filter.dispatchEvent(new Event("change", { bubbles:true }));
   await tick();
@@ -506,6 +523,9 @@ async function check() {
   if (review.querySelectorAll("li").length !== 1 || !csv.includes("Empty roster") || csv.includes("Missing preacher") ||
       csv.includes("Music") || !csv.includes("Pastor or preacher, Audio") || !button("Mark matching services (1)") ||
       !review.querySelector("option[value=hidden]").disabled) throw Error("Combined team review scope " + csv);
+  const combinedPrint = printReview();
+  if (!combinedPrint.includes("Empty roster") || !combinedPrint.includes("Pastor or preacher, Audio") ||
+      /Music|Example|Missing preacher/.test(combinedPrint)) throw Error("Team print ignored intersection");
   button("Clear team filters").click();
   await tick();
   const reason = review.querySelector("select");

@@ -36,6 +36,8 @@ Team filters recognize common role labels in English, German, French and Italian
 
 Choose **ChurchTools teams awaiting confirmation** to find a visible pending request with no visible acceptance in the same team. A named assignment without a response status does not count as a confirmation. Hidden names are excluded. Check teams to narrow the list, mark matching services or export a CSV without volunteer names.
 
+Use **Print team review** for a meeting copy of the filtered ChurchTools review. It uses the same rows as the review CSV, including matching position numbers and reasons, without adding assignee names. The full staffing report is separate and includes visible assignees.
+
 Choose **ChurchTools teams with confirmed and pending replies** when, for example, one camera operator has confirmed and another still needs to reply. The team review links to just the pending positions and exports their position numbers without volunteer names. Both replies must be visible for the same team at the same service.
 
 Choose **Partially staffed ChurchTools teams** to find services where a team has a visible assignment alongside an open or declined position. For example, one audio operator is assigned and the second is missing. Filter by team and reason, jump to a numbered duty, mark matching services or export the review CSV. Hidden and unavailable names are excluded from this check.
