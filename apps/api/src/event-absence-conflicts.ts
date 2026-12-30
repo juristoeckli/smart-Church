@@ -9,11 +9,11 @@ type Period = { absenceStartsOn: string; absenceEndsOn: string; absenceStartsAtU
 type DutyConflict = {
   calendarKey?: string; contactId: string; eventId: string; eventDate: string; eventTitle: string; isAllDay: boolean; startTime: string | null; endTime: string | null;
   location: string | null; room: string | null; role: string; category: string | null; personName: string;
-  responseStatus: string; periods: Period[] | null;
+  roleNumber: number; responseStatus: string; periods: Period[] | null;
 };
 
 export async function readDutyConflicts(db: Pool | PoolClient, departmentId: string, from: string, to: string,
-  { eventId, dayKey, calendarKeys, role, response, category, q, calendar, limit, offset, overnightOnly = false }: { overnightOnly?: boolean; calendarKeys?: string[]; response?: "pending" | "accepted"; role?: string; eventId?: string; dayKey?: string; category?: string; q?: string; calendar: boolean; limit: number; offset: number }) {
+  { eventId, dayKey, calendarKeys, role, response, category, q, calendar, limit, offset, overnightOnly = false, dutiesOnly = false }: { dutiesOnly?: boolean; overnightOnly?: boolean; calendarKeys?: string[]; response?: "pending" | "accepted"; role?: string; eventId?: string; dayKey?: string; category?: string; q?: string; calendar: boolean; limit: number | null; offset: number }) {
   const { rows: timedEvents } = await db.query<{ id: string; date: string; allDay: boolean; from: string | null; to: string | null; zone: string }>(`
     SELECT event.id,event.event_date::text AS date,event.is_all_day AS "allDay",
            to_char(event.start_time,'HH24:MI:SS') AS "from",to_char(event.end_time,'HH24:MI:SS') AS "to",location.time_zone AS zone
@@ -81,7 +81,7 @@ export async function readDutyConflicts(db: Pool | PoolClient, departmentId: str
                 ELSE volunteer.starts_at<event_window.ends_at END)))
          ) matched
          ORDER BY starts_on,ends_on,starts_at,ends_at,id
-         LIMIT CASE WHEN $9::boolean THEN 1 END
+         LIMIT CASE WHEN $9::boolean OR $17::boolean THEN 1 END
        ) absence ON true
       WHERE event.department_id=$1 AND event.cancelled_at IS NULL AND event.event_date BETWEEN $2::date AND $3::date
         AND ($12::uuid IS NULL OR event.id=$12)
@@ -99,7 +99,7 @@ export async function readDutyConflicts(db: Pool | PoolClient, departmentId: str
       ORDER BY event.event_date,event.start_time,lower(role_item.value->>'name'),person.last_name,person.first_name,event.id,role_item.position_number,absence.id
       LIMIT $7 OFFSET $8`,
     [departmentId, from, to, category?.trim() || null, JSON.stringify(windows), q?.trim() || null, limit, offset, calendar,
-      concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel, eventId ?? null, dayKey ?? null, role?.trim() || null, response ?? null, calendarKeys ?? null],
+      concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel, eventId ?? null, dayKey ?? null, role?.trim() || null, response ?? null, calendarKeys ?? null, dutiesOnly],
   );
   return result.rows;
 }

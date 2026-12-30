@@ -418,14 +418,16 @@ async function test(){
       const duty={eventId:"night-id",eventDate:day,eventTitle:"Night service",role:"Monitor",category:"Audio",
         startTime:"23:45",endTime:"00:31",personName:"Alex",contactId:"private-id",responseStatus:"accepted",
         absenceStartsOn:"2027-02-02",absenceEndsOn:"2027-02-04",reason:"vacation",roleNumber:2,absenceId:"first-id"};
-      if(standalone.get("page")==="2"){
+      if(standalone.get("exportDuties")==="true"){
+        if(standalone.has("page"))throw Error("Paged snapshot");
         if(standalone.get("response")!=="accepted" || standalone.has("calendar"))throw Error("Wrong export scope");
         if(exportMode==="fail")return Response.json([],{status:503});
         if(exportMode==="wait"){
           exportSignal=options.signal;
           return new Promise((_,reject)=>options.signal.addEventListener("abort",()=>reject(Error())));
         }
-        return Response.json([{...duty,absenceId:"third-id"},{...duty,roleNumber:7}],{headers:{"x-smart-church-has-more":"false"}});
+        const {absenceId,contactId,eventId,reason,absenceStartsOn,absenceEndsOn,...row}=duty;
+        return Response.json({duties:[row,{...row,roleNumber:5},{...row,roleNumber:7}]});
       }
       return Response.json(standalone.get("response")==="accepted" ? [
         duty,{...duty,absenceId:"second-id"},{...duty,roleNumber:5}

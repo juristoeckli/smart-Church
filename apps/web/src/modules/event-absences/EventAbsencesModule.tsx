@@ -16,6 +16,9 @@ type ConflictPeriod = {
   absenceStartsAtUtc?: string | null; absenceEndsAtUtc?: string | null; reason: Reason | null;
 };
 
+type DutyRow = Pick<RoleConflict, "eventDate" | "eventTitle" | "isAllDay" | "startTime" | "endTime" |
+  "location" | "room" | "roleNumber" | "role" | "category" | "personName" | "responseStatus">;
+
 function distinctDuties(rows: RoleConflict[]) {
   return [...new Map(rows.map(row => [
     JSON.stringify([row.eventId, row.roleNumber, row.category, row.role, row.contactId]), row
@@ -23,10 +26,10 @@ function distinctDuties(rows: RoleConflict[]) {
 }
 
 function AllConflictDuties({ query, headers, save }: {
-  query: string; headers: HeadersInit; save: (rows: RoleConflict[]) => void;
+  query: string; headers: HeadersInit; save: (rows: DutyRow[]) => void;
 }) {
   const active = useRef<AbortController | null>(null);
-  const [progress, setProgress] = useState(0);
+  const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [label, cancel, error] = {
     en: ["All matching duties", "Cancel export", "Export incomplete. Refresh the conflicts and try again."],
@@ -41,48 +44,37 @@ function AllConflictDuties({ query, headers, save }: {
     active.current = controller;
     setFailed(false);
     const params = new URLSearchParams(query);
-    const rows: RoleConflict[] = [];
-    const seen = new Set<string>();
+    params.delete("page");
+    params.set("exportDuties", "true");
+    setBusy(true);
     try {
-      for (let page = 1; ; page++) {
-        setProgress(page);
-        params.set("page", String(page));
-        const result = await fetch(`/api/modules/event-absences/role-conflicts?${params}`, {
-          headers, signal: controller.signal, cache: "no-store"
-        });
-        const more = result.headers.get("x-smart-church-has-more");
-        if (!result.ok || (more !== "true" && more !== "false")) throw Error();
-        const data: RoleConflict[] = await result.json();
-        if (controller.signal.aborted) return;
-        if (!Array.isArray(data) || !data.length) throw Error();
-        for (const row of data) {
-          const key = JSON.stringify([row.eventId, row.roleNumber, row.contactId, row.absenceId]);
-          if (!row.eventId || !row.roleNumber || !row.contactId || !row.absenceId || seen.has(key)) throw Error();
-          seen.add(key);
-          rows.push(row);
-        }
-        if (more === "false") break;
-      }
-      save(distinctDuties(rows));
+      const result = await fetch(`/api/modules/event-absences/role-conflicts?${params}`, {
+        headers, signal: controller.signal, cache: "no-store"
+      });
+      if (!result.ok) throw Error();
+      const { duties } = await result.json() as { duties: DutyRow[] };
+      if (controller.signal.aborted) return;
+      if (!Array.isArray(duties) || !duties.length) throw Error();
+      save(duties);
     } catch {
       if (!controller.signal.aborted) setFailed(true);
     } finally {
       if (active.current === controller) {
         active.current = null;
-        if (!controller.signal.aborted) setProgress(0);
+        if (!controller.signal.aborted) setBusy(false);
       }
     }
   }
   return <>
     <button type="button" className="button button-secondary absence-all-duties" onClick={() => {
-      if (!progress) void download();
-      else { active.current?.abort(); active.current = null; setProgress(0); }
-    }}>{progress ? cancel + " (" + progress + ")" : label + " · CSV"}</button>
+      if (!busy) void download();
+      else { active.current?.abort(); active.current = null; setBusy(false); }
+    }}>{busy ? cancel : label + " · CSV"}</button>
     {failed && <p className="absence-export-error" role="alert">{error}</p>}
   </>;
 }
 
-function conflictTime(row: RoleConflict) {
+function conflictTime(row: DutyRow) {
   return dutyTime(row.isAllDay ? null : row.startTime ?? null, row.endTime);
 }
 
@@ -260,7 +252,7 @@ function EventAbsencesPanel({ onOpenEventRole, absenceEvent, department, departm
     en: "Affected duties on this page", de: "Betroffene Dienste auf dieser Seite",
     fr: "Services concernés sur cette page", it: "Incarichi interessati in questa pagina"
   }[getActiveLanguage()];
-  function exportDuties(duties: RoleConflict[], scope: string) {
+  function exportDuties(duties: DutyRow[], scope: string) {
     downloadServiceCsv("absence-duties-" + from + "-to-" + to + "-" + scope + ".csv", [
       ["Date", "Time", "Time zone", "Event", "Location", "Room", "Position number", "Role", "Category", "Person", "Response"],
       ...duties.map(row => [row.eventDate, conflictTime(row), department.timeZone, row.eventTitle,

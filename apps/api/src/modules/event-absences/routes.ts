@@ -443,10 +443,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
   const conflictPageSize = 50;
   const legacyConflictLimit = 5000;
-  app.get<{ Querystring: { from: string; to: string; category?: string; role?: string; response?: "accepted" | "pending"; q?: string; page?: number; eventId?: string; calendar?: boolean; dayKey?: string } }>("/api/modules/event-absences/role-conflicts", {
+  app.get<{ Querystring: { from: string; to: string; category?: string; role?: string; response?: "accepted" | "pending"; q?: string; page?: number; exportDuties?: boolean; eventId?: string; calendar?: boolean; dayKey?: string } }>("/api/modules/event-absences/role-conflicts", {
     schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
       from: date, to: date, category: { type: "string", maxLength: 80 }, role: { type: "string", maxLength: 160 }, response: { type: "string", enum: ["accepted", "pending"] }, q: { type: "string", maxLength: 120 },
       eventId: uuid, calendar: { type: "boolean" }, dayKey: { type: "string", pattern: "^[0-9a-f]{64}$" },
+      exportDuties: { type: "boolean" },
       page: { type: "integer", minimum: 1, maximum: Math.floor(Number.MAX_SAFE_INTEGER / conflictPageSize) },
     } } },
   }, async (request, reply) => {
@@ -462,10 +463,29 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (request.query.dayKey && (from !== to || !request.query.calendar)) {
       return reply.code(400).send({ error: "Choose one calendar day for this person." });
     }
+    const filters = { eventId: request.query.eventId, dayKey: request.query.dayKey, role: request.query.role,
+      response: request.query.response, category, q, calendar: request.query.calendar === true };
+    if (request.query.exportDuties) {
+      if (page !== undefined) return reply.code(400).send({ error: "Choose a page or a full duty export." });
+      const client = await pool!.connect();
+      try {
+        await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+        const duties = await readDutyConflicts(client, departmentId, from, to,
+          { ...filters, dutiesOnly: true, limit: null, offset: 0 });
+        await client.query("COMMIT");
+        return { duties: duties.map(({ eventDate, eventTitle, isAllDay, startTime, endTime, location, room,
+          roleNumber, role, category, personName, responseStatus }) => ({
+          eventDate, eventTitle, isAllDay, startTime, endTime, location, room, roleNumber, role, category, personName, responseStatus
+        })) };
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally { client.release(); }
+    }
     const limit = page === undefined ? legacyConflictLimit : conflictPageSize;
     const offset = page === undefined ? 0 : (page - 1) * conflictPageSize;
     const rows = await readDutyConflicts(pool!, departmentId, from, to,
-      { eventId: request.query.eventId, dayKey: request.query.dayKey, role: request.query.role, response: request.query.response, category, q, calendar: request.query.calendar === true, limit: limit + 1, offset });
+      { ...filters, limit: limit + 1, offset });
     reply.header(page === undefined ? "X-Smart-Church-Results-Truncated" : "X-Smart-Church-Has-More", String(rows.length > limit));
     return rows.slice(0, limit);
   });

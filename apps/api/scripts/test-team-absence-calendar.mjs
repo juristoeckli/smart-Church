@@ -53,7 +53,7 @@ try {
     [service, dept, JSON.stringify(positions), JSON.stringify([{ contactId: people[0], category: "Excluded", name: "Role" }])]);
   await db.query("INSERT INTO event_position_responses VALUES($1,1,$2,'declined')", [service, people[1]]);
   registerModuleRoutes(app, {
-    pool: db, isDatabaseReady: () => true,
+    pool: { query: db.query.bind(db), connect: async () => ({ query: db.query.bind(db), release() {} }) }, isDatabaseReady: () => true,
     resolveDepartmentId: async request => {
       request.activeDepartmentPermissions = request.headers.manager ? ["events_manage"] : [];
       return dept;
@@ -309,6 +309,16 @@ try {
   await conflicts({calendar:"true"},false);
   await db.query("INSERT INTO event_position_responses VALUES($1,4,$2,'accepted')", [service, people[0]]);
   try {
+    const snapshot = "/api/modules/event-absences/role-conflicts?from=2027-01-01&to=2027-01-01&exportDuties=true&role=Monitor&response=accepted";
+    assert.equal((await app.inject({method:"GET",url:snapshot})).statusCode,403);
+    const duplicate = await db.query("INSERT INTO event_person_absences(department_id,contact_id,starts_on,ends_on,status) VALUES($1,$2,'2027-01-01','2027-01-01','active') RETURNING id", [dept,people[0]]);
+    assert.equal((await conflicts({role:"Monitor",response:"accepted"})).length,2);
+    const exported = await app.inject({method:"GET",url:snapshot,headers:{manager:"yes"}});
+    await db.query("DELETE FROM event_person_absences WHERE id=$1",[duplicate.rows[0].id]);
+    assert.equal(exported.statusCode,200,exported.body);
+    assert.deepEqual(exported.json().duties.map(row=>[row.role,row.roleNumber,row.responseStatus]),[["Monitor",5,"accepted"]]);
+    assert.doesNotMatch(exported.body,/absence|reason|contactId|eventId|periods/i);
+    assert.equal((await app.inject({method:"GET",url:snapshot+"&page=1",headers:{manager:"yes"}})).statusCode,400);
     const accepted = await read({eventId:service,response:"accepted"});
     assert.equal(accepted.total,1);
     assert.deepEqual(accepted.people[0].matchingCategories,["Audio"]);
