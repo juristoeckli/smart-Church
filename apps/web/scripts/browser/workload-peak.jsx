@@ -161,6 +161,15 @@ if (!(await blob.text()).includes("Share of events with matching roles (n=7)")) 
 click("Reset filters");
 await tick();
 if (!header(7).textContent.includes("n=8")) throw Error("Basis not reset");
+await filterService("Studio");
+overlaps.click();
+await tick();
+if (!overlaps.parentElement.textContent.includes("Overlap (minutes) · 60")) throw Error("Missing overlap length");
+click("Export overlapping duties");
+const collisionCsv = await blob.text();
+if (collisionCsv.trim().split("\n").length !== 2 ||
+    !["Lee Example", "Studio", "Chapel", "Audio / Band", "60", "Event 0", "Event 1"].every(value => collisionCsv.includes(value)) ||
+    collisionCsv.includes("Pat Example") || collisionCsv.split("\n")[1].includes("Event 2")) throw Error("Filtered overlap CSV");
 root.render(<VolunteerWorkload key="details" events={[
   { ...events[0], startTime: "23:15:00", endTime: "01:30:00", room: "<Studio>" },
   { ...events[1], isAllDay: true },

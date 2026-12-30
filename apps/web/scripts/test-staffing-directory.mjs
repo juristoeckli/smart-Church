@@ -365,6 +365,10 @@ const conflicts = overlappingDuties([overlap, active, { ...overlap, id:"adjacent
   { ...overlap, id:"declined", positions:[{contactId:"1",responseStatus:"declined"}] },
   { ...overlap, id:"cancelled", cancelledAt:"x" }], selectedDuties);
 assert.deepEqual(conflicts.map(pair => [pair.contactId, pair.first.id, pair.second.id]), [["1", "old", "other"]]);
+assert.equal(conflicts[0].minutes, undefined);
+const selectedNight = new Map([["1", new Set(["old"])]]);
+assert.equal(overlappingDuties([{ ...overlap, endTime: "02:00" }, active], selectedNight)[0].minutes, 45);
+assert.equal(overlappingDuties([{ ...overlap, isAllDay: true }, active], selectedNight)[0].minutes, 60);
 assert.equal(overlappingDuties([overlap,active], new Map()).length, 0);
 assert.equal(overlappingDuties([overlap,active], new Map([["1", new Set(["other"]) ]])).length, 1);
 const unavailable = "Assigned in ChurchTools (name unavailable)";

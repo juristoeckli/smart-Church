@@ -278,7 +278,10 @@ export function overlappingDuties(events: ServiceEvent[], selected: ReadonlyMap<
   }
   slots.sort((a, b) => a.start - b.start);
   const ongoing = new Map<string, Slot[]>();
-  const conflicts: { contactId: string; first: ServiceEvent; second: ServiceEvent }[] = [];
+  const conflicts: { contactId: string; first: ServiceEvent; second: ServiceEvent; minutes?: number }[] = [];
+  // Point events use a one-minute window for detection only.
+  const hasDuration = ({ event }: Slot) => event.isAllDay ||
+    (event.endTime && event.endTime.slice(0, 5) !== event.startTime.slice(0, 5));
   for (const current of slots) {
     for (const contactId of new Set(visibleDuties(current.event))) {
       const matches = selected.get(contactId);
@@ -286,7 +289,9 @@ export function overlappingDuties(events: ServiceEvent[], selected: ReadonlyMap<
       const concurrent = (ongoing.get(contactId) ?? []).filter(item => item.end > current.start);
       for (const prior of concurrent) {
         if (prior.event.id !== current.event.id && (matches.has(prior.event.id) || matches.has(current.event.id))) {
-          conflicts.push({ contactId, first: prior.event, second: current.event });
+          const minutes = hasDuration(prior) && hasDuration(current)
+            ? Math.min(prior.end, current.end) - current.start : undefined;
+          conflicts.push({ contactId, first: prior.event, second: current.event, minutes });
         }
       }
       concurrent.push(current);

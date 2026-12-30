@@ -337,6 +337,27 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
       [person.name, print ? formatUserDate(event.eventDate) : event.eventDate, event.title, category, role, t[status], links[person.link], ...serviceDetails(event)]));
   }
 
+  const [exportOverlaps, overlapMinutes] = {
+    en: ["Export overlapping duties", "Overlap (minutes)"],
+    de: ["Überschneidende Dienste exportieren", "Überschneidung (Minuten)"],
+    fr: ["Exporter les services simultanés", "Chevauchement (minutes)"],
+    it: ["Esporta turni sovrapposti", "Sovrapposizione (minuti)"],
+  }[getActiveLanguage()];
+  function exportConflicts() {
+    const headings = [t.columns[1], t.columns[2], ...serviceColumns, t.columns[4]];
+    downloadCsv("overlapping-duties.csv", [
+      [t.columns[0], overlapMinutes, ...[1, 2].flatMap(n => headings.map(label => label + " " + n))],
+      ...conflicts.map(({ contactId, first, second, minutes }) => [
+        names.get(contactId) ?? "", minutes?.toString() ?? "",
+        ...[first, second].flatMap(event => [
+          event.eventDate, event.title, ...serviceDetails(event),
+          visibleDutySlots(event).filter(slot => slot.contactId === contactId && slot.role)
+            .map(slot => [slot.category, slot.role].filter(Boolean).join(" · ")).join(" / "),
+        ]),
+      ]),
+    ]);
+  }
+
   function exportPreviousVolunteers() {
     downloadCsv("previous-volunteers.csv", [
       [...t.columns.slice(0, 5), daysLabel, ...serviceColumns],
@@ -475,8 +496,11 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
       <summary>{conflictTitle}{showConflicts && " (" + conflicts.length + ")"}</summary>
       <p>{conflictHelp}</p>
       {showConflicts && !conflicts.length && !invalidRange && <p role="status">{noConflicts}</p>}
-      <ul>{conflicts.map(({ contactId, first, second }) => <li key={contactId + ":" + first.id + ":" + second.id}>
+      {conflicts.length > 0 && <button className="button button-secondary" type="button" onClick={exportConflicts}>
+        <Download size={15} />{exportOverlaps}</button>}
+      <ul>{conflicts.map(({ contactId, first, second, minutes }) => <li key={contactId + ":" + first.id + ":" + second.id}>
         <strong data-no-translate>{names.get(contactId)}</strong>
+        {minutes !== undefined && <span> · {overlapMinutes} · {minutes}</span>}
         {[first, second].map(item => <div key={item.id}>
           <span data-no-translate>{formatUserDate(item.eventDate)} · {serviceTime(item)} · {serviceLabel(item)}</span>
           {visibleDutySlots(item).filter(slot => slot.contactId === contactId && slot.role).map(slot =>
