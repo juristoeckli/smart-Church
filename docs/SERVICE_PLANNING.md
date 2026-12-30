@@ -68,6 +68,8 @@ Use an event manager account with access to the ChurchTools integration. This ch
 
 ## Compare staffing before refreshing
 
+When older assignments share a role name and volunteer, staffing comparison uses available ChurchTools service identifiers to distinguish them. A conflicting assignment or service identifier leaves the saved duty unchanged for review.
+
 If the pastor, band or technical team is missing, open **Compare ChurchTools staffing** and match the ChurchTools event number to the service you intended to import. When a source date is available, Smart-Church checks it in the location’s time zone. If dates differ, compare both dates before applying the reviewed staffing. The local service date stays unchanged. Changing either date requires a fresh comparison. When comparing multiple events, **Apply compared rosters** excludes date conflicts by default. Select **Different dates** to review and apply those rosters separately. The export still includes all visible roles.
 
 Scheduled syncs hold staffing changes for migrated services when the local and source dates differ. Open the held service in ChurchTools sync settings to compare its roster. Cancellations and privacy redactions still apply. Services whose schedules are managed entirely by ChurchTools continue to move with the source schedule.

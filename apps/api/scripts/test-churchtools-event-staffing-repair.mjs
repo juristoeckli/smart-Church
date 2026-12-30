@@ -108,6 +108,27 @@ for (const override of [{ name: "Audio" }, { category: "Other" }, { guestAssigne
   assert.equal(kept.reviewRequired, 1);
   assert.equal(kept.positions[0].contactId, undefined);
 }
+// A legacy occurrence or team identity takes precedence over identical display names.
+const pendingBand = { ...band, position: { ...band.position, sourceResponseStatus: "pending", churchToolsStaffingServiceRef: "team-a" } };
+for (const identity of [{ sourceAssignmentId: 99 }, { sourceAssignmentId: "99" }, { churchToolsStaffingServiceRef: "team-b" }]) {
+  const rows = [{ ...oldBand, ...identity }];
+  const result = reconcileChurchToolsStaffing(rows, [pendingBand], false, scope);
+  assert.deepEqual(result.positions, rows);
+  assert.equal(result.reviewReasons.overlap, 1);
+  assert.equal(result.responsesUpdated, 0);
+  assert.equal(result.adopted, 0);
+}
+const teamB = { ...band, ref: ref(12), position: { ...band.position, sourceResponseStatus: "accepted", churchToolsStaffingServiceRef: "team-b" } };
+const teamRows = ["team-a", "team-b"].map(churchToolsStaffingServiceRef => ({ ...oldBand, churchToolsStaffingServiceRef }));
+const teamRepair = reconcileChurchToolsStaffing(teamRows, [teamB, pendingBand], false, scope);
+assert.equal(teamRepair.adopted, 2);
+assert.equal(teamRepair.reviewRequired, 0);
+assert.deepEqual(teamRepair.positions.map(row => [row.churchToolsStaffingRef, row.sourceResponseStatus]),
+  [[band.ref, "pending"], [teamB.ref, "accepted"]]);
+assert.deepEqual(reconcileChurchToolsStaffing(teamRepair.positions, [pendingBand, teamB], false, scope).positions, teamRepair.positions);
+const exactLegacy = reconcileChurchToolsStaffing([{ ...oldBand, sourceAssignmentId: "10" }], [pendingBand], false, scope);
+assert.equal(exactLegacy.positions[0].churchToolsStaffingRef, band.ref);
+assert.equal(exactLegacy.positions[0].sourceResponseStatus, "pending");
 const oldRoster = [local, oldBand];
 const untouchedRoster = structuredClone(oldRoster);
 const first = reconcileChurchToolsStaffing(oldRoster, [band, pastor], false, scope);

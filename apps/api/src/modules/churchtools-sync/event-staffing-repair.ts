@@ -269,6 +269,11 @@ export function reconcileChurchToolsStaffing(
   const legacy = current.flatMap((row, index) => !matched.has(index) ? [{ row, index }] : []);
   const exact = unmatched.map(({ concealed, position, unresolvedAssignee }) => concealed || !position || unresolvedAssignee ? [] : legacy.filter(({ row }) =>
     !row.churchToolsStaffingRef && (sourceOwnsRoster || row.churchToolsManaged)
+    // A stored occurrence ID belongs to the reference pass above. Never replace it
+    // by matching display names, even if the same person serves twice.
+    && row.sourceAssignmentId == null
+    && (!row.churchToolsStaffingServiceRef || !position.churchToolsStaffingServiceRef
+      || row.churchToolsStaffingServiceRef === position.churchToolsStaffingServiceRef)
     && sameRole(row, position) && sameVisibleAssignee(row, position)));
   const exactUses = new Map<number, number>();
   for (const rows of exact) for (const { index } of rows) exactUses.set(index, (exactUses.get(index) ?? 0) + 1);
