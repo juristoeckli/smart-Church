@@ -91,7 +91,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     it: ["Date diverse", "Esclusi dall’aggiornamento collettivo. Seleziona «Date diverse» per verificare e applicare questi turni separatamente."]
   }[getActiveLanguage()];
   const names = { all, moved, empty, review, failed: failedLabel, pending, checked, changed, unchanged };
-  const active = groups[filter].length ? filter : "all";
+  const active = groups[filter].length || gap || searching ? filter : "all";
   const [coverageLabel, positions, assignments, vacant, unverified, wholeEvent] = {
     en: ["Staffing gaps", "Fewer saved positions", "Fewer saved assignments", "Vacant after refresh", "Unverified after refresh", "Applying updates the entire event roster."],
     de: ["Dienstplanlücken", "Weniger gespeicherte Stellen", "Weniger gespeicherte Einteilungen", "Nach Aktualisierung offen", "Nach Aktualisierung ungeprüft", "Die Aktualisierung betrifft den gesamten Dienstplan des Anlasses."],
@@ -183,9 +183,11 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     const controller = new AbortController();
     running.current = controller;
     stop.current = false;
-    setFilter("all");
-    setGap("");
-    setQuery("");
+    if (!compare || restart || !(gap || searching)) {
+      setFilter("all");
+      setGap("");
+      setQuery("");
+    }
     if (compare) setReviewed(true);
     if (restart) setReports({});
     try {
@@ -243,7 +245,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     {!progress && remaining.length < targets.length && <label>{results}
       <select value={active} onChange={e => { setGap(""); setQuery(""); setFilter(e.currentTarget.value as keyof typeof groups); }}>
         {(Object.keys(groups) as Array<keyof typeof groups>).filter(key =>
-          (key !== "moved" && key !== "empty" && key !== "changed" && key !== "unchanged") || groups[key].length > 0).map(key =>
+          (key !== "moved" && key !== "empty" && key !== "changed" && key !== "unchanged") || key === active || groups[key].length > 0).map(key =>
           <option key={key} value={key} disabled={!groups[key].length}>{names[key]} ({groups[key].length})</option>)}
       </select>
     </label>}
@@ -264,7 +266,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
       </select>
     </label>}
     {(gap || searching) && <small>{wholeEvent}</small>}
-    {searching && <p role="status">{results} ({visible.length})</p>}
+    {(gap || searching) && <p role="status">{results} ({visible.length})</p>}
     {!progress && reviewed && flagged.length > 0 && <button type="button" className="button button-secondary"
       disabled={disabled} onClick={() => setIncluded(flagged, false)}>{deferWarnings} ({flagged.length})</button>}
     {!progress && reviewed && applicable.length > included.length && <button type="button" className="button button-secondary"
@@ -292,6 +294,11 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     {progress ? <button type="button" className="button button-secondary" onClick={() => { stop.current = true; }}>
       {halt} ({progress.current}/{progress.total})
     </button> : <>
+      {(gap || searching) && visible.length > 0 && <button type="button" className="button button-secondary" disabled={disabled}
+        onClick={() => void run(visible, false, true)}>
+        {{ en: "Recheck matching services", de: "Passende Anlässe erneut prüfen",
+          fr: "Revérifier les événements correspondants", it: "Ricontrolla gli eventi corrispondenti" }[getActiveLanguage()]} ({visible.length})
+      </button>}
       {!gap && !searching && (active === "all" || active === "review") && reviewEvents.length > 0 && <button type="button" className="button button-secondary"
         disabled={disabled} onClick={() => void run(reviewEvents, false, true)}>{recheck} ({reviewEvents.length})</button>}
       {!gap && !searching && active === "all" && <button type="button" className="button button-secondary" disabled={disabled}

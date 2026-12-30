@@ -233,6 +233,12 @@ async function check() {
         !button("Apply compared rosters (1)") || button("Retry failed events") || calls.length !== 8)
       throw Error("Coverage must distinguish vacant and unverified duties without including hidden events");
   }
+  const chosenGap = gaps.value;
+  button("Recheck matching services (1)").click();
+  await tick();
+  if (calls.length !== 9 || calls[8][1] !== "GET" || !calls[8][0].endsWith("/a/staffing/comparison")
+      || document.querySelectorAll("select")[1].value !== chosenGap || !button("Apply compared rosters (1)"))
+    throw Error("Recheck must preserve the selected gap and read only matching services");
   filter.value = "changed";
   filter.dispatchEvent(new Event("change", { bubbles: true }));
   await tick();
@@ -240,8 +246,22 @@ async function check() {
     throw Error("Changed filter must isolate the reopened position");
   button("Apply compared rosters (1)").click();
   await tick();
-  if (calls.length !== 9 || !calls[8][0].endsWith("/a/staffing/reviewed") || !button("Apply compared rosters (1)"))
+  if (calls.length !== 10 || !calls[9][0].endsWith("/a/staffing/reviewed") || !button("Apply compared rosters (1)"))
     throw Error("Filtered apply must preserve the unchanged event preview");
+  const statusFilter = document.querySelector("select");
+  statusFilter.value = "unchanged";
+  statusFilter.dispatchEvent(new Event("change", { bubbles: true }));
+  await tick();
+  const currentSearch = document.querySelector(".marked-role-search");
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(currentSearch, "Audio");
+  currentSearch.dispatchEvent(new Event("input", { bubbles: true }));
+  await tick();
+  const previousFetch = window.fetch;
+  window.fetch = async (...args) => Response.json({ ...await (await previousFetch(...args)).json(), positionsChanged: true });
+  button("Recheck matching services (1)").click();
+  await tick();
+  if (document.querySelector("select").value !== "unchanged" || button("Apply compared rosters") || rows().length)
+    throw Error("An empty status filter must not expand the selection after rechecking");
   const requests = [];
   window.fetch = async (url, options) => {
     const method = options?.method ?? "GET";

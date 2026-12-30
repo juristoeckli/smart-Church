@@ -38,6 +38,8 @@ The staffing filter can find active ChurchTools services without a visible pasto
 
 When the ChurchTools event list omits staffing and the event detail returns an empty roster, sync retries once. If both reads are empty, check the sync report. Previously imported duties remain in place until the source confirms removal through an explicitly empty list and detail or withdrawn assignments.
 
+In marked service comparisons, filter by role, category or staffing gap and use **Recheck matching services** after correcting ChurchTools. This reads only the matching services and keeps other comparisons. If the last match disappears, clear the filters to see all results again. Applying a comparison still updates the entire event roster.
+
 ## Verify a ChurchTools service after deployment
 
 Use an event manager account with access to the ChurchTools integration. This check is read-only. Record the Smart-Church build number and location before starting.
