@@ -68,6 +68,8 @@ Use an event manager account with access to the ChurchTools integration. This ch
 
 ## Compare staffing before refreshing
 
+For migrated events with local and imported positions, scheduled sync can update a ChurchTools-managed duty using its older assignment ID. The instance and event must match the verified migration record. Duplicate references are left for review.
+
 For an older name-only duty, one staffing refresh can restore its assignment ID, linked contact and response together. The connector must resolve the ChurchTools person ID to a contact and identify a unique matching duty. It never searches the contact directory by name.
 
 When older assignments share a role name and volunteer, staffing comparison uses available ChurchTools service identifiers to distinguish them. A conflicting assignment or service identifier leaves the saved duty unchanged for review.

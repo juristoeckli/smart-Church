@@ -144,6 +144,17 @@ for (const saved of [[namedPastor, namedPastor], [{ ...namedPastor, churchToolsS
   assert.equal(unchanged.contactsLinked, 0);
   assert.ok(unchanged.positions.every(slot => !slot.contactId));
 }
+const legacyDuty = { name: "Band", churchToolsManaged: true, sourceAssignmentId: 10 };
+const syncedDuty = { ...band.position, churchToolsManaged: true, churchToolsStaffingRef: band.ref };
+const recover = (rows, verified) => reviewManagedChurchToolsStaffing(rows, [syncedDuty], true, verified);
+assert.deepEqual(recover([local, legacyDuty], scope), { positions: [local, syncedDuty], unmatched: 0 });
+for (const verified of [undefined, { ...scope, sourceEventId: "203" }, { ...scope, instanceUrl: "https://other.example.test" }]) {
+  assert.deepEqual(recover([local, legacyDuty], verified), { positions: [local, legacyDuty], unmatched: 1 });
+}
+for (const rows of [[local, legacyDuty, { ...legacyDuty, sourceAssignmentId: "10" }],
+  [local, legacyDuty, syncedDuty], [local, { ...legacyDuty, churchToolsManaged: false }]]) {
+  assert.deepEqual(recover(rows, scope), { positions: rows, unmatched: 1 });
+}
 const oldRoster = [local, oldBand];
 const untouchedRoster = structuredClone(oldRoster);
 const first = reconcileChurchToolsStaffing(oldRoster, [band, pastor], false, scope);

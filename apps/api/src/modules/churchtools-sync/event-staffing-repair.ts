@@ -338,19 +338,26 @@ export function reviewManagedChurchToolsStaffing(
   current: readonly StoredChurchToolsStaffingPosition[],
   source: readonly StoredChurchToolsStaffingPosition[],
   appendNewRoles = false,
+  verifiedScope?: { instanceUrl: string; sourceEventId: string },
 ) {
   const unique = (positions: readonly StoredChurchToolsStaffingPosition[]) =>
     uniqueChurchToolsStaffingRefs(positions.map(position => ({ ref: position.churchToolsStaffingRef })));
-  const currentRefs = unique(current);
+  // Migrations stored numeric assignment IDs before instance-scoped references.
+  // Count both formats together so an old/new duplicate cannot be claimed twice.
+  const savedRefs = current.map(row => row.churchToolsStaffingRef ??
+    (verifiedScope && row.churchToolsManaged
+      ? churchToolsStaffingRef(verifiedScope.instanceUrl, verifiedScope.sourceEventId, row.sourceAssignmentId)
+      : undefined));
+  const currentRefs = uniqueChurchToolsStaffingRefs(savedRefs.map(ref => ({ ref })));
   const sourceRefs = unique(source);
   const replacements = new Map(source.flatMap(position => {
     const ref = position.churchToolsStaffingRef;
     return ref && sourceRefs.has(ref) ? [[ref, position] as const] : [];
   }));
   let unmatched = source.length;
-  const positions = current.map(position => {
+  const positions = current.map((position, index) => {
     if (!position.churchToolsManaged) return position;
-    const ref = position.churchToolsStaffingRef;
+    const ref = savedRefs[index];
     const replacement = ref && currentRefs.has(ref) ? replacements.get(ref) : undefined;
     if (replacement) {
       unmatched--;
@@ -364,7 +371,7 @@ export function reviewManagedChurchToolsStaffing(
   // A distinct assignment alone is insufficient if the role already exists locally.
   if (appendNewRoles && unmatched) {
     const existing = [...current, ...positions];
-    const refs = new Set(existing.map(row => row.churchToolsStaffingRef));
+    const refs = new Set([...savedRefs, ...existing.map(row => row.churchToolsStaffingRef)]);
     const services = new Set(existing.map(row => row.churchToolsStaffingServiceRef));
     const names = new Set(existing.map(row => label(row.name)));
     const additions = source.filter(row => row.churchToolsManaged && !row.churchToolsStaffingConcealed

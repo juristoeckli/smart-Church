@@ -206,6 +206,10 @@ try {
   assert.deepEqual(await roster(second), mixed);
   assert.equal(scheduler().status, "ready");
   assert.equal(typeof tick, "function");
+  const legacyMixed = structuredClone(mixed);
+  delete legacyMixed[1].churchToolsStaffingRef;
+  legacyMixed[1].sourceAssignmentId = "41";
+  await query("UPDATE service_events SET positions=$2 WHERE id=$1",[second,JSON.stringify(legacyMixed)]);
   const priorPageCount = pages.length;
   events[1].eventServices[0].name = "Scheduled Pastor";
   delete events[1].eventServices[0].isAccepted;
@@ -224,6 +228,8 @@ try {
   }
   assert.deepEqual(pages.slice(priorPageCount), [1, 2]);
   assert.equal((await roster(second))[1].sourceAssigneeName, "Scheduled Pastor");
+  assert.equal((await roster(second))[1].churchToolsStaffingRef, prior.churchToolsStaffingRef);
+  assert.equal((await roster(second))[1].sourceAssignmentId, undefined);
   assert.equal((await roster(second))[1].sourceResponseStatus,"accepted");
   assert.deepEqual((await settings()).breakdown,{conflicts:0,named:5,idOnly:0,hidden:0,vacant:0,accepted:1,pending:1});
   assert.equal((await settings()).reviewEvents[0].title, "Current title");

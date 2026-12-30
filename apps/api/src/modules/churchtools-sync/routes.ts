@@ -2116,7 +2116,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               const sourceOwnsRoster = previous.every(position => position.churchToolsManaged === true);
               let next: StoredChurchToolsStaffingPosition[] = syncedPositions;
               if (!sourceOwnsRoster) {
-                const mixed = reviewManagedChurchToolsStaffing(previous, syncedPositions, !event.cancelled);
+                const verifiedScope = { instanceUrl: config.instance_url, sourceEventId: event.sourceId };
+                const mixed = reviewManagedChurchToolsStaffing(previous, syncedPositions, !event.cancelled, verifiedScope);
                 next = mixed.positions;
                 const added = next.slice(previous.length);
                 if (added.length) {
@@ -2150,7 +2151,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                   const ref = churchToolsStaffingRef(config.instance_url, event.sourceId, assignment.id);
                   return ref && unique.has(ref) && !included.has(ref) ? [{ ref, concealed: true }] : [];
                 });
-                if (concealed.length) next = reconcileChurchToolsStaffing(next, concealed, false).positions;
+                if (concealed.length) next = reconcileChurchToolsStaffing(next, concealed, false, verifiedScope).positions;
               }
               const updated = await db.query(`UPDATE service_events SET positions=$3::jsonb,updated_at=now()
                 WHERE id=$1 AND department_id=$2 AND cancelled_at IS NULL AND positions IS DISTINCT FROM $3::jsonb`,
