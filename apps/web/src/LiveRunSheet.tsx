@@ -7,7 +7,9 @@ import { CueRoleAssignments, cueTeamLines } from "./ServicePlanPeople";
 import { visiblePlanTitle, personalPlanMatcher, personalRoleKeys, roleKey, effectiveServicePlanRoles, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { PersonalDutyExports } from "./PersonalDutyExports";
 import { LiveRunSheetSession } from "./LiveRunSheetSession";
-import { nextTeamCue, scheduledTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } from "./live-run-sheet-schedule";
+import { liveSegments } from "@smart-church/contracts";
+import { formatArrangementDuration, rehearsalTiming } from "./WorshipArrangementDuration";
+import { missingSlotLabels, songsWithoutScheduledMinutes, songTimingWarnings, nextTeamCue, scheduledTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } from "./live-run-sheet-schedule";
 import { overlapTimeLabel } from "./staffing-directory";
 import { serviceLabels } from "./service-labels";
 import { useLiveTeamNotes } from "./use-live-team-notes";
@@ -405,17 +407,39 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
     fr: ["Vérification pour la répétition", "Tous les chants", "Aucun arrangement actif", "Sans lien de partition", "Sans lien audio", "Aucun chant correspondant."],
     it: ["Controllo prove", "Tutti i canti", "Nessun arrangiamento attivo", "Senza link allo spartito", "Senza link audio", "Nessun canto corrispondente."]
   }[getActiveLanguage()];
-  const songChecks: Record<string, string> = { version: missingVersion, chart: noChart, audio: noAudio, duration: missingDurationLabels[getActiveLanguage()] };
-  const songRows = showSongs ? songCues.map(item => {
+  const overrunLabel = {
+    en: "Slot overrun", de: "Zeitüberschreitung", fr: "Dépassement du créneau", it: "Durata in eccesso"
+  }[getActiveLanguage()];
+  const songChecks: Record<string, string> = { overrun: overrunLabel, unscheduled: missingSlotLabels[getActiveLanguage()], version: missingVersion, chart: noChart, audio: noAudio, duration: missingDurationLabels[getActiveLanguage()] };
+  const indexedSongs = showSongs ? event.timePlan.flatMap((item, index) => {
+    if (!item.songId || item.songRestricted || item.isSectionHeading) return [];
     const song = songs.find(candidate => candidate.id === item.songId);
     const version = item.arrangementUnavailable ? null : item.arrangementId;
     const arrangement = planArrangement(song, version);
     const links = rehearsalLinks(song, arrangement);
     const available = song?.active && arrangement?.active;
     const gaps = available ? [!links.chart && "chart", !links.audio && "audio", !rehearsalSeconds(arrangement) && "duration"] : ["version"];
-    return { item, song, arrangement, version, gaps };
+    return [{ item, index, song, arrangement, version, gaps, seconds: available ? rehearsalSeconds(arrangement) : undefined }];
   }) : [];
+  const excess = new Map<number, number>();
+  const missingMinutes = showSongs ? songsWithoutScheduledMinutes(event.timePlan) : new Set<number>();
+  if (indexedSongs.length) {
+    const durations = new Map(indexedSongs.map(row => [row.index, row.seconds ?? 0]));
+    const warnings = new Map(songTimingWarnings(event.timePlan, durations).map(w => [w.anchor, w.excess]));
+    for (const { start, anchor, end } of liveSegments(event.timePlan)) {
+      const seconds = warnings.get(anchor);
+      if (seconds) for (let i = start; i < end; i++) excess.set(i, seconds);
+    }
+  }
+  const songRows = indexedSongs.map(row => {
+    const over = excess.get(row.index);
+    const unscheduled = missingMinutes.has(row.index);
+    const timing = [formatArrangementDuration(row.seconds),
+      over && overrunLabel + " +" + formatArrangementDuration(over), unscheduled && songChecks.unscheduled].filter(Boolean).join(" · ");
+    return { ...row, timing, gaps: [...row.gaps, over && "overrun", unscheduled && "unscheduled"] };
+  });
   const reviewedSongs = songReview ? songRows.filter(row => row.gaps.includes(songReview)) : songRows;
+  const playingTime = rehearsalTiming(reviewedSongs.map(row => row.seconds));
   function upcomingCue(active: NonNullable<LiveRunSheetStatus["active"]>) {
     const { index, title, agendaItemId } = active;
     if (!event.timePlan) return null;
@@ -529,22 +553,23 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
               <option key={key} value={key}>{label} ({songRows.filter(row => row.gaps.includes(key)).length})</option>)}
           </select>
         </label>
+        {reviewedSongs.length > 0 && <p role="status">{playingTime}</p>}
         {!reviewedSongs.length ? <p role="status">{noMatches}</p> : <PersonalDutyExports setList key={JSON.stringify([teamNotes.active, songReview])}
           title={[event.title, setListLabel, songChecks[songReview]].filter(Boolean).join(" · ")}
-          context={[event.eventDate, timeZone, event.location, event.room].filter(Boolean).join(" · ")}
-          team={teamNotes.label} rows={reviewedSongs.map(({item, song, version, arrangement}) => {
+          context={[event.eventDate, timeZone, event.location, event.room, playingTime].filter(Boolean).join(" · ")}
+          team={teamNotes.label} rows={reviewedSongs.map(({item, song, version, arrangement, timing}) => {
             const slot = schedule.get(item);
             return {
               time: slot ? scheduledLabel(slot) : noTime, duration: cueDuration(item, slot),
-              title: [sections.get(item), item.title, song && servicePlanSongDetails(song, arrangement, version, getActiveLanguage())].filter(Boolean).join("\n"),
+              title: [sections.get(item), item.title, song && servicePlanSongDetails(song, arrangement, version, getActiveLanguage()), timing].filter(Boolean).join("\n"),
               responsibility: "", notes: "",
               teamNotes: teamNotes.forItem(item.agendaItemId).map(note => note.category + " · " + note.note),
             };
           })} />}
-        <ol>{reviewedSongs.map(({item}, index) => {
+        <ol>{reviewedSongs.map(({item, timing}, index) => {
           const slot = schedule.get(item);
           return <li key={item.agendaItemId ?? index}>
-            {slot ? scheduledLabel(slot) : noTime} · <strong data-no-translate>{visiblePlanTitle(item)}</strong>{details(item)}
+            {slot ? scheduledLabel(slot) : noTime} · <strong data-no-translate>{visiblePlanTitle(item)}</strong>{timing && <small> · {timing}</small>}{details(item)}
           </li>;
         })}</ol>
       </>}

@@ -566,6 +566,7 @@ async function check() {
   songExport("CSV").click();
   const listCsv = await blob.text();
   songExport("Print set list").click();
+  if (!printed.includes("Known playing time 5:30") || !printed.includes("Duration unknown (1)")) throw Error("Missing print timing");
   for (const output of [listCsv, printed]) {
     if (!["10:00", "10:17", "Closing music", "Final reprise", "F#", "120", "4/4"].every(text=>output.includes(text)) ||
         output.indexOf("Closing music") > output.indexOf("Final reprise") ||
@@ -576,6 +577,8 @@ async function check() {
   await waitFor(()=>blob?.type==="application/pdf");
   if ((await blob.slice(0,5).text())!=="%PDF-") throw Error("Invalid set list PDF");
   let selected;
+  if (!setList.textContent.includes("Known playing time 5:30") || !setList.textContent.includes("Duration unknown (1)"))
+    throw Error("Incomplete arrangement timing was not disclosed");
   const musicFilter = setList.querySelector("select");
   for (const [value,count] of [["chart",2],["audio",1],["duration",1],["version",0]]) {
     musicFilter.value = value;
@@ -615,6 +618,16 @@ async function check() {
   const versions = document.querySelector(".live-set-list");
   versions.open = true;
   const versionSelect = await waitFor(()=>versions.querySelector("select"));
+  versionSelect.value = "overrun";
+  versionSelect.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>versions.querySelectorAll("ol > li").length===2);
+  if (!versions.textContent.includes("Known playing time 5:30") ||
+      ![...versions.querySelectorAll("ol > li")].every(li=>li.textContent.includes("Slot overrun +2:30")))
+    throw Error("Wrong shared song block timing");
+  [...versions.querySelectorAll("button")].find(el=>el.textContent==="CSV").click();
+  const timingCsv = await blob.text();
+  if (timingCsv.split("Slot overrun +2:30").length!==3 || timingCsv.includes("Withdrawn version"))
+    throw Error("Incorrect overrun export");
   versionSelect.value = "version";
   versionSelect.dispatchEvent(new Event("change",{bubbles:true}));
   await waitFor(()=>versions.querySelectorAll("ol > li").length===1);
