@@ -54,7 +54,7 @@ try {
   await db.query(`INSERT INTO church_calendar_appointment_exceptions VALUES
     ($1,'2024-02-10 09:00',$2,true)`,[recurring,{ linkedEventId: ids[2] }]);
   app.addHook("onRequest", async request => { request.authenticatedUser = { id: actor }; });
-  registerServiceEventFactsRoutes(app, { pool: db, available: () => true, resolveScope: async () => department });
+  registerServiceEventFactsRoutes(app, { pool: db, available: () => true, resolveScope: async () => department, validateMutation: () => true });
   async function counts(filter, expected = 200) {
     const response = await app.inject("/api/events/recorded-facts-summary?period=2024-02" + (filter ? "&calendarIds=" + filter : ""));
     assert.equal(response.statusCode, expected, response.body);
@@ -152,6 +152,22 @@ try {
   await db.query("UPDATE church_calendar_calendars SET archived_at=now() WHERE id=$1", [calendar]);
   assert.deepEqual(await counts(calendar), [null, null]);
   await checkExport(calendar, []);
+  await db.query("ALTER TABLE service_events ADD source_system text, ADD updated_at timestamptz");
+  const saveCount = (id, expected, adults = 20) => app.inject({ method:"PUT", url:"/api/events/" + id + "/attendance",
+    payload:{ adults, children:0, expected } });
+  await db.query("UPDATE service_events SET attendance_recorded_at=NULL WHERE id=$1", [empty]);
+  assert.equal((await saveCount(empty,null,0)).statusCode,200);
+  const stale = await saveCount(empty,null);
+  assert.equal(stale.statusCode,409);
+  assert.deepEqual(stale.json().current,{ adults:0, children:0 });
+  assert.equal((await saveCount(empty,stale.json().current)).json().attendanceAdults,20);
+  assert.equal((await saveCount(empty,{ adults:20,children:1 })).statusCode,409);
+  assert.equal((await saveCount(empty,{ adults:20 })).statusCode,400);
+  assert.equal((await saveCount(outside,undefined)).statusCode,404);
+  await db.query("UPDATE service_events SET source_system='churchtools' WHERE id=$1",[empty]);
+  assert.equal((await saveCount(empty,undefined)).statusCode,404);
+  await db.query("UPDATE service_events SET source_system=NULL,cancelled_at=now() WHERE id=$1",[empty]);
+  assert.equal((await saveCount(empty,undefined)).statusCode,404);
   const edits = Fastify();
   const writer = new pg.Client({ connectionString: process.env.ABSENCE_TEST_DATABASE_URL });
   await writer.connect();

@@ -80,6 +80,12 @@ Use **Export visible roles (CSV)** for the filtered rows of one comparison. For 
 
 When an event’s availability check cannot verify an assignment, select its team, role and slot number under the warning to inspect the position. The links require a matching roster revision. Vacant and declined positions are excluded. In the marked-event scan, choose **Missing linked contact** to isolate these events. Filter by team and role, then choose **Recheck matching events** to update only the matching services while retaining the other scan results. The CSV lists each affected slot with blank absence and overlap fields because availability is unknown. When the server supplies only an event warning, the report leaves the position blank.
 
+## Correct attendance with another planner
+
+When you save headcounts, Smart-Church checks the adult and child counts that were loaded when you opened the form. If either has changed, review the latest figures. Choose **Use saved counts** to adopt both figures or **Keep my draft** to keep yours. If each planner changed a different count, **Combine changes** shows the proposed totals. The choice updates the draft only. Check both numbers before saving again.
+
+The attendance API accepts an optional `expected` object containing `adults` and `children`, or `null` if no attendance was recorded. A mismatch returns HTTP 409 with the current counts. Older clients that omit `expected` do not have this conflict check.
+
 ## Compare visitor counts with attendance
 
 Mark up to 100 active events and open **Review marked attendance**. The table compares recorded visitors with the sum of adults and children. A dash means a count is missing. A recorded zero remains zero. **Different counts** shows only events with both figures recorded, with the difference calculated as visitors minus attendance. A difference may reflect different counting practices.

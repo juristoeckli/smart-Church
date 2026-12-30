@@ -5681,25 +5681,6 @@ app.put<{ Params: { id: string; positionIndex: string }; Body: { note: string; e
   finally { client.release(); }
 });
 
-app.put<{ Params: { id: string }; Body: { adults: number; children: number } }>("/api/events/:id/attendance", {
-  schema: {
-    params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
-    body: { type: "object", additionalProperties: false, required: ["adults", "children"], properties: { adults: { type: "integer", minimum: 0, maximum: 100000 }, children: { type: "integer", minimum: 0, maximum: 100000 } } },
-  },
-}, async (request, reply): Promise<{ attendanceAdults: number; attendanceChildren: number; attendanceRecordedAt: string } | { error: string }> => {
-  if (!databaseReady || !pool) return reply.code(503).send({ error: "The schedule database is unavailable." });
-  const selectedDepartmentId = await activeDepartmentId(request, reply, false, false, "events_manage");
-  if (!selectedDepartmentId) return reply;
-  const result = await pool.query<{ attendance_adults: number; attendance_children: number; attendance_recorded_at: string }>(
-    `UPDATE service_events SET attendance_adults=$3, attendance_children=$4, attendance_recorded_at=now(), updated_at=now()
-      WHERE id=$1 AND department_id=$2 AND (source_system IS NULL OR source_system NOT IN ('churchtools','elvanto'))
-      RETURNING attendance_adults, attendance_children, attendance_recorded_at`,
-    [request.params.id, selectedDepartmentId, request.body.adults, request.body.children],
-  );
-  if (!result.rowCount) return reply.code(404).send({ error: "This gathering could not be found or is managed by an external service." });
-  return { attendanceAdults: result.rows[0].attendance_adults, attendanceChildren: result.rows[0].attendance_children, attendanceRecordedAt: result.rows[0].attendance_recorded_at };
-});
-
 app.get<{ Params: { id: string } }>("/api/events/:id/check-ins", {
   schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } },
 }, async (request, reply): Promise<ServiceEventCheckIn[] | { error: string }> => {

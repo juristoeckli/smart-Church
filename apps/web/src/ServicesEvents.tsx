@@ -1626,6 +1626,24 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const [attendanceEvent, setAttendanceEvent] = useState<ServiceEvent | null>(null);
   const [attendanceAdults, setAttendanceAdults] = useState("0");
   const [attendanceChildren, setAttendanceChildren] = useState("0");
+  type Headcount = { adults: number; children: number };
+  const [expectedAttendance, setExpectedAttendance] = useState<Headcount | null>(null);
+  const [countConflict, setCountConflict] = useState<Headcount | null | undefined>();
+  const mergeCounts = countConflict && expectedAttendance && (
+    (Number(attendanceAdults) !== expectedAttendance.adults && Number(attendanceChildren) === expectedAttendance.children &&
+      countConflict.adults === expectedAttendance.adults && countConflict.children !== expectedAttendance.children) ||
+    (Number(attendanceChildren) !== expectedAttendance.children && Number(attendanceAdults) === expectedAttendance.adults &&
+      countConflict.children === expectedAttendance.children && countConflict.adults !== expectedAttendance.adults)
+  ) ? {
+    adults: countConflict.adults === expectedAttendance.adults ? attendanceAdults : String(countConflict.adults),
+    children: countConflict.children === expectedAttendance.children ? attendanceChildren : String(countConflict.children),
+  } : undefined;
+  const [changedCount, useSavedCount, keepCount] = {
+    en: ["Attendance changed. Current counts", "Use saved counts", "Keep my draft"],
+    de: ["Anwesenheit geändert. Aktuelle Zahlen", "Gespeicherte Zahlen übernehmen", "Meinen Entwurf behalten"],
+    fr: ["Présences modifiées. Chiffres actuels", "Utiliser les chiffres enregistrés", "Garder mon brouillon"],
+    it: ["Presenze modificate. Dati attuali", "Usa i dati salvati", "Mantieni la mia bozza"],
+  }[getActiveLanguage()];
   const [attendanceSaving, setAttendanceSaving] = useState(false);
   const [checkInEvent, setCheckInEvent] = useState<ServiceEvent | null>(null);
   const [checkIns, setCheckIns] = useState<ServiceEventCheckIn[]>([]);
@@ -2907,21 +2925,27 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
 
   function openAttendance(event: ServiceEvent) {
     setAttendanceEvent(event);
+    setCountConflict(undefined);
+    setExpectedAttendance(event.attendanceRecordedAt ? { adults: event.attendanceAdults ?? 0, children: event.attendanceChildren ?? 0 } : null);
     setAttendanceAdults(String(event.attendanceAdults ?? 0));
     setAttendanceChildren(String(event.attendanceChildren ?? 0));
   }
 
   async function saveAttendance(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
-    if (!attendanceEvent) return;
+    if (!attendanceEvent || attendanceSaving || countConflict !== undefined) return;
     setAttendanceSaving(true);
     try {
       const response = await fetch(`/api/events/${attendanceEvent.id}/attendance`, {
         method: "PUT",
         headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken },
-        body: JSON.stringify({ adults: Number(attendanceAdults), children: Number(attendanceChildren) }),
+        body: JSON.stringify({ adults: Number(attendanceAdults), children: Number(attendanceChildren), expected: expectedAttendance }),
       });
-      const result = await response.json() as { attendanceAdults?: number; attendanceChildren?: number; attendanceRecordedAt?: string; error?: string };
+      const result = await response.json() as { attendanceAdults?: number; attendanceChildren?: number; attendanceRecordedAt?: string; error?: string; current?: Headcount | null };
+      if (response.status === 409 && result.current !== undefined) {
+        setCountConflict(result.current);
+        return;
+      }
       if (!response.ok || result.attendanceAdults === undefined || result.attendanceChildren === undefined || !result.attendanceRecordedAt) throw new Error(result.error ?? "Could not save attendance.");
       setEvents((current) => current.map((item) => item.id === attendanceEvent.id ? { ...item, attendanceAdults: result.attendanceAdults, attendanceChildren: result.attendanceChildren, attendanceRecordedAt: result.attendanceRecordedAt } : item));
       onNotice(`Attendance saved for ${attendanceEvent.title}.`);
@@ -3463,7 +3487,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                     {markedAttendanceLabel}
                   </button>}
                 {canManage && !isLoading && !loadError && markedScheduleEvents.length > 0 &&
-                  <MarkedFactsDownload openEvent={openScheduleEvent} editing={Boolean(detailsEvent)} key={departmentId + markedStaffingEventIds.join(",")} departmentId={departmentId} events={markedScheduleEvents} />}
+                  <MarkedFactsDownload openEvent={openScheduleEvent} editing={Boolean(detailsEvent || attendanceEvent)} key={departmentId + markedStaffingEventIds.join(",")} departmentId={departmentId} events={markedScheduleEvents} />}
                 {markedRunSheets.length > 0 && <>
                   <MarkedServiceSongs noteView={noteView} contacts={contacts} openPerson={onOpenStaffProfile} departmentId={departmentId} localFiles={Boolean(worshipFileAccess)} importedFiles={canViewChurchToolsArrangementFiles}
                     events={markedRunSheets} onPendingDraft={canEmailStaff ? preparePendingDraft : undefined} openSlot={openRosterSlot} catalog={searchSongs} openEvent={openScheduleEvent} openCue={openSongCue}
@@ -4200,7 +4224,30 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         {eventSaveError && <p role="alert" className="event-save-error">{eventSaveError}</p>}
         <div className="form-actions"><button className="button button-secondary" type="button" onClick={closeEventEditor}>{translate("events.cancel")}</button><button className="button button-primary" type="submit" disabled={isSaving}><Check size={16} /> {isSaving ? translate("events.saving") : translate(editingEvent ? "events.saveChanges" : "events.addToSchedule")}</button></div>
       </form></section></div>}
-      {attendanceEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setAttendanceEvent(null)}><section className="modal attendance-modal" role="dialog" aria-modal="true" aria-labelledby="attendance-modal-title"><div className="modal-heading"><div><span className="eyebrow">{translate("events.serviceRecord")}</span><h2 id="attendance-modal-title">{translate("events.recordAttendanceTitle")}</h2><p>{attendanceEvent.title} · {formatEventDate(attendanceEvent.eventDate)}</p></div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => setAttendanceEvent(null)}><X size={19} /></button></div><form onSubmit={(event) => void saveAttendance(event)}><div className="form-row"><label>{translate("events.adults")}<input type="number" min="0" max="100000" step="1" required value={attendanceAdults} onChange={(event) => setAttendanceAdults(event.target.value)} /></label><label>{translate("events.children")}<input type="number" min="0" max="100000" step="1" required value={attendanceChildren} onChange={(event) => setAttendanceChildren(event.target.value)} /></label></div><p className="service-planning-empty">{translate("events.attendancePrompt")}</p><div className="form-actions"><button className="button button-secondary" type="button" onClick={() => setAttendanceEvent(null)}>{translate("events.cancel")}</button><button className="button button-primary" type="submit" disabled={attendanceSaving}><Check size={16} />{attendanceSaving ? translate("events.savingAttendance") : translate("events.saveAttendance")}</button></div></form></section></div>}
+      {attendanceEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && !attendanceSaving && setAttendanceEvent(null)}><section className="modal attendance-modal" role="dialog" aria-modal="true" aria-labelledby="attendance-modal-title"><div className="modal-heading"><div><span className="eyebrow">{translate("events.serviceRecord")}</span><h2 id="attendance-modal-title">{translate("events.recordAttendanceTitle")}</h2><p>{attendanceEvent.title} · {formatEventDate(attendanceEvent.eventDate)}</p></div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} disabled={attendanceSaving} onClick={() => setAttendanceEvent(null)}><X size={19} /></button></div><form onSubmit={(event) => void saveAttendance(event)}>
+        {countConflict !== undefined && <div className="attendance-conflict" role="alert">
+          <p>{changedCount} · {translate("events.adults")} {countConflict?.adults ?? "—"} · {translate("events.children")} {countConflict?.children ?? "—"}</p>
+          <button type="button" className="button button-secondary" onClick={() => {
+            setExpectedAttendance(countConflict);
+            setAttendanceAdults(String(countConflict?.adults ?? 0));
+            setAttendanceChildren(String(countConflict?.children ?? 0));
+            setCountConflict(undefined);
+          }}>{useSavedCount}</button>
+          <button type="button" className="button button-secondary" onClick={() => {
+            setExpectedAttendance(countConflict);
+            setCountConflict(undefined);
+          }}>{keepCount}</button>
+          {mergeCounts && <button type="button" className="button button-secondary merge-attendance" onClick={() => {
+            setExpectedAttendance(countConflict);
+            setAttendanceAdults(mergeCounts.adults);
+            setAttendanceChildren(mergeCounts.children);
+            setCountConflict(undefined);
+          }}>
+            {{ en: "Combine changes", de: "Änderungen kombinieren", fr: "Combiner les modifications", it: "Combina le modifiche" }[getActiveLanguage()]}
+            {" · "}{translate("events.adults")} {mergeCounts.adults} · {translate("events.children")} {mergeCounts.children}
+          </button>}
+        </div>}
+        <div className="form-row"><label>{translate("events.adults")}<input type="number" min="0" max="100000" step="1" required value={attendanceAdults} disabled={attendanceSaving} onChange={(event) => setAttendanceAdults(event.target.value)} /></label><label>{translate("events.children")}<input type="number" min="0" max="100000" step="1" required value={attendanceChildren} disabled={attendanceSaving} onChange={(event) => setAttendanceChildren(event.target.value)} /></label></div><p className="service-planning-empty">{translate("events.attendancePrompt")}</p><div className="form-actions"><button className="button button-secondary" type="button" disabled={attendanceSaving} onClick={() => setAttendanceEvent(null)}>{translate("events.cancel")}</button><button className="button button-primary" type="submit" disabled={attendanceSaving || countConflict !== undefined}><Check size={16} />{attendanceSaving ? translate("events.savingAttendance") : translate("events.saveAttendance")}</button></div></form></section></div>}
       {checkInEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setCheckInEvent(null)}><section className="modal check-in-modal" role="dialog" aria-modal="true" aria-labelledby="check-in-modal-title"><div className="modal-heading"><div><span className="eyebrow">{translate("events.checkInEyebrow")}</span><h2 id="check-in-modal-title">{translate("events.checkInTitle")}</h2><p>{checkInEvent.title} · {formatEventDate(checkInEvent.eventDate)}</p></div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => setCheckInEvent(null)}><X size={19} /></button></div><div className="check-in-summary"><strong>{translate("events.checkedInCount").replace("{count}", String(checkIns.length))}</strong><span>{translate("events.firstTimeCount").replace("{count}", String(checkIns.filter((entry) => entry.firstTimeVisitor).length))}</span><span>{translate("events.followUpsNeededCount").replace("{count}", String(checkIns.filter((entry) => entry.followUpStatus === "needed").length))}</span></div><section className="event-registration-roster"><div className="service-planning-heading"><div><h3>{translate("events.eventRegistrations")}</h3><p>{translate("events.registrationCheckInHelp")}</p></div>{registrations.length > 0 && <button className="button button-secondary" type="button" onClick={downloadRegistrationsReport}><Download size={15} />{translate("events.exportRegistrations")}</button>}</div>
         {canManage && !checkInsLoading && !checkInEvent.cancelledAt && !checkInEvent.importedFrom && checkInEvent.eventDate >= today &&
           <EventOrganizerRegistration key={departmentId + ":" + checkInEvent.id} eventId={checkInEvent.id} departmentId={departmentId} csrfToken={csrfToken}

@@ -376,6 +376,45 @@ async function test() {
   root.render(<ServicesEvents key="vacancies" departmentId="site" canManage accountId="manager"
     departmentTimeZone="UTC" contacts={[]} csrfToken="" onNotice={() => {}} />);
   await waitFor(() => document.querySelector(".schedule-view-toggle button")).then(button => button.click());
+  await waitFor(() => document.querySelector('.event-clickable-row .event-action'));
+  const savedFetch = window.fetch;
+  const attendanceWrites = [];
+  window.fetch = async (url, options) => {
+    if (url !== "/api/events/current/attendance") return savedFetch(url, options);
+    attendanceWrites.push(JSON.parse(options.body));
+    if (attendanceWrites.length === 1) return Response.json({ current:{ adults:45, children:7 } }, { status:409 });
+    if (attendanceWrites.length === 2) return Response.json({ current:{ adults:45, children:10 } }, { status:409 });
+    return Response.json({ attendanceAdults:47, attendanceChildren:10, attendanceRecordedAt: today + "T12:00:00Z" });
+  };
+  document.querySelector('button[aria-label="Record attendance headcount: Gathering"]').click();
+  const modalCount = await waitFor(() => document.querySelector(".attendance-modal"));
+  const adultsInput = modalCount.querySelector("input");
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(adultsInput,"47");
+  adultsInput.dispatchEvent(new Event("input",{bubbles:true}));
+  await waitFor(() => adultsInput.value === "47");
+  const saveCounts = modalCount.querySelector('button[type="submit"]');
+  saveCounts.click();
+  const conflictCount = await waitFor(() => modalCount.querySelector(".attendance-conflict"));
+  if (!saveCounts.disabled || !conflictCount.textContent.includes("45") || adultsInput.value !== "47" ||
+      attendanceWrites[0].expected.adults !== 43 || attendanceWrites[0].expected.children !== 7)
+    throw Error("Stale attendance overwrote draft or allowed resubmit");
+  if (conflictCount.querySelector(".merge-attendance")) throw Error("Offered to merge conflicting edits");
+  conflictCount.querySelectorAll("button")[1].click();
+  await waitFor(() => !saveCounts.disabled);
+  if (attendanceWrites.length !== 1) throw Error("Draft review saved without approval");
+  saveCounts.click();
+  const mergeAttendance = await waitFor(() => modalCount.querySelector(".merge-attendance"));
+  mergeAttendance.click();
+  await waitFor(() => !saveCounts.disabled);
+  if (attendanceWrites.length !== 2 || adultsInput.value !== "47" || modalCount.querySelectorAll("input")[1].value !== "10")
+    throw Error("Independent counts not combined as draft");
+  saveCounts.click();
+  await waitFor(() => !modalCount.isConnected);
+  if (attendanceWrites[2].expected.children !== 10 || attendanceWrites[2].children !== 10)
+    throw Error("Merged attendance stale");
+  if (attendanceWrites[1].expected.adults !== 45 || attendanceWrites[1].expected.children !== 7 ||
+      attendanceWrites[1].adults !== 47) throw Error("Retry used stale counts");
+  window.fetch = savedFetch;
   const vacancyModes = await waitFor(() => document.querySelectorAll(".event-toolbar-main .event-duty-quick-filters button")[2]);
   vacancyModes.click();
   const visibleDuties = () => [...document.querySelectorAll(".event-clickable-row .event-name-trigger")].map(row => row.textContent);
@@ -556,6 +595,7 @@ async function test() {
   await waitFor(() => countsPanel.querySelector("tbody button")?.disabled);
   if (!countsPanel.querySelector("tbody").textContent.includes("Next gathering")) throw Error("Unavailable service lost");
   countsPanel.open = false;
+
   const [exportMarked, printMarked] = document.querySelectorAll(".marked-roster-report button");
   exportMarked.click();
   if (filename !== "event-staffing-marked.csv" || !blob.content.includes("Next gathering") ||

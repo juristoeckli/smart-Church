@@ -297,6 +297,38 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
     } finally { client.release(); }
   });
 
+  type Attendance = { adults: number; children: number };
+  const countSchema = { type: "integer", minimum: 0, maximum: 100000 };
+  const countsSchema = { type: "object", additionalProperties: false, required: ["adults", "children"],
+    properties: { adults: countSchema, children: countSchema } };
+  app.put<{ Params: { id: string }; Body: Attendance & { expected?: Attendance | null } }>("/api/events/:id/attendance", {
+    schema: {
+      params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
+      body: { ...countsSchema, properties: { ...countsSchema.properties, expected: { ...countsSchema, nullable: true } } },
+    },
+  }, async (request, reply) => {
+    const departmentId = await scope(request, reply);
+    if (!departmentId || !validateMutation(request, reply)) return reply;
+    const { adults, children, expected } = request.body;
+    const editable = `id=$1 AND department_id=$2 AND cancelled_at IS NULL
+      AND (source_system IS NULL OR source_system NOT IN ('churchtools','elvanto'))`;
+    const target = [request.params.id, departmentId];
+    const result = await pool!.query(
+      `UPDATE service_events SET attendance_adults=$3, attendance_children=$4, attendance_recorded_at=now(), updated_at=now()
+       WHERE ${editable} AND ($5::boolean OR (attendance_recorded_at IS NULL AND $6::int IS NULL)
+         OR (attendance_recorded_at IS NOT NULL AND attendance_adults=$6 AND attendance_children=$7))
+       RETURNING attendance_adults AS "attendanceAdults", attendance_children AS "attendanceChildren",
+         attendance_recorded_at AS "attendanceRecordedAt"`,
+      [...target, adults, children, expected === undefined, expected?.adults ?? null, expected?.children ?? null]);
+    if (result.rowCount) return result.rows[0];
+    const current = await pool!.query(
+      `SELECT attendance_adults AS adults, attendance_children AS children, attendance_recorded_at AS recorded
+       FROM service_events WHERE ${editable}`, target);
+    if (!current.rowCount) return reply.code(404).send({ error: "This gathering is unavailable or read-only." });
+    const row = current.rows[0];
+    return reply.code(409).send({ error: "Attendance changed.", current: row.recorded ? { adults: row.adults, children: row.children } : null });
+  });
+
   app.get<{ Querystring: { eventIds: string } }>("/api/events/recorded-facts-review", {
     schema: { querystring: { type: "object", additionalProperties: false, required: ["eventIds"], properties: {
       eventIds: { type: "string", maxLength: 3699, pattern: `^${calendarIdPattern}(?:,${calendarIdPattern}){0,99}$` },
