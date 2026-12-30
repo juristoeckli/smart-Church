@@ -60,7 +60,7 @@ async function check() {
     await checkAbsences();
     if (!panel.textContent.includes(label) || panel.querySelector("small button")) throw Error("Incorrect absence status " + panel.textContent);
   }
-  const toggle = document.querySelector(".staffing-roster-tools input");
+  const toggle = document.querySelector(".staffing-roster-tools input[type=checkbox]");
   const links = () => document.querySelectorAll(".staffing-roster-table .user-access-feedback button");
   if (!toggle || links().length) throw Error("Unexpected initial conflict state");
   toggle.click();
@@ -981,6 +981,27 @@ async function check() {
         !output.includes("Possible existing positions") || !output.includes("Ton") || !output.includes("Sound") ||
         output.includes("Stage")) throw Error("Wrong alternatives report " + output.slice(-200));
   }
+  const importedService = { ...late, title: "Imported evening", positions: [
+    {name:"Host", churchToolsManaged:true, sourceAssigneeName:"Renée Guest"},
+    {name:"Keys", guestAssigneeName:"Other volunteer"}
+  ] };
+  const services = [early, importedService];
+  render(buildStaffingMatrix(services, [{ id:"person", firstName:"Lee", lastName:"Example" }],
+    () => true, d=>d, event=>event.startTime), services);
+  await pause();
+  const search = document.querySelector('.staffing-roster-tools input[type="search"]');
+  async function teamSearch(value) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(search,value);
+    search.dispatchEvent(new Event("input",{bubbles:true}));
+    await pause();
+    return document.querySelector(".staffing-roster-matrix table")?.textContent ?? "";
+  }
+  const guestTeam = await teamSearch("  RENÉE  ");
+  if (!guestTeam.includes("Other volunteer") || guestTeam.includes("Lee Example")) throw Error("Imported team filter: "+guestTeam);
+  const localTeam = await teamSearch("exam");
+  if (!localTeam.includes("Lee Example") || localTeam.includes("Other volunteer")) throw Error("Linked team filter");
+  await teamSearch("nobody");
+  if (!search.isConnected || !(await teamSearch("")).includes("Other volunteer")) throw Error("Cannot reset volunteer search");
   document.body.textContent = "PASS roster overlaps";
 }
 check().catch(error => { document.body.textContent = String(error); });

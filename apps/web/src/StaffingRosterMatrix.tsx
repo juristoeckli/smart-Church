@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useState } from "react";
 import { RosterAbsences } from "./modules/event-absences/RosterAbsences";
 import { StaffingCoverage } from "./StaffingCoverage";
-import { staffingStatus, overlappingDuties, visibleDutySlots, eventPreachers, responsiblePeople, staffingAssignment, staffingDirectory } from "./staffing-directory";
+import { isStaffingPlaceholder, staffingStatus, overlappingDuties, visibleDutySlots, eventPreachers, responsiblePeople, staffingAssignment, staffingDirectory } from "./staffing-directory";
 import { ResponsiblePeople } from "./StaffingPerson";
 import { Download, Printer } from "lucide-react";
 import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
@@ -243,7 +243,7 @@ function rosterOverlaps(matrix: StaffingMatrix, schedule: ServiceEvent[], confir
   return { links, pairs };
 }
 
-export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft, departmentId, onReviewAbsences, schedule, activeRoleIds, renderPlanner, onOpenSlot, openPerson, matrix, location, today, onOpenEvent, onOpenLiveRunSheet, onNotice, markedEvents, onToggleMarked }: {
+export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft, departmentId, onReviewAbsences, schedule, activeRoleIds, renderPlanner, onOpenSlot, openPerson, matrix: sourceMatrix, location, today, onOpenEvent, onOpenLiveRunSheet, onNotice, markedEvents, onToggleMarked }: {
   openPerson?: (id: string) => void;
   matrix: StaffingMatrix;
   departmentId: string;
@@ -263,6 +263,20 @@ export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft
   markedEvents: ReadonlySet<string>;
   onToggleMarked: (id: string) => void;
 }) {
+  const [personSearch, setPersonSearch] = useState("");
+  const personQuery = personSearch.trim().normalize("NFC").toLowerCase();
+  const matrix = useMemo(() => {
+    if (!personQuery) return sourceMatrix;
+    // Select complete services so planners can still see teammates and vacancies.
+    const rows = sourceMatrix.rows.filter(row => [...row.roles.values()].some(duties =>
+      duties.some(({ assignee }) => assignee && assignee !== "Assigned person unavailable"
+        && !isStaffingPlaceholder(assignee) && assignee.normalize("NFC").toLowerCase().includes(personQuery))));
+    return { ...sourceMatrix, rows };
+  }, [sourceMatrix, personQuery]);
+  const personLabel = {
+    en: "Show services with this volunteer", de: "Anlässe mit dieser Person anzeigen",
+    fr: "Afficher les événements avec ce bénévole", it: "Mostra eventi con questo volontario"
+  }[getActiveLanguage()];
   const [compact, setCompact] = useState(false);
   const [byRole, setByRole] = useState(false);
   const roleMatrix = useMemo(() => byRole ? splitRosterColumns(matrix, compact) : matrix, [matrix, byRole, compact]);
@@ -300,7 +314,7 @@ export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft
   const coverageMatrix = byRole && (selectedColumns || roleStatus)
     ? coverageForSelection(matrix, displayMatrix, roleStatus) : matrix;
   const noColumns = byRole && selectedColumns !== null && !displayMatrix.categories.length;
-  const visibleDates = compact || (byRole && roleStatus) || noColumns
+  const visibleDates = personQuery || compact || (byRole && roleStatus) || noColumns
     ? JSON.stringify(noColumns ? [] : displayMatrix.rows.filter(row => !compact || !row.event.cancelledAt).map(row => row.event.id))
     : null;
   useLayoutEffect(() => {
@@ -360,10 +374,13 @@ export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft
     popup.document.getElementById("print-roster")?.addEventListener("click", () => popup.print());
   }
 
-  if (!matrix.rows.length) return <p className="empty-state">No staffed roles match these filters.</p>;
+  if (!sourceMatrix.rows.length) return <p className="empty-state">No staffed roles match these filters.</p>;
   return <section className="staffing-roster-matrix">
     {displayMatrix.reviewLabel && <p role="status">{displayMatrix.reviewLabel} ({displayMatrix.rows.length})</p>}
     <div className="staffing-roster-tools">
+      <label>{personLabel}<input type="search" maxLength={160} value={personSearch}
+        onChange={event => setPersonSearch(event.currentTarget.value)} /></label>
+      {personQuery && <span role="status">{matrix.rows.length} / {sourceMatrix.rows.length}</span>}
       <label className="event-registration-toggle"><input type="checkbox" checked={showOverlaps}
         onChange={event => setShowOverlaps(event.currentTarget.checked)} />{checkLabel}</label>
       {showOverlaps && <label className="event-registration-toggle"><input type="checkbox" checked={confirmedOnly}
