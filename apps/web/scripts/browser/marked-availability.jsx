@@ -743,6 +743,7 @@ async function check() {
     if (batchRequests.length === 4) await new Promise(resolve => { releasePreview = resolve; });
     return Response.json({ revision: "batch", readyCount: input.eventIds.length, rows: input.eventIds.map(eventId => ({
       ...series.find(item => item.id === eventId), eventId, positionIndex: 2, status: "ready",
+      pendingSwaps: eventId === input.eventIds[0] && input.eventIds.length > 1 ? 1 : 0,
       positions: [{ positionIndex: 2, name: "Audio", occupied: false }],
     })) });
   };
@@ -769,6 +770,12 @@ async function check() {
   await until(() => boxes().filter(item => item.checked).length === 40);
   if (boxes()[1].checked || boxes()[41].checked || !boxes()[40].checked) throw Error("Incorrect first batch");
   await previewBatch(series.slice(1).filter(item => item.id !== "series-1").map(item => item.id));
+  const batchReady = [...planner.querySelectorAll("label")].find(label => label.textContent.includes("Show only ready dates"));
+  if (!batchReady?.textContent.includes("(39/40)")) throw Error("Pending swap counted as ready");
+  batchReady.querySelector("input").click();
+  await until(() => planner.querySelectorAll("tbody tr").length === 39);
+  if (planner.querySelector("tbody [role=status]") || !planner.querySelector("button.button-primary").disabled)
+    throw Error("Pending swap visible or partial batch enabled");
   parts()[1].click();
   await until(() => boxes().filter(item => item.checked).length === 1);
   if (!boxes()[41].checked) throw Error("Lost final date");

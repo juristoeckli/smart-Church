@@ -399,7 +399,8 @@ export function withVisiblePastors(event: ServiceEvent, directory: ReadonlyMap<s
     const name = (position.contactId && directory.get(position.contactId)) || label;
     if (name && !isStaffingPlaceholder(name.trim())) names.add(name.trim());
   }
-  if (initialCount && names.size === initialCount && supplied?.length === event.pastorNames?.length) return event;
+  if (initialCount && names.size === event.pastorNames?.length &&
+      [...names].every((name, index) => name === event.pastorNames?.[index])) return event;
   return names.size || event.pastorNames?.length ? { ...event, pastorNames: [...names] } : event;
 }
 
