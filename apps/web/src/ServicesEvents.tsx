@@ -3504,7 +3504,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                     onApplied={(result, keepSelection) => {
                       if (!keepSelection) setStaffingComparison({ marked: new Set(), onlyMarked: false });
                       onNotice(translate("events.multiStaffApplied").replace("{applied}", String(result.applied)).replace("{skipped}", String(result.skipped)));
-                      void loadEvents();
+                      void loadEvents(undefined, keepSelection);
                     }} />}
                 {scheduleView === "list" && personalSongs}
                 {showMyDuties && scheduleView === "list" && <OwnDutyExports timeZone={departmentTimeZone} rows={ownDutyRows} departmentLocation={departmentLocation} scope={personalScope} onNotice={onNotice} />}

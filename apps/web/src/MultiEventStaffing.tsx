@@ -78,7 +78,7 @@ function WorkloadChange({existing, additions, months}: {
   </div>;
 }
 
-type Applied = { applied: number; skipped: number };
+type Applied = { applied: number; skipped: number; appliedEventIds?: string[]; skippedEventIds?: string[] };
 
 const coverLabels = {
   en: "Fill vacancies and replace declined assignments only",
@@ -476,6 +476,7 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
   const [contactSearch, setContactSearch] = useState("");
   const [occupied, setOccupied] = useState<OccupiedMode>(coverageRoleId ? "cover" : "skip");
   const [confirm, setConfirm] = useState(false);
+  const [receipt, setReceipt] = useState<{ id: string; saved: boolean }[]>([]);
   const [skippedIds, setSkippedIds] = useState<string[]>([]);
   const [keepSelection, setKeepSelection] = useState(true);
   const [manualSlots, setSlots] = useState<Record<string, number>>({});
@@ -829,8 +830,14 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
         setReview(undefined);
         setSlots({});
         const skipped = previewRows.filter(row => row.status !== "ready");
-        const retry = keepSelection && !coverageRoleId && skipped.length === result.skipped &&
-          previewRows.length === result.applied + result.skipped
+        const matches = skipped.length === result.skipped &&
+          previewRows.length === result.applied + result.skipped &&
+          ((!result.appliedEventIds && !result.skippedEventIds) ||
+            (result.appliedEventIds?.length === result.applied && result.skippedEventIds?.length === result.skipped &&
+              previewRows.every(row => (row.status === "ready" ? result.appliedEventIds : result.skippedEventIds)?.includes(row.eventId))));
+        const retain = keepSelection && !coverageRoleId && matches;
+        setReceipt(retain ? previewRows.map(row => ({ id: row.eventId, saved: row.status === "ready" })) : []);
+        const retry = retain
           ? skipped.filter(row => row.status === "ineligible" || row.status === "choose-slot" || row.status === "occupied")
             .map(row => row.eventId) : [];
         setSkippedIds(retry);
@@ -873,7 +880,7 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
         {included.length > maxEvents && <p role="status">{translate("events.multiStaffLimit").replace("{count}", String(maxEvents))}</p>}
         <fieldset disabled={Boolean(busy)} className="event-multi-staffing-fields">
           <label>{translate("events.multiStaffRole")}<select required disabled={Boolean(coverageRoleId)} value={staffingRoleId} onChange={event => {
-            setStaffingRoleId(event.currentTarget.value); setSkippedIds([]); setContactId(""); setSlots({}); clearReview();
+            setStaffingRoleId(event.currentTarget.value); setReceipt([]); setSkippedIds([]); setContactId(""); setSlots({}); clearReview();
           }}>
             <option value="">{translate("events.multiStaffChooseRole")}</option>
             {roleOptions.map(role => <option value={role.id} key={role.id}>{role.name}{role.category ? " · " + role.category : ""} ({dates.filter(item => hasRole(item.id, role.id)).length}/{dates.length})</option>)}
@@ -979,6 +986,17 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
         <button className="button button-secondary" type="submit" disabled={!canReview || Boolean(busy)}>{translate("events.multiStaffPreview")}</button>
       </form>
       {error && <p role="alert" className="user-access-feedback user-access-feedback-error">{error}</p>}
+      {receipt.some(row => retryable(row.id)) && <details className="staffing-receipt">
+        <summary>{{en:"Last assignment by date", de:"Letzte Einteilung nach Datum", fr:"Dernière affectation par date", it:"Ultima assegnazione per data"}[getActiveLanguage()]}</summary>
+        <ul>{receipt.filter(row => retryable(row.id)).map(({id, saved}) => {
+          const event = currentEvents.get(id)!;
+          return <li key={id} data-saved={saved}>
+            <strong>{(saved ? {en:"Saved",de:"Gespeichert",fr:"Enregistré",it:"Salvato"}
+              : {en:"Skipped",de:"Übersprungen",fr:"Ignoré",it:"Saltato"})[getActiveLanguage()]}</strong>
+            {" · "}<span data-no-translate>{event.title} · {eventDetails({...event, allDay:event.isAllDay})}</span>
+          </li>;
+        })}</ul>
+      </details>}
       {skippedDates.length > 0 && <button type="button" className="button button-secondary staffing-retry-skipped"
         disabled={Boolean(busy)} onClick={() => {
           retryDates(skippedDates);

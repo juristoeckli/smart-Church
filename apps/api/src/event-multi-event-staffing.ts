@@ -274,7 +274,9 @@ export function registerMultiEventStaffing(app: FastifyInstance, deps: Dependenc
         if (previous) await cancelReplacedPositionSwaps(client, event.id, [{ position_index: positionIndex, contact_id: previous }]);
       }
       await client.query("COMMIT");
-      return { applied: reviewed.ready.length, skipped: reviewed.preview.rows.length - reviewed.ready.length };
+      const appliedEventIds = reviewed.ready.map(({ event }) => event.id);
+      const skippedEventIds = reviewed.preview.rows.filter(row => row.status !== "ready").map(row => row.eventId);
+      return { applied: appliedEventIds.length, skipped: skippedEventIds.length, appliedEventIds, skippedEventIds };
     } catch (error) {
       await client.query("ROLLBACK");
       if (["40P01", "40001"].includes((error as { code?: string }).code ?? "")) {

@@ -111,7 +111,7 @@ export async function checkStaffingRanking(db, dept, target, overlapping) {
       CREATE TEMP TABLE service_staffing_categories(department_id uuid, category_key text,member_visible boolean);
     `);
     const fresh=await preview([overlapping]);
-    assert.deepEqual(await preview([overlapping],fresh.revision,200),{applied:1,skipped:0});
+    assert.deepEqual(await preview([overlapping],fresh.revision,200),{applied:1,skipped:0,appliedEventIds:[overlapping],skippedEventIds:[]});
     await preview([overlapping],fresh.revision);
     const assignments=await db.query("SELECT id,positions FROM service_events WHERE id=ANY($1::uuid[]) ORDER BY start_time",[[target,overlapping]]);
     assert.deepEqual(assignments.rows.map(row=>row.positions[0].contactId),[undefined,contactId]);
@@ -142,7 +142,7 @@ export async function checkStaffingRanking(db, dept, target, overlapping) {
     await db.query("UPDATE event_position_swap_requests SET id=gen_random_uuid() WHERE status='pending'");
     await replace(before.revision,409);
     const refreshed=await replace();
-    assert.deepEqual(await replace(refreshed.revision),{applied:1,skipped:0});
+    assert.deepEqual(await replace(refreshed.revision),{applied:1,skipped:0,appliedEventIds:[target],skippedEventIds:[]});
     const changes=await db.query("SELECT status,responded_at IS NOT NULL AS answered FROM event_position_swap_requests ORDER BY status");
     assert.deepEqual(changes.rows.map(r=>[r.status,r.answered]),[["cancelled",true],["cancelled",true],["declined",false],["pending",false]]);
     const retained=await db.query("SELECT contact_id,status FROM event_position_responses WHERE event_id=$1 ORDER BY position_index",[target]);
@@ -161,7 +161,7 @@ export async function checkStaffingRanking(db, dept, target, overlapping) {
     assert.equal((await cover()).readyCount,0,"a previous volunteer's decline must not allow replacement");
     await cover(offer.revision,409);
     await db.query("UPDATE event_position_responses SET contact_id=$1 WHERE event_id=$2 AND position_index=0",[contactId,overlapping]);
-    assert.deepEqual(await cover((await cover()).revision),{applied:1,skipped:1});
+    assert.deepEqual(await cover((await cover()).revision),{applied:1,skipped:1,appliedEventIds:[overlapping],skippedEventIds:[target]});
     const covered=await db.query("SELECT id,positions FROM service_events WHERE id=ANY($1::uuid[]) ORDER BY start_time",[[target,overlapping]]);
     assert.deepEqual(covered.rows.map(r=>r.positions[0].contactId),[partner,replacement]);
     await db.query("UPDATE service_events SET positions=$1 WHERE id=$2",[JSON.stringify([{name:"Audio",staffingRoleId}]),target]);
@@ -209,6 +209,21 @@ export async function checkStaffingRanking(db, dept, target, overlapping) {
       assert.deepEqual(protectedRow.reasons,["protected-slot"]);
       assert.equal(protectedRow.positions[0].contactName,undefined);
     }
+    const ids=[target,overlapping];
+    await db.query("UPDATE service_events SET positions=$1 WHERE id=ANY($2::uuid[])",[JSON.stringify([audio]),ids]);
+    await db.query("DELETE FROM event_position_responses WHERE event_id=ANY($1::uuid[])",[ids]);
+    await db.query("UPDATE service_events SET start_time='03:30',end_time='04:30' WHERE id=$1",[overlapping]);
+    const initial=await preview(ids);
+    const partial=await preview(ids,initial.revision,200);
+    assert.deepEqual(partial,{applied:1,skipped:1,appliedEventIds:[target],skippedEventIds:[overlapping]});
+    const responses=async()=> (await db.query("SELECT event_id,contact_id,status FROM event_position_responses WHERE event_id=ANY($1::uuid[])",[ids])).rows;
+    assert.deepEqual(await responses(),[{event_id:target,contact_id:contactId,status:"pending"}]);
+    const retry=revision=>preview(partial.skippedEventIds,revision,200,false,replacement,"skip");
+    await retry((await retry()).revision);
+    const saved=await responses();
+    assert.equal(saved.length,2);
+    assert.deepEqual(saved.find(r=>r.event_id===target),{event_id:target,contact_id:contactId,status:"pending"});
+    assert.deepEqual(saved.find(r=>r.event_id===overlapping),{event_id:overlapping,contact_id:replacement,status:"pending"});
     console.log("PASS bulk apply request, confirmation, history, exclusion, replay and protected role privacy");
   } finally { await app.close(); }
 }

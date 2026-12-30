@@ -233,7 +233,7 @@ async function check() {
     }
     if (url.endsWith("/staffing-bulk/apply")) {
       appliedInput = JSON.parse(options.body);
-      return Response.json({ applied: 1, skipped: 1 });
+      return Response.json({ applied: 1, skipped: 1, appliedEventIds: ["2"], skippedEventIds: ["1"] });
     }
     if (!url.endsWith("/staffing-bulk/preview")) throw Error("Unexpected request " + url);
     const input = JSON.parse(options.body);
@@ -468,8 +468,10 @@ async function check() {
   if (appliedInput.expectedRevision !== "1" || appliedInput.eventIds.join() !== "1,2" ||
       checkedDates().join() !== "1,2" || !scope.checked || volunteer.value !== "")
     throw Error("Applying changed rotation or retained the previous volunteer");
+  if (!bulk.querySelector('.staffing-receipt [data-saved="true"]') || !bulk.querySelector('.staffing-receipt [data-saved="false"]'))
+    throw Error("Missing saved or skipped date");
   refreshPlanner(dates.map(row => row.id==="1" ? {...row, positions:row.positions.map(slot=>({...slot,canEditAssignment:false}))} : row));
-  if (bulk.querySelector(".staffing-retry-skipped") || !bulk.querySelector(".staffing-revisit"))
+  if (bulk.querySelector('.staffing-receipt [data-saved="false"]') || bulk.querySelector(".staffing-retry-skipped") || !bulk.querySelector(".staffing-revisit"))
     throw Error("Retry ignored current roster access");
   refreshPlanner(dates.map(row => ({...row,rosterRevision:"2"})));
   const skippedButton = await until(()=>bulk.querySelector(".staffing-retry-skipped"));

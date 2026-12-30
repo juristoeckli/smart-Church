@@ -211,6 +211,8 @@ When comparing volunteers, suggested dates cover as many compatible services as 
 
 ### Check bulk coverage before assigning
 
+When you keep marked dates after applying a staffing change, expand **Last assignment by date** to see which events were saved or skipped. The list follows current editing access for the selected role. To cover the remaining dates with another volunteer, choose **Review dates skipped during assignment**, select the volunteer and preview again.
+
 In the marked-event planner, exclude exceptions from the preview and apply the remaining dates with the selection retained. **Choose another volunteer for excluded exceptions** reopens only the excluded conflicts for the same role. It clears the previous volunteer and slot choices, skips occupied slots and requests confirmation by default. Select a replacement and preview again before applying. Manually unchecked dates stay out of this selection.
 
 After a partial assignment, **Review dates skipped during assignment** selects the skipped dates that still have an editable slot for that role. Dates excluded before applying remain separate. The planner clears the previous volunteer and asks for a new preview.
