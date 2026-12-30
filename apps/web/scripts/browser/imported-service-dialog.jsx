@@ -176,6 +176,37 @@ async function check() {
     factsPanel.textContent.includes("Event facts are unavailable."));
   if (!document.getElementById("event-role-row-4")) throw Error("Malformed facts removed staffing");
   factsPanel.open = false;
+  await tick();
+  const originalFactsFetch = window.fetch;
+  const originalConfirm = window.confirm;
+  window.fetch = async (url, ...args) => String(url).includes("recorded-fact")
+    ? Response.json({ facts:{ visitors:4 }, editable:true, definitions:[], periods:[] })
+    : originalFactsFetch(url, ...args);
+  factsPanel.open = true;
+  const visitorsField = await waitFor(() => factsPanel.querySelector('input[type="number"]'));
+  const editVisitors = value => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(visitorsField, value);
+    visitorsField.dispatchEvent(new Event("input", { bubbles:true }));
+  };
+  editVisitors("19");
+  await waitFor(() => factsPanel.querySelector(".facts-draft-status"));
+  const canUnload = () => window.dispatchEvent(new Event("beforeunload", { cancelable:true }));
+  if (canUnload()) throw Error("Unsaved facts allowed unload");
+  let attempts = 0;
+  window.confirm = () => { attempts++; return false; };
+  const modal = factsPanel.closest(".event-details-modal");
+  window.dispatchEvent(new KeyboardEvent("keydown", { key:"Escape" }));
+  modal.parentElement.dispatchEvent(new MouseEvent("mousedown", { bubbles:true }));
+  modal.querySelector("button[aria-label]").click();
+  await tick();
+  if (attempts !== 3 || !visitorsField.isConnected || visitorsField.value !== "19")
+    throw Error("Dismissal lost draft or skipped confirmation " + attempts);
+  editVisitors("4");
+  await tick();
+  if (!canUnload()) throw Error("Reverted facts blocked unload");
+  window.confirm = originalConfirm;
+  window.fetch = originalFactsFetch;
+  factsPanel.open = false;
   if (!note.innerText.includes("Reading") || document.querySelector(".event-staff-notes textarea"))
     throw Error("Imported staff note missing or editable");
   const roster = event.positions.map((slot, index) => {

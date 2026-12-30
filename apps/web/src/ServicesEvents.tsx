@@ -1807,11 +1807,20 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   useEffect(() => {
     if (!detailsEvent) return;
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { setDetailsEvent(null); setAttachmentNavigation(null); }
+      if (event.key === "Escape" && !event.defaultPrevented && allowEventClose()) { setDetailsEvent(null); setAttachmentNavigation(null); }
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [detailsEvent]);
+
+  const factDraft = useRef<"saving" | "unsaved" | undefined>(undefined);
+  function allowEventClose() {
+    if (factDraft.current === "saving") {
+      window.alert(translate("events.waitForFacts"));
+      return false;
+    }
+    return !factDraft.current || window.confirm(translate("events.discardFacts"));
+  }
 
   const [clockMinute, setClockMinute] = useState(() => Math.floor(Date.now() / 60000));
   useEffect(() => {
@@ -3764,7 +3773,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       {liveRunSheetEvent && <LiveRunSheetDialog noteView={noteView(liveRunSheetEvent)} openSong={(id, arrangementId) => openServiceSong(liveRunSheetEvent.id, id, arrangementId, true)} songs={worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : []} openPerson={onOpenStaffProfile} key={departmentId + ":" + liveRunSheetEvent.id} event={liveRunSheetEvent}
         contacts={contacts} timeZone={departmentTimeZone} departmentId={departmentId} csrfToken={csrfToken} canManage={canManage}
         onClose={() => setLiveRunSheet(undefined)} />}
-      {detailsEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setDetailsEvent(null); setAttachmentNavigation(null); } }}><section className="modal event-details-modal" role="dialog" aria-modal="true" aria-labelledby="event-details-title"><div className="modal-heading"><div><span className={`event-kind event-kind-${detailsEvent.kind}`}>{eventKindLabel(detailsEvent.kind)}</span><h2 id="event-details-title">{detailsEvent.title}</h2>
+      {detailsEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && allowEventClose()) { setDetailsEvent(null); setAttachmentNavigation(null); } }}><section className="modal event-details-modal" role="dialog" aria-modal="true" aria-labelledby="event-details-title"><div className="modal-heading"><div><span className={`event-kind event-kind-${detailsEvent.kind}`}>{eventKindLabel(detailsEvent.kind)}</span><h2 id="event-details-title">{detailsEvent.title}</h2>
         {eventsDepartmentId === departmentId && !detailsEvent.timePlan?.length &&
           <button className="button button-quiet" type="button" onClick={() => void copyServicePlanLink(detailsEvent.id, "event")}>
             <Link2 size={15} />{copyEventLabel}
@@ -3779,7 +3788,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id}
           csrfToken={csrfToken} canView={canViewChurchToolsAttachments} canViewSaved={Boolean(detailsEvent.churchToolsSavedAttachmentSource)}
           t={translateEventText} />}
-        {!detailsEvent.cancelledAt && (detailsEvent.canViewAttachments || (canManage && detailsEvent.canManageAttachments)) && <ServiceEventFilesPanel key={`files:${departmentId}:${detailsEvent.id}:${attachmentNavigation?.eventId === detailsEvent.id ? attachmentNavigation.requestId : 0}`} initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} canManage={Boolean(canManage && detailsEvent.canManageAttachments)} />}{detailsEvent.cancelledAt && <span className="event-cancelled-badge">Cancelled</span>}</div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}><X size={19} /></button></div><dl className="event-details-grid event-overview-grid"><div><dt>{translate("events.date")}</dt><dd>{formatEventDate(detailsEvent.eventDate)}</dd></div><div><dt>{translate("events.time")}</dt><dd>{eventTimeLabel(detailsEvent)}</dd></div><div className="event-overview-location"><dt>{translate("events.location")}</dt><dd>{detailsEvent.location}{detailsEvent.room ? ` · ${detailsEvent.room}` : ""}</dd></div>{eventsDepartmentId === departmentId && <EventSpeakers event={detailsEvent} directory={staffNames} preachingLabel={preachingLabel} />}{responsibleName(detailsEvent) && <div><dt>Responsible person</dt><dd><ResponsiblePeople people={responsiblePeople(detailsEvent, staffNames, unavailableLabel)} openPerson={onOpenStaffProfile} /></dd></div>}{eventsDepartmentId === departmentId && <EventTeamHighlights event={detailsEvent} directory={staffNames} />}</dl><EventSectionLinks absences={onOpenAbsenceConflicts && !detailsEvent.cancelledAt && eventsDepartmentId === departmentId
+        {!detailsEvent.cancelledAt && (detailsEvent.canViewAttachments || (canManage && detailsEvent.canManageAttachments)) && <ServiceEventFilesPanel key={`files:${departmentId}:${detailsEvent.id}:${attachmentNavigation?.eventId === detailsEvent.id ? attachmentNavigation.requestId : 0}`} initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} canManage={Boolean(canManage && detailsEvent.canManageAttachments)} />}{detailsEvent.cancelledAt && <span className="event-cancelled-badge">Cancelled</span>}</div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => { if (!allowEventClose()) return; setDetailsEvent(null); setAttachmentNavigation(null); }}><X size={19} /></button></div><dl className="event-details-grid event-overview-grid"><div><dt>{translate("events.date")}</dt><dd>{formatEventDate(detailsEvent.eventDate)}</dd></div><div><dt>{translate("events.time")}</dt><dd>{eventTimeLabel(detailsEvent)}</dd></div><div className="event-overview-location"><dt>{translate("events.location")}</dt><dd>{detailsEvent.location}{detailsEvent.room ? ` · ${detailsEvent.room}` : ""}</dd></div>{eventsDepartmentId === departmentId && <EventSpeakers event={detailsEvent} directory={staffNames} preachingLabel={preachingLabel} />}{responsibleName(detailsEvent) && <div><dt>Responsible person</dt><dd><ResponsiblePeople people={responsiblePeople(detailsEvent, staffNames, unavailableLabel)} openPerson={onOpenStaffProfile} /></dd></div>}{eventsDepartmentId === departmentId && <EventTeamHighlights event={detailsEvent} directory={staffNames} />}</dl><EventSectionLinks absences={onOpenAbsenceConflicts && !detailsEvent.cancelledAt && eventsDepartmentId === departmentId
         ? () => onOpenAbsenceConflicts({ id: detailsEvent.id, title: detailsEvent.title, eventDate: detailsEvent.eventDate }) : undefined}
         songs={Boolean(hasSongSequence || catalogNotice)} facts={canManage} agenda={Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle)} /><EventDetailStaffing prepareReminder={canEmailStaff && !rosterMail && eventsDepartmentId === departmentId
           ? indices => reminderComposer.current?.(indices) : undefined} noteSlots={noteLinks?.event === detailsEvent ? noteLinks.slots : undefined} copyPosition={eventsDepartmentId === departmentId ? number => void copyPositionLink(detailsEvent, number) : undefined} dutyWarnings={dutyWarnings} cueStaffing={cueStaffing} initialSuggestion={roleJump?.id === detailsEvent.id && roleJump.suggestedContactId && roleJump.target && "snapshot" in roleJump.target
@@ -3804,9 +3813,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         event={detailsEvent} events={events} contacts={contacts} departmentId={departmentId} csrfToken={csrfToken} agendaRequestId={staffAgendaRequestId}
         dutyScope={rosterMail?.department === departmentId && rosterMail.ids[0] === detailsEvent.id ? rosterMail.dutyScope : undefined}
         rosterMatches={rosterMail?.department === departmentId && rosterMail.ids[0] === detailsEvent.id ? rosterMail.matches : undefined}
-        initialEventIds={rosterMail?.department === departmentId && rosterMail.ids[0] === detailsEvent.id ? rosterMail.ids : undefined} />}{onOpenEventChat && !detailsEvent.cancelledAt && !detailsEvent.importedFrom && <ServiceEventChat key={departmentId + ":" + detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id} csrfToken={csrfToken} canInvite={canInviteEventChat} onOpen={onOpenEventChat} />}{canManage && !detailsEvent.cancelledAt && <EventVolunteerAvailabilityWarning key={`${departmentId}:${detailsEvent.id}`} departmentId={departmentId} event={detailsEvent} onReload={signal => loadEvents(signal, true)} schedule={eventsDepartmentId === departmentId ? events : []} onOpenSlot={openRosterSlot} t={(message) => translateModuleText(message, eventTranslations, getActiveLanguage())} />}{canManage && <ServiceEventFactsPanel key={"facts:" + departmentId + ":" + detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} eventDate={detailsEvent.eventDate} attendance={detailsEvent} />}{detailsEvent.cancelledAt && <p className="event-details-summary"><strong>Cancelled</strong> · {detailsEvent.cancellationReason || "No reason provided"} · {new Date(detailsEvent.cancelledAt).toLocaleString()}{detailsEvent.cancelledBy ? ` · by ${detailsEvent.cancelledBy}` : ""}</p>}{(detailsEvent.description || detailsEvent.descriptionMarkdown) && <EventDescription className="event-details-description"
+        initialEventIds={rosterMail?.department === departmentId && rosterMail.ids[0] === detailsEvent.id ? rosterMail.ids : undefined} />}{onOpenEventChat && !detailsEvent.cancelledAt && !detailsEvent.importedFrom && <ServiceEventChat key={departmentId + ":" + detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id} csrfToken={csrfToken} canInvite={canInviteEventChat} onOpen={onOpenEventChat} />}{canManage && !detailsEvent.cancelledAt && <EventVolunteerAvailabilityWarning key={`${departmentId}:${detailsEvent.id}`} departmentId={departmentId} event={detailsEvent} onReload={signal => loadEvents(signal, true)} schedule={eventsDepartmentId === departmentId ? events : []} onOpenSlot={openRosterSlot} t={(message) => translateModuleText(message, eventTranslations, getActiveLanguage())} />}{canManage && <ServiceEventFactsPanel draftState={factDraft} key={"facts:" + departmentId + ":" + detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} eventDate={detailsEvent.eventDate} attendance={detailsEvent} />}{detailsEvent.cancelledAt && <p className="event-details-summary"><strong>Cancelled</strong> · {detailsEvent.cancellationReason || "No reason provided"} · {new Date(detailsEvent.cancelledAt).toLocaleString()}{detailsEvent.cancelledBy ? ` · by ${detailsEvent.cancelledBy}` : ""}</p>}{(detailsEvent.description || detailsEvent.descriptionMarkdown) && <EventDescription className="event-details-description"
         source={detailsEvent.descriptionMarkdown} fallback={detailsEvent.description} referenceLabels={detailReferenceLabels}
         onOpenReference={onOpenDescriptionReference ? reference => {
+          if (!allowEventClose()) return;
           setDetailsEvent(null);
           setAttachmentNavigation(null);
           onOpenDescriptionReference(reference);
@@ -3841,6 +3851,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           }} />}
       {canManage && eventsDepartmentId === departmentId && !detailsEvent.importedFrom && <button className="button button-secondary" type="button"
         onClick={() => {
+          if (!allowEventClose()) return;
           const event = detailsEvent;
           setDetailsEvent(null);
           setAttachmentNavigation(null);
@@ -3894,11 +3905,13 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         canEmailAssignedStaff([detailsEvent], contacts) && <button className="button button-secondary" type="button"
           onClick={() => setStaffAgendaRequestId(previous => (previous ?? 0) + 1)}><Mail size={15} />{translate("events.staffMailAgendaAction")}</button>}
       {eventsDepartmentId === departmentId && detailsEvent.timePlan?.some(item => item.songId && !item.songRestricted) && <button className="button button-secondary" type="button" onClick={() => {
+        if (!allowEventClose()) return;
         setWorshipAgendaEventId(detailsEvent.id);
         setDetailsEvent(null); setAttachmentNavigation(null);
         setIsWorshipLibraryOpen(true);
       }}><Music2 size={15} />{translate("events.agendaSongs")}</button>}
       {canManage && <button className="button button-secondary" type="button" onClick={() => {
+        if (!allowEventClose()) return;
         setNewWorshipTemplate(templateFromServiceAgenda(detailsEvent));
         setDetailsEvent(null); setAttachmentNavigation(null);
         setIsWorshipLibraryOpen(true);
@@ -3953,7 +3966,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           responsibility: <>{roles.length > 0 && <span>{item.songRestricted ? roles.join(", ") : cueStaffing.links(roles)}</span>}
             {assignees.length > 0 && <small><ServicePlanPeople people={assignees} openPerson={onOpenStaffProfile} /></small>}{responsibilityText && <small>{responsibilityText}</small>}</>,
         };
-      })} />}</section>}{Boolean(detailsEvent.assetIds?.length) && <p className="event-details-summary">{translate("events.assets").replace("{assets}", resources.filter((resource) => detailsEvent.assetIds!.includes(resource.id)).map((resource) => resource.name).join(", "))}</p>}<div className="form-actions"><button className="button button-secondary" type="button" onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}>{translate("events.close")}</button>{canManage && !detailsEvent.importedFrom && <button className="button button-primary" type="button" onClick={() => { const event = detailsEvent; setDetailsEvent(null); setAttachmentNavigation(null); openEditModal(event); }}><Pencil size={14} />{translate("events.editEvent").replace("{title}", detailsEvent.title)}</button>}{canManage && !detailsEvent.importedFrom && <button className="button button-secondary" type="button" onClick={() => detailsEvent.cancelledAt ? void restoreEvent(detailsEvent) : openEventCancellation(detailsEvent)}>{detailsEvent.cancelledAt ? "Restore event" : "Cancel event"}</button>}</div></section></div>}
+      })} />}</section>}{Boolean(detailsEvent.assetIds?.length) && <p className="event-details-summary">{translate("events.assets").replace("{assets}", resources.filter((resource) => detailsEvent.assetIds!.includes(resource.id)).map((resource) => resource.name).join(", "))}</p>}<div className="form-actions"><button className="button button-secondary" type="button" onClick={() => { if (!allowEventClose()) return; setDetailsEvent(null); setAttachmentNavigation(null); }}>{translate("events.close")}</button>{canManage && !detailsEvent.importedFrom && <button className="button button-primary" type="button" onClick={() => { if (!allowEventClose()) return; const event = detailsEvent; setDetailsEvent(null); setAttachmentNavigation(null); openEditModal(event); }}><Pencil size={14} />{translate("events.editEvent").replace("{title}", detailsEvent.title)}</button>}{canManage && !detailsEvent.importedFrom && <button className="button button-secondary" type="button" onClick={() => detailsEvent.cancelledAt ? void restoreEvent(detailsEvent) : openEventCancellation(detailsEvent)}>{detailsEvent.cancelledAt ? "Restore event" : "Cancel event"}</button>}</div></section></div>}
       {cancellationEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeEventCancellation(); }}>
         <section className="modal" role="dialog" aria-modal="true" aria-labelledby="cancel-event-title">
           <div className="modal-heading">
