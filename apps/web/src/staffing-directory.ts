@@ -559,7 +559,7 @@ export function buildDutyCandidateContext(events: ServiceEvent[], contactId: str
   };
 }
 
-function staffingStatus(position: ServicePosition) {
+export function staffingStatus(position: ServicePosition) {
   const assignee = position.contactId || staffingLabel(position);
   const response = position.responseStatus ?? position.sourceResponseStatus;
   return response === "accepted" ? "Confirmed" : response === "declined" ? "Declined"

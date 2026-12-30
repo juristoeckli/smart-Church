@@ -93,6 +93,30 @@ async function check() {
   toggle.click();
   await pause();
   if (links().length || document.querySelector(".roster-overlap-review")) throw Error("Conflict remained after toggle");
+  toggle.click();
+  await pause();
+  const confirmedOnly = [...document.querySelectorAll(".staffing-roster-tools label")]
+    .find(el => el.textContent.includes("Both duties confirmed")).querySelector("input");
+  confirmedOnly.click();
+  await pause();
+  if (links().length || document.querySelector(".roster-overlap-review")) throw Error("Requested pair included");
+  const acceptedPair = [
+    { ...early, room: "Studio", positions: [{ ...role, responseStatus: "accepted" }] },
+    { ...late, room: "Chapel", positions: [{ ...role, name: "Video", sourceResponseStatus: "accepted" }, role] },
+  ];
+  render(buildStaffingMatrix(acceptedPair, [{ id: "person", firstName: "Lee", lastName: "Example" }],
+    () => true, d => d, event => event.startTime), acceptedPair);
+  await pause();
+  const confirmedReview = document.querySelector(".roster-overlap-review");
+  if (links().length !== 2 || !confirmedReview?.textContent.includes("30 min") ||
+      !confirmedReview.textContent.includes("Chapel") || confirmedReview.textContent.includes("Requested"))
+    throw Error("Confirmed local and imported overlap");
+  confirmedReview.querySelector("button").click();
+  const confirmedText = await csv.text();
+  if (!["Studio", "Chapel", "Confirmed", "30"].every(value => confirmedText.includes(value)) ||
+      confirmedText.split("\r\n").length !== 2) throw Error("Confirmed pair export");
+  toggle.click();
+  await pause();
   const coverageEvents = [{ ...early, positions: [{ ...role, lastUnansweredReminderEmailSentAt: "2026-11-24T10:00:00Z" }, early.positions[1]] }, { ...both[1], positions: late.positions.map((position, index) =>
     index === 2 ? { ...position, sourceAssigneeName: "Name hidden in ChurchTools" } : position) }, schedule[2]];
   render(buildStaffingMatrix(coverageEvents, [{ id: "person", firstName: "Lee", lastName: "Example" }], () => true, d => d, event => event.startTime), coverageEvents);
