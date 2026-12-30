@@ -230,6 +230,12 @@ async function check() {
   if (!setup.innerText.includes("Team Setup")) throw Error("Wrong overflow role");
   setup.click();
   if (document.activeElement.id !== "event-role-row-14") throw Error("Custom position jump lost roster order");
+  const contactReview = document.querySelector(".imported-contact-review");
+  contactReview.open = true;
+  const audioLink = [...contactReview.querySelectorAll("button")].find(button => button.textContent.includes("Technik · Audio · #2"));
+  if (!audioLink || /Example|Dana|private|#7\b|#8\b/.test(contactReview.textContent)) throw Error("Incorrect contact review");
+  audioLink.click();
+  if (document.activeElement.id !== "event-role-row-1") throw Error("Wrong imported contact duty");
   const followUp = document.querySelector(".event-staffing-follow-up");
   followUp.open = true;
   if (followUp.querySelector(".follow-up-assign")) throw Error("Imported roster offered assignment");

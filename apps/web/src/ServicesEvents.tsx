@@ -362,6 +362,33 @@ function EventSpeakers({ event, directory, preachingLabel, open }: {
 
 type FollowUpReminders = { eligible: Set<number>; prepare: (indices: Set<number>) => void };
 
+const sourceNameOnlyLabels = {
+  en: teamStaffingFilters.sourceNameOnly,
+  de: "ChurchTools-Namen ohne sichtbare Kontaktverknüpfung",
+  fr: "Noms ChurchTools sans lien visible vers un contact",
+  it: "Nomi ChurchTools senza collegamento visibile a un contatto",
+};
+
+function ImportedContactReview({ positions }: { positions: ServicePosition[] }) {
+  const rows = orderStaffingPositions(positions).filter(({ position }) =>
+    position.name.trim() && matchesTeamStaffing(position, "sourceNameOnly"));
+  if (!rows.length) return null;
+  return <details className="event-schedule-disclosure imported-contact-review">
+    <summary>{sourceNameOnlyLabels[getActiveLanguage()]} ({rows.length})</summary>
+    <p>{({
+      en: "Permissions may hide contact links. Check the assignment in ChurchTools before linking a person.",
+      de: "Berechtigungen können Kontaktlinks verbergen. Prüfe vor dem Verknüpfen die Zuweisung in ChurchTools.",
+      fr: "Les droits peuvent masquer les liens. Vérifiez l’affectation dans ChurchTools avant de relier une personne.",
+      it: "I permessi possono nascondere i collegamenti. Verifica l’incarico in ChurchTools prima di collegare una persona.",
+    })[getActiveLanguage()]}</p>
+    <div className="event-duty-quick-filters">{rows.map(({ position, index }) =>
+      <button type="button" key={index} className="button button-secondary" data-no-translate
+        onClick={() => focusStaffingItem("event-role-row-" + index)}>
+        {[position.category, position.name, "#" + (index + 1)].filter(Boolean).join(" · ")}
+      </button>)}</div>
+  </details>;
+}
+
 function EventStaffingFollowUp({ event, positions, reminders, assign }: {
   event: ServiceEvent;
   positions: ServicePosition[];
@@ -1229,6 +1256,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
   }
   return <>{props.openDuties && <MyDutyRequests warnings={props.dutyWarnings} event={event} roleItems={props.cueStaffing.items} dutyNumbers={props.dutyNumbers} onRespond={props.onRespondPosition} />}<section className="event-details-section">
     <h3 id="event-detail-roles" tabIndex={-1}>{translate("events.positions")}</h3>
+    {canManage && !event.cancelledAt && <ImportedContactReview positions={positions} />}
     {canManage && !event.cancelledAt && <EventStaffingFollowUp key={event.rosterRevision} event={event} positions={positions}
       assign={assignable ? (index, mode, trigger) => {
         setAssignmentMode(mode);
@@ -2030,12 +2058,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       en: teamStaffingFilters.concealed, de: "Von ChurchTools verborgene Namen",
       fr: "Noms masqués par ChurchTools", it: "Nomi nascosti da ChurchTools",
     }[getActiveLanguage()],
-    sourceNameOnly: {
-      en: teamStaffingFilters.sourceNameOnly,
-      de: "ChurchTools-Namen ohne sichtbare Kontaktverknüpfung",
-      fr: "Noms ChurchTools sans lien visible vers un contact",
-      it: "Nomi ChurchTools senza collegamento visibile a un contatto",
-    }[getActiveLanguage()],
+    sourceNameOnly: sourceNameOnlyLabels[getActiveLanguage()],
     unresolved: {
       en: teamStaffingFilters.unresolved,
       de: "ChurchTools-Einsätze mit fehlenden Namen",
