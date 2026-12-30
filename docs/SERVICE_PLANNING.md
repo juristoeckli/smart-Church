@@ -545,3 +545,5 @@ Calendar appointments can generate overnight services individually or as part of
 ### Opening a run-sheet item from a report
 
 In the service plan report, event managers can select a linked plan item to open its current position in Services & Events. Section headings, restricted songs and older items without a saved identifier remain plain text. If an item has been removed or is no longer accessible, the event opens with an unavailable message. The Excel export omits internal item identifiers.
+
+Filter the service plan by exact role, exact category or part of a responsible person's name. Combined filters must match the same assignment. A name alone also finds direct assignments. A role alone can find cues before someone fills the slot. Filtered rows retain their full team context, original order numbers, sections and times in the report and Excel. Filtering is applied after scheduling, so the full plan must fit the report size limit.

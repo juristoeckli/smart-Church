@@ -621,8 +621,8 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
           </select></label>
           <p>Based on audited changes for existing groups. Reversed changes within a period cancel out. The first and last periods can be partial.</p>
         </>}
-        {(reportKey === "event-absence-conflicts" || reportKey === "event-staffing") && <div className="reports-filters">
-          <label>Duty status<select value={filters.dutyState ?? ""}
+        {(reportKey === "event-absence-conflicts" || reportKey === "event-staffing" || reportKey === "event-service-plan") && <div className="reports-filters">
+          {reportKey !== "event-service-plan" && <label>Duty status<select value={filters.dutyState ?? ""}
             onChange={event => { setFilter("dutyState", event.target.value); }}>
             <option value="">{reportKey === "event-staffing" ? "All duties including cancelled events" : "All conflicting duties"}</option>
             {reportKey === "event-staffing" && <option value="cover">Needs cover (unfilled or declined)</option>}
@@ -633,7 +633,7 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
             <option value="assigned">Assigned without a request</option>
             {reportKey === "event-staffing" && <option value="unresolved">ChurchTools assignments with missing names</option>}
             {reportKey === "event-staffing" && <option value="cancelled">Cancelled events only</option>}
-          </select></label>
+          </select></label>}
           <label>Role<input type="search" maxLength={160} placeholder="Exact role" value={filters.dutyRole ?? ""}
             onChange={event => setFilter("dutyRole", event.target.value)} /></label>
           <label>Role category<input type="search" maxLength={80} placeholder="Exact category" value={filters.dutyCategory ?? ""}

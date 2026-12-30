@@ -74,11 +74,14 @@ async function test() {
   if(lastQuery.get("dutyState")!=="requested")throw Error("Missing conflict status");
   set(document.querySelector('option[value="event-service-plan"]').parentElement,"event-service-plan");
   await wait(()=>!roles().length && run());
+  if(document.querySelector('option[value="requested"]'))throw Error("Plan cannot filter by reply");
+  set(document.querySelector('input[placeholder="Exact role"]'),"Host");
+  await wait(run);
   run().click();
   const cue=()=>[...document.querySelectorAll("td button")].find(b=>b.textContent==="Welcome");
   await wait(cue);
   cue().click();
-  if(target.join()!=="service,cue" || document.querySelectorAll("td button").length!==1)throw Error("Wrong run-sheet link");
+  if(lastQuery.get("dutyRole")!=="Host" || target.join()!=="service,cue" || document.querySelectorAll("td button").length!==1)throw Error("Wrong run-sheet link");
   root.unmount();
   document.body.textContent="PASS report duty links";
 }

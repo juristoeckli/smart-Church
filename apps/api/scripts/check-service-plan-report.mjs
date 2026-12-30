@@ -190,6 +190,11 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   assert.ok(!worksheet((await run("&format=xlsx")).rawPayload).includes(songCueId));
   assert.ok(!JSON.stringify(result.rows).includes(song));
   assert.equal(result.rows[0].songTitle,"");
+  assert.deepEqual((await run("&dutyRole=audio&dutyCategory=Tech&dutyPerson=AYL")).json().rows,[result.rows[0]]);
+  for (const filter of ["dutyRole=Aud","dutyPerson=Taylor&dutyRole=Pastor","dutyCategory=Tech&dutyPerson=Alex","dutyPerson=hidden"]) {
+    assert.deepEqual((await run("&"+filter)).json().rows,[],filter);
+  }
+  assert.ok(!("matchesTeam" in result.rows[0]));
   assert.deepEqual(result.rows.slice(1).map(r=>[r.songTitle,r.arrangement,r.musicalKey,r.bpm,r.meter]),
     [["Hymn","Acoustic","G",105,"6/8"],["Hymn",null,null,null,null]]);
   const excel=async()=>worksheet((await run("&format=xlsx")).rawPayload);
@@ -442,7 +447,7 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
     {title:"Sound check",timing:"before-service",durationMinutes:15},
     {title:"Opening",timing:"service",isSectionHeading:true,sectionDurationSeconds:125},
     {title:"Greeting",timing:"service",durationMinutes:3},
-    {title:"Talk",timing:"service",sourceOffsetMinutes:12,durationMinutes:15}
+    {title:"Talk",position:"Audio",timing:"service",sourceOffsetMinutes:12,durationMinutes:15}
   ]),eventId]);
   const timed=(await run()).json().rows;
   assert.deepEqual(timed.map(r=>[r.itemNumber,r.section,r.startTime,r.sectionDuration]),[
@@ -450,6 +455,10 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
     [null,"Opening","","Planned 2 min 5 sec"],[2,"Opening","00:05",""],[3,"Opening","00:17",""]
   ]);
   assert.equal(timed[1].phase,"Before service");
+  assert.deepEqual((await run("&dutyRole=Audio")).json().rows,[timed[4]]);
+  const filteredSheet=worksheet((await run("&dutyRole=Audio&format=xlsx")).rawPayload);
+  assert.match(filteredSheet,/Talk/);
+  assert.doesNotMatch(filteredSheet,/Sound check|Greeting/);
   assert.ok(!("offsetMinutes" in timed[4]));
   assert.match(await excel(),/Planned 2 min 5 sec/);
   await db.query("ROLLBACK");

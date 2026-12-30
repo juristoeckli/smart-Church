@@ -100,7 +100,7 @@ function normalizeFilters(input: unknown, reportKey: ReportKey): ReportFilters |
   for (const key of ["dutyCategory", "dutyRole", "dutyPerson"] as const) {
     const text = value[key];
     if (text === undefined || text === "") continue;
-    if ((reportKey !== "event-absence-conflicts" && reportKey !== "event-staffing") || typeof text !== "string" || text.length > (key === "dutyRole" ? 160 : 80) || /[\u0000-\u001f\u007f]/.test(text))
+    if ((reportKey !== "event-absence-conflicts" && reportKey !== "event-staffing" && reportKey !== "event-service-plan") || typeof text !== "string" || text.length > (key === "dutyRole" ? 160 : 80) || /[\u0000-\u001f\u007f]/.test(text))
       return "Choose a valid duty category, role or person.";
     if (text.trim()) filters[key] = text.trim();
   }
@@ -514,9 +514,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       columns = [{ key: "eventDate", label: "Date" }, { key: "eventTitle", label: "Event" }, { key: "location", label: "Location" }, { key: "phase", label: "Phase" }, { key: "section", label: "Section" }, { key: "sectionDuration", label: "Section duration" }, { key: "itemNumber", label: "Order" }, { key: "startTime", label: "Start time" }, { key: "durationMinutes", label: "Duration (minutes)" }, { key: "itemTitle", label: "Plan item" }, { key: "songTitle", label: "Song" },
         { key: "arrangement", label: "Arrangement" }, { key: "musicalKey", label: "Key" }, { key: "bpm", label: "BPM" },
         { key: "meter", label: "Time signature" }, { key: "position", label: "Roles" }, { key: "responsible", label: "Responsible people" }, { key: "instructions", label: "Responsibility instructions" }, { key: "notes", label: "Notes" }];
-      const result = await db.query(servicePlanReportSql, [departmentId, filters.from ?? null, filters.to ?? null, actorId, ...staffingLabels]);
+      const result = await db.query(servicePlanReportSql, [departmentId, filters.from ?? null, filters.to ?? null, actorId, ...staffingLabels,
+        filters.dutyRole ?? null, filters.dutyCategory ?? null, filters.dutyPerson ?? null]);
       if (result.rows.length > 10000) throw new Error("Choose a shorter date range. More than 10,000 service plan items matched.");
-      rows = scheduledReportRows(result.rows);
+      // Schedule first so a team-only report retains the full plan's order and times.
+      rows = scheduledReportRows(result.rows).filter(row => row.matchesTeam).map(({ matchesTeam, ...row }) => row);
     } else if (reportKey === "event-registration-summary") {
       columns = [{ key: "eventDate", label: "Date" }, { key: "eventTitle", label: "Event" }, { key: "capacity", label: "Capacity" }, { key: "registered", label: "Registered" }, { key: "waitlisted", label: "Waitlisted" }, { key: "cancelled", label: "Cancelled" }, { key: "checkedIn", label: "Checked in" }, { key: "remaining", label: "Remaining places" }];
       const result = await db.query(

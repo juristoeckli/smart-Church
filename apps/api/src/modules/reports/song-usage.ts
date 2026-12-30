@@ -93,6 +93,7 @@ export const overallSongUsageSql = `WITH entries AS (${songEntries()})
   FROM entries GROUP BY song_id,title ORDER BY uses DESC,title,song_id LIMIT 2000`;
 
 interface PlanRow {
+  matchesTeam: boolean;
   eventRef: string;
   itemTitle: string;
   eventStart: string | null;
@@ -175,6 +176,8 @@ export const servicePlanReportSql = `WITH policy AS (
                   AND (plan.value->>'arrangementId' IS NULL OR arrangement.id IS NOT NULL) THEN COALESCE(NULLIF(trim(arrangement.time_signature),''),song.time_signature) END AS meter,
     CASE WHEN NOT scope.restricted THEN plan.value->>'responsibilityText' END AS instructions,
     CASE WHEN NOT scope.restricted AND plan.value ? 'responsibilityText' THEN team.names END AS "roleNames",
+    (($7::text IS NULL AND $8::text IS NULL AND $9::text IS NULL)
+      OR (NOT scope.restricted AND team.matches)) AS "matchesTeam",
     CASE WHEN scope.restricted THEN '' ELSE COALESCE(team.roles,'') END AS position,
     CASE WHEN scope.restricted THEN '' ELSE COALESCE(team.people,'') END AS responsible, CASE WHEN scope.restricted THEN '' ELSE COALESCE(plan.value->>'notes','') END AS notes
   FROM service_events event CROSS JOIN policy
@@ -198,12 +201,12 @@ export const servicePlanReportSql = `WITH policy AS (
           THEN plan.value->'responsiblePositions' ELSE '[]'::jsonb END) WITH ORDINALITY AS names(label,seq)
       WHERE trim(label)<>'' ORDER BY lower(trim(label)),seq
     ), people AS (
-      SELECT NULL::text AS role, 0 AS priority, direct.seq, c.id::text AS key, trim(concat_ws(' ',c.first_name,c.last_name)) AS name
+      SELECT NULL::text AS role, NULL::text AS category, 0 AS priority, direct.seq, c.id::text AS key, trim(concat_ws(' ',c.first_name,c.last_name)) AS name
       FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(plan.value->'responsibleContactIds')='array'
         THEN plan.value->'responsibleContactIds' ELSE '[]'::jsonb END) WITH ORDINALITY AS direct(id,seq)
       JOIN contacts c ON c.department_id=event.department_id AND c.id::text=lower(direct.id) AND c.archived_at IS NULL
       UNION ALL
-      SELECT roles.role,roles.seq,slot.num,COALESCE(c.id::text,'slot-'||slot.num),
+      SELECT roles.role,trim(slot.value->>'category'),roles.seq,slot.num,COALESCE(c.id::text,'slot-'||slot.num),
         CASE WHEN slot.value->>'churchToolsStaffingConcealed'='true'
             OR $5::text IN (trim(slot.value->>'sourceAssigneeName'),trim(slot.value->>'sourcePastorName'),
               trim(slot.value->>'guestAssigneeName'),trim(slot.value->>'assigneeName')) THEN $5
@@ -221,6 +224,17 @@ export const servicePlanReportSql = `WITH policy AS (
         AND (NULLIF(slot.value->>'contactId','') IS NULL OR (c.id IS NOT NULL AND c.archived_at IS NULL))
     )
     SELECT (SELECT string_agg(role,', ' ORDER BY seq) FROM roles) AS roles,
+      CASE WHEN $9::text IS NOT NULL THEN EXISTS (
+        SELECT 1 FROM people p WHERE p.name NOT IN ($5,$6) AND strpos(lower(p.name),lower($9)) > 0
+          AND ($7::text IS NULL OR lower(p.role)=lower($7))
+          AND ($8::text IS NULL OR lower(p.category)=lower($8))
+      ) ELSE EXISTS (
+        SELECT 1 FROM roles WHERE ($7::text IS NULL OR lower(role)=lower($7))
+          AND ($8::text IS NULL OR EXISTS (
+            SELECT 1 FROM jsonb_array_elements(event.positions) slot
+            WHERE lower(trim(slot->>'name'))=lower(roles.role) AND lower(trim(slot->>'category'))=lower($8)
+          ))
+      ) END AS matches,
       (SELECT jsonb_agg(jsonb_build_array(role,name) ORDER BY priority,seq)
          FROM people WHERE role IS NOT NULL AND name<>'') AS names,
       string_agg(name,', ' ORDER BY priority,seq) AS people
