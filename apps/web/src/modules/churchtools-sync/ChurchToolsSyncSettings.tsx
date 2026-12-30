@@ -55,6 +55,52 @@ function shiftUtcYear(years: number) {
   const date = new Date(); date.setUTCFullYear(date.getUTCFullYear() + years); return date.toISOString().slice(0, 10);
 }
 
+function AddedRosterRoles({ events, onOpenEvent }: {
+  events: (ReviewService & { roles: string[] })[]; onOpenEvent?: (id: string) => void;
+}) {
+  const [selection, setSelection] = useState("");
+  const [title, filter, all] = {
+    en: ["Roles added to mixed rosters", "Filter added roles", "All roles"],
+    de: ["Neue Dienste in gemischten Dienstplänen", "Neue Dienste filtern", "Alle Dienste"],
+    fr: ["Services ajoutés aux plannings mixtes", "Filtrer les services ajoutés", "Tous les services"],
+    it: ["Ruoli aggiunti ai turni misti", "Filtra ruoli aggiunti", "Tutti i ruoli"],
+  }[getActiveLanguage()];
+  const totals = new Map<string, { name: string; count: number }>();
+  let total = 0;
+  const rows = events.map(event => {
+    const counts = new Map<string, number>();
+    for (const role of event.roles) {
+      const name = role.trim();
+      if (!name) continue;
+      const key = name.normalize("NFC").toLowerCase();
+      const group = totals.get(key) ?? { name, count: 0 };
+      group.count++;
+      total++;
+      totals.set(key, group);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return { event, counts };
+  });
+  const selected = totals.has(selection) ? selection : "";
+  return <details className="churchtools-added-roles">
+    <summary>{title} ({total})</summary>
+    <label>{filter}
+      <select value={selected} onChange={event => setSelection(event.currentTarget.value)}>
+        <option value="">{all} ({total})</option>
+        {[...totals].sort(([, a], [, b]) => a.name.localeCompare(b.name)).map(([key, group]) =>
+          <option key={key} value={key} data-no-translate>{group.name} ({group.count})</option>)}
+      </select>
+    </label>
+    <ul>{rows.map(({ event, counts }) => {
+      const roles = [...counts].filter(([key]) => !selected || selected === key)
+        .map(([key, count]) => totals.get(key)!.name + (count > 1 ? " × " + count : ""));
+      return roles.length > 0 && <li key={event.id}>
+        <ReviewServiceLink event={event} onOpenEvent={onOpenEvent}> · {roles.join(", ")}</ReviewServiceLink>
+      </li>;
+    })}</ul>
+  </details>;
+}
+
 function SkippedRosterList({ events, departmentId, csrfToken, disabled, onOpenEvent, t }: {
   events?: ReviewService[]; departmentId: string; csrfToken: string; disabled: boolean;
   onOpenEvent?: (id: string) => void; t: (message: string) => string;
@@ -344,12 +390,8 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false, onO
           (message,[key,count]) => message.replace("{" + key + "}",String(count)),
           t("ChurchTools staffing: {named} named, {idOnly} ID only, {hidden} hidden, {vacant} vacant. Responses: {accepted} accepted, {pending} pending."))}</p>}
         {staffingSummary.breakdown?.conflicts ? <p>{staffingReviewReasons({ conflicts: staffingSummary.breakdown.conflicts })}</p> : null}
-        {!!staffingSummary.appendedEvents?.length && <details>
-          <summary>{{ en: "Roles added to mixed rosters", de: "Neue Dienste in gemischten Dienstplänen", fr: "Services ajoutés aux plannings mixtes", it: "Ruoli aggiunti ai turni misti" }[getActiveLanguage()]} ({staffingSummary.appendedEvents.reduce((sum, event) => sum + event.roles.length, 0)})</summary>
-          <ul>{staffingSummary.appendedEvents.map(event => <li key={event.id}>
-            <ReviewServiceLink event={event} onOpenEvent={onOpenEvent}> · {event.roles.join(", ")}</ReviewServiceLink>
-          </li>)}</ul>
-        </details>}
+        {!!staffingSummary.appendedEvents?.length && <AddedRosterRoles
+          key={departmentId + ":" + status?.lastSyncAt} events={staffingSummary.appendedEvents} onOpenEvent={onOpenEvent} />}
         {staffingSummary.unmatchedPositions && staffingSummary.mixedEventsForReview
           ? <p>{mixedRosterNotice(staffingSummary.unmatchedPositions, staffingSummary.mixedEventsForReview)}</p> : null}
         <StaffingReviewEvents unresolved repair={{ csrfToken, t }} key={"unresolved:" + departmentId + ":" + status?.lastSyncAt}

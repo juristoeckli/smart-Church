@@ -68,6 +68,8 @@ Use an event manager account with access to the ChurchTools integration. This ch
 
 ## Compare staffing before refreshing
 
+In ChurchTools sync settings, expand **Roles added to mixed rosters** after a sync. **Filter added roles** counts positions across services. For example, **Video × 2** means two Video positions were added to that service. Select the service to review its roster.
+
 For migrated events with local and imported positions, scheduled sync can update a ChurchTools-managed duty using its older assignment ID. The instance and event must match the verified migration record. Duplicate references are left for review. An additional assignment for the same role, such as a second camera operator, can be appended when all existing slots for that role match verified ChurchTools assignments in the same service and category. A local or unmatched slot with that name requires review.
 
 For an older name-only duty, one staffing refresh can restore its assignment ID, linked contact and response together. The connector must resolve the ChurchTools person ID to a contact and identify a unique matching duty. It never searches the contact directory by name.

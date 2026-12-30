@@ -449,12 +449,29 @@ async function check() {
     revision:"a".repeat(64),roles:[],sourcePositions:1,savedPositions:1,proposedPositions:1,
     dateMismatch:{sourceDate:"2026-11-30",savedDate:"2026-11-29"}
   } : {configured:true,enabled:true,staffing:{positions:1,eventsWithPositions:1,eventsChecked:1,
+    appendedEvents:[
+      {id:"morning",title:"Morning service",date:"2026-11-29",time:"10:00",roles:["Video","VIDEO ","Band"]},
+      {id:"evening",title:"Evening service",date:"2026-11-29",time:"18:00",roles:["Band"]}],
     movedEvents:[{id:"moved",title:"Moved worship",date:"2026-11-29",time:"10:00"}]}});
-  root.render(<SyncModule departmentId="site" csrfToken="demo" settingsPanel />);
+  let openedService;
+  root.render(<SyncModule departmentId="site" csrfToken="demo" settingsPanel onOpenEvent={id => { openedService = id; }} />);
   await tick();
   await tick();
   if (!document.body.innerText.includes("Staffing updates held") || !document.body.innerText.includes("Moved worship"))
     throw Error("Missing held roster " + document.body.innerText.slice(0,180));
+  const additions = document.querySelector(".churchtools-added-roles");
+  additions.open = true;
+  const roleSelect = additions.querySelector("select");
+  if (!additions.querySelector("summary").textContent.includes("(4)") || !roleSelect.textContent.includes("Video (2)") ||
+      additions.querySelectorAll("li").length !== 2) throw Error("Wrong additions summary");
+  roleSelect.value = "video";
+  roleSelect.dispatchEvent(new Event("change",{bubbles:true}));
+  await tick();
+  const addedRows = additions.querySelectorAll("li");
+  if (addedRows.length !== 1 || !addedRows[0].textContent.includes("Video × 2") || addedRows[0].textContent.includes("Band"))
+    throw Error("Wrong additions filter");
+  addedRows[0].querySelector("button").click();
+  if (openedService !== "morning") throw Error("Wrong service opened");
   requireButton("Compare ChurchTools staffing");
   await tick();
   if (!document.body.innerText.includes("2026-11-30")) throw Error("Missing source date in sync settings");
