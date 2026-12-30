@@ -504,6 +504,22 @@ try {
   assert.equal((await runRoster()).contactId,recoveredContact);
   const normalSource=globalThis.fetch;
   const beforeEmpty=await roster(event);
+  let shortReads = 0;
+  globalThis.fetch = async url => {
+    if (new URL(url).pathname !== "/api/events/101") return normalSource(url);
+    shortReads++;
+    return Response.json({data:{...events[0],eventServices:events[0].eventServices.slice(1)}});
+  };
+  events[1].eventServices[0].name = "Updated beside short roster";
+  await runRoster();
+  assert.equal(shortReads,2);
+  assert.deepEqual(await roster(event),beforeEmpty);
+  assert.deepEqual((await settings()).missingServiceEvents.map(row => row.id), [event]);
+  assert.equal((await roster(second))[1].sourceAssigneeName,"Updated beside short roster");
+  globalThis.fetch=normalSource;
+  await runRoster();
+  assert.equal((await settings()).missingServiceCount,0);
+  console.log("PASS repeated short event details preserve the roster, isolate review and recover");
   events[0].eventServices.push({ id: 46, serviceId: 999, personName: "Unknown assignment", isValid: true });
   events[1].eventServices[0].name = "Updated during missing service";
   await runRoster();
@@ -651,6 +667,22 @@ try {
   assert.equal((await roster(newId))[0].sourceAssigneeName, "Changed pastor");
   assert.equal((await settings()).missingServiceCount, 0);
   console.log("PASS new event with partial staffing, stable retry, complete recovery");
+  const fullDirectSource = globalThis.fetch;
+  globalThis.fetch = async url => new URL(url).pathname === "/api/events/103"
+    ? Response.json({data:{...fresh,eventServices:[{...fresh.eventServices[1],person:{icon:"user-shield"}}]}})
+    : fullDirectSource(url);
+  fresh.location = "West hall";
+  await runRoster();
+  const protectedDirect = await roster(newId);
+  assert.deepEqual(protectedDirect.map(slot=>slot.name), ["Pastor","Band"]);
+  assert.equal(protectedDirect[0].sourceAssigneeName,"Changed pastor");
+  assert.doesNotMatch(JSON.stringify(protectedDirect), /Unverified role/);
+  assert.equal((await query("SELECT location FROM service_events WHERE id=$1",[newId])).rows[0].location,"West hall");
+  assert.deepEqual((await settings()).missingServiceEvents.map(row=>row.id),[newId]);
+  globalThis.fetch = fullDirectSource;
+  fresh.location = "East hall";
+  await runRoster();
+  assert.equal((await settings()).missingServiceCount,0);
   const localSong = randomUUID(), localArrangement = randomUUID();
   await query(`CREATE TEMP TABLE worship_songs(id uuid, department_id uuid, title text, active boolean);
     CREATE TEMP TABLE worship_song_arrangements(id uuid, song_id uuid, active boolean)`);

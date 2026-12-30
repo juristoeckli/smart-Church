@@ -357,10 +357,10 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false, onO
         <StaffingReviewEvents repair={{ csrfToken, t }} key={departmentId + ":" + status?.lastSyncAt + ":" + Boolean(staffingResult)} departmentId={departmentId}
           initial={staffingSummary} onOpenEvent={onOpenEvent} lastSyncAt={status?.lastSyncAt} reload={load} />
         {Boolean(staffingSummary.missingServiceCount) && <p role="status">{{
-          en: "Events with incomplete staffing because a role name was unavailable. Check ChurchTools service permissions and sync again.",
-          de: "Anlässe mit unvollständiger Einteilung wegen fehlender Dienstnamen. Dienstberechtigungen in ChurchTools prüfen und erneut synchronisieren.",
-          fr: "Événements avec des affectations incomplètes faute de nom de rôle. Vérifiez les autorisations des services dans ChurchTools et relancez la synchronisation.",
-          it: "Eventi con assegnazioni incomplete per nomi di ruolo mancanti. Verifica i permessi dei servizi in ChurchTools e sincronizza di nuovo.",
+          en: "ChurchTools returned fewer positions than listed or omitted role names. Check the affected rosters and permissions, then sync again.",
+          de: "ChurchTools hat weniger Positionen als aufgelistet oder fehlende Dienstnamen geliefert. Dienstpläne und Berechtigungen prüfen und erneut synchronisieren.",
+          fr: "ChurchTools a renvoyé moins de postes que prévu ou omis des noms de rôles. Vérifiez les plannings et les autorisations, puis relancez la synchronisation.",
+          it: "ChurchTools ha restituito meno incarichi del previsto o ha omesso i nomi dei ruoli. Verifica i turni e i permessi, poi ripeti la sincronizzazione.",
         }[getActiveLanguage()]} ({staffingSummary.missingServiceCount})</p>}
         <SkippedRosterList key={"missingServiceEvents:" + departmentId + ":" + status?.lastSyncAt + ":" + connectionRevision}
           events={staffingSummary.missingServiceEvents} departmentId={departmentId} csrfToken={csrfToken}

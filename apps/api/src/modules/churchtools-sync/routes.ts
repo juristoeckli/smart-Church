@@ -1281,6 +1281,12 @@ async function readChurchToolsEventAssignments(config: Settings, token: string, 
       skipped.add(id);
       return row;
     }
+    // A repeated nonempty subset is unsafe for replacement. Keep the detail available
+    // for concealment changes, but never fill gaps from potentially stale index names.
+    if (row.isCanceled !== true && detail.data.isCanceled !== true && detail.assignments.length < expectedSlots) {
+      if (!partialRosterIds) throw new Error("ChurchTools returned fewer staffing positions than listed. Check the roster and retry the migration preview.");
+      partialRosterIds.add(id);
+    }
     // An explicitly empty detail agenda clears stale index items. An omitted one leaves the index intact.
     const detailAgenda = Array.isArray(detail.data.agenda?.items) ? detail.data.agenda
       : Array.isArray(detail.data.agendaItems) ? {
@@ -1772,7 +1778,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const detailedEvents = await readChurchToolsEventAssignments(config, token, events, emptyRosterConflicts, partialRosterIds);
         const serviceCatalog = await churchToolsEventRoles(config, token, detailedEvents);
 
-        const missingServiceIds = new Set<string>();
+        const missingServiceIds = new Set(detailedEvents
+          .filter(row => row.isCanceled !== true && partialRosterIds.has(idOf(row))).map(row => idOf(row)));
         const staffedEvents = detailedEvents.map(row => {
           // Never replace a saved roster with a partial list. Do not defer privacy changes.
           const active = churchToolsAssignments(row).filter(item => item.isValid !== false);
