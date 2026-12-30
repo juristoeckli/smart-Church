@@ -9,7 +9,7 @@ import "./team-calendar.css";
 
 type Calendar = {
   overnightDate?: string;
-  people: { dayKeys?: Record<string, string>; displayName: string; categories: string[]; duties?: {role: string; category: string | null; accepted: boolean}[]; absences: AbsencePeriod[] }[];
+  people: { dayKeys?: Record<string, string>; displayName: string; categories: string[]; matchingCategories?: string[]; duties?: {role: string; category: string | null; accepted: boolean}[]; absences: AbsencePeriod[] }[];
   roles?: string[]; categories: string[]; hasMore: boolean;
   conflicts?: Record<string, { role: string; category: string | null; start: string | null; accepted: boolean }[]>;
   conflictsTruncated?: boolean;
@@ -348,25 +348,29 @@ function AbsenceTeamCounts({ people, dates, complete, onBlocked }: {
     it: ["Assenze per gruppo", "Tutti i risultati", "Solo pagina corrente", "Senza categoria", "Persone", "Ogni persona conta una volta per gruppo e giorno, anche per assenze parziali o senza conflitti.", "Stampa i totali"],
   }[getActiveLanguage()];
   const title = heading + " · " + (complete ? all : page);
-  const groups = new Map<string, { name: string; people: number; counts: number[] }>();
+  const [selection, setSelection] = useState<{ team: string; day: string; people: Calendar["people"] }>();
+  const showNames = { en: "Show names", de: "Namen anzeigen", fr: "Afficher les noms", it: "Mostra nomi" }[getActiveLanguage()];
+  const groups = new Map<string, { name: string; members: Calendar["people"]; counts: number[] }>();
   if (open) for (const person of people) {
     const teams = new Map<string, string>();
-    for (const category of person.categories) {
+    for (const category of person.matchingCategories ?? person.categories) {
       const name = category.trim().normalize("NFC");
       if (name) teams.set(name.toLowerCase(), name);
     }
     if (!teams.size) teams.set("", missing);
     for (const [key, name] of teams) {
-      const row = groups.get(key) ?? { name, people: 0, counts: dates.map(() => 0) };
-      row.people++;
+      const row = groups.get(key) ?? { name, members: [] as Calendar["people"], counts: dates.map(() => 0) };
+      row.members.push(person);
       dates.forEach((day, index) => { if (person.dayKeys?.[day]) row.counts[index]++; });
       groups.set(key, row);
     }
   }
-  const rows = [...groups.values()].sort((a,b) => a.name.localeCompare(b.name))
-    .map(row => [row.name, String(row.people), ...row.counts.map(String)]);
+  const teams = [...groups.entries()].sort(([,a],[,b]) => a.name.localeCompare(b.name));
+  const active = selection?.people === people ? groups.get(selection.team) : undefined;
+  const rows = teams
+    .map(([,row]) => [row.name, String(row.members.length), ...row.counts.map(String)]);
   const table = [[heading, distinct, ...dates.map(day => formatUserDate(day))], ...rows];
-  return <details className="absence-team-counts" onToggle={e => setOpen(e.currentTarget.open)}>
+  return <details className="absence-team-counts" onToggle={e => { setOpen(e.currentTarget.open); if (!e.currentTarget.open) setSelection(undefined); }}>
     <summary>{title}</summary>
     {open && <>
       <p>{help}</p>
@@ -379,10 +383,22 @@ function AbsenceTeamCounts({ people, dates, complete, onBlocked }: {
           if (popup) { popup.opener = null; printCalendar(popup, title, table); }
         }}>{print}</button>
       </div>
+      {active && selection && <div className="absence-team-names" role="status">
+        <strong data-no-translate>{active.name} · {formatUserDate(selection.day)}</strong>
+        <ul>{active.members.filter(person => person.dayKeys?.[selection.day]).map((person,index) =>
+          <li key={index} data-no-translate>{person.displayName}</li>)}</ul>
+      </div>}
       <div style={{ overflowX: "auto" }}><table>
         <thead><tr>{table[0].map((cell,i) => <th key={i} scope="col">{cell}</th>)}</tr></thead>
         <tbody>{rows.map(([name,...values],i) => <tr key={i}><th scope="row" data-no-translate>{name}</th>
-          {values.map((value,j) => <td key={j}>{value}</td>)}</tr>)}</tbody>
+          {values.map((value,j) => {
+            const day = dates[j - 1];
+            const team = teams[i][0];
+            const selected = active === teams[i][1] && selection?.day === day;
+            return <td key={j}>{day && Number(value) > 0 ? <button type="button" className="staffing-person-link"
+              aria-label={[showNames, name, formatUserDate(day), value].join(" · ")} aria-expanded={selected}
+              onClick={() => setSelection(selected ? undefined : { team, day, people })}>{value}</button> : value}</td>;
+          })}</tr>)}</tbody>
       </table></div>
     </>}
   </details>;

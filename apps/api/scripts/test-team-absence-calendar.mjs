@@ -81,6 +81,8 @@ try {
   assert.deepEqual(monitors.people[0].duties.map(item=>item.role),["Monitor"]);
   assert.deepEqual((await read({category:"Audio",role:"Camera"})).daily,{});
   assert.equal((await read({role:"Camera"})).total,1);
+  assert.deepEqual((await read({role:"Camera"})).people[0].matchingCategories,["Video"]);
+  assert.deepEqual(monitors.people[0].matchingCategories,["Audio"]);
   assert.equal((await read({role:"Cam"})).total,0);
   await read({role:"Camera"},403,false);
   assert.deepEqual(scoped.people[0].duties.map(duty=>duty.role),["Role","Camera","Monitor"]);
@@ -307,6 +309,7 @@ try {
   try {
     const accepted = await read({eventId:service,response:"accepted"});
     assert.equal(accepted.total,1);
+    assert.deepEqual(accepted.people[0].matchingCategories,["Audio"]);
     assert.deepEqual(accepted.people[0].duties.map(row=>row.role),["Monitor"]);
     assert.equal((await read({category:"Video",response:"accepted"})).total,0);
     assert.equal((await read({role:"Monitor",response:"pending"})).total,0);

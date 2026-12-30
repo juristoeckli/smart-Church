@@ -385,6 +385,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             FROM duties WHERE $9::uuid IS NOT NULL AND id=person.id AND role <> ''
               AND ($4::text IS NULL OR key=lower($4)) AND ($14::text IS NULL OR lower(role)=lower($14)) AND ($15::text IS NULL OR status=$15) ORDER BY num),
           'categories',ARRAY(SELECT label FROM assignments WHERE id=person.id AND key <> '' ORDER BY key),
+          'matchingCategories',ARRAY(SELECT min(label) FROM duties WHERE id=person.id AND key <> ''
+            AND ($4::text IS NULL OR key=lower($4)) AND ($14::text IS NULL OR lower(role)=lower($14))
+            AND ($15::text IS NULL OR status=$15) GROUP BY key ORDER BY key),
           'absences',ARRAY(SELECT json_build_object('startsOn',starts_on::text,'endsOn',ends_on::text,
             'startsAtUtc',starts_at,'endsAtUtc',ends_at) FROM ranges WHERE contact_id=person.id
             ORDER BY starts_on,ends_on,starts_at,ends_at)

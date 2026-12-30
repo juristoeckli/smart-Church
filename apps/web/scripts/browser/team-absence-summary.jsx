@@ -25,7 +25,7 @@ window.fetch=async (path, options)=>{
   });
   if(page2 && mode!=="duplicate")return Response.json({
     categories:["Tech"],hasMore:false,total:3,conflictsTruncated:mode==="truncated",
-    people:[{displayName:"=Sam",categories:["Tech","tech","Music"],dayKeys:{[day]:"third"},absences:[{startsOn:day,endsOn:day}]}],
+    people:[{displayName:"=Sam",categories:["Tech","tech","Music","Unrelated"],matchingCategories:["Tech","tech","Music"],dayKeys:{[day]:"third"},absences:[{startsOn:day,endsOn:day}]}],
     conflicts:{third:[{role:"Lights",category:"Tech",accepted:true,start:"11:00"}]}
   });
   return Response.json({
@@ -119,6 +119,12 @@ async function test(){
   await waitFor(()=>panel()?.textContent.includes("Lights"));
   teamCounts().querySelector("summary").click();
   await waitFor(()=>teamCounts()?.querySelector("tbody tr"));
+  const namesButton = teamCounts().querySelector('button[aria-label^="Show names · Music"]');
+  namesButton.click();
+  await waitFor(()=>teamCounts().querySelector(".absence-team-names li"));
+  if (teamCounts().querySelectorAll(".absence-team-names li").length !== 1 ||
+      !teamCounts().querySelector(".absence-team-names").textContent.includes("=Sam") ||
+      teamCounts().textContent.includes("Unrelated")) throw Error("Team day scope");
   action("Absences by team · CSV").click();
   const countsCsv = await blob.text();
   if (/Sam|Alex|third|first|second/.test(countsCsv) || !countsCsv.includes('"Tech","3","3"') || !countsCsv.includes('"Music","1","1"'))
