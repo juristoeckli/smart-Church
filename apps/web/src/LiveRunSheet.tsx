@@ -390,12 +390,17 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
     const missing = missingNoteTeams(teamNotes.choices, teamNotes.active, teamNotes.forItem(item.agendaItemId));
     return missing.length ? [{item, missing}] : [];
   }) : [];
+  const nextSongLabel = {
+    en: "Next song block", de: "Nächster Liedblock", fr: "Prochain bloc de chants", it: "Prossimo blocco di canti"
+  }[getActiveLanguage()];
+  const songCues = visible ? event.timePlan.filter(item => item.songId && !item.songRestricted && !item.isSectionHeading) : [];
   function upcomingCue(index: number, title: string, agendaItemId?: string) {
     if (!event.timePlan) return null;
     const team = teamNotes.active && !teamNotes.missing && cues.length
       ? nextTeamCue(event.timePlan, index, title, agendaItemId, cues) : undefined;
     const own = personal.length ? nextTeamCue(event.timePlan, index, title, agendaItemId, personal) : undefined;
-    return <>{renderCue(own, undefined, nextLabel)}{renderCue(team)}</>;
+    const music = songCues.length ? nextTeamCue(event.timePlan, index, title, agendaItemId, songCues) : undefined;
+    return <>{renderCue(own, undefined, nextLabel)}{renderCue(team)}{renderCue(music, undefined, nextSongLabel)}</>;
   }
   function renderCue(cue: ReturnType<typeof nextTeamCue>, minutesUntil?: number, personalTitle?: string) {
     if (!cue) return null;
@@ -412,6 +417,7 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
   }
   const scheduledCue = teamNotes.active && !teamNotes.missing
     ? scheduledTeamCue(event.timePlan, rows, minute, cues) : undefined;
+  const scheduledMusic = songCues.length ? scheduledTeamCue(event.timePlan, rows, minute, songCues) : undefined;
   const session = visible && <>
     {teamNotes.choices.length > 0 && <label>{view}<select value={teamNotes.active} onChange={e => noteView.setFocus(e.target.value)}>
       {teamNotes.missing && <option value={teamNotes.active} disabled>{unavailableTeam()}</option>}
@@ -476,6 +482,7 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
     {next ? <p>Next · {scheduledLabel(next)} · <strong>{visiblePlanTitle(next.item)}</strong>{details(next.item)}</p> : <p>No later timed item.</p>}
     {includedSongs(next)}
     {renderCue(scheduledCue, scheduledCue?.minutesUntil)}
+    {scheduledMusic && scheduledMusic.anchor !== next?.item && renderCue(scheduledMusic, scheduledMusic.minutesUntil, nextSongLabel)}
     </>}
     {untimed.length > 0 && <section aria-label={untimedLabel}>
       <p>{untimedLabel}</p>

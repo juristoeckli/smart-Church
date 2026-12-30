@@ -492,6 +492,9 @@ async function check() {
       { title: "Talk", agendaItemId: "item1", notes: "Bring water", startTime: "10:05", durationMinutes: 10, responsibleContactIds: ["self"] },
       { title: "Hidden", agendaItemId: "private", songRestricted: true, position: "Band" },
       { title: "Declined", position: "Audio" },
+      { title: "Private song", startTime:"10:15", durationMinutes:2, songId:song.id, songRestricted:true },
+      { title: "Closing music", startTime:"10:17", durationMinutes:5, songId:song.id, arrangementId:"alternate" },
+      { ...cue, title:"Final reprise" },
     ] }} noteView={{ focus: "" }} songs={[timedSong]} contacts={[]} timeZone="UTC" departmentId="demo" csrfToken="" canManage={false} />);
   await waitFor(() => document.querySelector(".personal-run-sheet"));
   await waitFor(() => document.querySelector('section[aria-label="Next for me"]'));
@@ -520,6 +523,9 @@ async function check() {
   if (talkGap?.querySelector("bdi")?.textContent !== "Audio · ChurchTools" || !talkGap.textContent.includes("10:05") ||
       /Opening block|Hidden|Local mic|Imported mic|Bring water/.test(partialNotes.textContent))
     throw Error("Wrong partial team notes " + partialNotes.textContent);
+  const nextMusic = document.querySelector('section[aria-label="Next song block"]')?.textContent ?? "";
+  if (!["Closing music","Final reprise","F#","120","4/4","10:17"].every(text=>nextMusic.includes(text)) ||
+      /Private song|Bring water/.test(nextMusic)) throw Error("Wrong next song block " + nextMusic);
   const liveCue = document.querySelector('section[aria-label="Next for me"]').textContent;
   window.fetch = previousFetch;
   if (!liveCue.includes("Talk") || liveCue.includes("Reprise")) throw Error("Wrong live personal cue");
