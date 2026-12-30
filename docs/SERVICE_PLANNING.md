@@ -90,6 +90,8 @@ Smart-Church checks current role visibility before delivery. Native upcoming eve
 
 ### Follow staffing imported from ChurchTools
 
+Choose **Print visible roles** in a staffing comparison to compare ChurchTools, saved and proposed counts side by side. The printout follows role filters and includes conflicting dates. Printing a filtered comparison leaves the scope of a refresh unchanged.
+
 A site administrator can open **ChurchTools Sync → ChurchTools staffing role mappings**, choose **Review staffing roles**, and link an upstream service definition to an active Smart-Church staffing role. Run an event sync or refresh staffing on an existing linked event to establish the source assignment. Members can follow the mapped role when both the imported slot and the native role are visible to them. The event keeps the original ChurchTools role name and assignment.
 
 The first import establishes a baseline. Later verified changes to the same visible source assignment can trigger the normal immediate email or digest. Concealed assignments and ambiguous source matches are excluded. The connection, mapping, current event, and recipient permissions are checked again before delivery.

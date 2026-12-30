@@ -183,6 +183,21 @@ async function check() {
   gaps.value = pastor.value;
   gaps.dispatchEvent(new Event("change", { bubbles: true }));
   await tick();
+  function printComparison() {
+    const original = window.open;
+    const doc = document.implementation.createHTMLDocument();
+    let printed = false;
+    try {
+      window.open = () => ({ document: doc, focus() {}, print() { printed = true; } });
+      button("Print visible roles").click();
+      if (!printed) throw Error("Missing comparison print");
+      return doc.querySelector("tbody");
+    } finally { window.open = original; }
+  }
+  const printedPastors = printComparison();
+  if (printedPastors.rows.length !== 2 || [...printedPastors.rows].some(row =>
+      !row.textContent.includes("Predigt") || row.textContent.includes("Audio") || row.cells.length !== 6))
+    throw Error("Incorrect printed pastor comparison");
   const pastorCsv = exportRows("Export matching roles");
   if (pastorCsv.length !== 2 || new Set(pastorCsv).size !== 2 ||
       !pastorCsv.every(line => line.includes('"Programm","Predigt","2"') && !line.includes("Audio")))
@@ -285,6 +300,9 @@ async function check() {
   await tick();
   if (!document.body.innerText.includes("Excluded from bulk updates") || exportRows("Export matching roles").length !== 2)
     throw Error("Date conflict was hidden from review");
+  const printedDates = printComparison();
+  if (!printedDates.rows[0].cells[0].textContent.includes("2026-11-30") ||
+      printedDates.rows[1].cells[0].textContent.includes("Conflicting")) throw Error("Printed date mismatch");
   const datesCsv = exportRows("Export matching roles");
   if (!datesCsv[0].endsWith('"2026-11-29","2026-11-30"') || !datesCsv[1].endsWith('"",""') ||
       datesCsv[0].split(",").length !== datesCsv[1].split(",").length) throw Error("Wrong date columns");
@@ -315,6 +333,9 @@ async function check() {
   if (!document.body.innerText.includes("ChurchTools event #123")) throw Error("Missing source event");
   if (!document.body.innerText.includes("2026-11-30") || !document.body.innerText.includes("2026-11-29"))
     throw Error("Missing service date warning");
+  const unclassified = printComparison();
+  if (unclassified.rows.length !== 1 || !unclassified.rows[0].cells[2].textContent.includes("Positions · 2") ||
+      !unclassified.textContent.includes("Missing role details (2)")) throw Error("Missing unclassified print counts");
   const missing = exportRows("Export visible roles");
   if (missing.length !== 1 || !missing[0].endsWith('"2026-11-29","2026-11-30"') || !missing[0].includes("Missing role details (2)") ||
       document.body.innerText.includes("returned no visible staffing positions"))

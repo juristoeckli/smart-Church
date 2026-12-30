@@ -147,6 +147,14 @@ async function check() {
   try {
     URL.createObjectURL = blob => { comparisonCsv = blob.content; return "blob:test"; };
     HTMLAnchorElement.prototype.click = () => {};
+    const originalOpen = window.open;
+    const report = document.implementation.createHTMLDocument();
+    try {
+      window.open = () => ({ document: report, focus() {}, print() {} });
+      button("Print visible roles").click();
+      if (!report.body.textContent.includes("Audio") || report.body.textContent.includes("Video"))
+        throw Error("Unfiltered comparison print");
+    } finally { window.open = originalOpen; }
     button("Export visible roles").click();
     if (!comparisonCsv.includes("Audio") || comparisonCsv.includes("Video")) throw Error("Unfiltered comparison CSV");
   } finally {

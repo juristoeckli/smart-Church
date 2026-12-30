@@ -1,3 +1,4 @@
+import { printAgendaView } from "../../print-agenda-view";
 import { downloadServiceCsv } from "../../service-exports";
 import { getActiveLanguage } from "../../i18n";
 import { staffingPositionCounts, staffingReviewReasons, staffingReasonKeys, staffingReasonLabels } from "./staffing-review";
@@ -312,8 +313,14 @@ export function StaffingCsv({ entries, t, batch = false }: {
     it: ["Esporta ruoli visibili", "Esporta ruoli corrispondenti degli eventi", "Assegnati", "Vacanti", "Non verificati"]
   }[getActiveLanguage()];
   if (!entries.some(entry => entry.roles.length || staffingReviewReasons(entry.uncategorized).length)) return null;
+  const [printLabel, blocked] = {
+    en: ["Print visible roles", "Allow pop-ups to print the comparison."],
+    de: ["Sichtbare Dienste drucken", "Für den Vergleich bitte Pop-ups erlauben."],
+    fr: ["Imprimer les rôles visibles", "Autorisez les fenêtres contextuelles pour imprimer la comparaison."],
+    it: ["Stampa ruoli visibili", "Consenti i popup per stampare il confronto."],
+  }[getActiveLanguage()];
   const stages = ["source", "saved", "proposed"] as const;
-  function download() {
+  function exportComparison(print = false) {
     const labels = { source: "ChurchTools", saved: t("Saved"), proposed: t("After refresh") };
     const columns = stages.flatMap(stage => [t("Positions"), assigned, vacant, unknown].map(label => labels[stage] + " · " + label));
     const dateColumns = entries.some(entry => entry.dateMismatch) ? {
@@ -324,6 +331,44 @@ export function StaffingCsv({ entries, t, batch = false }: {
     }[getActiveLanguage()] : [];
     const dates = (entry: typeof entries[number]) => dateColumns.length
       ? [entry.dateMismatch?.savedDate ?? "", entry.dateMismatch?.sourceDate ?? ""] : [];
+    const unclassifiedCount = (entry: typeof entries[number]) => staffingReasonKeys.reduce((sum, key) => {
+      const value = entry.uncategorized?.[key] ?? 0;
+      return sum + (Number.isInteger(value) && value > 0 ? value : 0);
+    }, 0);
+    if (print) {
+      const table = document.createElement("table");
+      const header = table.createTHead().insertRow();
+      for (const label of [t("Event"), t("Role"), ...stages.map(stage => labels[stage]), t("Needs review")]) {
+        const cell = document.createElement("th");
+        cell.textContent = label;
+        header.append(cell);
+      }
+      const body = table.createTBody();
+      const counts = [t("Positions"), assigned, vacant, unknown, ...responseLabels()];
+      const metric = (label: string, value: string | number) => value === "" ? "" : label + " · " + value;
+      for (const entry of entries) {
+        const datesText = dates(entry).map((value, i) => metric(dateColumns[i], value));
+        const event = [entry.event, ...datesText].filter(Boolean).join("\n");
+        function addRow(values: string[]) {
+          const tr = body.insertRow();
+          for (const value of values) tr.insertCell().textContent = value;
+        }
+        for (const role of entry.roles) {
+          const details = stages.map(stage => {
+            const coverage = role.coverage?.[stage];
+            return [role[stage], coverage?.assigned, coverage?.vacant, coverage?.unverified, coverage?.pending, coverage?.accepted]
+              .map((value, i) => metric(counts[i], value ?? "")).filter(Boolean).join("\n");
+          });
+          const reasons = [...staffingReviewReasons(role.reviewReasons),
+            metric(responseChangeLabels().responseChanges, role.responseChanges ?? "")];
+          addRow([event, [role.category, role.role].filter(Boolean).join("\n"), ...details, reasons.filter(Boolean).join("\n")]);
+        }
+        const other = staffingReviewReasons(entry.uncategorized);
+        if (other.length) addRow([event, "", metric(t("Positions"), unclassifiedCount(entry)), "", "", other.join("\n")]);
+      }
+      if (!printAgendaView(table, printLabel, "ChurchTools · " + body.rows.length)) window.alert(blocked);
+      return;
+    }
     const rows = entries.flatMap(entry => entry.roles.map(row => [
       entry.event, row.category ?? "", row.role, ...stages.flatMap(stage => {
         const counts = row.coverage?.[stage];
@@ -335,10 +380,7 @@ export function StaffingCsv({ entries, t, batch = false }: {
     for (const entry of entries) {
       const reasons = staffingReviewReasons(entry.uncategorized);
       if (!reasons.length) continue;
-      const count = staffingReasonKeys.reduce((sum, key) => {
-        const value = entry.uncategorized?.[key] ?? 0;
-        return sum + (Number.isInteger(value) && value > 0 ? value : 0);
-      }, 0);
+      const count = unclassifiedCount(entry);
       rows.push([entry.event, "", "", count, ...columns.slice(1).map(() => ""),
         reasons.join(" · "), "", ...stages.flatMap(() => ["", ""]), ...dates(entry)]);
     }
@@ -347,7 +389,10 @@ export function StaffingCsv({ entries, t, batch = false }: {
         responseChangeLabels().responseChanges, ...stages.flatMap(stage => responseLabels().map(label => labels[stage] + " · " + label)), ...dateColumns], ...rows
     ]);
   }
-  return <button type="button" className="button button-secondary" onClick={download}>{batch ? multiple : single} (CSV)</button>;
+  return <>
+    <button type="button" className="button button-secondary" onClick={() => exportComparison()}>{batch ? multiple : single} (CSV)</button>
+    <button type="button" className="button button-secondary" onClick={() => exportComparison(true)}>{printLabel}</button>
+  </>;
 }
 
 export function staffingRoleMatcher(query: string) {
