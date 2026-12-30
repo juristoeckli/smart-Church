@@ -52,12 +52,13 @@ window.fetch = async (url, options) => {
         // The event endpoint resolves source names and omits private sync fields.
         ...event.positions.map(({ sourcePastorName, sourceAssigneeName, ...slot }) => ({
           ...slot, assigneeName: sourcePastorName ?? sourceAssigneeName, churchToolsManaged: true,
+          ...(slot.name === "Predigt" ? { sourceResponseStatus: "accepted" } : {}),
         })),
         { name: "Audio", responseStatus: "declined", sourceAssigneeName: "Declined Example" },
         { name: "Band", sourceAssigneeName: "Name hidden in ChurchTools", contactId: "private" },
         { name: "Video", sourceAssigneeName: "Assigned in ChurchTools (name unavailable)" },
         { name: "Pastor#2", assigneeName: "Dana Pastor", responseStatus: "pending" },
-        { name: "Pfarrer/in(3)", sourcePastorName: "Dana Pastor", category: "Music" },
+        { name: "Pfarrer/in(3)", sourcePastorName: "Dana Pastor", category: "Music", contactId: "dana", churchToolsManaged: true },
         ...["Welcome", "Translation", "Children", "Coffee", "Setup"].map(name => ({name, category:"Community", sourceAssigneeName:"Team " + name})),
         { name:"Welcome", sourceAssigneeName:"Name hidden in ChurchTools" },
         { name:"Coffee", sourceAssigneeName:"Declined Example", responseStatus:"declined" },
@@ -287,8 +288,13 @@ async function check() {
   const speakers = [...header.querySelectorAll(".event-speakers button")];
   if (!header.innerText.includes("Summary Only") || speakers.length !== 3 ||
       speakers.some(el => el.textContent.includes("Summary Only"))) throw Error("Wrong speaker summary");
+  if (!speakers.some(el => el.innerText.includes("Alex Example") && el.innerText.includes("Accepted"))) throw Error("Missing source acceptance in speaker summary");
   const secondPastor = speakers.find(el => el.innerText.includes("Music · Pfarrer/in(3) #10"));
   if (!secondPastor || !secondPastor.innerText.includes("Dana Pastor")) throw Error("Missing second pastor assignment");
+  if (secondPastor.textContent.includes("Awaiting response") ||
+      document.getElementById("event-role-row-9").textContent.includes("Awaiting response") ||
+      !document.getElementById("event-role-row-8").textContent.includes("Awaiting response"))
+    throw Error("Missing ChurchTools response confused with a pending request");
   secondPastor.click();
   if (document.activeElement.id !== "event-role-row-9") throw Error("Wrong second pastor target");
   for (const [name, index] of [["Alex Example", 0], ["Dana Pastor", 8]]) {

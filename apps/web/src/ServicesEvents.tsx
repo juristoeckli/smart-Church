@@ -311,18 +311,17 @@ function focusStaffingItem(id: string) {
 }
 
 function dutyResponseLabel(position: ServicePosition) {
-  const response = position.responseStatus ?? position.sourceResponseStatus;
+  const response = position.contactId ? dutyResponse(position) : position.responseStatus ?? position.sourceResponseStatus;
   return response === "accepted" ? translate("events.accepted")
     : response === "declined" ? translate("events.declined")
-    : response === "pending" || position.contactId ? translate("events.awaitingResponse") : "";
+    : response === "pending" ? translate("events.awaitingResponse") : "";
 }
 
 function teamPositionLink(slot: ServicePosition, index: number, name: string, showPosition: boolean, open?: (index: number) => void) {
-  const response = slot.responseStatus ?? slot.sourceResponseStatus;
-  const pending = response === "pending" || (!response && slot.contactId);
+  const responseLabel = dutyResponseLabel(slot);
   return <button className="event-name-trigger" type="button" key={index} data-no-translate
     title={slot.name + " #" + (index + 1)} onClick={() => open ? open(index) : focusStaffingItem("event-role-row-" + index)}>
-    {name}{pending && <small> · {translate("events.awaitingResponse")}</small>}
+    {name}{responseLabel && <small> · {responseLabel}</small>}
     <small className={showPosition ? undefined : "sr-only"}> · {[slot.category?.trim(), slot.name].filter(Boolean).join(" · ")} #{index + 1}</small>
   </button>;
 }
