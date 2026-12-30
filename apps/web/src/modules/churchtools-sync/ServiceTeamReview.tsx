@@ -4,11 +4,12 @@ import { getActiveLanguage, translate } from "../../i18n";
 import { formatUserDate } from "../../date-format";
 import { printAgendaView } from "../../print-agenda-view";
 import { downloadServiceCsv } from "../../service-exports";
-import { partialTeamIssues, pendingTeamPositions, churchToolsTeamIssues, serviceTeamChecks, type MissingTeamReason, type ReviewTeam } from "../../staffing-directory";
+import { teamCoverage, partialTeamIssues, pendingTeamPositions, churchToolsTeamIssues, serviceTeamChecks, type MissingTeamReason, type ReviewTeam } from "../../staffing-directory";
 
-export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, events, directory, openEvent, openSlot, marked, mark }: {
+export function ServiceTeamReview({ contacts, onDraft, cover, partial, pending, focus, events, directory, openEvent, openSlot, marked, mark }: {
   contacts: Contact[];
   onDraft?: (slots: { event: ServiceEvent; index: number }[]) => void;
+  cover?: boolean;
   partial: boolean;
   pending: false | "mixed" | "unconfirmed";
   focus?: ReviewTeam;
@@ -79,14 +80,18 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
     const id = event.positions?.[index]?.contactId;
     return Boolean(id && activeContacts.has(id));
   }
-  const title = (pending === "mixed" ? mixed : partial ? partialTitle : pending ? waiting : missingTitle) + (focus ? " · " + labels[focus] : "") + (excludedOnly ? " · " + excludedLabel : "");
+  const coverTitle = {
+    en: "Vacant and declined duties", de: "Offene und abgelehnte Dienste",
+    fr: "Postes vacants et refusés", it: "Incarichi vacanti e rifiutati"
+  }[getActiveLanguage()];
+  const title = (cover ? coverTitle : pending === "mixed" ? mixed : partial ? partialTitle : pending ? waiting : missingTitle) + (focus ? " · " + labels[focus] : "") + (excludedOnly ? " · " + excludedLabel : "");
   const [matchAny, setMatchAny] = useState(false);
   const anyTeamLabel = {
     en: "Match at least one selected team", de: "Mindestens ein ausgewähltes Team berücksichtigen",
     fr: "Inclure les cultes correspondant à au moins une équipe cochée", it: "Includi i culti con almeno una squadra selezionata"
   }[getActiveLanguage()];
   const anySelected = matchAny && teams.length > 1;
-  const teamPrompt = anySelected ? title : partial ? partialPrompt : pending ? pendingPrompt : missingPrompt;
+  const teamPrompt = anySelected || cover ? title : partial ? partialPrompt : pending ? pendingPrompt : missingPrompt;
   const [reason, setReason] = useState<MissingTeamReason | "">("");
   const [all, markMatches, none] = {
     en: ["All reasons", "Mark matching services", "No services match this reason."],
@@ -99,7 +104,7 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
     missing: checks.flatMap(team => {
       const slots: { index?: number; reason?: MissingTeamReason }[] = pending
         ? pendingTeamPositions(event, team, directory, isPastorServiceRole, pending).map(index => ({ index }))
-        : (partial ? partialTeamIssues : churchToolsTeamIssues)(event, team, directory, isPastorServiceRole);
+        : (cover ? teamCoverage : partial ? partialTeamIssues : churchToolsTeamIssues)(event, team, directory, isPastorServiceRole);
       const issues = [...new Set(slots.flatMap(slot => slot.reason ? [slot.reason] : []))];
       const detail = labels[team] + " (" + (pending ? waitingDetail : reason ? reasons[reason] : issues.map(key => reasons[key]).join(", ")) + ")";
       return slots.length ? [{ team, issues, detail, slots }] : [];
@@ -239,7 +244,7 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
         const count = rows.filter(row => row.missing.some(item => item.team === team)).length;
         return count ? labels[team] + " (" + count + ")" : "";
       }).filter(Boolean).join(" · ")}</p>
-      <button type="button" className="button button-secondary" disabled={!rows.length} onClick={() => downloadServiceCsv(pending === "mixed" ? "service-team-outstanding.csv" : partial ? "service-team-partial.csv" : pending ? "service-team-pending.csv" : "service-team-review.csv", [columns, ...reportRows()])}>{title} (CSV)</button>
+      <button type="button" className="button button-secondary" disabled={!rows.length} onClick={() => downloadServiceCsv(cover ? "service-team-cover.csv" : pending === "mixed" ? "service-team-outstanding.csv" : partial ? "service-team-partial.csv" : pending ? "service-team-pending.csv" : "service-team-review.csv", [columns, ...reportRows()])}>{title} (CSV)</button>
       <button type="button" className="button button-secondary" disabled={!rows.length} onClick={printReview}>{printLabel}</button>
       {printBlocked && <p role="alert">{blockedLabel}</p>}
       <button type="button" className="button button-secondary" disabled={!unmarked.length}

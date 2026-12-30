@@ -362,10 +362,10 @@ export function isPendingReviewTeam(value: string): value is keyof typeof pendin
   return Object.hasOwn(pendingReviewTeams, value);
 }
 
-export type ChurchToolsRosterFilter = "missingPastor" | "missingPreacher" | "emptyChurchTools" | keyof typeof pendingReviewTeams | "pendingTeam" | "pendingMixed" | "partialTeam" | "missingAnyTeam" | typeof serviceTeamChecks[number];
+export type ChurchToolsRosterFilter = "missingPastor" | "missingPreacher" | "emptyChurchTools" | keyof typeof pendingReviewTeams | "pendingTeam" | "pendingMixed" | "partialTeam" | "coverTeam" | "missingAnyTeam" | typeof serviceTeamChecks[number];
 
 export function isChurchToolsRosterFilter(value: string): value is ChurchToolsRosterFilter {
-  return value === "pendingMixed" || value === "partialTeam" || value === "missingPastor" || value === "missingPreacher" || value === "pendingTeam" || isPendingReviewTeam(value) || value === "emptyChurchTools" || value === "missingAnyTeam" || value === "missingPreaching" || Object.hasOwn(missingTeams, value);
+  return value === "pendingMixed" || value === "partialTeam" || value === "coverTeam" || value === "missingPastor" || value === "missingPreacher" || value === "pendingTeam" || isPendingReviewTeam(value) || value === "emptyChurchTools" || value === "missingAnyTeam" || value === "missingPreaching" || Object.hasOwn(missingTeams, value);
 }
 
 export type MissingTeamReason = "absent" | "vacant" | "declined" | "hidden" | "unknown";
@@ -403,6 +403,11 @@ function matchesReviewTeam(name: string, team: ReviewTeam, isPastor: (name: stri
 
 export function partialTeamIssues(event: ServiceEvent, team: ReviewTeam,
   directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean) {
+  return teamCoverage(event, team, directory, isPastor, true);
+}
+
+export function teamCoverage(event: ServiceEvent, team: ReviewTeam,
+  directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean, partialOnly = false) {
   if (event.cancelledAt || event.kind !== "service" || !(event.importedFrom === "churchtools" || event.churchToolsAttachmentSource)) return [];
   const gaps: { index: number; reason: MissingTeamReason }[] = [];
   let staffed = false;
@@ -415,7 +420,7 @@ export function partialTeamIssues(event: ServiceEvent, team: ReviewTeam,
       gaps.push({ index, reason: matchesTeamStaffing(slot, "declined") ? "declined" : "vacant" });
     } else if (label) staffed = true;
   }
-  return staffed ? gaps : [];
+  return !partialOnly || staffed ? gaps : [];
 }
 
 export function churchToolsTeamIssues(event: ServiceEvent, team: ReviewTeam,
@@ -427,7 +432,7 @@ export function churchToolsTeamIssues(event: ServiceEvent, team: ReviewTeam,
     const label = staffingLabel(slot);
     issues.push({ index, reason: label === "Name hidden in ChurchTools" ? "hidden"
       : (slot.responseStatus ?? slot.sourceResponseStatus) === "declined" ? "declined"
-      : isStaffingPlaceholder(label) || slot.contactId ? "unknown" : "vacant" });
+      : isStaffingPlaceholder(label) || slot.contactId || (slot.responseStatus ?? slot.sourceResponseStatus) ? "unknown" : "vacant" });
   }
   return issues.length ? issues : [{ reason: "absent" }];
 }
@@ -437,6 +442,7 @@ export function matchesChurchToolsRoster(event: ServiceEvent, filter: ChurchTool
   if (isPendingReviewTeam(filter))
     return pendingTeamPositions(event, pendingReviewTeams[filter], directory, isPastor).length > 0;
   if (filter === "pendingMixed") return serviceTeamChecks.some(team => pendingTeamPositions(event, team, directory, isPastor, "mixed").length > 0);
+  if (filter === "coverTeam") return serviceTeamChecks.some(team => teamCoverage(event, team, directory, isPastor).length > 0);
   if (filter === "partialTeam") return serviceTeamChecks.some(team => partialTeamIssues(event, team, directory, isPastor).length > 0);
   if (filter === "pendingTeam") return serviceTeamChecks.some(team => teamAwaitingConfirmation(event, team, directory, isPastor));
   if (filter === "missingAnyTeam") return serviceTeamChecks.some(team => matchesChurchToolsRoster(event, team, directory, isPastor));

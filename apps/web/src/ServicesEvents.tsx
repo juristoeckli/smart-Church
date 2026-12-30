@@ -2032,6 +2032,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     pendingVideo: { en: "ChurchTools video team awaiting confirmation", de: "ChurchTools – Videodienst ohne Zusage mit offener Anfrage", fr: "Équipe vidéo ChurchTools en attente de confirmation", it: "Squadra video ChurchTools in attesa di conferma" },
     pendingMusic: { en: "ChurchTools music team awaiting confirmation", de: "ChurchTools – Musikdienst ohne Zusage mit offener Anfrage", fr: "Équipe musique ChurchTools en attente de confirmation", it: "Squadra musica ChurchTools in attesa di conferma" },
     pendingModeration: { en: "ChurchTools moderation team awaiting confirmation", de: "ChurchTools – Moderation ohne Zusage mit offener Anfrage", fr: "Équipe animation ChurchTools en attente de confirmation", it: "Squadra moderazione ChurchTools in attesa di conferma" },
+    coverTeam: { en: "ChurchTools teams with vacant or declined duties", de: "ChurchTools-Teams mit offenen oder abgelehnten Diensten", fr: "Équipes ChurchTools avec postes vacants ou refusés", it: "Squadre ChurchTools con incarichi vacanti o rifiutati" },
     partialTeam: { en: "Partially staffed ChurchTools teams", de: "Teilweise besetzte ChurchTools-Teams", fr: "Équipes ChurchTools partiellement pourvues", it: "Squadre ChurchTools parzialmente coperte" },
     pendingMixed: { en: "ChurchTools teams with confirmed and pending replies", de: "ChurchTools-Teams mit Zusagen und offenen Anfragen", fr: "Équipes ChurchTools avec confirmations et réponses en attente", it: "Squadre ChurchTools con conferme e risposte in sospeso" },
     pendingTeam: { en: "ChurchTools teams awaiting confirmation", de: "ChurchTools-Teams ohne Zusage mit offenen Anfragen", fr: "Équipes ChurchTools en attente de confirmation", it: "Squadre ChurchTools in attesa di conferma" },
@@ -3495,8 +3496,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
               </div>
             </details>
             {reviewRoster && staffingFilter !== "emptyChurchTools" && visibleRosterIds.length > 0 &&
-              <ServiceTeamReview contacts={contacts} onDraft={canEmailStaff ? preparePendingDraft : undefined} key={staffingFilter} partial={staffingFilter === "partialTeam"} pending={staffingFilter === "pendingMixed" ? "mixed" : staffingFilter.startsWith("pending") ? "unconfirmed" : false}
-                focus={staffingFilter === "pendingMixed" || staffingFilter === "partialTeam" || staffingFilter === "pendingTeam" || staffingFilter === "missingAnyTeam" ? undefined :
+              <ServiceTeamReview contacts={contacts} onDraft={canEmailStaff ? preparePendingDraft : undefined} key={staffingFilter} cover={staffingFilter === "coverTeam"} partial={staffingFilter === "partialTeam"} pending={staffingFilter === "pendingMixed" ? "mixed" : staffingFilter.startsWith("pending") ? "unconfirmed" : false}
+                focus={staffingFilter === "pendingMixed" || staffingFilter === "partialTeam" || staffingFilter === "coverTeam" || staffingFilter === "pendingTeam" || staffingFilter === "missingAnyTeam" ? undefined :
                   isPendingReviewTeam(staffingFilter) ? pendingReviewTeams[staffingFilter] : staffingFilter} events={scheduleView === "month" ? calendarEvents : dutyRosterEvents}
                 directory={staffNames} openEvent={openScheduleEvent} openSlot={openRosterSlot} marked={staffingComparison.marked}
                 mark={ids => changeVisibleMarks(true, ids)} />}

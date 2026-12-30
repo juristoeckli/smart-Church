@@ -36,6 +36,8 @@ Team filters recognize common role labels in English, German, French and Italian
 
 Choose **ChurchTools teams awaiting confirmation** to find a visible pending request with no visible acceptance in the same team. A named assignment without a response status does not count as a confirmation. Hidden names are excluded. Check teams to narrow the list, mark matching services or export a CSV without volunteer names.
 
+Choose **ChurchTools teams with vacant or declined duties** to find positions needing cover in both unstaffed and partly staffed teams. Filter by **Declined** or **Vacant** to narrow the position links and report. This review skips cancelled services, missing role definitions and concealed names.
+
 Choose the audio, video, music or moderation team awaiting confirmation to find services with a visible pending request and no visible confirmation for that team. Use **ChurchTools teams with confirmed and pending replies** for services where another member of the same team has already accepted.
 
 In a review with multiple teams, selecting Audio and Video requires both teams to match by default. Enable **Match at least one selected team** to include services where either team matches. The reason counts, marking action, CSV, printed report and email draft use the filtered results. **Clear team filters** restores the default. Changing team filters clears the dates selected for a draft. Review the matches and select dates again before opening the composer.

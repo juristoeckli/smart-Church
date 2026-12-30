@@ -400,6 +400,20 @@ async function check() {
   let csv = "";
   URL.createObjectURL = blob => { csv = blob.content; return "blob:mock"; };
   HTMLAnchorElement.prototype.click = () => {};
+  filter.value = "coverTeam";
+  filter.dispatchEvent(new Event("change", { bubbles:true }));
+  await tick();
+  const cover = document.querySelector(".service-team-review");
+  cover.open = true;
+  cover.querySelector("button").click();
+  if (!csv.includes("Technik · Audio · #9") || !csv.includes("Predigt · #6") || !csv.includes("Predigt · #7") ||
+      /Example|Empty roster|Name hidden|unavailable|Covered roster/.test(csv)) throw Error("Cover scope " + csv);
+  const coverReason = cover.querySelector("select");
+  coverReason.value = "declined";
+  coverReason.dispatchEvent(new Event("change", { bubbles:true }));
+  await tick();
+  cover.querySelector("button").click();
+  if (!csv.includes("Predigt · #6") || /Audio|#7/.test(csv)) throw Error("Declined cover scope " + csv);
   filter.value = "partialTeam";
   filter.dispatchEvent(new Event("change", { bubbles:true }));
   await tick();
