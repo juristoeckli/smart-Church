@@ -317,6 +317,9 @@ try {
     assert.equal((await read({role:"Monitor",response:"pending"})).total,0);
     assert.deepEqual((await conflicts({calendar:"true",response:"accepted"})).map(row=>row.role),["Monitor"]);
     assert.equal((await conflicts({calendar:"true",response:"pending"})).length,3);
+    assert.deepEqual((await conflicts({role:" monitor ", response:"accepted",category:"audio"})).map(row=>row.role),["Monitor"]);
+    assert.equal((await conflicts({role:"Monitor",response:"pending"})).length,0);
+    assert.equal((await conflicts({role:"Mon",response:"accepted"})).length,0);
     await read({response:"declined"},400);
   } finally {
     await db.query("DELETE FROM event_position_responses WHERE event_id=$1 AND position_index=4",[service]);

@@ -1,5 +1,6 @@
 import "./text-download.mjs";
 import React from "react";
+import {EventAbsencesModule} from "../../src/modules/event-absences/EventAbsencesModule";
 import { matchesEventRoleTarget } from "../../src/staffing-directory";
 import {createRoot} from "react-dom/client";
 import {TeamAbsenceCalendar} from "../../src/modules/event-absences/TeamAbsenceCalendar";
@@ -409,6 +410,33 @@ async function test(){
       !document.querySelector(".team-calendar caption").textContent.includes("outside this period · 1")) throw Error("Boundary inflated totals");
   action("Absences by team · CSV").click();
   if (!(await blob.text()).includes('"Tech","1","1"')) throw Error("Boundary inflated CSV");
+  let standalone;
+  window.fetch=async path=>{
+    if(path.endsWith("/bootstrap"))return Response.json({canManage:true,absences:[]});
+    if(path.includes("/role-conflicts?")) {
+      standalone=new URL(path,location.href).searchParams;
+      return Response.json([]);
+    }
+    return Response.json({error:"Unavailable"},{status:503});
+  };
+  root.render(<EventAbsencesModule departmentId="site" department={{timeZone:"UTC"}} csrfToken=""/>);
+  await waitFor(()=>standalone && document.querySelector(".event-conflict-heading form button:enabled"));
+  const conflictForm=document.querySelector(".event-conflict-heading form");
+  const exactRole=conflictForm.querySelector('input[maxlength="160"]');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(exactRole,"  Monitor  ");
+  exactRole.dispatchEvent(new Event("input",{bubbles:true}));
+  await waitFor(()=>exactRole.value.trim()==="Monitor");
+  conflictForm.requestSubmit();
+  await waitFor(()=>standalone.get("role")==="Monitor");
+  const standaloneResponse=conflictForm.querySelector("select");
+  standaloneResponse.value="accepted";
+  standaloneResponse.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>standalone.get("response")==="accepted");
+  if(standalone.has("calendar") || standalone.get("role")!=="Monitor" || standalone.get("page")!=="1")
+    throw Error("Standalone response filter changed scope");
+  [...document.querySelectorAll("button")].find(b=>b.textContent==="Show all roles").click();
+  await waitFor(()=>!standalone.has("role") && !exactRole.value);
+  if(standalone.get("response")!=="accepted")throw Error("Clearing role lost response");
   root.unmount();
   document.body.textContent="PASS team absence summary";
 }

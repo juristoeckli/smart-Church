@@ -269,6 +269,10 @@ If the results span several pages, choose **Compare absences across all pages** 
 
 For a service crossing midnight, the conflict appears under the service start date. A time such as **23:45–00:31 (+1)** indicates that the service ends the following day. The start-time filter uses 23:45 in this example. When duty conflicts are enabled, a service on the last day can still show a conflict with an absence that starts the following morning. The calendar lists those extra volunteers separately in the caption and excludes them from absence totals for the displayed period.
 
+### Filter unavailable volunteers by role and reply
+
+In **Assigned volunteers unavailable**, enter the complete position name under **Exact role** and choose **Apply filters**. The name ignores case and surrounding spaces. For example, Monitor matches monitor but not Monitor 2. Combine it with a role category or search term. **Duty response** switches immediately between all responses, accepted duties and pending requests. **Show all roles** clears the role while keeping the response selection.
+
 ### Export duty conflicts from the absence calendar
 
 Enable duty conflicts in the team absence calendar. The summary starts with the current page. Choose **Duty conflicts across all pages** to load the full filtered result. Check the scope in the summary heading before exporting.
