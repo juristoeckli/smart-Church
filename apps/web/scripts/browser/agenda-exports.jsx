@@ -1055,6 +1055,36 @@ async function checkSections(root) {
   await waitFor(()=>picker.value==="" && document.activeElement.dataset.cueIndex==="4");
   button("Back to run sheet").click();
   await waitFor(()=>picker.selectedIndex===1 && !document.querySelector(".event-agenda-table").innerText.includes("Finale"));
+  const phased = [
+    {...heading,title:"Sound check",timing:"before-service"},
+    {...rows[0],section:undefined,timing:"before-service"},
+    {...rows[1],timing:"service"},
+    {...heading,title:"Closing",timing:"service"},
+    {...rows[2],timing:"service"}
+  ];
+  root.render(<EventAgendaGroupNotes navigatorRef={sectionNavigator} key="phased" eventId="service" departmentId="demo" title="Sunday"
+    csrfToken="" t={text=>text} rows={phased} noteView={{focus:"",setFocus:()=>{}}} />);
+  const phase = await waitFor(()=>document.querySelector(".agenda-phase-filter"));
+  await waitFor(()=>document.querySelector(".event-agenda-table")?.innerText.includes("Local mic"));
+  phase.value="service";
+  phase.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>!document.querySelector(".event-agenda-table").innerText.includes("Intro"));
+  const sub = document.querySelector(".agenda-section-filter");
+  if (sub.textContent.includes("Sound check") || sub.options.length!==3) throw Error("Wrong phase sections");
+  button("Export my view (CSV)").click();
+  const csv = await blob.text();
+  if (/Sound check|Intro/.test(csv) || !csv.includes("Local mic") || !csv.includes("Finale")) throw Error("Wrong service phase " + csv);
+  sub.selectedIndex=2;
+  sub.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>!document.querySelector(".event-agenda-table").innerText.includes("Solo"));
+  sectionNavigator.current.show(1,undefined,"link");
+  await waitFor(()=>phase.value==="" && document.activeElement.dataset.cueIndex==="1");
+  button("Back to run sheet").click();
+  await waitFor(()=>phase.value==="service" && sub.selectedIndex===2);
+  phase.value="before-service";
+  phase.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>document.querySelector(".event-agenda-table").innerText.includes("Intro"));
+  if (/Finale|Local mic/.test(document.querySelector(".event-agenda-table").innerText)) throw Error("Service notes in preparation");
 }
 check().then(checkSections).then(() => { document.body.textContent = "PASS agenda exports"; })
   .catch(error => { document.body.textContent = "FAIL " + error; });
