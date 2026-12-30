@@ -78,7 +78,7 @@ window.fetch = async (url, options) => {
       { name: "Predigt", sourceAssigneeName: "Name hidden in ChurchTools", contactId: "private" },
       { name: "Predigt", sourceAssigneeName: "Declined Example", sourceResponseStatus: "declined" },
       { name: "Predigt" }, { name: "Predigt", sourceAssigneeName: "Assigned in ChurchTools (name unavailable)" }, { category:"Technik", name:"Audio" }] },
-    { ...event, title: "Covered roster", positions: event.positions.map((p,i) => i < 2 ? {...p, sourceResponseStatus:"pending"} : i === 2 ? {...p, sourceResponseStatus:"accepted"} : p), id: "covered", eventDate: "2099-11-30" }]);
+    { ...event, title: "Covered roster", positions: event.positions.map((p,i) => i < 2 ? {...p, sourceResponseStatus:"pending"} : i === 2 ? {...p, sourceResponseStatus:"accepted"} : p).concat({ name:"Video", category:"Technik", sourceAssigneeName:"Second Example", sourceResponseStatus:"pending" }), id: "covered", eventDate: "2099-11-30" }]);
   if (url === "/api/events/service") return Response.json(saved);
   if (url.endsWith("/empty/staffing/comparison")) return Response.json({ roles: [], sourcePositions: 0, reviewRequired: 0, revision: "b".repeat(64) });
   if (url.endsWith("/service/staffing/comparison")) return Response.json({
@@ -448,6 +448,16 @@ async function check() {
   if (pendingSummary.querySelectorAll("li").length !== 1 || !csv.includes("Covered roster") ||
       !csv.includes("Pastor or preacher, Audio") || csv.includes("Example") || csv.includes("Music") ||
       !csv.includes("Predigt · #1") || !csv.includes("Audio · #2") || !csv.includes("Awaiting confirmation")) throw Error("Wrong pending team review " + csv);
+  filter.value = "pendingMixed";
+  filter.dispatchEvent(new Event("change", { bubbles:true }));
+  await tick();
+  const mixedReview = document.querySelector(".service-team-review");
+  mixedReview.open = true;
+  mixedReview.querySelector("button").click();
+  if (mixedReview.querySelectorAll(".team-review-position").length !== 1 ||
+      !mixedReview.querySelector(".team-review-position").textContent.includes("Video · #6") ||
+      !csv.includes("Covered roster") || !csv.includes("Video · #6") || /Example|#3|Audio|Predigt/.test(csv))
+    throw Error("Wrong outstanding team requests " + csv);
   filter.value = "pendingPreacher";
   filter.dispatchEvent(new Event("change", { bubbles:true }));
   await tick();

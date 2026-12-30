@@ -7,7 +7,7 @@ import { partialTeamIssues, pendingTeamPositions, churchToolsTeamIssues, service
 
 export function ServiceTeamReview({ partial, pending, focus, events, directory, openEvent, openSlot, marked, mark }: {
   partial: boolean;
-  pending: boolean;
+  pending: false | "mixed" | "unconfirmed";
   focus?: ReviewTeam;
   marked: ReadonlySet<string>;
   mark: (ids: string[]) => void;
@@ -53,7 +53,11 @@ export function ServiceTeamReview({ partial, pending, focus, events, directory, 
     fr: ["Équipes partiellement pourvues", "Exiger une affectation et un poste vacant ou refusé dans chaque équipe cochée"],
     it: ["Squadre parzialmente coperte", "Richiedi un incarico assegnato e uno libero o rifiutato in ogni squadra selezionata"]
   }[getActiveLanguage()];
-  const title = (partial ? partialTitle : pending ? waiting : missingTitle) + (focus ? " · " + labels[focus] : "");
+  const mixed = {
+    en: "Teams with confirmed and pending replies", de: "Teams mit Zusagen und offenen Anfragen",
+    fr: "Équipes avec confirmations et réponses en attente", it: "Squadre con conferme e risposte in sospeso"
+  }[getActiveLanguage()];
+  const title = (pending === "mixed" ? mixed : partial ? partialTitle : pending ? waiting : missingTitle) + (focus ? " · " + labels[focus] : "");
   const teamPrompt = partial ? partialPrompt : pending ? pendingPrompt : missingPrompt;
   const [reason, setReason] = useState<MissingTeamReason | "">("");
   const [all, markMatches, none] = {
@@ -66,7 +70,7 @@ export function ServiceTeamReview({ partial, pending, focus, events, directory, 
     event, start: event.isAllDay ? "" : event.startTime,
     missing: checks.flatMap(team => {
       const slots: { index?: number; reason?: MissingTeamReason }[] = pending
-        ? pendingTeamPositions(event, team, directory, isPastorServiceRole).map(index => ({ index }))
+        ? pendingTeamPositions(event, team, directory, isPastorServiceRole, pending).map(index => ({ index }))
         : (partial ? partialTeamIssues : churchToolsTeamIssues)(event, team, directory, isPastorServiceRole);
       const issues = [...new Set(slots.flatMap(slot => slot.reason ? [slot.reason] : []))];
       const detail = labels[team] + " (" + (pending ? waitingDetail : reason ? reasons[reason] : issues.map(key => reasons[key]).join(", ")) + ")";
@@ -113,7 +117,7 @@ export function ServiceTeamReview({ partial, pending, focus, events, directory, 
         const count = rows.filter(row => row.missing.some(item => item.team === team)).length;
         return count ? labels[team] + " (" + count + ")" : "";
       }).filter(Boolean).join(" · ")}</p>
-      <button type="button" className="button button-secondary" disabled={!rows.length} onClick={() => downloadServiceCsv(partial ? "service-team-partial.csv" : pending ? "service-team-pending.csv" : "service-team-review.csv", [
+      <button type="button" className="button button-secondary" disabled={!rows.length} onClick={() => downloadServiceCsv(pending === "mixed" ? "service-team-outstanding.csv" : partial ? "service-team-partial.csv" : pending ? "service-team-pending.csv" : "service-team-review.csv", [
         [date, time, service, title, why, positionColumn], ...rows.map(({ event, start, missing }) =>
           [event.eventDate, start, event.title, missing.map(item => labels[item.team]).join(", "), missing.map(item => item.detail).join(" · "),
             positionLinks(event, missing).map(link => link.label).join(" / ")])

@@ -276,6 +276,20 @@ for (const [filter, name, other] of [["pendingPastor","Pfarrer","Predigt"], ["pe
   assert.ok(!review([{ ...request, sourceAssigneeName:"Name hidden in ChurchTools" }]));
   assert.ok(!review([{ ...request, responseStatus:"declined" }]));
 }
+assert.ok(isChurchToolsRosterFilter("pendingMixed"));
+{
+  const mixed = (positions, extra = {}) => matchesChurchToolsRoster({ kind:"service", importedFrom:"churchtools", positions, ...extra },
+    "pendingMixed", new Map(), isPastorServiceRole);
+  const first = { name:"Video", sourceAssigneeName:"Sam", sourceResponseStatus:"accepted" };
+  const second = { name:"Video #2", sourceAssigneeName:"Lee", sourceResponseStatus:"pending" };
+  assert.ok(mixed([first, second]) && mixed([second, first]));
+  assert.ok(!mixed([first, {...second, name:"Audio"}]));
+  assert.ok(!mixed([first, {...second, responseStatus:"declined"}]));
+  assert.ok(!mixed([first, second], { cancelledAt:"2026-12-30" }));
+  assert.ok(!mixed([first, second], { importedFrom:undefined }));
+  assert.ok(!mixed([{...first, sourceAssigneeName:"Name hidden in ChurchTools"}, second]));
+  assert.ok(!mixed([first, {...second, sourceAssigneeName:"Assigned in ChurchTools (name unavailable)"}]));
+}
 assert.ok(isChurchToolsRosterFilter("partialTeam"));
 {
   const partial = (slots, extra = {}) => matchesChurchToolsRoster({ kind:"service", importedFrom:"churchtools", positions:slots, ...extra },

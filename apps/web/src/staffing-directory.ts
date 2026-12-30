@@ -348,10 +348,10 @@ const missingTeams = {
   missingModeration: serviceRoleFamilies.Moderation,
 };
 export const serviceTeamChecks = ["missingPreaching", "missingAudio", "missingVideo", "missingMusic", "missingModeration"] as const;
-export type ChurchToolsRosterFilter = "missingPastor" | "missingPreacher" | "emptyChurchTools" | "pendingPastor" | "pendingPreacher" | "pendingTeam" | "partialTeam" | "missingAnyTeam" | typeof serviceTeamChecks[number];
+export type ChurchToolsRosterFilter = "missingPastor" | "missingPreacher" | "emptyChurchTools" | "pendingPastor" | "pendingPreacher" | "pendingTeam" | "pendingMixed" | "partialTeam" | "missingAnyTeam" | typeof serviceTeamChecks[number];
 
 export function isChurchToolsRosterFilter(value: string): value is ChurchToolsRosterFilter {
-  return value === "partialTeam" || value === "missingPastor" || value === "missingPreacher" || value === "pendingTeam" || value === "pendingPastor" || value === "pendingPreacher" || value === "emptyChurchTools" || value === "missingAnyTeam" || value === "missingPreaching" || Object.hasOwn(missingTeams, value);
+  return value === "pendingMixed" || value === "partialTeam" || value === "missingPastor" || value === "missingPreacher" || value === "pendingTeam" || value === "pendingPastor" || value === "pendingPreacher" || value === "emptyChurchTools" || value === "missingAnyTeam" || value === "missingPreaching" || Object.hasOwn(missingTeams, value);
 }
 
 export type MissingTeamReason = "absent" | "vacant" | "declined" | "hidden" | "unknown";
@@ -362,7 +362,9 @@ export function teamAwaitingConfirmation(event: ServiceEvent, team: typeof servi
 }
 
 export function pendingTeamPositions(event: ServiceEvent, team: ReviewTeam,
-  directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean) {
+  directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean,
+  mode: "mixed" | "unconfirmed" = "unconfirmed") {
+  let confirmed = false;
   if (event.cancelledAt || event.kind !== "service" || !(event.importedFrom === "churchtools" || event.churchToolsAttachmentSource)) return [];
   const pending: number[] = [];
   for (const [index, slot] of (event.positions ?? []).entries()) {
@@ -370,10 +372,10 @@ export function pendingTeamPositions(event: ServiceEvent, team: ReviewTeam,
     const status = slot.responseStatus ?? slot.sourceResponseStatus;
     const label = staffingLabel(slot) || (slot.contactId && directory.get(slot.contactId)?.trim());
     if (!label || isStaffingPlaceholder(label)) continue;
-    if (status === "accepted") return [];
+    if (status === "accepted") confirmed = true;
     if (status === "pending") pending.push(index);
   }
-  return pending;
+  return confirmed === (mode === "mixed") ? pending : [];
 }
 
 export type ReviewTeam = typeof serviceTeamChecks[number] | "missingPastor" | "missingPreacher";
@@ -420,6 +422,7 @@ export function matchesChurchToolsRoster(event: ServiceEvent, filter: ChurchTool
   directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean): boolean {
   if (filter === "pendingPastor" || filter === "pendingPreacher")
     return pendingTeamPositions(event, filter === "pendingPastor" ? "missingPastor" : "missingPreacher", directory, isPastor).length > 0;
+  if (filter === "pendingMixed") return serviceTeamChecks.some(team => pendingTeamPositions(event, team, directory, isPastor, "mixed").length > 0);
   if (filter === "partialTeam") return serviceTeamChecks.some(team => partialTeamIssues(event, team, directory, isPastor).length > 0);
   if (filter === "pendingTeam") return serviceTeamChecks.some(team => teamAwaitingConfirmation(event, team, directory, isPastor));
   if (filter === "missingAnyTeam") return serviceTeamChecks.some(team => matchesChurchToolsRoster(event, team, directory, isPastor));
