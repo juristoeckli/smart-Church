@@ -27,6 +27,49 @@ const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(valu
 const nameKey = (value: string) => value.toLowerCase();
 const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
+// Preserve the original page size and require evidence of completeness before review.
+export async function loadTemplateCatalog(endpoint: "eventtemplates" | "agendatemplates" | "services",
+  read: (path: string) => Promise<Raw>) {
+  const maximum = endpoint === "services" ? 1000 : 100;
+  const error = () => new Error("ChurchTools returned an incomplete or inconsistent " + endpoint + " catalog.");
+  const data: unknown[] = [];
+  let expected: number | undefined;
+  let pages: number | undefined;
+  for (let page = 1; page <= maximum; page++) {
+    const payload = await read(page === 1 ? endpoint : endpoint + "?page=" + page);
+    const meta = object(payload.meta);
+    const info = object(meta?.pagination) ?? meta;
+    const entries = payload.data;
+    if (!Array.isArray(entries) || !meta || !info || data.length + entries.length > maximum) throw error();
+    const total = info.total ?? info.totalCount ?? info.total_count;
+    const size = Number(info.perPage ?? info.per_page ?? info.limit);
+    const last = info.lastPage ?? info.last_page ?? info.totalPages ?? info.total_pages;
+    if (Number(info.currentPage ?? info.current_page ?? page) !== page) throw error();
+    if (total != null) {
+      const count = Number(total);
+      if (!Number.isSafeInteger(count) || count < 0 || count > maximum || (expected !== undefined && expected !== count)) throw error();
+      expected = count;
+    }
+    if (last != null) {
+      const count = Number(last) === 0 && !entries.length ? 1 : Number(last);
+      if (!Number.isSafeInteger(count) || count < page || count > maximum || (pages !== undefined && pages !== count)) throw error();
+      pages = count;
+    }
+    if (expected === undefined && pages === undefined) {
+      // Legacy unpaged endpoints use meta.count as the sole completeness check.
+      if (meta.count !== entries.length || (Number.isSafeInteger(size) && size > 0 && entries.length >= size)) throw error();
+    } else if (meta.count != null && meta.count !== entries.length && meta.count !== expected) throw error();
+    data.push(...entries);
+    const done = pages !== undefined ? page === pages : expected === undefined || data.length >= expected;
+    if (done) {
+      if (expected !== undefined && expected !== data.length) throw error();
+      return { data, meta: { count: data.length } };
+    }
+    if (!entries.length || (expected !== undefined && data.length >= expected)) throw error();
+  }
+  throw error();
+}
+
 function readItems(payload: unknown, limit: number, label: string) {
   const data = object(payload);
   const rows = data?.data;

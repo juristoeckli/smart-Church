@@ -35,7 +35,7 @@ import { readChurchToolsAllDaySeriesDates, reviewChurchToolsCalendarSeries } fro
 import { applyCalendarServiceEventLinks, calendarServiceEventLinkFingerprint, reviewCalendarServiceEventLinks } from "./calendar-series-event-links.js";
 import { applyChurchToolsFinanceMasterData, ChurchToolsFinanceReviewError, financeBatchId, financeMappingHash, planChurchToolsFinanceMasterData, readChurchToolsFinanceReceipt, type FinanceSelection } from "./finance-masterdata.js";
 
-import { applyChurchToolsServiceTemplates, publicChurchToolsServiceTemplateReview, readChurchToolsServiceTemplates,
+import { applyChurchToolsServiceTemplates, loadTemplateCatalog, publicChurchToolsServiceTemplateReview, readChurchToolsServiceTemplates,
   reviewChurchToolsServiceTemplates, ServiceTemplateReviewError, type ChurchToolsTemplateKind, type TemplateCalendarMapping } from "./service-templates.js";
 import type { TemplateStaffingRoleMapping } from "./service-template-staffing.js";
 
@@ -3163,18 +3163,19 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       try {
         const token = decrypt(config.encrypted_login_token);
         const signal = AbortSignal.timeout(20_000);
+        const readCatalog = (path: string) => get(config.instance_url, token, path, signal);
         if (kind === "event") {
           const [source, roles] = await Promise.all([
-            get(config.instance_url, token, "eventtemplates", signal),
-            get(config.instance_url, token, "services", signal),
+            loadTemplateCatalog("eventtemplates", readCatalog),
+            loadTemplateCatalog("services", readCatalog),
           ]);
           templates = readChurchToolsServiceTemplates(kind, source, roles);
         } else {
-          const source = await get(config.instance_url, token, "agendatemplates", signal);
+          const source = await loadTemplateCatalog("agendatemplates", readCatalog);
           templates = readChurchToolsServiceTemplates(kind, source);
           if (templates.some(template => template.omitted.includes("agenda.responsible"))) {
             try {
-              const roles = await get(config.instance_url, token, "services", signal);
+              const roles = await loadTemplateCatalog("services", readCatalog);
               templates = readChurchToolsServiceTemplates(kind, source, roles);
             } catch (error) {
               // Keep the original review with explicit omissions when the catalog is inaccessible.

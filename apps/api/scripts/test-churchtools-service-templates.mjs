@@ -8,7 +8,7 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
     throw error;
   }
 } });
-const { readChurchToolsServiceTemplates, reviewChurchToolsServiceTemplates, applyChurchToolsServiceTemplates } = await import("../src/modules/churchtools-sync/service-templates.ts");
+const { loadTemplateCatalog, readChurchToolsServiceTemplates, reviewChurchToolsServiceTemplates, applyChurchToolsServiceTemplates } = await import("../src/modules/churchtools-sync/service-templates.ts");
 hooks.deregister();
 
 const list = (data) => ({ data, meta: { count: data.length } });
@@ -17,6 +17,25 @@ const sourceEvent = { id: 7, templateName: "Sunday worship", eventName: "Actual 
   durationInSeconds: 7200, description: "<b>Default event description</b>", adminIds: ["12345"], facts: { 3: "Confidential source value" },
   services: [{ serviceId: 1, count: 2 }, { serviceId: 2, count: 1 }, { serviceId: 3, count: 1 }] };
 const [event] = readChurchToolsServiceTemplates("event", list([sourceEvent]), roles);
+const catalogReads = [];
+const paged = async path => {
+  catalogReads.push(path);
+  const page = path.endsWith("?page=2") ? 2 : 1;
+  const role = path.startsWith("services");
+  const data = role ? [{id:page,name:page === 1 ? "Sound" : "Pastor"}] :
+    [{ ...sourceEvent, id:page, templateName:"Sunday " + page, services:[{serviceId:page,count:1}] }];
+  return { data,meta:{ count:1,pagination:role ? { current_page:page,per_page:1,total_count:2 } : {currentPage:page,lastPage:2} } };
+};
+const pagedTemplates = readChurchToolsServiceTemplates("event",
+  await loadTemplateCatalog("eventtemplates",paged),await loadTemplateCatalog("services",paged));
+assert.deepEqual(pagedTemplates[1].positions,[{name:"Pastor"}]);
+assert.deepEqual(catalogReads,["eventtemplates","eventtemplates?page=2","services","services?page=2"]);
+assert.deepEqual(await loadTemplateCatalog("services",async () => roles),roles);
+for (const invalid of [{currentPage:1,lastPage:2},{currentPage:2,lastPage:3},{currentPage:2,total:3}]) {
+  await assert.rejects(loadTemplateCatalog("agendatemplates", async path => path.includes("?")
+    ? {data:[{id:2}],meta:{pagination:invalid}} : paged(path)), /incomplete/);
+}
+await assert.rejects(loadTemplateCatalog("eventtemplates",async () => ({data:[],meta:{total:101}})),/incomplete/);
 assert.equal(event.name,"Sunday worship");
 assert.equal(event.description,"Default event description");
 assert.deepEqual(event.positions.map(({ name }) => name), ["Vocalist", "Vocalist", "Sound"]);
