@@ -4327,7 +4327,10 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       let candidates: Array<{ ref?: string; concealed: boolean; position?: ReturnType<typeof mapChurchToolsEventPositions>[number] }>;
       try {
         const token = decrypt(config.encrypted_login_token);
-        const detail = await readChurchToolsEventDetails(config, token, event.source_id, 1);
+        // Mixed rosters also contain local duties that ChurchTools cannot return.
+        const managedSlots = (event.positions ?? []).filter(slot =>
+          event.source_system === "churchtools" || slot.churchToolsManaged === true).length;
+        const detail = await readChurchToolsEventDetails(config, token, event.source_id, Math.max(1, managedSlots));
         if (!detail) return reply.code(502).send({ error: "ChurchTools omitted the event roster. Check the integration's event permissions." });
         const { data, assignments } = detail;
         if (data.isCanceled === true) return reply.code(409).send({ error: "This event was cancelled in ChurchTools." });

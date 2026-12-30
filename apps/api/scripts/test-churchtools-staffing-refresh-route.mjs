@@ -42,8 +42,17 @@ try {
   await db.query("INSERT INTO service_events VALUES($1,$2,NULL,NULL,$3)", [event, dept, JSON.stringify([local])]);
   await db.query("INSERT INTO churchtools_service_event_provenance VALUES($1,$2,'123',$3)", [dept, event, instance]);
   await db.query("INSERT INTO contacts VALUES($1,$2,'churchtools','42')", [person, dept]);
+  let detailReads = 0;
+  let omitGuestOnce = false;
   globalThis.fetch = async url => {
     calls++;
+    if (new URL(url).pathname === "/api/events/123") {
+      detailReads++;
+      if (omitGuestOnce) {
+        omitGuestOnce = false;
+        return Response.json({ data: { id: 123, eventServices: eventServices.filter(slot => slot.id !== 100) } });
+      }
+    }
     const responses = {
       "/api/events/123": { id: 123, eventServices },
       "/api/services": services,
@@ -227,9 +236,13 @@ try {
   await refresh();
   assert.deepEqual(await roster(), expanded);
   const guestSpeaker = eventServices.find(slot => slot.id === 100);
+  const beforeRetry = detailReads;
+  omitGuestOnce = true;
   guestSpeaker.person = { domainAttributes: { icon: "user-shield" } };
   await refresh();
+  assert.equal(detailReads - beforeRetry, 2, "retry a shorter mixed roster to recover the concealed guest");
   const privateRoster = await roster();
+  assert.deepEqual(privateRoster[0], local);
   assert.equal(JSON.stringify(privateRoster).includes(guests[0]), false);
   assert.equal(privateRoster.filter(slot => slot.sourceAssigneeName === concealedChurchToolsAssigneeLabel).length, 1);
   assert.equal(privateRoster.find(slot => slot.contactId === person)?.name, "Pastor");
