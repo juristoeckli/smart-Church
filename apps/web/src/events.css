@@ -493,6 +493,8 @@ dialog.live-run-sheet-dialog {
 .event-comparison-toggle{display:inline-flex;align-items:center;align-self:flex-start;gap:6px;min-height:26px;font-size:12px;font-weight:400;cursor:pointer}
 .event-comparison-toggle input{margin:0}
 .staffing-roster-matrix{display:grid;gap:8px}
+.staffing-roster-tools .roster-person-picker{display:grid;gap:4px;min-width:0;width:min(100%,28rem)}
+.staffing-roster-tools .roster-person-picker select{width:100%;min-width:0;text-overflow:ellipsis}
 .staffing-roster-tools{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding:8px 14px}
 .staffing-roster-table{width:max-content;min-width:100%}
 .staffing-roster-table caption{padding:8px 14px;text-align:start;font-weight:650}

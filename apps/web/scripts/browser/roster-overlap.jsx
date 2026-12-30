@@ -1010,6 +1010,27 @@ async function check() {
   if(linkedCsv.split("\r\n").length!==3 || !linkedCsv.includes("Declined") || linkedCsv.includes("Guest"))
     throw Error("Wrong linked duties "+linkedCsv);
   if (!localTeam.includes("Lee Example") || localTeam.includes("Other volunteer")) throw Error("Linked team filter");
+  const duplicate = { ...late, title:"Second service", positions:[
+    {name:"Bass", contactId:"second"}, {name:"Piano", sourceAssigneeName:"Lee Example", churchToolsManaged:true}
+  ] };
+  const sameNames = [early, importedService, duplicate];
+  render(buildStaffingMatrix(sameNames, ["person","second"].map(id=>({id,firstName:"Lee",lastName:"Example"})),
+    () => true, d=>d, event=>event.startTime), sameNames);
+  await pause();
+  const picker = [...document.querySelectorAll(".staffing-roster-tools select")].find(el=>el.options[0].text==="All matches");
+  if(picker?.options.length!==4) throw Error("Identical volunteer names merged");
+  for (const [hint, included, excluded] of [["Bass","Bass",/Piano|Audio/],["Unlinked name","Piano",/Bass|Audio/]]) {
+    picker.value = [...picker.options].find(option=>option.text.includes(hint)).value;
+    picker.dispatchEvent(new Event("change",{bubbles:true}));
+    await pause();
+    matchingExport().click();
+    const selectedCsv = await csv.text();
+    if(!selectedCsv.includes(included) || excluded.test(selectedCsv)) throw Error("Mixed names "+selectedCsv);
+  }
+  render(buildStaffingMatrix(services, [{ id:"person", firstName:"Lee", lastName:"Example" }],
+    () => true, d=>d, event=>event.startTime), services);
+  await pause();
+  if(matchingExport() || !picker.selectedOptions[0].disabled) throw Error("Stale selection widened export");
   await teamSearch("nobody");
   if(matchingExport()) throw Error("Stale matching duties");
   if (!search.isConnected || !(await teamSearch("")).includes("Other volunteer")) throw Error("Cannot reset volunteer search");
