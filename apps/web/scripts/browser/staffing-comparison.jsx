@@ -369,6 +369,11 @@ async function check() {
   await tick();
   if (appliedIds.join() !== "b,a") throw Error("Separate date review failed");
   window.fetch = async () => Response.json({code:"roster_omitted", sourceEventId:"123", error:"Private details"}, {status:502});
+  for (const revision of [undefined, "reviewed"]) {
+    const message = await refreshEventStaffing("a", "site", "demo", s => s, revision).then(() => "", error => error.message);
+    if (!message.includes("ChurchTools event #123") || !message.includes("Saved assignments are unchanged")
+        || !message.includes("integration account") || message.includes("Private details")) throw Error("Unsafe refresh guidance");
+  }
   render("omitted");
   await tick();
   requireButton("Compare ChurchTools staffing");

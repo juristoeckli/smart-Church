@@ -16,6 +16,7 @@ function dateWarning({ sourceDate, savedDate }: ServiceDates) {
 }
 
 type StaffingRefreshResult = {
+  sourceEventId?: string;
   dateMismatch?: ServiceDates;
   managedBefore?: number;
   roleShortages?: { category: string; role: string; count: number }[];
@@ -45,6 +46,16 @@ function shorterRoster({ managedBefore, sourcePositions }: Pick<StaffingRefreshR
   })[getActiveLanguage()];
 }
 
+function omittedRosterAdvice(id?: string) {
+  const omitted = {
+    en: "ChurchTools omitted the roster. Saved assignments are unchanged.",
+    de: "ChurchTools hat keinen Dienstplan übermittelt. Gespeicherte Einteilungen bleiben unverändert.",
+    fr: "ChurchTools n’a pas transmis le planning. Les affectations enregistrées restent inchangées.",
+    it: "ChurchTools non ha inviato i turni. Gli incarichi salvati restano invariati.",
+  }[getActiveLanguage()];
+  return [sourceEventLabel(id), omitted, staffingAccessAdvice()].filter(Boolean).join(" ");
+}
+
 function staffingAccessAdvice() {
   return ({
   en: "Check the event’s duty roster and the integration account’s access in ChurchTools.",
@@ -61,6 +72,7 @@ export async function refreshEventStaffing(eventId: string, departmentId: string
   });
   const result = await response.json().catch(() => null) as StaffingRefreshResult | null;
   if (!response.ok || !result) {
+    if (result?.code === "roster_omitted") throw new Error(omittedRosterAdvice(result.sourceEventId));
     if (result?.code === "staffing_date_changed" && result.dateMismatch) throw new Error(dateWarning(result.dateMismatch));
     if (result?.code === "staffing_changed") throw new Error({
       en: "The roster changed. Compare again before refreshing.",
@@ -260,9 +272,7 @@ export async function compareStaffing(eventId: string, departmentId: string, sig
   });
   const result = await response.json();
   if (!response.ok && result?.code === "roster_omitted") {
-    const omitted = { en: "ChurchTools omitted the roster.", de: "ChurchTools hat keinen Dienstplan übermittelt.",
-      fr: "ChurchTools n’a pas transmis le planning.", it: "ChurchTools non ha inviato i turni." }[getActiveLanguage()];
-    throw new ComparisonFailure([sourceEventLabel(result.sourceEventId), omitted, staffingAccessAdvice()].filter(Boolean).join(" "));
+    throw new ComparisonFailure(omittedRosterAdvice(result.sourceEventId));
   }
   if (!response.ok && result?.code === "role_catalog_unavailable") throw new ComparisonFailure(
     "The ChurchTools role catalog is unavailable. Check the integration account’s service permissions.");
