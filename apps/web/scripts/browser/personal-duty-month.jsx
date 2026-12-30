@@ -15,7 +15,7 @@ const event = { viewerAgendaContactId: "me", attendanceRecordedAt: today + "T10:
     { ...audio, name: "Band", responseStatus: "accepted" }, { name: "Private", contactId: "other" }],
   timePlan: [{ title: "Line check", songId: "hymn", arrangementId: "live", startTime: "09:45", position: "Audio", responsiblePositions: ["audio", "Video", "Moderation"], durationMinutes: 10 },
     { title: "Hidden", songId: "hymn", songRestricted: true },
-    { title: "Reprise", responsibleContactIds: ["me", "singer"], songId: "hymn", arrangementId: "live" }] };
+    { title: "Reprise", notes: "Prepare lectern", responsibleContactIds: ["me", "singer"], songId: "hymn", arrangementId: "live" }] };
 let calendarReads = 0, openedAppointment, factsParams;
 const originalStartAt = "2026-01-01T10:00:00";
 window.fetch = async (url, options) => {
@@ -380,6 +380,14 @@ async function test() {
   };
   searchAgenda("Hidden");
   await waitFor(() => !document.querySelector(".event-clickable-row"));
+  searchAgenda("lectern next gathering");
+  const shortcut = await waitFor(() => document.querySelector(".event-search-cues button"));
+  if (shortcut.textContent !== "#3 · Reprise" || document.querySelectorAll(".event-search-cues button").length !== 1) throw Error("Wrong note match");
+  shortcut.focus();
+  shortcut.click();
+  await waitFor(() => document.activeElement?.matches('tr[data-cue-index="2"]'));
+  document.activeElement.closest(".modal-backdrop").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  await waitFor(() => document.activeElement === shortcut);
   searchAgenda("Kim Moderation acoustic next gathering");
   await waitFor(() => document.querySelectorAll(".event-clickable-row").length === 1 &&
     document.querySelector(".event-clickable-row").textContent.includes("Next gathering"));

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { isPastorServiceRole } from "../../../packages/contracts/src/pastor-service-role.ts";
-import { matchesChurchToolsRoster, isChurchToolsRosterFilter, rotationSelection, rotationWorkloads, matchesRosterReadiness, serviceRoleFamilies, reviewedStaffingSlot, nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, archivedRemovalScope, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+import { matchesChurchToolsRoster, isChurchToolsRosterFilter, rotationSelection, rotationWorkloads, matchesRosterReadiness, serviceRoleFamilies, reviewedStaffingSlot, nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchingScheduleCues, matchesTeamStaffing, teamStaffingFilters, archivedRemovalScope, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
 
 const midnightTarget = { id: "target", eventDate: "2027-01-01", startTime: "00:00", endTime: "01:00",
   positions: [{ name: "Band", contactId: "lee", sourceResponseStatus: "accepted" }] };
@@ -189,6 +189,11 @@ const agendaSearch = { ...service, positions: [], responsibleContactIds: [], tim
 assert.ok(search("Welcome host moderation sam Zurich", agendaSearch));
 assert.ok(search("Announcements", agendaSearch));
 assert.ok(search("elodie lectern Zurich moderation", agendaSearch));
+const cueMatches = (query, event = agendaSearch) => matchingScheduleCues(event, names, eventSearchTerms(query)).map(match => match.index);
+assert.deepEqual(cueMatches("Élodie welcome Zurich"), [0]);
+assert.deepEqual(cueMatches("Secret Announcements Hidden-person hidden-token"), []);
+assert.deepEqual(cueMatches("lectern", { ...agendaSearch, cancelledAt: "yesterday" }), []);
+assert.deepEqual(cueMatches(" "), []);
 for (const term of ["hidden-token", "Private-note", "Hidden-person", "Unused-note"]) assert.ok(!search(term, agendaSearch), term);
 for (const term of ["Secret", "Choir", "Pat Example", "missing-id", "Stage"]) assert.ok(!search(term, agendaSearch), term);
 const incomplete = { pastorNames: [], positions: [

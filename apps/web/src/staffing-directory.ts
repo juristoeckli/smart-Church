@@ -1,4 +1,4 @@
-import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
+import type { Contact, ServiceEvent, ServicePlanItem, ServicePosition } from "@smart-church/contracts";
 
 export function responsibleIdsForEvent(event: ServiceEvent) {
   return [...new Set(event.responsibleContactIds ?? (event.responsibleContactId ? [event.responsibleContactId] : []))];
@@ -135,22 +135,32 @@ export function eventSearchTerms(query: string) {
   return searchText(query).split(/\s+/).filter(Boolean);
 }
 
+function cueSearchFields(item: ServicePlanItem, directory: ReadonlyMap<string, string>) {
+  if (item.songRestricted) return [];
+  if (item.isSectionHeading) return [item.title];
+  const fields = [item.title, item.notes, item.responsibilityText?.replace(/\[[^\[\]]+\]\??/g, " "), item.position, ...(item.responsiblePositions ?? [])];
+  for (const id of item.responsibleContactIds ?? []) {
+    const name = directory.get(id) ?? directory.get(id.toLowerCase());
+    if (name && !isStaffingPlaceholder(name)) fields.push(name);
+  }
+  return fields;
+}
+
+export function matchingScheduleCues(event: ServiceEvent, directory: ReadonlyMap<string, string>, terms: readonly string[]) {
+  if (!terms.length || event.cancelledAt) return [];
+  return (event.timePlan ?? []).flatMap((item, index) => {
+    if (item.songRestricted || item.isSectionHeading) return [];
+    const text = searchText(cueSearchFields(item, directory).filter(Boolean).join(" "));
+    return terms.some(term => text.includes(term)) ? [{ item, index }] : [];
+  });
+}
+
 export function matchesEventSearch(event: ServiceEvent, directory: ReadonlyMap<string, string>,
   terms: readonly string[], kind: string, displayDate: string, linkedLabels: readonly string[] = []) {
   if (!terms.length) return true;
   const fields = [...linkedLabels, event.title, event.description, event.cancelledAt ? event.cancellationReason : undefined, kind, event.location, event.room, event.eventDate, displayDate,
     ...(event.pastorNames ?? []).filter(name => !isStaffingPlaceholder(name.trim())), ...responsiblePeople(event, directory).map(person => person.name)];
-  for (const item of event.timePlan ?? []) {
-    if (item.songRestricted) continue;
-    fields.push(item.title);
-    if (item.isSectionHeading) continue;
-    // Only index cue details shown in the event dialog. Linked roles are indexed separately.
-    fields.push(item.notes, item.responsibilityText?.replace(/\[[^\[\]]+\]\??/g, " "), item.position, ...(item.responsiblePositions ?? []));
-    for (const id of item.responsibleContactIds ?? []) {
-      const name = directory.get(id) ?? directory.get(id.toLowerCase());
-      if (name && !isStaffingPlaceholder(name)) fields.push(name);
-    }
-  }
+  for (const item of event.timePlan ?? []) fields.push(...cueSearchFields(item, directory));
   for (const position of event.positions ?? []) {
     fields.push(position.name, position.category);
     // Use the displayed identity only. A concealed assignment can still carry a linked contact ID.
