@@ -152,7 +152,7 @@ async function test(){
   await waitFor(()=>teamCounts().querySelector(".absence-team-names li"));
   if (teamCounts().querySelectorAll(".absence-team-names li").length !== 1 ||
       !teamCounts().querySelector(".absence-team-names").textContent.includes("=Sam") ||
-      teamCounts().textContent.includes("Unrelated")) throw Error("Team day scope");
+      teamCounts().querySelector(".absence-team-names button") || teamCounts().textContent.includes("Unrelated")) throw Error("Team day scope");
   action("Absences by team · CSV").click();
   const countsCsv = await blob.text();
   if (/Sam|Alex|third|first|second/.test(countsCsv) || !countsCsv.includes('"Tech","3","3"') || !countsCsv.includes('"Music","1","1"'))
@@ -162,6 +162,14 @@ async function test(){
   teamCounts().querySelector("input").click();
   await waitFor(()=>teamCounts().querySelectorAll("tbody tr").length===3);
   if (teamCounts().querySelector(".absence-team-names")) throw Error("Stale team selection");
+  teamCounts().querySelector('button[aria-label^="Show names · Tech · Video"]').click();
+  await waitFor(()=>teamCounts().querySelector(".absence-team-names button"));
+  const dutyLink = teamCounts().querySelector(".absence-team-names button");
+  if (teamCounts().querySelectorAll(".absence-team-names button").length !== 1 || !dutyLink.textContent.includes("10:15 · Video"))
+    throw Error("Mixed role conflicts");
+  dutyLink.click();
+  if (target[5] !== "second" || target[6] !== "Video" || target[7] !== "pending") throw Error("Wrong same-name volunteer " + target);
+  target = undefined;
   action("Absences by team and role · CSV").click();
   const rolesCsv = await blob.text();
   if (/Sam|Alex|third|first|second/.test(rolesCsv) || !rolesCsv.includes('"Tech · Video","2","2"') ||

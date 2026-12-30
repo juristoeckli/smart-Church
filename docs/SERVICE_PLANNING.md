@@ -228,7 +228,7 @@ For local events, use **Review new vacancy** for one catalog match. If the catal
 
 ### Compare team absences
 
-Select **Absences by team and role** to compare positions within teams. A volunteer assigned to multiple positions appears once per matching team and role each day. People without a matching named role appear under **No role**. Choose a daily count to see names. CSV and print contain totals only.
+Select **Absences by team and role** to compare positions within teams. A volunteer assigned to multiple positions appears once per matching team and role each day. People without a matching named role appear under **No role**. Choose a daily count to see names. With duty conflicts enabled, select a time and role beside a name to review that person’s conflicting duty for the selected team and day. CSV and print contain totals only.
 
 Expand **Absences by team** to see the number of distinct people away during the selected period and on each day. A partial day counts once. A person on several teams counts once in each team, even without a scheduled duty. Team, role and response filters restrict the summary to matching duties. The underlying calendar retains each person’s other team memberships. Select a daily count to show the matching names without changing calendar filters. Select it again or close the summary to hide the names. CSV and print reports always omit names and reasons.
 

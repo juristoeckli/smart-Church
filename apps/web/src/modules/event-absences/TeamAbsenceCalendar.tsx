@@ -355,7 +355,8 @@ function printCalendar(popup: Window, title: string, rows: string[][]) {
   popup.print();
 }
 
-function AbsenceTeamCounts({ people, dates, complete, onBlocked }: {
+function AbsenceTeamCounts({ people, dates, complete, onBlocked, conflicts, onReview }: {
+  conflicts?: Calendar["conflicts"]; onReview?: ReviewConflict;
   people: Calendar["people"]; dates: string[]; complete: boolean; onBlocked: (value: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -423,8 +424,26 @@ function AbsenceTeamCounts({ people, dates, complete, onBlocked }: {
       </div>
       {active && selection && <div className="absence-team-names" role="status">
         <strong data-no-translate>{active.name} · {formatUserDate(selection.day)}</strong>
-        <ul>{active.members.filter(person => person.dayKeys?.[selection.day]).map((person,index) =>
-          <li key={index} data-no-translate>{person.displayName}</li>)}</ul>
+        <ul>{active.members.map((person,index) => {
+          const dayKey = person.dayKeys?.[selection.day];
+          if (!dayKey) return null;
+          return (
+          <li key={index} data-no-translate>{person.displayName}
+            {onReview && person.displayName && person.displayName.length <= 120 &&
+              conflicts?.[dayKey]?.map((duty, i) => {
+                const team = duty.category?.trim().normalize("NFC").toLowerCase() ?? "";
+                const role = duty.role.trim().normalize("NFC").toLowerCase();
+                const group = byRole ? JSON.stringify([team, role]) : team;
+                if (group !== selection.team) return null;
+                return <button key={i} type="button" className="button button-secondary"
+                  onClick={() => onReview(selection.day, person.displayName, dayKey,
+                    duty.category ?? "", duty.role, duty.accepted ? "accepted" : "pending")}>
+                  {[duty.start ?? translate("events.allDay"), duty.role,
+                    translate(duty.accepted ? "events.accepted" : "events.awaitingResponse")].join(" · ")}
+                </button>;
+              })}
+          </li>);
+        })}</ul>
       </div>}
       <div style={{ overflowX: "auto" }}><table>
         <thead><tr>{table[0].map((cell,i) => <th key={i} scope="col">{cell}</th>)}</tr></thead>
@@ -597,6 +616,7 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
     {error && <span role="alert">{reviewing && showConflicts ? reviewFailed : failed}</span>}
   </div>
     {(combined ?? current).people.every(person => person.dayKeys) && <AbsenceTeamCounts
+      conflicts={showConflicts ? (combined ?? current).conflicts : undefined} onReview={onReview}
       people={(combined ?? current).people} dates={dates} complete={Boolean(combined) || current.people.length === expected} onBlocked={setBlocked} />}
     {showConflicts && <ConflictSummary key={combined ? "all" : "page"} data={combined ?? current} dates={dates}
       allLabel={combined ? allLabel : undefined} cancelLookup={() => lookup.current?.abort()} onReview={onReview} onPosition={onOpenEventRole && onReview ? openPosition : undefined} />}
