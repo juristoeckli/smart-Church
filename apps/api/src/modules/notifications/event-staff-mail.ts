@@ -33,7 +33,7 @@ const eligiblePositions = `
 
 const eligibleStaffSql = `SELECT DISTINCT person.id ${eligiblePositions}`;
 type StaffDuty = { category?: string | null; roleId?: string | null; index: number; pending: boolean; contactId: string; name: string | null; accepted: boolean; canRespond: boolean };
-type EventStaffMail = { duties: StaffDuty[]; id: string; title: string; eventDate: string; startTime: string | null; hasAgenda: boolean; staffIds: Set<string> };
+type EventStaffMail = { duties: StaffDuty[]; id: string; title: string; eventDate: string; startTime: string | null; endTime?: string | null; location?: string | null; room?: string | null; hasAgenda: boolean; staffIds: Set<string> };
 
 export async function loadEventStaffMail(
   db: Pick<PoolClient, "query">,
@@ -53,7 +53,9 @@ export async function loadEventStaffMail(
     if (!eventIds.length) return new Map();
   }
   const { rows } = await db.query<Omit<EventStaffMail, "staffIds">>(`
-    SELECT event.id,event.title,to_char(event.event_date,'DD.MM.YYYY') AS "eventDate",
+    SELECT event.id,event.title,event.location,event.room,
+      CASE WHEN NOT event.is_all_day THEN to_char(event.end_time,'HH24:MI') END AS "endTime",
+      to_char(event.event_date,'DD.MM.YYYY') AS "eventDate",
       CASE WHEN NOT event.is_all_day THEN to_char(event.start_time,'HH24:MI') END AS "startTime",
       CASE WHEN jsonb_typeof(event.time_plan)='array' THEN jsonb_array_length(event.time_plan)>0 ELSE false END AS "hasAgenda",
       (SELECT COALESCE(jsonb_agg(jsonb_build_object(
@@ -163,8 +165,28 @@ export async function loadStaffSongLists(
 }
 
 function staffEventLabel(event: EventStaffMail) {
-  return [[event.eventDate, event.startTime].filter(Boolean).join(" "), songListText(event.title, 120)]
+  const { startTime, endTime } = event;
+  const time = startTime && endTime ? startTime + "–" + endTime + (endTime < startTime ? " (+1)" : "") : startTime;
+  return [[event.eventDate, time].filter(Boolean).join(" "), songListText(event.title, 120),
+    songListText(event.location, 120), songListText(event.room, 80)]
     .filter(Boolean).join(" · ");
+}
+
+function recipientEventLabels(events: ReadonlyMap<string, EventStaffMail>, eventIds: readonly string[], contactId: string) {
+  const groups = new Map<string, string[]>();
+  for (const id of new Set(eventIds.map(value => value.toLowerCase()))) {
+    const event = events.get(id);
+    if (!event?.staffIds.has(contactId.toLowerCase())) continue;
+    const label = staffEventLabel(event);
+    const ids = groups.get(label) ?? [];
+    ids.push(id);
+    groups.set(label, ids);
+  }
+  const labels = new Map<string, string>();
+  for (const [label, ids] of groups) {
+    ids.sort().forEach((id, index) => labels.set(id, ids.length > 1 ? label + " · #" + (index + 1) : label));
+  }
+  return labels;
 }
 
 export function matchesSelectedDuty(slot: PendingDuty, duty: Omit<StaffDuty, "canRespond" | "accepted"> & { accepted?: boolean }) {
@@ -187,6 +209,7 @@ export function staffDutyText(events: ReadonlyMap<string, EventStaffMail>, event
     fr: ["Vos services", "Confirmé", "En attente de réponse"],
     it: ["I tuoi servizi", "Confermato", "In attesa di risposta"],
   }[language];
+  const labels = recipientEventLabels(events, eventIds, contactId);
   const sections: string[] = [];
   for (const id of eventIds) {
     const event = events.get(id);
@@ -200,7 +223,7 @@ export function staffDutyText(events: ReadonlyMap<string, EventStaffMail>, event
       const label = repeated ? name + " · #" + (duty.index + 1) : name;
       return ["• " + label + " · " + (duty.accepted ? accepted : pending)];
     });
-    if (lines.length) sections.push([staffEventLabel(event), ...lines].join("\n"));
+    if (lines.length) sections.push([labels.get(id) ?? staffEventLabel(event), ...lines].join("\n"));
   }
   return sections.length ? [heading, ...sections].join("\n\n") : "";
 }
@@ -212,6 +235,7 @@ export function staffSongSections(
   recipientUserId: string | null,
   songLists: StaffSongLists,
 ): StaffSongSection[] {
+  const labels = recipientEventLabels(events, eventIds, contactId);
   const sections: StaffSongSection[] = [];
   const recipientSongs = songLists.get(staffSongActorKey(contactId, recipientUserId));
   let remaining = maximumSongLines;
@@ -220,7 +244,7 @@ export function staffSongSections(
     if (!event?.staffIds.has(contactId.toLowerCase())) continue;
     const songs = recipientSongs?.get(id)?.slice(0, remaining);
     if (!songs?.length) continue;
-    sections.push({ eventId: id, eventTitle: staffEventLabel(event), songs });
+    sections.push({ eventId: id, eventTitle: labels.get(id) ?? staffEventLabel(event), songs });
     remaining -= songs.length;
     if (!remaining) break;
   }
@@ -291,17 +315,19 @@ export function staffMailActions(
     fr: ["Voir le déroulé", "Voir les pièces jointes de l’événement"],
     it: ["Apri la scaletta", "Apri gli allegati dell’evento"],
   }[language];
+  const labels = recipientEventLabels(events, eventIds, contactId);
   return [...new Set(eventIds.map(id => id.toLowerCase()))].flatMap(id => {
     const event = events.get(id);
     if (!uuid.test(id) || !event?.staffIds.has(contactKey)) return [];
+    const label = labels.get(id) ?? staffEventLabel(event);
     const eventUrl = origin + "/#services-events/" + locationKey + "/" + id;
     const requests = includeDutyLinks ? event.duties.filter(duty => duty.canRespond && includedDuty(duty, id, contactKey, selection)) : [];
     const numbers = selection ? requests.map(duty => duty.index + 1).join(",") : "";
     return [
       ...(requests.length
-        ? [{ label: respond + ": " + staffEventLabel(event), url: eventUrl + "/duties" + (numbers ? "/" + numbers : "") }] : []),
-      ...(includeAgendaLinks && event.hasAgenda ? [{ label: agenda + ": " + staffEventLabel(event), url: eventUrl }] : []),
-      ...(attachmentEvents?.has(id) ? [{ label: attachments + ": " + staffEventLabel(event), url: eventUrl + "/attachments" }] : []),
+        ? [{ label: respond + ": " + label, url: eventUrl + "/duties" + (numbers ? "/" + numbers : "") }] : []),
+      ...(includeAgendaLinks && event.hasAgenda ? [{ label: agenda + ": " + label, url: eventUrl }] : []),
+      ...(attachmentEvents?.has(id) ? [{ label: attachments + ": " + label, url: eventUrl + "/attachments" }] : []),
     ];
   });
 }

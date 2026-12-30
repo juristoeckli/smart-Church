@@ -85,13 +85,17 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
     {contactId:people[4],sourceResponseStatus:"declined"},
     {contactId:people[5],sourcePastorName:"Assigned in ChurchTools (name unavailable)"}
   ]),eventId]);
-  await db.query("UPDATE service_events SET start_time='00:05', is_all_day=true WHERE id=$1",[eventId]);
+  await db.query("UPDATE service_events SET start_time='00:05', end_time='01:20', location='Central', room='Chapel', is_all_day=true WHERE id=$1",[eventId]);
   for (const lock of [false,true]) {
     if (lock) await db.query("UPDATE service_events SET is_all_day=false WHERE id=$1",[eventId]);
     const mail=await loadEventStaffMail(db,dept,[eventId],lock);
     assert.deepEqual([...mail.get(eventId).staffIds],[people[0]]);
     assert.match(mail.get(eventId).eventDate, /^\d{2}\.\d{2}\.\d{4}$/);
     assert.equal(mail.get(eventId).startTime,lock ? "00:05" : null);
+    assert.equal(mail.get(eventId).endTime,lock ? "01:20" : null);
+    const text = staffDutyText(mail,[eventId],people[0],"en");
+    assert.ok(text.includes(" · Central · Chapel"));
+    assert.equal(text.includes("00:05–01:20"),lock);
     const responses = staffMailActions(mail,[eventId],people[0],false,"https://example.org",dept,undefined,"de",true);
     assert.deepEqual(responses.map(action => action.url),["https://example.org/#services-events/"+dept+"/"+eventId+"/duties"]);
     assert.equal(staffEventLinkPreview([eventId],responses)[0].duties,true);
@@ -105,7 +109,7 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   await db.query("UPDATE service_events SET source_system='churchtools' WHERE id=$1",[eventId]);
   const importedMail = await loadEventStaffMail(db,dept,[eventId]);
   assert.deepEqual(staffMailActions(importedMail,[eventId],people[0],false,"https://example.org",dept,undefined,"en",true),[]);
-  await db.query("UPDATE service_events SET source_system=NULL,start_time=NULL,is_all_day=true WHERE id=$1",[eventId]);
+  await db.query("UPDATE service_events SET source_system=NULL,start_time=NULL,end_time=NULL,is_all_day=true WHERE id=$1",[eventId]);
   const lists=await loadStaffSongLists(db,dept,[eventId]);
   assert.equal(lists.size,1);
   const lines = result => result.get(people[0]+":").get(eventId);

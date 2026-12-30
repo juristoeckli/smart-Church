@@ -11,7 +11,7 @@ import { staffDutyText, staffMailActions, staffEventLinkPreview, staffSongSectio
   const sections = staffSongSections(events, ids, "lee", "user", lists);
   const message = staffSongListText(sections, "de");
   assert.ok(message.includes("01.03.2027 09:00 · Sunday\n• Song a"));
-  assert.ok(message.includes("01.03.2027 11:00 · Sunday\n• Song b"));
+  assert.ok(message.includes("01.03.2027 11:00 · Sunday · #1\n• Song b"));
   const preview = staffEventLinkPreview(ids, [], sections);
   assert.deepEqual(preview.map(row => row.songCount), [35, 5, 0]);
   assert.equal(staffSongListText(sections, "en").split("• ").length - 1, 40);
@@ -25,6 +25,18 @@ import { staffDutyText, staffMailActions, staffEventLinkPreview, staffSongSectio
   const dept = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
   const events = new Map([[id, { eventDate: "01.03.2027", startTime: "09:00", hasAgenda: true,
     title: "Music & prayer\n" + "a".repeat(140), staffIds: new Set(["lee"]) }]]);
+  {
+    const night = { ...events.get(id), startTime: "23:00", endTime: "00:15", title: "Prayer",
+      location: "West\nHall", room: "<A>", duties: [{ contactId: "lee", name: "Audio", canRespond: true }] };
+    const pair = new Map([[id, night], [dept, night]]);
+    const label = "23:00–00:15 (+1) · Prayer · West Hall · <A>";
+    assert.ok(staffDutyText(pair, [dept, id], "lee", "en").includes(label + " · #2\n• Audio"));
+    const links = staffMailActions(pair, [dept, id], "lee", false, "https://example.org", dept, undefined, "en", true);
+    const rendered = renderNotificationEmail("Schedule", "Welcome", "https://example.org", "en", undefined, links);
+    assert.ok(rendered.text.includes(label + " · #1") && rendered.html.includes("&lt;A&gt; · #2"));
+    pair.set(dept, { ...night, staffIds: new Set(["other"]), duties: [] });
+    assert.ok(staffDutyText(pair, [dept, id], "lee", "en").includes(label + "\n• Audio"));
+  }
   const pending = { contactId: "lee", canRespond: true };
   events.get(id).duties = [pending, pending];
   const dutyActions = () => staffMailActions(events, [id], "lee", false, "https://example.org", dept, undefined, "fr", true);
@@ -150,7 +162,7 @@ const id = "7b6d2ab0-aab0-4bd2-83ae-16859991caaa";
     assert.equal(normalizeStaffEmailScope({ ...scope, pendingDuties }), null);
   }
   const recipients = new Map([[contactId, [id]]]);
-  const current = change => new Map([[id, { duties: [{ ...slot, pending: true, ...change }, { ...slot, index: 3, pending: true }] }]]);
+  const current = change => new Map([[id, { staffIds: new Set([contactId]), duties: [{ ...slot, pending: true, ...change }, { ...slot, index: 3, pending: true }] }]]);
   const repeated = current({ name: "AUDIO" });
   const lines = (events, selection) => staffDutyText(events, [id], contactId, "en", selection)
     .split("\n").filter(line => line.startsWith("•"));
