@@ -258,6 +258,12 @@ Bulk assignment checks each qualification against the event date. A qualificatio
 
 Managers can give each event or reusable service-plan role an optional category, such as Audio or Welcome. Categories are limited to 80 characters and can be left blank; existing event and template data continues to work. In the Events list, managers can filter the duty roster to one category or uncategorized roles. The staffing CSV follows the selected category and includes the category label as its own column. Applying a service-plan template carries category labels and qualification requirements forward while keeping matching volunteer assignments.
 
+## Review a service template in the event editor
+
+Choose a template and expand **Review run sheet** to check the cue order, times, durations and roles. For a new event, **Apply event defaults** previews the supplied title, type, location, times and description. An all-day event keeps its all-day setting and ignores the template times.
+
+If the editor receives a newer revision while the preview is open, **Apply template** pauses. Check the updated preview and choose **Use this revision** or cancel. Applying a template changes the draft. Save the event to keep those changes.
+
 ## Review a service before publishing the roster
 
 1. In the event editor, choose a template to preview the changes. Select positions, the run sheet or both. New events also offer template defaults. To retain the current time, location and responsible people, clear **Apply event defaults**. For a new draft with only vacant positions and no plan, check the removal list and select **Keep existing positions** if needed. The editor blocks changes that exceed 40 positions.

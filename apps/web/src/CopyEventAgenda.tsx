@@ -1,4 +1,4 @@
-import { liveSegments, isZeroDurationSong } from "@smart-church/contracts";
+import { eventDescriptionPlainText, liveSegments, isZeroDurationSong } from "@smart-church/contracts";
 import { useState } from "react";
 import { effectiveServicePlanRoles, roleKey } from "./service-plan-responsibility-ui";
 import { templateRoster } from "./service-plan-template";
@@ -13,11 +13,12 @@ const recentAgendaLimit = 20;
 
 export type TemplateChoices = { keepPositions: boolean; useDefaults: boolean; usePositions: boolean; usePlan: boolean };
 
-export function PlanTemplatePicker({ templates, positions, editing, itemCount, locked, applied, onApply }: {
-  templates: ServicePlanTemplate[]; positions: ServicePosition[]; editing: boolean; itemCount: number;
+export function PlanTemplatePicker({ allDay = false, templates, positions, editing, itemCount, locked, applied, onApply }: {
+  allDay?: boolean; templates: ServicePlanTemplate[]; positions: ServicePosition[]; editing: boolean; itemCount: number;
   locked: boolean; applied: string; onApply: (id: string, form: HTMLFormElement | null, choices?: TemplateChoices) => void;
 }) {
   const [pending, setPending] = useState("");
+  const [reviewedRevision, setReviewedRevision] = useState<string>();
   const [keepPositions, setKeepPositions] = useState(false);
   const [useDefaults, setUseDefaults] = useState(true);
   const [usePositions, setUsePositions] = useState(true);
@@ -35,6 +36,22 @@ export function PlanTemplatePicker({ templates, positions, editing, itemCount, l
     it: ["Mantieni incarichi esistenti", "Incarichi da rimuovere", "Applica valori predefiniti dell’evento"],
   }[getActiveLanguage()];
   const template = !locked && templates.find(entry => entry.id === pending);
+  const values = !editing && useDefaults && template ? template.eventDefaults : undefined;
+  const fields = values ? [
+    [translate("events.titleField"), values.title],
+    [translate("events.typeField"), values.kind && translate(`events.kind.${values.kind}`)],
+    [translate("events.locationBuilding"), values.location],
+    [translate("events.startsAt"), !allDay && values.startTime],
+    [translate("events.endsAt"), !allDay && values.endTime],
+    [translate("events.descriptionField"), values.descriptionMarkdown ? eventDescriptionPlainText(values.descriptionMarkdown) : values.description],
+  ] : [];
+  const changed = Boolean(template && template.revision !== reviewedRevision);
+  const [changedLabel, acknowledge, previewLabel] = {
+    en: ["The template changed. Check the updated positions and run sheet before applying.", "Use this revision", "Review run sheet"],
+    de: ["Die Vorlage wurde geändert. Prüfe die aktuellen Dienste und den Ablauf.", "Diese Version verwenden", "Ablauf prüfen"],
+    fr: ["Le modèle a changé. Vérifiez les postes et le déroulement mis à jour.", "Utiliser cette version", "Vérifier le déroulement"],
+    it: ["Il modello è cambiato. Verifica gli incarichi e la scaletta aggiornati.", "Usa questa versione", "Verifica scaletta"],
+  }[getActiveLanguage()];
   const preserve = editing || itemCount > 0 || positions.some(row => row.contactId || row.guestAssigneeName?.trim());
   const canChoose = usePositions && !preserve && positions.length > 0 && template && template.positions.length > 0;
   const replace = canChoose && !keepPositions;
@@ -48,7 +65,7 @@ export function PlanTemplatePicker({ templates, positions, editing, itemCount, l
   }[getActiveLanguage()];
   return <div className="event-plan-template-select">
     <label>{translate("events.planTemplate")}<select disabled={locked} value={template ? pending : applied}
-      onChange={e => { setKeepPositions(false); setUseDefaults(true); setUsePositions(true); setUsePlan(true); setPending(e.target.value); if (!e.target.value && !pending) onApply("", e.currentTarget.form); }}>
+      onChange={e => { setKeepPositions(false); setUseDefaults(true); setUsePositions(true); setUsePlan(true); setReviewedRevision(templates.find(entry => entry.id === e.target.value)?.revision); setPending(e.target.value); if (!e.target.value && !pending) onApply("", e.currentTarget.form); }}>
       <option value="">{translate("events.chooseTemplate")}</option>
       {templates.map(entry => <option key={entry.id} value={entry.id}>{serviceTemplateLabel(entry)}</option>)}
     </select></label>
@@ -70,10 +87,25 @@ export function PlanTemplatePicker({ templates, positions, editing, itemCount, l
           + #{next.length - additions.length + i + 1} {[slot.category, slot.name].filter(Boolean).join(" · ")}
         </li>)}</ul>}
         <p>{usePlan && template.items.length ? plan + " · " + itemCount + " → " + template.items.length : unchanged}</p>
-        {!editing && useDefaults && template.eventDefaults && <p>{defaults}</p>}
+        {values && <><p>{defaults}</p>
+          <dl className="template-defaults-preview">{fields.map(([label, value], index) => value &&
+            <div key={index}><dt>{label}</dt><dd data-no-translate>{value}</dd></div>)}</dl>
+        </>}
       </div>
+        {usePlan && template.items.length > 0 && <details key={template.id + ":" + template.revision} open={changed || undefined}>
+          <summary>{previewLabel} ({template.items.length})</summary>
+          <ol>{template.items.map((item, index) => <li key={index} data-no-translate>
+            {item.songRestricted ? "—" : [item.startTime, item.title,
+              item.durationMinutes != null && item.durationMinutes + " min",
+              ...effectiveServicePlanRoles(item)].filter(Boolean).join(" · ")}
+          </li>)}</ol>
+        </details>}
       <div className="form-actions">
-        <button type="button" className="button button-secondary" disabled={next.length > 40 ||
+        {changed && <div role="alert">{changedLabel}
+          <button type="button" className="button button-secondary"
+            onClick={() => setReviewedRevision(template.revision)}>{acknowledge}</button>
+        </div>}
+        <button type="button" className="button button-secondary" disabled={changed || next.length > 40 ||
             !(usePlan && template.items.length || usePositions && template.positions.length || !editing && useDefaults && template.eventDefaults)}
           onClick={e => { onApply(template.id, e.currentTarget.form, { keepPositions: Boolean(canChoose && keepPositions), useDefaults, usePositions, usePlan }); setPending(""); }}>{apply}</button>
         <button type="button" className="button button-secondary" onClick={() => setPending("")}>{cancel}</button>

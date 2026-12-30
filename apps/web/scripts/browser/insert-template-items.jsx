@@ -18,8 +18,8 @@ async function check() {
     items: [{ title: "Music", notes: "Piano", position: "Band", agendaItemId: "source", responsibleContactIds: ["other"] },
       { title: "Sound", position: "Audio" }, { title: "Lights", position: "Lights" }, { title: "Secret", songRestricted: true }] };
   const applied = [];
-  const showPicker = (positions, locked = false) => root.render(<form><PlanTemplatePicker
-    templates={[template]} positions={positions} editing itemCount={2} locked={locked} applied=""
+  const showPicker = (positions, locked = false, source = template) => root.render(<form><PlanTemplatePicker
+    templates={[source]} positions={positions} editing itemCount={2} locked={locked} applied=""
     onApply={(id, form) => applied.push([id, form])} /></form>);
   showPicker(roster);
   await waitFor(() => document.querySelector("select"));
@@ -36,6 +36,26 @@ async function check() {
   button("Cancel").click();
   await waitFor(() => !button("Apply template"));
   if (applied.length) throw Error("Cancel applied template");
+  const revised = { ...template, revision:"v2", items:[
+    {title:"Welcome", startTime:"09:55", durationMinutes:5, position:"Audio"},
+    {title:"Private song", songRestricted:true}
+  ] };
+  choose();
+  await waitFor(() => button("Apply template"));
+  showPicker(roster, false, revised);
+  await waitFor(() => button("Use this revision"));
+  const details = document.querySelector(".event-plan-template-select details");
+  if (!button("Apply template").disabled || !details.open || details.textContent.includes("Private song") ||
+      !details.innerText.includes("09:55 · Welcome · 5 min · Audio")) throw Error("Stale template review");
+  button("Apply template").click();
+  if (applied.length) throw Error("Stale template was applied");
+  button("Use this revision").click();
+  await waitFor(() => !button("Apply template").disabled);
+  showPicker(roster, false, {...revised});
+  await waitFor(() => !button("Use this revision"));
+  button("Cancel").click();
+  showPicker(roster);
+  await waitFor(() => !button("Apply template"));
   choose();
   await waitFor(() => button("Apply template"));
   showPicker(Array.from({ length: 39 }, () => ({ name: "Volunteer" })));
@@ -52,13 +72,19 @@ async function check() {
   if (applied.length !== 1 || applied[0][0] !== "t" || applied[0][1] !== document.querySelector("form")) throw Error("Wrong template target");
   showPicker(roster, true);
   await waitFor(() => document.querySelector("select").disabled && !button("Apply template"));
-  root.render(<form><PlanTemplatePicker templates={[{...template, eventDefaults: {location: "Hall"}}]}
+  const showDefaults = allDay => root.render(<form><PlanTemplatePicker allDay={allDay}
+    templates={[{...template, eventDefaults: {location: "Hall", startTime:"10:15", endTime:"11:30", description:"Doors open early"}}]}
     positions={[{ name: "Welcome", category: "Hosts" }]} editing={false} itemCount={0} locked={false} applied=""
     onApply={(...args) => applied.push(args)} /></form>);
+  showDefaults(false);
   await waitFor(() => !document.querySelector("select").disabled);
   choose();
   await waitFor(() => document.querySelector(".template-keep-positions"));
   const review = () => document.querySelector('[role="status"]').textContent;
+  if (!["Hall","10:15","11:30","Doors open early"].every(value => review().includes(value))) throw Error("Missing default preview");
+  showDefaults(true);
+  await waitFor(() => !review().includes("10:15"));
+  if (!review().includes("Hall") || review().includes("11:30")) throw Error("Incorrect all-day preview");
   if (!review().includes("− #1 Hosts · Welcome") || !review().includes("3 / 40")) throw Error("Missing replacement warning");
   document.querySelector(".template-keep-positions").click();
   document.querySelector(".template-use-defaults").click();
