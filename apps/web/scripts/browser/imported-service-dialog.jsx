@@ -170,6 +170,12 @@ async function check() {
   await waitFor(() => document.getElementById("event-role-row-4"));
   const compare = await waitFor(() => button("Compare ChurchTools staffing"));
   const note = await waitFor(() => document.querySelector(".event-staff-note"));
+  const factsPanel = document.getElementById("event-detail-facts");
+  factsPanel.open = true;
+  await waitFor(() => factsPanel.textContent.includes("Event fact definitions are unavailable.") &&
+    factsPanel.textContent.includes("Event facts are unavailable."));
+  if (!document.getElementById("event-role-row-4")) throw Error("Malformed facts removed staffing");
+  factsPanel.open = false;
   if (!note.innerText.includes("Reading") || document.querySelector(".event-staff-notes textarea"))
     throw Error("Imported staff note missing or editable");
   const roster = event.positions.map((slot, index) => {

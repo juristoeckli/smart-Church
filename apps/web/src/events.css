@@ -572,3 +572,66 @@ dialog.live-run-sheet-dialog {
 .event-template-draft-body p{margin:0}
 .event-template-draft-body [role=alert]{color:var(--red,#a51e31)}
 .event-template-draft-actions{display:flex;gap:8px;flex-wrap:wrap}
+
+.event-details-modal .modal-heading > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.event-details-modal .modal-heading > div:first-child > .button-quiet {
+  margin: .35rem .35rem 0 0;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+  padding: .45rem .65rem;
+  white-space: normal;
+}
+.event-overview-grid > div {
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+@media (max-width: 520px) {
+  .event-details-modal.modal { padding: 1rem; }
+  .event-details-modal .event-overview-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .45rem;
+  }
+  .event-overview-grid > div { padding: .55rem; }
+  .event-overview-grid > .event-overview-location,
+  .event-overview-grid > .event-other-assignments,
+  .event-overview-grid > .event-speakers { grid-column: 1 / -1; }
+  .event-overview-grid dt { overflow-wrap: anywhere; }
+  .event-overview-grid :is(button, a) {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+#event-detail-facts {
+  min-width: 0;
+  padding: .85rem;
+  font-size: .9rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+#event-detail-facts summary { cursor: pointer; font-weight: 650; }
+#event-detail-facts[open] > * + * { margin-top: .85rem; }
+#event-detail-facts fieldset {
+  display: grid;
+  min-width: 0;
+  gap: .85rem;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+#event-detail-facts .event-registration-toggle {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+}
+#event-detail-facts .event-registration-toggle input { flex: none; width: 1rem; }
+#event-detail-facts .event-facts-scroll { overflow-x: auto; max-width: 100%; container-type: inline-size; }
+#event-detail-facts .event-facts-summary { font-size: .82rem; overflow-wrap: normal; }
+#event-detail-facts .event-facts-summary th:first-child { min-width: 6rem; }
+#event-detail-facts .event-facts-summary caption { text-align: left; max-width: 100cqi; position: sticky; left: 0; }
+#event-detail-facts .event-facts-summary td { white-space: nowrap; }

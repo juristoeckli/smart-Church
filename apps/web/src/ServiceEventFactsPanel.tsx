@@ -12,6 +12,17 @@ type SavedFacts = ServiceEventFactSelection & { facts: ServiceEventFacts; editab
 type ChurchToolsFact = { id: string; label: string; kind: "number" | "select"; unit?: string | null; value: string };
 type Draft = { visitors: string; firstTimeVisitors: string; amount: string; currency: string };
 
+async function readSavedFacts(response: Response) {
+  const value = await readJson<SavedFacts>(response);
+  if (!value?.facts || typeof value.facts !== "object" || Array.isArray(value.facts) ||
+      typeof value.editable !== "boolean" ||
+      (value.builtInFactKeys != null && !Array.isArray(value.builtInFactKeys)) ||
+      (value.factDefinitionIds != null && !Array.isArray(value.factDefinitionIds))) {
+    throw new Error("Event facts are unavailable.");
+  }
+  return value;
+}
+
 function toDraft(facts: ServiceEventFacts): Draft {
   return { visitors: String(facts.visitors ?? ""), firstTimeVisitors: String(facts.firstTimeVisitors ?? ""),
     amount: facts.collection?.amount ?? "", currency: facts.collection?.currency ?? "" };
@@ -295,6 +306,8 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
     const controller = new AbortController();
     void fetch(definitionsPath, { headers: { "x-department-id": departmentId }, signal: controller.signal })
       .then(readJson<{ definitions: ServiceEventFactDefinition[] }>).then((value) => {
+        if (!Array.isArray(value?.definitions) || value.definitions.some(field => !field || typeof field.id !== "string"))
+          throw new Error("Event fact definitions are unavailable.");
         if (!controller.signal.aborted) { setDefinitions(value.definitions); setDefinitionError(""); }
       }).catch((failure: Error) => { if (!controller.signal.aborted) setDefinitionError(failure.message); });
     return () => controller.abort();
@@ -308,9 +321,9 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
       .then((value) => { if (!controller.signal.aborted) setImportedFacts(Array.isArray(value?.facts) ? value.facts : null); })
       .catch(() => { if (!controller.signal.aborted) setImportedFacts(null); });
     void fetch(endpoint, { headers: { "x-department-id": departmentId }, signal: controller.signal })
-      .then(readJson<SavedFacts>).then((value) => {
+      .then(readSavedFacts).then((value) => {
         if (!controller.signal.aborted) { setEntry(value); setDraft(toDraft(value.facts)); setCustom({}); setError(""); }
-      }).catch((failure: Error) => { if (!controller.signal.aborted) setError(failure.message); });
+      }).catch((failure: Error) => { if (!controller.signal.aborted) { setEntry(undefined); setError(failure.message); } });
     return () => controller.abort();
   }, [departmentId, endpoint, eventId, open]);
 
@@ -324,6 +337,8 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
     void fetch("/api/events/recorded-facts-summary?" + query,
       { headers: { "x-department-id": departmentId }, signal: controller.signal })
       .then(readJson<{ periods: ServiceEventFactsPeriod[] }>).then((value) => {
+        if (!Array.isArray(value?.periods) || value.periods.some(row => !row || typeof row !== "object"))
+          throw new Error("Event facts summary is unavailable.");
         if (!controller.signal.aborted) setSummary(value.periods);
       }).catch((failure: Error) => { if (!controller.signal.aborted) setSummaryError(failure.message); });
     return () => controller.abort();
@@ -363,7 +378,7 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
       const response = await fetch(endpoint, { method: "PUT", headers: {
         "Content-Type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken,
       }, body: JSON.stringify({ ...facts, custom }) });
-      const value = await readJson<SavedFacts>(response);
+      const value = await readSavedFacts(response);
       setEntry(value);
       setDraft(toDraft(value.facts));
       setCustom({});
@@ -462,7 +477,7 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
       <label>Compare month<input type="month" min="1910-01" max="2999-12" value={period} onChange={(event) => setPeriod(event.target.value)} /></label>
       <FactCalendars calendars={calendars} calendarIds={calendarIds} setCalendarIds={setCalendarIds} />
       {summaryError && <p role="alert">{summaryError}</p>}
-      {period && summary && <table className="event-facts-summary"><caption>Recorded facts compared with the same month last year</caption>
+      {period && summary && <div className="event-facts-scroll" tabIndex={0}><table className="event-facts-summary"><caption>Recorded facts compared with the same month last year</caption>
         <thead><tr><th scope="col">Month</th><th scope="col">Visitors</th><th scope="col">First-time visitors</th><th scope="col">Collection</th></tr></thead>
         <tbody>{summary.map((row) => <tr key={row.period}><th scope="row">{row.period} <MonthDownload departmentId={departmentId} period={row.period} calendarIds={calendarIds} /></th><td>{row.visitors ?? "—"}</td><td>{row.firstTimeVisitors ?? "—"}</td>
           <td>{row.collections.length > 0 ? row.collections.map(({ amount, currency }) => currency + " " + amount).join(" · ") : "—"}</td></tr>)}</tbody>
@@ -474,8 +489,8 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
             return currency + " " + factChange(amount(current), amount(prior));
           }).join(" · ") || "—"}</td>
         </tr></tfoot>
-      </table>}
-      {period && summary?.some(row => row.attendance?.events) && <table className="event-facts-summary attendance-comparison">
+      </table></div>}
+      {period && summary?.some(row => row.attendance?.events) && <div className="event-facts-scroll" tabIndex={0}><table className="event-facts-summary attendance-comparison">
         <caption>{attendanceCaption}</caption>
         <thead><tr><th scope="col">Month</th><th scope="col">{recordedLabel}</th><th scope="col">{adultLabel}</th>
           <th scope="col">{childLabel}</th><th scope="col">{attendanceLabel}</th></tr></thead>
@@ -488,8 +503,8 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
           {(["adults", "children", "total"] as const).map(key =>
             <td key={key}>{factChange(current?.attendance?.[key], prior?.attendance?.[key])}</td>)}
         </tr></tfoot>
-      </table>}
-      {period && summary && customRows.length > 0 && <table className="event-facts-summary">
+      </table></div>}
+      {period && summary && customRows.length > 0 && <div className="event-facts-scroll" tabIndex={0}><table className="event-facts-summary">
         <caption>Custom recorded facts by month</caption>
         <thead><tr><th scope="col">Fact</th>{summary.map((row) => <th key={row.period} scope="col">{row.period}</th>)}<th scope="col">{changeLabel}</th></tr></thead>
         <tbody>{customRows.map(({ field, option, months }) => <tr key={JSON.stringify([field.id, option])}>
@@ -497,7 +512,7 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
           {summary.map(row => <td key={row.period}>{months.get(row.period) ?? "—"}</td>)}
           <td>{factChange(months.get(period), months.get(previousYearMonth(period)))}</td>
         </tr>)}</tbody>
-      </table>}
+      </table></div>}
       {period && calendarIds.length > 0 && importedFacts !== null && <p>Clear the calendar filter to compare imported ChurchTools facts.</p>}
       {period && !calendarIds.length && importedFacts !== null && <ImportedEventFactsComparison key={`${departmentId}:${period}`} departmentId={departmentId} period={period}
         monthAction={month => <MonthDownload departmentId={departmentId} period={month} imported />} />}
