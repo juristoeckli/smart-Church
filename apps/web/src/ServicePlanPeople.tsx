@@ -4,6 +4,36 @@ import { additionalCueContacts, effectiveServicePlanRoles, roleKey, servicePlanP
 import { staffingPlaceholder } from "./StaffingPerson";
 import "./staffing-person.css";
 
+function cueRoleGroups(item: ServicePlanItem, positions: ServicePosition[], contacts: Contact[], selectedRole?: string) {
+  return effectiveServicePlanRoles(item).filter(role => !selectedRole || roleKey(role) === selectedRole).map(role => {
+    const groups = new Map<string, { category: string; slots: ServicePosition[] }>();
+    for (const slot of positions) {
+      if (roleKey(slot.name) !== roleKey(role)) continue;
+      const category = slot.category?.trim() ?? "";
+      const key = roleKey(category);
+      const group = groups.get(key) ?? { category, slots: [] };
+      group.slots.push(slot);
+      groups.set(key, group);
+    }
+    if (!groups.size) groups.set("", { category: "", slots: [] });
+    return { role, teams: [...groups.values()].map(({ category, slots }) => ({
+      category: groups.size > 1 ? category || "—" : "",
+      people: servicePlanPeople(item, slots, contacts, role),
+    })) };
+  });
+}
+
+export function cueTeamLines(item: ServicePlanItem, positions: ServicePosition[], contacts: Contact[]) {
+  const lines = cueRoleGroups(item, positions, contacts).flatMap(({ role, teams }) =>
+    teams.map(({ category, people }) => {
+      const names = people.map(({ name }) => staffingPlaceholder(name) ?? name);
+      return role + (category ? " (" + category + ")" : "") + (names.length ? " · " + names.join(", ") : " —");
+    }));
+  const direct = additionalCueContacts(item, positions, contacts);
+  if (direct.length) lines.push("Responsible · " + direct.map(person => person.name).join(", "));
+  return lines;
+}
+
 export function CueRoleAssignments({ item, positions, contacts, linkRoles, openPerson, selectedRole }: {
   item: ServicePlanItem; positions: ServicePosition[]; contacts: Contact[];
   selectedRole?: string;
@@ -11,11 +41,14 @@ export function CueRoleAssignments({ item, positions, contacts, linkRoles, openP
 }) {
   const direct = selectedRole ? [] : additionalCueContacts(item, positions, contacts);
   return <>
-    {effectiveServicePlanRoles(item).filter(role => !selectedRole || roleKey(role) === selectedRole).map(role => {
-      const people = servicePlanPeople(item, positions, contacts, role);
+    {cueRoleGroups(item, positions, contacts, selectedRole).map(({ role, teams }) => {
+
       return <span style={{display:"block"}} className="cue-role-assignment" key={role}>
         {item.songRestricted || !linkRoles ? <span data-no-translate>{role}</span> : linkRoles([role])}
-        {people.length ? <> · <ServicePlanPeople people={people} openPerson={openPerson} /></> : " —"}
+        {teams.map(({ category, people }, index) => <span key={index} style={category ? {display:"block"} : undefined}>
+          {category && <bdi data-no-translate>{category}</bdi>}
+          {people.length ? <> · <ServicePlanPeople people={people} openPerson={openPerson} /></> : " —"}
+        </span>)}
       </span>;
     })}
     {direct.length > 0 && <span style={{display:"block"}} className="cue-direct-assignment">

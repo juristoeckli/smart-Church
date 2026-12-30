@@ -3,8 +3,8 @@ import { Clock3, X } from "lucide-react";
 import { planArrangement, rehearsalLinks, servicePlanSongDetails } from "./service-plan-song-details";
 import type { Contact, ServiceEvent, ServicePosition, WorshipSong } from "@smart-church/contracts";
 import { staffingPlaceholder } from "./StaffingPerson";
-import { CueRoleAssignments } from "./ServicePlanPeople";
-import { visiblePlanTitle, personalPlanMatcher, personalRoleKeys, roleKey, effectiveServicePlanRoles, servicePlanPeople, cueAssignmentLines, additionalCueContacts, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
+import { CueRoleAssignments, cueTeamLines } from "./ServicePlanPeople";
+import { visiblePlanTitle, personalPlanMatcher, personalRoleKeys, roleKey, effectiveServicePlanRoles, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { PersonalDutyExports } from "./PersonalDutyExports";
 import { LiveRunSheetSession } from "./LiveRunSheetSession";
 import { nextTeamCue, scheduledTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } from "./live-run-sheet-schedule";
@@ -21,7 +21,7 @@ function servicePlanDetails(item: NonNullable<ServiceEvent["timePlan"]>[number],
   const notes = teamNotes.forItem(item.agendaItemId);
   const roles = effectiveServicePlanRoles(item);
   const people = servicePlanPeople(item, event.positions ?? [], contacts);
-  const text = servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, event.positions ?? [], contacts).map(name => staffingPlaceholder(name) ?? name));
+  const text = servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, event.positions ?? [], contacts).map(name => staffingPlaceholder(name) ?? name), event.positions);
   return notes.length || roles.length || people.length || text || song || item.notes?.trim() ? <small>
     {song && <span style={{ display: "block" }}>
       {openSong ? <button type="button" className="staffing-person-link" data-no-translate
@@ -342,8 +342,8 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
               ? { en: "Shared slot", de: "Gemeinsamer Zeitblock", fr: "Créneau partagé", it: "Tempo condiviso" }[getActiveLanguage()]
               : item.durationMinutes,
             title: [sections.get(item), item.title, song && servicePlanSongDetails(song, planArrangement(song, version), version, getActiveLanguage())].filter(Boolean).join("\n"),
-            responsibility: [...cueAssignmentLines(effectiveServicePlanRoles(item), additionalCueContacts(item, event.positions ?? [], contacts).map(person => person.name), roleNames),
-              servicePlanResponsibilityText(item, roleNames)].filter(Boolean).join(" · "),
+            responsibility: [...cueTeamLines(item, event.positions ?? [], contacts),
+              servicePlanResponsibilityText(item, roleNames, event.positions)].filter(Boolean).join(" · "),
             notes: item.notes ?? "",
             teamNotes: teamNotes.forItem(item.agendaItemId).map(note => note.category + " · " + note.note),
           };

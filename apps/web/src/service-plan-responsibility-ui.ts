@@ -95,11 +95,16 @@ export function cueAssignmentLines(roles: readonly string[], direct: string[], r
   return lines;
 }
 
-export function servicePlanResponsibilityText(item: ServicePlanItem, assigneesForRole?: (role: string) => string[]) {
+export function servicePlanResponsibilityText(item: ServicePlanItem, assigneesForRole?: (role: string) => string[],
+  positions?: readonly ServicePosition[]) {
   const roles = effectiveServicePlanRoles(item);
   return item.responsibilityText?.replace(/\[([^\[\]]+)\]\??/g, (token, name: string) => {
     const role = roles.find(candidate => roleKey(candidate) === roleKey(name));
     if (!role) return token;
+    // A name-only reference cannot identify one team when several use the same role.
+    const teams = new Set(positions?.filter(slot => roleKey(slot.name) === roleKey(role))
+      .map(slot => roleKey(slot.category ?? "")));
+    if (teams.size > 1) return token;
     const people = [...new Set(assigneesForRole?.(role) ?? [])];
     return people.length ? people.join(", ") : token;
   });

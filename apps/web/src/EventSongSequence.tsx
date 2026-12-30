@@ -3,8 +3,8 @@ import { WorshipFiles } from "./WorshipFiles";
 import { ChurchToolsArrangementFiles } from "./modules/churchtools-sync/ChurchToolsArrangementFiles";
 import { formatArrangementDuration, rehearsalTiming } from "./WorshipArrangementDuration";
 import { useState } from "react";
-import { effectiveServicePlanRoles, personalPlanMatcher, roleKey, servicePlanPeople, cueAssignmentLines, additionalCueContacts, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
-import { CueRoleAssignments } from "./ServicePlanPeople";
+import { effectiveServicePlanRoles, personalPlanMatcher, roleKey, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
+import { CueRoleAssignments, cueTeamLines } from "./ServicePlanPeople";
 import { staffingPlaceholder } from "./StaffingPerson";
 import type { Contact, ServicePlanItem, ServicePosition, WorshipSong } from "@smart-church/contracts";
 import { downloadAgendaView, printAgendaView } from "./print-agenda-view";
@@ -120,10 +120,9 @@ export function EventSongSequence({ reviewMissing, onShowCue, plan, viewerContac
     const arrangement = planArrangement(song, item.arrangementUnavailable ? null : item.arrangementId);
 
     const assignees = servicePlanPeople(item, positions, contacts);
-    const duties = cueAssignmentLines(effectiveServicePlanRoles(item), additionalCueContacts(item, positions, contacts).map(person => person.name), role =>
-      servicePlanRoleAssignees({ title: item.title, position: role }, positions, contacts).map(name => staffingPlaceholder(name) ?? name));
+    const duties = cueTeamLines(item, positions, contacts);
     const description = servicePlanResponsibilityText(item, role =>
-      servicePlanRoleAssignees({ title: item.title, position: role }, positions, contacts).map(name => staffingPlaceholder(name) ?? name));
+      servicePlanRoleAssignees({ title: item.title, position: role }, positions, contacts).map(name => staffingPlaceholder(name) ?? name), positions);
     const people = [...duties, description].filter(Boolean).join(" · ");
     const fields = planSongFields(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId);
     return [{ item, index, song, arrangement, fields, people, assignees, description, length: formatArrangementDuration(rehearsalSeconds(arrangement)) }];

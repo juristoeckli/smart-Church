@@ -41,7 +41,7 @@ import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEdit
 import { RunSheetRoleReview } from "./RunSheetRoleReview";
 import { MissingRunSheetRoles } from "./MissingRunSheetRoles";
 import { scheduledRoleCues, useRunSheetStaffing } from "./RunSheetStaffing";
-import { CueRoleAssignments, ServicePlanPeople } from "./ServicePlanPeople";
+import { CueRoleAssignments, cueTeamLines, ServicePlanPeople } from "./ServicePlanPeople";
 import { visiblePlanTitle, effectiveServicePlanRoles, personalPlanMatcher, additionalCueContacts, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { planArrangement, rehearsalLinks, returningSongIndex } from "./service-plan-song-details";
 import { EventSongSequence } from "./EventSongSequence";
@@ -3063,6 +3063,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       context,
       cancelled: Boolean(event.cancelledAt),
       responsible: responsibleName(event),
+      positions: event.positions,
+      assignmentLines: (item: ServicePlanItem) => cueTeamLines(item, event.positions ?? [], contacts),
       responsiblesForItem: (item: ServicePlanItem) => additionalCueContacts(item, event.positions ?? [], contacts).map(person => person.name),
       assigneesForRole: (role: string) => servicePlanRoleAssignees({ title: event.title, position: role }, event.positions ?? [], contacts)
         .map(name => staffingPlaceholder(name) ?? name),
@@ -3987,7 +3989,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         const time = detailsItemTime(item, index);
         const roles = effectiveServicePlanRoles(item);
         const assignees = servicePlanPeople(item, detailsEvent.positions ?? [], contacts);
-        const responsibilityText = servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, detailsEvent.positions ?? [], contacts).map(name => staffingPlaceholder(name) ?? name));
+        const responsibilityText = servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, detailsEvent.positions ?? [], contacts).map(name => staffingPlaceholder(name) ?? name), detailsEvent.positions);
         const songDetails = song && servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage());
         const cueUrl = eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && !item.isSectionHeading && !item.songRestricted && item.agendaItemId
           ? serviceCueLinkUrl(window.location.href, departmentId, detailsEvent.id, item.agendaItemId) : null;

@@ -1,6 +1,6 @@
 import { songSegmentOverruns } from "./live-run-sheet-schedule";
 import { planArrangement, planSongFields, rehearsalSeconds, servicePlanSongDetails } from "./service-plan-song-details";
-import { scheduleServicePlan, servicePlanHeadingDurations, type ServicePlanItem, type WorshipSong } from "@smart-church/contracts";
+import { scheduleServicePlan, servicePlanHeadingDurations, type ServicePlanItem, type ServicePosition, type WorshipSong } from "@smart-church/contracts";
 import { cueAssignmentLines, effectiveServicePlanRoles, servicePlanResponsibilityText } from "./service-plan-responsibility-ui";
 import { printHtml } from "./service-exports";
 
@@ -13,6 +13,8 @@ interface ServicePlanPrintOptions {
   cancelled?: boolean;
   responsible?: string;
   assigneesForRole?: (role: string) => string[];
+  positions?: ServicePosition[];
+  assignmentLines?: (item: ServicePlanItem) => string[];
   responsiblesForItem?: (item: ServicePlanItem) => string[];
 }
 
@@ -39,7 +41,7 @@ function printSectionDuration(seconds: number) {
   return remainder ? `${minutes} min ${remainder} sec` : `${minutes} min`;
 }
 
-function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, responsiblesForItem }: ServicePlanPrintOptions) {
+function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, responsiblesForItem, assignmentLines, positions }: ServicePlanPrintOptions) {
   const timing = scheduleServicePlan(plan, eventStartTime);
   const headingDurations = servicePlanHeadingDurations(plan);
   const songById = new Map(songs.map(song => [song.id, song]));
@@ -74,8 +76,8 @@ function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, r
     const staff = new Map(roles.map(role => [role, [...new Set(assigneesForRole?.(role) ?? [])]]));
     const direct = [...new Set(responsiblesForItem?.(item) ?? [])];
     const assignedNames = [...new Set([...staff.values()].flat().concat(direct))];
-    const lines = cueAssignmentLines(roles, direct, assigneesForRole ? role => staff.get(role)! : undefined);
-    const responsibilityText = servicePlanResponsibilityText(item, assigneesForRole);
+    const lines = assignmentLines?.(item) ?? cueAssignmentLines(roles, direct, assigneesForRole ? role => staff.get(role)! : undefined);
+    const responsibilityText = servicePlanResponsibilityText(item, assigneesForRole, positions);
     const scheduled = timing?.[index];
     const start = scheduled ? `${scheduled.dayOffset ? `${scheduled.dayOffset > 0 ? "+" : ""}${scheduled.dayOffset}d ` : ""}${scheduled.startTime}`
       : item.timing ? item.timing === "before-service" ? "Before service" : "Service" : item.startTime ?? "";

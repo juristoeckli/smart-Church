@@ -1,7 +1,7 @@
 import "./text-download.mjs";
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { CueRoleAssignments } from "../../src/ServicePlanPeople";
+import { CueRoleAssignments, cueTeamLines } from "../../src/ServicePlanPeople";
 import { MissingRunSheetRoles } from "../../src/MissingRunSheetRoles";
 import { buildOwnDutyRows, ownDutyCsv, ownDutyPrintHtml } from "../../src/OwnDutyExports";
 import { EventAgendaGroupNotes, TeamRunSheetCsv } from "../../src/EventAgendaGroupNotes";
@@ -148,6 +148,21 @@ async function check() {
     contacts={[{id:"v",firstName:"Taylor"},{id:"d",firstName:"Direct"}]} />);
   await waitFor(() => !document.querySelector(".cue-direct-assignment"));
   if (document.querySelector("#root").textContent.trim() !== "Video · Taylor") throw Error("Role filter leaked unrelated names");
+  const lead = {title:"Cue", position:"Lead"};
+  const teams = [
+    {name:"Lead",category:"Band",sourceAssigneeName:"Pat"},
+    {name:" LEAD",category:" band ",guestAssigneeName:"Kim"},
+    {name:"Lead",category:"Video",sourceAssigneeName:"Former",responseStatus:"declined"},
+    {name:"Lead",category:"Audio",sourceAssigneeName:"Name hidden in ChurchTools",contactId:"secret"}
+  ];
+  const privateDirectory = [{id:"secret",firstName:"Secret"}];
+  const lines = cueTeamLines(lead, teams, privateDirectory);
+  if (lines.join("|") !== "Lead (Band) · Pat, Kim|Lead (Video) —|Lead (Audio) · Name hidden in ChurchTools")
+    throw Error("Ambiguous team attribution " + lines.join("|"));
+  root.render(<CueRoleAssignments item={lead} positions={teams} contacts={privateDirectory} />);
+  await waitFor(() => document.querySelector(".cue-role-assignment bdi"));
+  if (document.querySelector(".cue-role-assignment").textContent !== "LeadBand · Pat, KimVideo —Audio · Name hidden in ChurchTools")
+    throw Error("Incorrect role attribution in cue");
   const savedNotesFetch = window.fetch;
   let wrongOwner = true;
   window.fetch = async (url, options) => {

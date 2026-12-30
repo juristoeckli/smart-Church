@@ -78,4 +78,8 @@ const resolve = position => servicePlanRoleAssignees({position},roster,contacts)
 assert.deepEqual(resolve("Pastor"),[unavailable,"Alex"]);
 assert.deepEqual(servicePlanPeople(sermon,roster,contacts),[{name:unavailable},{name:"Alex"}]);
 assert.equal(servicePlanResponsibilityText(sermon,resolve),unavailable + ", Alex speaks");
+const leadCue = { position: "Lead", responsibilityText: "[Lead] opens" };
+const teamLeads = [{ name:"Lead", category:"Band" }, { name:" LEAD", category:" band " }];
+assert.equal(servicePlanResponsibilityText(leadCue, () => ["Jo"], teamLeads), "Jo opens");
+assert.equal(servicePlanResponsibilityText(leadCue, () => ["Jo"], [...teamLeads, {name:"Lead", category:"Video"}]), "[Lead] opens");
 console.log("PASS role and direct links, same names, guests, archived, declined and hidden assignments");
