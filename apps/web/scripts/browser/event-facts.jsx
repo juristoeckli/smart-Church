@@ -148,9 +148,11 @@ async function check() {
   if (document.querySelector('[data-retry]') || document.querySelector('#event-detail-facts > form > fieldset input[type="number"]').value !== "42"
       || Object.values(reads).some(count => count !== 2)) throw Error("Retry changed draft or reloaded other data " + JSON.stringify(reads));
   const writes = [];
+  let entryReads = 0;
   const latest = {revision:"b".repeat(64),editable:true,facts:{visitors:48,custom:{venue:"Garden"},collection:{amount:"100.50",currency:"CHF"}}};
   window.fetch = async (url, options) => {
     if (!url.endsWith("/recorded-facts")) return standardFetch(url, options);
+    if (options.method !== "PUT") entryReads++;
     if (options.method !== "PUT") return Response.json({revision:"a".repeat(64),editable:true,facts:{visitors:40}});
     writes.push(JSON.parse(options.body));
     if (writes.length === 1) return Response.json({code:"facts_changed",current:latest},{status:409});
@@ -166,6 +168,17 @@ async function check() {
   const venue = await waitFor("#event-detail-facts > form > fieldset select");
   venue.value = "Hall";
   venue.dispatchEvent(new Event("change",{bubbles:true}));
+  async function collapseAndReturn(label) {
+    const panel = document.querySelector("#event-detail-facts");
+    panel.open = false;
+    await new Promise(resolve => setTimeout(resolve,60));
+    if (!panel.querySelector("summary").textContent.includes(label)) throw Error("Missing collapsed status " + label);
+    panel.open = true;
+    await new Promise(resolve => setTimeout(resolve,60));
+    if (entryReads !== 1 || !countInput.isConnected) throw Error("Reopening replaced the draft");
+  }
+  await collapseAndReturn("Unsaved changes");
+  if (venue.value !== "Hall") throw Error("Lost custom field");
   editCount(countInput,"42");
   await new Promise(resolve => setTimeout(resolve,30));
   editCount(countInput.form.querySelectorAll('input[type="number"]')[1],"4");
@@ -177,16 +190,26 @@ async function check() {
   countInput.form.requestSubmit();
   review.querySelector('input[name="fact-choice-visitors"][value="draft"]').click();
   await new Promise(resolve => setTimeout(resolve,30));
+  await collapseAndReturn("Review changes");
+  if (!review.querySelector('input[name="fact-choice-visitors"][value="draft"]').checked) throw Error("Lost choice");
   if (!review.querySelector("button").disabled || !review.textContent.includes("Garden")) throw Error("Skipped custom conflict");
   review.querySelector('input[name="fact-choice-venue"][value="saved"]').click();
   (await waitFor(".facts-conflict button:enabled")).click();
   await waitFor('#event-detail-facts > form > button[type="submit"]:enabled');
+  await collapseAndReturn("Unsaved changes");
   if (!countInput.form.checkValidity()) throw Error("Invalid "+countInput.form.querySelector("input:invalid")?.outerHTML);
   countInput.form.requestSubmit();
   await new Promise(resolve => setTimeout(resolve,80));
   if (writes.length !== 2 || writes[1].expectedRevision !== latest.revision || writes[1].visitors !== 42 ||
       writes[1].custom.venue !== undefined || writes[1].firstTimeVisitors !== 4 || writes[1].collection?.amount !== "100.50" || writes[1].collection?.currency !== "CHF")
     throw Error("Incorrect merged facts " + JSON.stringify(writes));
+  if (document.querySelector(".facts-draft-status")) throw Error("Saved form still marked unsaved");
+  const panel = document.querySelector("#event-detail-facts");
+  panel.open = false;
+  await waitFor("#event-detail-facts:not(:has(form))");
+  panel.open = true;
+  await waitFor("#event-detail-facts > form > fieldset");
+  if (entryReads !== 2 || writes.length !== 2) throw Error("Clean panel did not refresh independently");
   document.body.textContent = "PASS event facts";
 }
 check().catch(error => { document.body.textContent = String(error); });

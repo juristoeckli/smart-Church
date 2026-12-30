@@ -326,7 +326,7 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
   attendance?: Pick<import("@smart-church/contracts").ServiceEvent, "attendanceRecordedAt" | "attendanceAdults" | "attendanceChildren">;
   departmentId: string; csrfToken: string; eventId: string; eventDate: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [definitions, setDefinitions] = useState<ServiceEventFactDefinition[]>([]);
   const [definitionError, setDefinitionError] = useState("");
   const [entryRevision, setEntryRevision] = useState(0);
@@ -342,6 +342,21 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
   const [conflict, setConflict] = useState<SavedFacts>();
   const [importedFacts, setImportedFacts] = useState<ChurchToolsFact[] | null>(null);
   const [draft, setDraft] = useState(() => toDraft({}));
+  const [saving, setSaving] = useState(false);
+  const savedDraft = toDraft(entry?.facts ?? {});
+  const dirty = Boolean(entry) && (
+    (Object.keys(savedDraft) as (keyof Draft)[]).some(key => savedDraft[key] !== draft[key]) ||
+    Object.entries(custom).some(([id, value]) => value !== (entry?.facts.custom?.[id] ?? null))
+  );
+  // Native details hides the form. Keep its state and revision intact during an edit.
+  const keepDraft = dirty || Boolean(conflict) || saving;
+  const open = expanded || keepDraft;
+  useEffect(() => {
+    if (!open) {
+      setEntry(undefined);
+      setStatus("");
+    }
+  }, [open]);
   const [calendars, setCalendars] = useState<{ id: string; name: string }[]>([]);
   const [calendarIds, setCalendarIds] = useState<string[]>([]);
   useEffect(() => {
@@ -361,7 +376,7 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
   const [summaryError, setSummaryError] = useState("");
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
-  const [saving, setSaving] = useState(false);
+
   const [revision, setRevision] = useState(0);
   const endpoint = "/api/events/" + eventId + "/recorded-facts";
 
@@ -487,8 +502,12 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
     return Array.from(values, ([option, months]) => ({ field, option, months }));
   });
 
-  return <details id="event-detail-facts" className="event-details-section directory-card" onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary>Recorded event facts</summary>
+  return <details id="event-detail-facts" className="event-details-section directory-card" onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary>Recorded event facts{keepDraft && <span className="facts-draft-status"> · {
+      (saving ? {en:"Saving…",de:"Speichern…",fr:"Enregistrement…",it:"Salvataggio…"}
+        : conflict ? {en:"Review changes",de:"Änderungen prüfen",fr:"Vérifier les modifications",it:"Verifica modifiche"}
+        : {en:"Unsaved changes",de:"Ungespeicherte Änderungen",fr:"Modifications non enregistrées",it:"Modifiche non salvate"})[getActiveLanguage()]
+    }</span>}</summary>
     {open && <>
       <p>Enter visitor counts and collections recorded at the event. Collection figures are for event reporting.</p>
       {importedFacts && importedFacts.length > 0 && <section className="event-details-section">
@@ -498,7 +517,7 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
         </div>)}</dl>
       </section>}
       {entry?.importedEvent && <p>These facts are saved in Smart-Church for this event.</p>}
-      {entry ? canRecordFacts ? <form onSubmit={(event) => void save(event)}>
+      {entry ? canRecordFacts ? <form onChange={() => setStatus("")} onSubmit={(event) => void save(event)}>
         {conflict && <FactConflict previous={entry} latest={conflict} draft={draft} custom={custom} definitions={definitions}
           resolve={(updated, changes) => {
             setEntry(conflict);
