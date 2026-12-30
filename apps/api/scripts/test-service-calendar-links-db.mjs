@@ -375,6 +375,11 @@ try {
     const generate = (originalStartAt,preview=true,expectedSchedule,selectedSchedules,registrationEnabled,plan=templateId,templateRevision) => calendarApp.inject({method:"POST",url:base+"appointments/"+seriesId+"/service-events",
       payload:{originalStartAt,expectedSchedule,selectedSchedules,registrationEnabled,templateRevision,throughDate:originalStartAt?.slice(0,10) ?? "2026-12-03",templateId:plan,kind:"service",preview}});
     const selected="2026-12-03T10:00:00";
+    const accentedId=randomUUID();
+    await db.query("INSERT INTO service_plan_templates VALUES($1,$2,$3,$4,null,true,null)",
+      [accentedId,dept,JSON.stringify([{name:"Prédication"}]),JSON.stringify([{...cue,position:"PRE\u0301DICATION",responsiblePositions:["Pre\u0301dication"]}])]);
+    const accented=await generate(selected,true,undefined,undefined,false,accentedId);
+    assert.equal(accented.statusCode,200,accented.body);
     const one=await generate(selected);
     assert.equal(one.statusCode,200,one.body);
     assert.equal(one.json().originalStartAt,selected);

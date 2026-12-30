@@ -34,7 +34,7 @@ const body = {
 } as const;
 
 export function staffingCategoryKey(name?: string | null) {
-  return typeof name === "string" ? name.trim().toLowerCase() : "";
+  return typeof name === "string" ? name.trim().normalize("NFC").toLowerCase() : "";
 }
 
 export function canViewStaffingPosition(

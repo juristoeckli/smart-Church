@@ -1,11 +1,12 @@
+import { staffingCategoryKey } from "./event-staffing-categories.js";
 import type { ServicePlanItem } from "@smart-church/contracts";
 import type { PoolClient } from "pg";
 
 export function servicePlanPositionsMatch(items: ServicePlanItem[], positions: ReadonlyArray<{ name: string }>) {
-  const names = new Set(positions.map(position => position.name.trim().toLocaleLowerCase()));
+  const names = new Set(positions.map(position => staffingCategoryKey(position.name)));
   return items.every(item => {
     const roles = [...(item.position ? [item.position] : []), ...(item.responsiblePositions ?? [])];
-    return roles.every(role => names.has(role.trim().toLocaleLowerCase()));
+    return roles.every(role => names.has(staffingCategoryKey(role)));
   });
 }
 

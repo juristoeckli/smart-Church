@@ -57,6 +57,7 @@ import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.j
 import { calendarReminderOccurrence, calendarReminderWindow, type CalendarReminderSchedule } from "../../calendar-reminders.js";
 import { appointmentInstants, appointmentWallTime, canonicalTimeZone } from "../../calendar-time.js";
 import { servicePlanTemplateRevisionSql } from "../../service-plan-template-metadata.js";
+import { staffingCategoryKey } from "../../event-staffing-categories.js";
 import { servicePlanContactsBelongToLocation, servicePlanPositionsMatch } from "../../service-plan-responsibility.js";
 import { addDays, calendarBookingWindow, calendarOccurrenceExists, cleanLocalDateTime, localDateTime, occurrenceStarts, startOfDay, wallDate, type Recurrence } from "../../calendar-occurrences.js";
 
@@ -219,11 +220,11 @@ async function loadCalendarEventTemplate(client: PoolClient, departmentId: strin
   }
   const songPlan = await prepareWorshipAgendaWrite(client, departmentId, actorId, items);
   if (songPlan.error) return { status: 409, error: songPlan.error } as const;
-  const remainingRoles = new Set(positions.map(position => position.name.trim().toLocaleLowerCase()));
+  const remainingRoles = new Set(positions.map(position => staffingCategoryKey(position.name)));
   const copiedItems = items.map(({ agendaItemId: _id, position, responsiblePositions, ...item }) => {
     if (!roleSlotCounts.length) return { ...item, position, responsiblePositions };
-    const retained = responsiblePositions?.filter(name => remainingRoles.has(name.trim().toLocaleLowerCase()));
-    return { ...item, position: position && remainingRoles.has(position.trim().toLocaleLowerCase()) ? position : undefined,
+    const retained = responsiblePositions?.filter(name => remainingRoles.has(staffingCategoryKey(name)));
+    return { ...item, position: position && remainingRoles.has(staffingCategoryKey(position)) ? position : undefined,
       responsiblePositions: retained?.length ? retained : undefined };
   });
   const defaults = normalizeEventTemplateDefaults(template.event_defaults);

@@ -1,4 +1,5 @@
 import React from "react";
+import { effectiveServicePlanRoles } from "../../src/service-plan-responsibility-ui";
 import { WorshipPlanning } from "../../src/WorshipPlanning";
 import { MissingRunSheetRoles } from "../../src/MissingRunSheetRoles";
 import { updateServicePlanRoleReference } from "../../src/StaffingRoleSlotCounts";
@@ -170,6 +171,8 @@ async function test() {
     if (document.querySelector('select[aria-label$="· ' + name + '"]').value !== expected) throw Error("Wrong role suggestion " + name);
   }
   root.unmount();
+  const names = effectiveServicePlanRoles({position:"Prédication", responsiblePositions:["PRE\u0301DICATION", "Predication"]});
+  if (names.join("|") !== "Prédication|Predication") throw Error("Role normalization lost distinct accents or duplicated roles");
   document.body.textContent = "PASS agenda role copy";
 }
 test().catch(error => { document.body.textContent = String(error); });

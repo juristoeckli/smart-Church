@@ -8,14 +8,14 @@ export function effectiveServicePlanRoles(item: Pick<ServicePlanItem, "position"
   const roles = [...(item.position ? [item.position] : []), ...(item.responsiblePositions ?? [])];
   const seen = new Set<string>();
   return roles.map((role) => role.trim()).filter((role) => {
-    const key = role.toLocaleLowerCase();
+    const key = roleKey(role);
     if (!key || seen.has(key)) return false;
     seen.add(key);
     return true;
   });
 }
 
-export const roleKey = (name: string) => name.trim().normalize("NFC").toLocaleLowerCase();
+export const roleKey = (name: string) => name.trim().normalize("NFC").toLowerCase();
 
 export function personalRoleKeys(positions: readonly ServicePosition[]) {
   return new Set(positions.filter(position => position.canRespond &&
@@ -84,7 +84,7 @@ export function servicePlanPeople(item: ServicePlanItem, positions: ServicePosit
 export function servicePlanResponsibilityText(item: ServicePlanItem, assigneesForRole?: (role: string) => string[]) {
   const roles = effectiveServicePlanRoles(item);
   return item.responsibilityText?.replace(/\[([^\[\]]+)\]\??/g, (token, name: string) => {
-    const role = roles.find(candidate => candidate.toLocaleLowerCase() === name.trim().toLocaleLowerCase());
+    const role = roles.find(candidate => roleKey(candidate) === roleKey(name));
     if (!role) return token;
     const people = [...new Set(assigneesForRole?.(role) ?? [])];
     return people.length ? people.join(", ") : token;
