@@ -34,7 +34,7 @@ window.fetch=async (path, options)=>{
     total:2,absentTotal:1,categories:["Tech"],hasMore:false,daily:{[day]:1},
     people:[{displayName:"Late duty",categories:["Tech"],dayKeys:{},conflictDayKeys:{[day]:"late"},absences:[]},
       {displayName:"Away",categories:["Tech"],dayKeys:{[day]:"away"},absences:[{startsOn:day,endsOn:day}]}],
-    conflicts:{late:[{role:"Audio",category:"Tech",accepted:true,start:"23:30",end:"00:45"}]}
+    conflicts:{late:[{role:"Audio",category:"Tech",accepted:false,assigned:true,start:"23:30",end:"00:45"}]}
   });
   const page2=path.includes("page=2");
   if(page2 && mode==="waiting") return new Promise((_,reject)=>{
@@ -410,6 +410,17 @@ async function test(){
       !document.querySelector(".team-calendar caption").textContent.includes("outside this period · 1")) throw Error("Boundary inflated totals");
   action("Absences by team · CSV").click();
   if (!(await blob.text()).includes('"Tech","1","1"')) throw Error("Boundary inflated CSV");
+  const assignedFilter = panel().querySelector(".conflict-response");
+  if (!assignedFilter.querySelector("option[value=pending]").disabled ||
+      !panel().textContent.includes("Assigned without response (1)")) throw Error("Imported duty counted as pending");
+  assignedFilter.value = "assigned";
+  assignedFilter.dispatchEvent(new Event("change",{bubbles:true}));
+  panel().querySelector('input[type="checkbox"]').click();
+  await waitFor(()=>panel().querySelector(".conflict-totals tbody tr"));
+  panel().querySelector(".conflict-csv").click();
+  const assignedTotals = await blob.text();
+  if (!assignedTotals.includes('"Audio","1","0","0","1","1"') || !assignedTotals.includes("Assigned without response"))
+    throw Error("Wrong assigned totals " + assignedTotals);
   let standalone, openedConflict, exportMode="ok", exportSignal;
   window.fetch=async (path,options)=>{
     if(path.endsWith("/bootstrap"))return Response.json({canManage:true,absences:[]});

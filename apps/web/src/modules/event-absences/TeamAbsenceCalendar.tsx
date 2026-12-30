@@ -9,9 +9,9 @@ import "./team-calendar.css";
 
 type Calendar = {
   overnightDate?: string;
-  people: { dayKeys?: Record<string, string>; conflictDayKeys?: Record<string, string>; displayName: string; categories: string[]; matchingCategories?: string[]; matchingRoles?: {category: string | null; role: string}[]; duties?: {role: string; category: string | null; accepted: boolean}[]; absences: AbsencePeriod[] }[];
+  people: { dayKeys?: Record<string, string>; conflictDayKeys?: Record<string, string>; displayName: string; categories: string[]; matchingCategories?: string[]; matchingRoles?: {category: string | null; role: string}[]; duties?: {role: string; category: string | null; assigned?: boolean; accepted: boolean}[]; absences: AbsencePeriod[] }[];
   roles?: string[]; categories: string[]; hasMore: boolean;
-  conflicts?: Record<string, { role: string; category: string | null; start: string | null; end?: string; accepted: boolean }[]>;
+  conflicts?: Record<string, { role: string; category: string | null; start: string | null; end?: string; assigned?: boolean; accepted: boolean }[]>;
   conflictsTruncated?: boolean;
   absentTotal?: number;
   daily?: Record<string, number>; total?: number;
@@ -38,7 +38,7 @@ function calendarCell(data: Calendar, person: Calendar["people"][number], day: s
   const key = conflictDayKey(person, day);
   const duties = (showConflicts && key ? data.conflicts?.[key] ?? [] : []).map(duty =>
     [dutyTime(duty.start, duty.end), duty.category, duty.role,
-      translate(duty.accepted ? "events.accepted" : "events.awaitingResponse")].filter(Boolean).join(" · "));
+      absenceDutyLabel(duty)].filter(Boolean).join(" · "));
   return { unique, duties };
 }
 
@@ -95,7 +95,7 @@ function ConflictSummary({ data, dates, onReview, positionButton, closePicker, a
     it: ["Conflitti di servizio in questa pagina", "Senza categoria"],
   }[getActiveLanguage()];
   const groups = dates.flatMap(day => {
-    const categories = new Map<string, { name: string; duties: { person: string; category?: string | null; key: string; role: string; start: string | null; end?: string; accepted: boolean }[] }>();
+    const categories = new Map<string, { name: string; duties: { person: string; category?: string | null; key: string; role: string; start: string | null; end?: string; assigned?: boolean; accepted: boolean }[] }>();
     for (const person of data.people) {
       const key = conflictDayKey(person, day);
       if (!key) continue;
@@ -144,13 +144,13 @@ function ConflictSummary({ data, dates, onReview, positionButton, closePicker, a
     const duties = group.duties.filter(duty => (duty.start ?? "all-day") === reportTime);
     return duties.length ? [{ ...group, duties }] : [];
   }) : byRole;
-  const responseCounts = { accepted: 0, pending: 0 };
-  for (const group of byTime) for (const duty of group.duties) responseCounts[duty.accepted ? "accepted" : "pending"]++;
+  const responseCounts = { accepted: 0, pending: 0, assigned: 0 };
+  for (const group of byTime) for (const duty of group.duties) responseCounts[absenceDutyStatus(duty)]++;
   const visible = reportResponse ? byTime.flatMap(group => {
-    const duties = group.duties.filter(duty => duty.accepted === (reportResponse === "accepted"));
+    const duties = group.duties.filter(duty => absenceDutyStatus(duty) === reportResponse);
     return duties.length ? [{ ...group, duties }] : [];
   }) : byTime;
-  const responseTotal = responseCounts.accepted + responseCounts.pending;
+  const responseTotal = responseCounts.accepted + responseCounts.pending + responseCounts.assigned;
   const count = visible.reduce((sum, group) => sum + group.duties.length, 0);
   const [totalsLabel, peopleLabel, totalLabel] = {
     en: ["Show and export totals without names", "People", "Duties"],
@@ -160,25 +160,26 @@ function ConflictSummary({ data, dates, onReview, positionButton, closePicker, a
   }[getActiveLanguage()];
   function reportRows(printing: boolean) {
     return totals ? [
-      [columns[0], columns[1], columns[4], peopleLabel, translate("events.accepted"), translate("events.awaitingResponse"), totalLabel],
+      [columns[0], columns[1], columns[4], peopleLabel, translate("events.accepted"), translate("events.awaitingResponse"), ...(responseCounts.assigned ? [assignedLabel()] : []), totalLabel],
       ...visible.flatMap(group => {
-        const roles = new Map<string, { label: string; people: Set<string>; confirmed: number; total: number }>();
+        const roles = new Map<string, { label: string; people: Set<string>; confirmed: number; assigned: number; total: number }>();
         for (const duty of group.duties) {
           const key = roleId(duty.role);
-          const entry = roles.get(key) ?? { label: duty.role, people: new Set<string>(), confirmed: 0, total: 0 };
+          const entry = roles.get(key) ?? { label: duty.role, people: new Set<string>(), confirmed: 0, assigned: 0, total: 0 };
           entry.people.add(duty.key);
           entry.total++;
           if (duty.accepted) entry.confirmed++;
+          else if (duty.assigned) entry.assigned++;
           roles.set(key, entry);
         }
         return [...roles.values()].map(entry => [
           printing ? formatUserDate(group.day) : group.day, group.name || noCategory, entry.label, String(entry.people.size),
-          String(entry.confirmed), String(entry.total - entry.confirmed), String(entry.total),
+          String(entry.confirmed), String(entry.total - entry.confirmed - entry.assigned), ...(responseCounts.assigned ? [String(entry.assigned)] : []), String(entry.total),
         ]);
       }),
     ] : [columns, ...visible.flatMap(group => group.duties.map(duty => [
       printing ? formatUserDate(group.day) : group.day, group.name || noCategory, dutyTime(duty.start, duty.end),
-      duty.person, duty.role, translate(duty.accepted ? "events.accepted" : "events.awaitingResponse"),
+      duty.person, duty.role, absenceDutyLabel(duty),
     ]))];
   }
   function report(printing: boolean, matrix = false) {
@@ -269,6 +270,7 @@ function ConflictSummary({ data, dates, onReview, positionButton, closePicker, a
         onChange={e => { closePicker(); setReportResponse(e.currentTarget.value); }}>
         <option value="">{allResponsesLabel()} ({responseTotal})</option>
         <option value="accepted" disabled={!responseCounts.accepted}>{translate("events.accepted")} ({responseCounts.accepted})</option>
+        <option value="assigned" disabled={!responseCounts.assigned}>{assignedLabel()} ({responseCounts.assigned})</option>
         <option value="pending" disabled={!responseCounts.pending}>{translate("events.awaitingResponse")} ({responseCounts.pending})</option>
       </select>
       <label><input type="checkbox" checked={totals} onChange={e => { closePicker(); setTotals(e.target.checked); }} /> {totalsLabel}{(totals || reportTime) && ` · ${allTimes}`}</label>
@@ -316,19 +318,20 @@ function ConflictSummary({ data, dates, onReview, positionButton, closePicker, a
       </table>
     </div>}
     {!totals && visible.map(({day, name, duties}) => {
+      const assigned = duties.filter(duty => duty.assigned).length;
       const accepted = duties.filter(duty => duty.accepted).length;
       return <details key={JSON.stringify([day,name])}>
-        <summary>{formatUserDate(day)} · <span data-no-translate>{name || noCategory}</span> · {translate("events.accepted")} ({accepted}) · {translate("events.awaitingResponse")} ({duties.length - accepted})</summary>
+        <summary>{formatUserDate(day)} · <span data-no-translate>{name || noCategory}</span> · {translate("events.accepted")} ({accepted}) · {translate("events.awaitingResponse")} ({duties.length - accepted - assigned}){assigned > 0 && " · " + assignedLabel() + " (" + assigned + ")"}</summary>
         <ul>{duties.map((duty,index) => {
           const id = JSON.stringify([day, name, duty.key, index]);
           const label = [dutyTime(duty.start, duty.end), duty.person, duty.role,
-            translate(duty.accepted ? "events.accepted" : "events.awaitingResponse")].join(" · ");
+            absenceDutyLabel(duty)].join(" · ");
           return <li key={index} data-no-translate>{onReview && duty.person && duty.person.length <= 120
             ? <button type="button" className="team-calendar-conflict"
-                onClick={() => { closePicker(); onReview(day, duty.person, duty.key, name, duty.role, duty.accepted ? "accepted" : "pending"); }}>{label}</button>
+                onClick={() => { closePicker(); onReview(day, duty.person, duty.key, name, duty.role, absenceDutyStatus(duty)); }}>{label}</button>
             : label}
             {duty.person && duty.person.length <= 120 && positionButton(id, day, duty.person, duty.key,
-              duty.category?.trim() ?? "", duty.role, duty.accepted ? "accepted" : "pending", duty.start ?? null, duty.end)}
+              duty.category?.trim() ?? "", duty.role, absenceDutyStatus(duty), duty.start ?? null, duty.end)}
           </li>;
         })}</ul>
       </details>;
@@ -455,7 +458,7 @@ function AbsenceTeamCounts({ people, dates, complete, onBlocked, conflicts, onRe
                 const role = duty.role.trim().normalize("NFC").toLowerCase();
                 const group = byRole ? JSON.stringify([team, role]) : team;
                 if (group !== selection.team) return null;
-                const response = duty.accepted ? "accepted" : "pending";
+                const response = absenceDutyStatus(duty);
                 const category = duty.category?.trim() ?? "";
                 return <div key={i}>
                   <button type="button" className="button button-secondary" onClick={() => {
@@ -463,7 +466,7 @@ function AbsenceTeamCounts({ people, dates, complete, onBlocked, conflicts, onRe
                     onReview(selection.day, person.displayName, dayKey, category, duty.role, response);
                   }}>
                     {[dutyTime(duty.start, duty.end), duty.role,
-                      translate(duty.accepted ? "events.accepted" : "events.awaitingResponse")].join(" · ")}
+                      absenceDutyLabel(duty)].join(" · ")}
                   </button>
                   {positionButton(JSON.stringify(["names", selection.day, dayKey, selection.team, i]),
                     selection.day, person.displayName, dayKey, category, duty.role, response, duty.start ?? null, duty.end)}
@@ -619,7 +622,7 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
             continue;
           }
           const roles = person.duties?.length ? person.duties.map(duty =>
-            [duty.category, duty.role, translate(duty.accepted ? "events.accepted" : "events.awaitingResponse")].filter(Boolean).join(" · "))
+            [duty.category, duty.role, absenceDutyLabel(duty)].filter(Boolean).join(" · "))
             : person.categories;
           const cells = dates.map(date => {
             const { unique, duties } = calendarCell(data, person, date, time, t.away, showConflicts);
@@ -674,12 +677,26 @@ function allResponsesLabel() {
   return { en: "All responses", de: "Alle Antworten", fr: "Toutes les réponses", it: "Tutte le risposte" }[getActiveLanguage()];
 }
 
+function assignedLabel() {
+  return { en: "Assigned without response", de: "Eingeteilt ohne Antwort", fr: "Affecté sans réponse", it: "Assegnato senza risposta" }[getActiveLanguage()];
+}
+
+type AbsenceDutyResponse = { accepted: boolean; assigned?: boolean };
+function absenceDutyStatus(duty: AbsenceDutyResponse) {
+  return duty.accepted ? "accepted" : duty.assigned ? "assigned" : "pending";
+}
+
+function absenceDutyLabel(duty: AbsenceDutyResponse) {
+  return duty.assigned ? assignedLabel() : translate(duty.accepted ? "events.accepted" : "events.awaitingResponse");
+}
+
 export function DutyResponseFilter({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const language = getActiveLanguage();
   return <label>{{ en: "Duty response", de: "Dienstantwort", fr: "Réponse au service", it: "Risposta al servizio" }[language]}
     <select value={value} onChange={e => onChange(e.target.value)}>
       <option value="">{allResponsesLabel()}</option>
       <option value="accepted">{translate("events.accepted")}</option>
+      <option value="assigned">{assignedLabel()}</option>
       <option value="pending">{translate("events.awaitingResponse")}</option>
     </select>
   </label>;
@@ -839,7 +856,7 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
             <tbody>{data.people.map((person,index) => <tr key={index}>
               <th scope="row" data-no-translate>{person.displayName}
                 {person.duties?.length ? person.duties.map((duty, slot) => <small key={slot}>
-                  {[duty.category, duty.role, translate(duty.accepted ? "events.accepted" : "events.awaitingResponse")].filter(Boolean).join(" · ")}
+                  {[duty.category, duty.role, absenceDutyLabel(duty)].filter(Boolean).join(" · ")}
                 </small>) : <small>{person.categories.join(", ")}</small>}
               </th>
               {dates.map(day => {

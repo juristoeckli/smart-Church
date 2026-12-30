@@ -79,7 +79,7 @@ export function matchesEventRoleTarget(event: ServiceEvent, target: import("./mo
     (event.isAllDay ? null : event.startTime?.slice(0, 5) ?? null) === expected.start &&
     (expected.end === undefined || (event.isAllDay ? null : event.endTime?.slice(0, 5) ?? null) === expected.end) &&
     (slot.category?.trim() ?? "") === expected.category &&
-    (slot.responseStatus ?? slot.sourceResponseStatus ?? "pending") === expected.response;
+    (dutyResponse(slot) ?? "assigned") === expected.response;
 }
 
 export function staffingAssignment(position: ServicePosition, directory: ReadonlyMap<string, string>) {

@@ -31,7 +31,7 @@ try {
       starts_on date, ends_on date, status text, reason text DEFAULT 'illness', private_note text DEFAULT 'do not disclose');
     CREATE TEMP TABLE event_volunteer_absences(id uuid DEFAULT gen_random_uuid(), department_id uuid, contact_id uuid,
       starts_on date, ends_on date, starts_at timestamptz, ends_at timestamptz);
-    CREATE TEMP TABLE service_events(id uuid, department_id uuid, event_date date, cancelled_at timestamptz, positions jsonb);
+    CREATE TEMP TABLE service_events(id uuid, department_id uuid, event_date date, cancelled_at timestamptz, positions jsonb, source_system text);
     CREATE TEMP TABLE event_position_responses(event_id uuid, position_index integer, contact_id uuid, status text);
   `);
   await db.query("INSERT INTO departments VALUES($1,'Europe/Zurich'),($2,'UTC')", [dept, other]);
@@ -331,6 +331,13 @@ try {
     assert.equal((await conflicts({role:"Monitor",response:"pending"})).length,0);
     assert.equal((await conflicts({role:"Mon",response:"accepted"})).length,0);
     await read({response:"declined"},400);
+    await db.query("UPDATE service_events SET source_system='churchtools' WHERE id=$1",[service]);
+    const assigned = await read({eventId:service,response:"assigned"});
+    assert.ok(assigned.people.some(person=>person.duties.some(duty=>duty.assigned && !duty.accepted)));
+    const matching = await conflicts({eventId:service,calendar:"true",response:"assigned"});
+    assert.ok(matching.length && matching.every(row=>row.responseStatus==="assigned"));
+    assert.equal((await conflicts({eventId:service,calendar:"true",response:"pending"})).length,0);
+    await db.query("UPDATE service_events SET source_system=null WHERE id=$1",[service]);
   } finally {
     await db.query("DELETE FROM event_position_responses WHERE event_id=$1 AND position_index=4",[service]);
   }
@@ -605,7 +612,7 @@ try {
     assert.deepEqual(summary.months.find(m=>m.month===summary.selectedMonth),{month:summary.selectedMonth,confirmed:1,requested:1,declined:1});
     await db.query("ROLLBACK");
     console.log("PASS profile workload permissions, imported responses, overrides and hidden roles");
-    await db.query("ALTER TABLE service_events ADD source_system text");
+
     await checkServicePlanReport(db,reports,dept,rosterId,worksheet,people,reportMember);
     const staffingBook=await reports.inject({url:"/api/modules/reports/run?reportKey=event-staffing&from=2027-03-01&to=2027-03-01&format=xlsx",headers:{manager:"yes"}});
     assert.equal(staffingBook.statusCode,200);

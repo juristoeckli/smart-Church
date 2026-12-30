@@ -1,6 +1,6 @@
 import { lastDutyDate } from "./volunteer-availability-sql.js";
 import type { Pool, PoolClient } from "pg";
-import { identifiableAssignmentSql } from "./modules/churchtools-sync/visible-staffing.js";
+import { dutyFeedStatusSql, identifiableAssignmentSql } from "./modules/churchtools-sync/visible-staffing.js";
 import { concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel } from "./modules/churchtools-sync/event-assignee.js";
 import { canonicalTimeZone } from "./calendar-time.js";
 import { volunteerEventWindow } from "./volunteer-absence-time.js";
@@ -13,7 +13,7 @@ type DutyConflict = {
 };
 
 export async function readDutyConflicts(db: Pool | PoolClient, departmentId: string, from: string, to: string,
-  { eventId, dayKey, calendarKeys, role, response, category, q, calendar, limit, offset, overnightOnly = false, dutiesOnly = false }: { dutiesOnly?: boolean; overnightOnly?: boolean; calendarKeys?: string[]; response?: "pending" | "accepted"; role?: string; eventId?: string; dayKey?: string; category?: string; q?: string; calendar: boolean; limit: number | null; offset: number }) {
+  { eventId, dayKey, calendarKeys, role, response, category, q, calendar, limit, offset, overnightOnly = false, dutiesOnly = false }: { dutiesOnly?: boolean; overnightOnly?: boolean; calendarKeys?: string[]; response?: "pending" | "accepted" | "assigned"; role?: string; eventId?: string; dayKey?: string; category?: string; q?: string; calendar: boolean; limit: number | null; offset: number }) {
   const { rows: timedEvents } = await db.query<{ id: string; date: string; allDay: boolean; from: string | null; to: string | null; zone: string }>(`
     SELECT event.id,event.event_date::text AS date,event.is_all_day AS "allDay",
            to_char(event.start_time,'HH24:MI:SS') AS "from",to_char(event.end_time,'HH24:MI:SS') AS "to",location.time_zone AS zone
@@ -42,7 +42,7 @@ export async function readDutyConflicts(db: Pool | PoolClient, departmentId: str
             CASE WHEN NOT event.is_all_day THEN to_char(event.start_time,'HH24:MI') END AS "startTime",
             CASE WHEN NOT event.is_all_day THEN to_char(event.end_time,'HH24:MI') END AS "endTime",
             role_item.value->>'name' AS role,NULLIF(trim(role_item.value->>'category'),'') AS category,role_item.position_number::int AS "roleNumber",person.id AS "contactId",concat_ws(' ',person.first_name,person.last_name) AS "personName",
-            COALESCE(response.status,role_item.value->>'sourceResponseStatus','pending') AS "responseStatus",absence.id AS "absenceId",absence.starts_on::text AS "absenceStartsOn",
+            ${dutyFeedStatusSql("role_item.value")} AS "responseStatus",absence.id AS "absenceId",absence.starts_on::text AS "absenceStartsOn",
             absence.ends_on::text AS "absenceEndsOn",absence.reason,
             absence.starts_at AS "absenceStartsAtUtc",absence.ends_at AS "absenceEndsAtUtc", absence.periods
        FROM service_events event
@@ -87,8 +87,8 @@ export async function readDutyConflicts(db: Pool | PoolClient, departmentId: str
         AND ($12::uuid IS NULL OR event.id=$12)
         ${overnightOnly ? `AND ${lastDutyDate("event")} > event.event_date AND absence.starts_on > event.event_date` : ""}
         AND ($4::text IS NULL OR lower(trim(role_item.value->>'category'))=lower($4))
-        AND (NOT $9::boolean OR COALESCE(response.status,role_item.value->>'sourceResponseStatus','pending') <> 'declined')
-        AND ($15::text IS NULL OR COALESCE(response.status,role_item.value->>'sourceResponseStatus','pending')=$15)
+        AND (NOT $9::boolean OR ${dutyFeedStatusSql("role_item.value")} <> 'declined')
+        AND ($15::text IS NULL OR ${dutyFeedStatusSql("role_item.value")}=$15)
         AND ($14::text IS NULL OR lower(trim(role_item.value->>'name'))=lower($14))
         AND ($16::text[] IS NULL OR encode(sha256(convert_to($1::uuid::text || ':' || person.id::text || ':' || event.event_date::text,'UTF8')),'hex')=ANY($16))
         AND ($13::text IS NULL OR encode(sha256(convert_to($1::uuid::text || ':' || person.id::text || ':' || $2::date::text,'UTF8')),'hex')=$13)

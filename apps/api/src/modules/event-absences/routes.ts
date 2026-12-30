@@ -1,4 +1,4 @@
-import { identifiableAssignmentSql, staffingPrivacyLabels } from "../churchtools-sync/visible-staffing.js";
+import { dutyFeedStatusSql, identifiableAssignmentSql, staffingPrivacyLabels } from "../churchtools-sync/visible-staffing.js";
 import { canonicalTimeZone } from "../../calendar-time.js";
 import { lastDutyDate } from "../../volunteer-availability-sql.js";
 import { volunteerEventWindow } from "../../volunteer-absence-time.js";
@@ -277,9 +277,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   });
 
   const calendarPageSize = 25;
-  app.get<{ Querystring: { from: string; to: string; category?: string; role?: string; response?: "accepted" | "pending"; q?: string; page?: number; eventId?: string; overlaps?: boolean; awayOn?: string; conflicts?: boolean } }>("/api/modules/event-absences/team-calendar", {
+  app.get<{ Querystring: { from: string; to: string; category?: string; role?: string; response?: "accepted" | "pending" | "assigned"; q?: string; page?: number; eventId?: string; overlaps?: boolean; awayOn?: string; conflicts?: boolean } }>("/api/modules/event-absences/team-calendar", {
     schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
-      from: date, to: date, category: { type: "string", maxLength: 80 }, role: { type: "string", maxLength: 160 }, response: { type: "string", enum: ["accepted", "pending"] }, q: { type: "string", maxLength: 120 },
+      from: date, to: date, category: { type: "string", maxLength: 80 }, role: { type: "string", maxLength: 160 }, response: { type: "string", enum: ["accepted", "pending", "assigned"] }, q: { type: "string", maxLength: 120 },
       awayOn: date, eventId: uuid, conflicts: { type: "boolean" }, overlaps: { type: "boolean" },
       page: { type: "integer", minimum: 1, maximum: Math.floor(Number.MAX_SAFE_INTEGER / calendarPageSize) },
     } } },
@@ -345,7 +345,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       ), duties AS (
         SELECT person.id, lower(trim(slot.item->>'category')) AS key, trim(slot.item->>'category') AS label,
                slot.num, trim(slot.item->>'name') AS role,
-               COALESCE(response.status,slot.item->>'sourceResponseStatus','pending') AS status
+               ${dutyFeedStatusSql("slot.item")} AS status
           FROM service_events event
           CROSS JOIN LATERAL jsonb_array_elements(event.positions) WITH ORDINALITY AS slot(item, num)
           JOIN contacts person ON person.department_id=event.department_id AND person.archived_at IS NULL
@@ -355,7 +355,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          WHERE event.department_id=$1 AND event.cancelled_at IS NULL AND event.event_date BETWEEN $2::date AND $3::date
            AND ($9::uuid IS NULL OR event.id=$9)
            AND ${identifiableAssignmentSql("slot.item", "$10", "$11")}
-           AND COALESCE(response.status,slot.item->>'sourceResponseStatus','pending') <> 'declined'
+           AND ${dutyFeedStatusSql("slot.item")} <> 'declined'
       ), assignments AS (
         SELECT id, key, min(label) AS label FROM duties GROUP BY id, key
       ), matching AS (
@@ -397,7 +397,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
               WHERE contact_id=person.id AND starts_on > $2::date AND starts_on <= $3::date
               UNION SELECT $3::date WHERE person.id=ANY($18::uuid[])) prior
           ) END,
-          'duties',ARRAY(SELECT json_build_object('role',role,'category',label,'accepted',status='accepted')
+          'duties',ARRAY(SELECT json_build_object('role',role,'category',label,'accepted',status='accepted')::jsonb || CASE WHEN status='assigned' THEN '{"assigned":true}'::jsonb ELSE '{}'::jsonb END
             FROM duties WHERE $9::uuid IS NOT NULL AND id=person.id AND role <> ''
               AND ($4::text IS NULL OR key=lower($4)) AND ($14::text IS NULL OR lower(role)=lower($14)) AND ($15::text IS NULL OR status=$15) ORDER BY num),
           'categories',ARRAY(SELECT label FROM assignments WHERE id=person.id AND key <> '' ORDER BY key),
@@ -429,11 +429,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       eventId: request.query.eventId, calendar: true, limit: 5001, offset: 0,
     });
     if (rows.length > 5000) return { ...calendar, conflictsTruncated: true };
-    const conflicts: Record<string, { role: string; category: string | null; start: string | null; end?: string; accepted: boolean }[]> = {};
+    const conflicts: Record<string, { role: string; category: string | null; start: string | null; end?: string; assigned?: boolean; accepted: boolean }[]> = {};
     for (const row of rows) {
       if (!row.calendarKey) continue;
       (conflicts[row.calendarKey] ??= []).push({ role: row.role, category: row.category,
-        start: row.startTime, ...(row.endTime ? { end: row.endTime } : {}), accepted: row.responseStatus === "accepted" });
+        start: row.startTime, ...(row.endTime ? { end: row.endTime } : {}), ...(row.responseStatus === "assigned" ? { assigned: true } : {}), accepted: row.responseStatus === "accepted" });
     }
     return { ...calendar, conflicts, people: people.map((person, index) => {
       const matches = Object.entries(pageRows[index].priorDays ?? {}).filter(([day, key]) => !person.dayKeys[day] && conflicts[key]?.length);
@@ -443,9 +443,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
   const conflictPageSize = 50;
   const legacyConflictLimit = 5000;
-  app.get<{ Querystring: { from: string; to: string; category?: string; role?: string; response?: "accepted" | "pending"; q?: string; page?: number; exportDuties?: boolean; eventId?: string; calendar?: boolean; dayKey?: string } }>("/api/modules/event-absences/role-conflicts", {
+  app.get<{ Querystring: { from: string; to: string; category?: string; role?: string; response?: "accepted" | "pending" | "assigned"; q?: string; page?: number; exportDuties?: boolean; eventId?: string; calendar?: boolean; dayKey?: string } }>("/api/modules/event-absences/role-conflicts", {
     schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
-      from: date, to: date, category: { type: "string", maxLength: 80 }, role: { type: "string", maxLength: 160 }, response: { type: "string", enum: ["accepted", "pending"] }, q: { type: "string", maxLength: 120 },
+      from: date, to: date, category: { type: "string", maxLength: 80 }, role: { type: "string", maxLength: 160 }, response: { type: "string", enum: ["accepted", "pending", "assigned"] }, q: { type: "string", maxLength: 120 },
       eventId: uuid, calendar: { type: "boolean" }, dayKey: { type: "string", pattern: "^[0-9a-f]{64}$" },
       exportDuties: { type: "boolean" },
       page: { type: "integer", minimum: 1, maximum: Math.floor(Number.MAX_SAFE_INTEGER / conflictPageSize) },
