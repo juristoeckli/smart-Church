@@ -42,7 +42,7 @@ In marked service comparisons, filter by role, category or staffing gap and use 
 
 ### Export team notes across marked services
 
-Managers can choose **Marked run sheets with visible team notes CSV** for internal coordination. Choose the team columns to include. Each count shows the number of marked services with notes in that column. All boxes start unchecked. The CSV still includes general notes, responsibilities and assigned names. Permissions and column counts are checked again at download. Local and imported columns stay separate. The export reads notes for each service, skips restricted songs and stops without downloading if a request fails or a shared run sheet changes owner. The ordinary marked CSV excludes team notes.
+Managers can choose **Marked run sheets with visible team notes CSV / PDF** for internal coordination. Choose the team columns to include. Each count shows the number of marked services with notes in that column. All boxes start unchecked. Both formats include general notes, responsibilities and assigned names. The landscape PDF shows at most two team columns side by side. Each additional pair starts on a new page with the full schedule. Services without matching team notes retain their standard run sheet. Permissions and column counts are checked again at download. Local and imported columns stay separate. The export reads notes for each service, skips restricted songs and stops without downloading if a request fails or a shared run sheet changes owner. The ordinary marked CSV excludes team notes.
 
 ## Verify a ChurchTools service after deployment
 

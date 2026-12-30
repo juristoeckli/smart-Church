@@ -1,5 +1,5 @@
 import { useEventDraft, type EventDraftRef } from "./use-event-draft";
-import { servicePlanCsvRows, type CsvRunSheet, type TeamNoteColumn } from "./service-plan-print";
+import { servicePlanCsvRows, teamPlanTables, type CsvRunSheet, type TeamNoteColumn } from "./service-plan-print";
 import { downloadServiceCsv } from "./service-exports";
 import { AgendaTeamPicker, AgendaTeamPreference, unavailableTeam } from "./AgendaTeamPreference";
 import { teamSelection, noteChoices, viewLabels, type NoteView } from "./agenda-note-view";
@@ -27,10 +27,10 @@ export function TeamRunSheetCsv({ departmentId, scope, sheets }: {
   const [choices, setChoices] = useState<Map<string, { label: string; count: number }>>();
   const [selected, setSelected] = useState<string[]>([]);
   const [choose, save, cancel, empty] = {
-    en: ["Choose team notes by number of services. General notes and names remain in the CSV.", "Download selected columns", "Cancel", "No visible team notes."],
-    de: ["Teamnotizen nach Anzahl Anlässe wählen. Allgemeine Notizen und Namen bleiben in der CSV.", "Gewählte Spalten herunterladen", "Abbrechen", "Keine sichtbaren Teamnotizen."],
-    fr: ["Choisissez les notes par nombre de services. Le CSV conserve les notes générales et les noms.", "Télécharger les colonnes choisies", "Annuler", "Aucune note d’équipe visible."],
-    it: ["Scegli le note per numero di servizi. Il CSV mantiene le note generali e i nomi.", "Scarica le colonne selezionate", "Annulla", "Nessuna nota di gruppo visibile."],
+    en: ["Choose team notes by number of services. General notes and names remain in both formats.", "Download selected columns", "Cancel", "No visible team notes."],
+    de: ["Teamnotizen nach Anzahl Anlässe wählen. Allgemeine Notizen und Namen bleiben in beiden Formaten.", "Gewählte Spalten herunterladen", "Abbrechen", "Keine sichtbaren Teamnotizen."],
+    fr: ["Choisissez les notes par nombre de services. Les deux formats conservent les notes générales et les noms.", "Télécharger les colonnes choisies", "Annuler", "Aucune note d’équipe visible."],
+    it: ["Scegli le note per numero di servizi. Entrambi i formati mantengono le note generali e i nomi.", "Scarica le colonne selezionate", "Annulla", "Nessuna nota di gruppo visibile."],
   }[getActiveLanguage()];
   useLayoutEffect(() => {
     setProgress("");
@@ -45,7 +45,7 @@ export function TeamRunSheetCsv({ departmentId, scope, sheets }: {
     fr: ["Déroulés sélectionnés avec les notes visibles des équipes", "Impossible de vérifier chaque déroulé. Rechargez les événements et réessayez."],
     it: ["Scalette selezionate con note visibili dei gruppi", "Impossibile verificare tutte le scalette. Ricarica gli eventi e riprova."],
   }[getActiveLanguage()];
-  async function download() {
+  async function download(pdf = false) {
     if (pending.current) return;
     const controller = new AbortController();
     pending.current = controller;
@@ -98,7 +98,14 @@ export function TeamRunSheetCsv({ departmentId, scope, sheets }: {
         throw Error();
       }
       const filtered = teams.map(columns => new Map([...columns].filter(([key]) => selected.includes(key))));
-      if (plans.length) downloadServiceCsv("team-run-sheets-" + plans[0].eventDate + ".csv", servicePlanCsvRows(plans, filtered));
+      if (!plans.length) return;
+      const filename = "team-run-sheets-" + plans[0].eventDate;
+      if (pdf) {
+        const { downloadServiceTablePdf } = await import("./service-table-pdf");
+        if (controller.signal.aborted) return;
+        await downloadServiceTablePdf(teamPlanTables(plans, filtered), filename, controller.signal);
+        if (controller.signal.aborted) return;
+      } else downloadServiceCsv(filename + ".csv", servicePlanCsvRows(plans, filtered));
       setChoices(undefined);
       setSelected([]);
     } catch {
@@ -109,7 +116,7 @@ export function TeamRunSheetCsv({ departmentId, scope, sheets }: {
   }
   return <>
     {!choices ? <button type="button" className="button button-secondary team-run-sheet-csv" disabled={!!progress}
-      onClick={() => void download()}>{label} CSV {progress}</button> :
+      onClick={() => void download()}>{label} CSV / PDF {progress}</button> :
       <fieldset className="team-run-sheet-columns" disabled={!!progress}>
         <legend>{choices.size ? choose : empty}</legend>
         {[...choices].map(([key, option]) => <label key={key}>
@@ -119,7 +126,10 @@ export function TeamRunSheetCsv({ departmentId, scope, sheets }: {
           }} /><span data-no-translate>{option.label} ({option.count})</span>
         </label>)}
         {!!choices.size && <button type="button" className="button button-secondary" disabled={!selected.length}
-          onClick={() => void download()}>{save} CSV ({selected.length}) {progress}</button>}
+          onClick={() => void download()}>{save} CSV ({selected.length})</button>}
+        {!!choices.size && <button type="button" className="button button-secondary team-run-sheet-pdf" disabled={!selected.length}
+          onClick={() => void download(true)}>{save} PDF ({selected.length})</button>}
+        {progress && <span role="status">{progress}</span>}
       </fieldset>}
     {(choices || progress) && <button type="button" className="button button-secondary" onClick={() => {
       pending.current?.abort();

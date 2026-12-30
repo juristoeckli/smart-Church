@@ -74,8 +74,9 @@ async function serviceTablePdf(options: ServiceTablePdfOptions | ServiceTablePdf
   return pdfMake.createPdf(document).getBlob();
 }
 
-export async function downloadServiceTablePdf(options: ServiceTablePdfOptions | ServiceTablePdfOptions[], filename: string) {
+export async function downloadServiceTablePdf(options: ServiceTablePdfOptions | ServiceTablePdfOptions[], filename: string, signal?: AbortSignal) {
   const blob = await serviceTablePdf(options);
+  if (signal?.aborted) return;
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

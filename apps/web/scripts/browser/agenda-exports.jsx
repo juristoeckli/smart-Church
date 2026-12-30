@@ -13,7 +13,7 @@ import { SongArrangementDetails } from "../../src/WorshipPlanning";
 import { EventSongSequence } from "../../src/EventSongSequence";
 import { sectionItemTotals, ServicePlanHeadingEditor } from "../../src/ServicePlanHeadingEditor";
 import { CopyEventAgenda, insertAgendaItems } from "../../src/CopyEventAgenda";
-import { servicePlanCsvRows, servicePlanPrintHtml, servicePlanPdfTable } from "../../src/service-plan-print";
+import { teamPlanTables, servicePlanCsvRows, servicePlanPrintHtml, servicePlanPdfTable } from "../../src/service-plan-print";
 import { agendaPdfRows } from "../../src/print-agenda-view";
 
 const rows = ["Intro", "Solo", "Finale"].map((title, index) => ({
@@ -169,6 +169,27 @@ async function check() {
   const selectedCsv = await blob.text();
   if (/Monitor|ChurchTools · Audio/.test(selectedCsv) || !selectedCsv.includes("Unmute"))
     throw Error("Unselected team notes in CSV");
+  blob = undefined;
+  await waitFor(() => document.querySelector(".team-run-sheet-csv"));
+  const longInstruction = "Keep the monitor muted. ".repeat(60) + "End of instruction";
+  const teamPages = teamPlanTables([{title:"Sunday", songs:[song], plan:[
+    {title:"Opening", songId:song.id, agendaItemId:"cue", notes:"General"},
+    {title:"Secret", songRestricted:true, agendaItemId:"secret"},
+  ]}], [new Map(["Audio","Band","Video"].map(label => [label, {label, notes:new Map([
+    ["cue", [label === "Audio" ? longInstruction : label + " instruction"]], ["secret", ["Secret"]]
+  ])}]))]);
+  if (teamPages.length !== 2 || teamPages[0].headings.slice(6).join() !== "Audio,Band"
+      || teamPages[1].headings.slice(6).join() !== "Video" || teamPages[1].rows[0].cells[6] !== "Video instruction"
+      || teamPages[0].rows.length < 4 || !teamPages[0].rows.some(row => row.cells[6].includes("End of instruction"))
+      || teamPages.some(page => page.widths.length !== page.headings.length || !page.rows[0].cells[5].includes("119 BPM")
+        || page.rows.some(row => row.cells.length !== page.headings.length))
+      || JSON.stringify(teamPages).includes("Secret")) throw Error("Team PDF columns, continuation or restricted cue");
+  const printable = await selectTeams();
+  printable.querySelectorAll("input")[1].click();
+  await waitFor(() => !printable.querySelector(".team-run-sheet-pdf").disabled);
+  printable.querySelector(".team-run-sheet-pdf").click();
+  await waitFor(() => blob);
+  if ((await blob.slice(0, 5).text()) !== "%PDF-") throw Error("Expected team PDF");
   blob = undefined;
   await waitFor(() => document.querySelector(".team-run-sheet-csv"));
   const revoked = await selectTeams();

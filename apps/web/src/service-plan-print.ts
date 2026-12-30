@@ -26,6 +26,7 @@ export function servicePlanSectionHeading(plan: ServicePlanItem[], index: number
 export { servicePlanSongDetails };
 type ServicePlanPrintRow = { section: string } | {
   cueId?: string;
+  teamCells?: string[];
   musicFields?: (string | number)[];
   number: number; start: string; minutes: string | number; title: string; notes?: string;
   roles: string; assignedNames: string; responsibilityText?: string; songDetails: string;
@@ -96,7 +97,7 @@ const agendaColumns = ["#", "Start", "Minutes", "Item", "Responsibility", "Song"
 export async function downloadServicePlanPdf(plan: ServicePlanPrintOptions | ServicePlanPrintOptions[], filename: string) {
   const { downloadServiceTablePdf } = await import("./service-table-pdf");
   const plans = Array.isArray(plan) ? plan : [plan];
-  await downloadServiceTablePdf(plans.map(servicePlanPdfTable), filename);
+  await downloadServiceTablePdf(plans.map(plan => servicePlanPdfTable(plan)), filename);
 }
 
 function pdfCellChunks(value: string) {
@@ -141,13 +142,24 @@ export function servicePlanCsvRows(plans: CsvRunSheet[], teams?: Map<string, Tea
   return rows;
 }
 
-export function servicePlanPdfTable(options: ServicePlanPrintOptions) {
+export function teamPlanTables(plans: CsvRunSheet[], teams: Map<string, TeamNoteColumn>[]) {
+  return plans.flatMap((plan, index) => {
+    const columns = [...teams[index].values()];
+    if (!columns.length) return [servicePlanPdfTable(plan)];
+    return Array.from({ length: Math.ceil(columns.length / 2) }, (_, page) =>
+      servicePlanPdfTable(plan, columns.slice(page * 2, page * 2 + 2)));
+  });
+}
+
+export function servicePlanPdfTable(options: ServicePlanPrintOptions, columns: TeamNoteColumn[] = []) {
   const rows = servicePlanPrintRows(options).flatMap<ServicePlanPrintRow>(row => {
     if ("section" in row) return [row];
     const notes = pdfCellChunks(row.notes ?? "");
     const duties = pdfCellChunks([row.roles, row.assignedNames, row.responsibilityText].filter(Boolean).join("\n"));
     const music = pdfCellChunks(row.songDetails);
-    return Array.from({ length: Math.max(notes.length, duties.length, music.length) }, (_, i) => ({
+    const cells = columns.map(column => pdfCellChunks(row.cueId ? column.notes.get(row.cueId)?.join("\n") ?? "" : ""));
+    return Array.from({ length: Math.max(notes.length, duties.length, music.length, ...cells.map(cell => cell.length)) }, (_, i) => ({
+      teamCells: cells.map(cell => cell[i] ?? ""),
       number: row.number, title: i ? row.title + " (continued)" : row.title, notes: notes[i],
       start: i ? "" : row.start, minutes: i ? "" : row.minutes,
       roles: duties[i] ?? "", assignedNames: "", songDetails: music[i] ?? "",
@@ -158,17 +170,19 @@ export function servicePlanPdfTable(options: ServicePlanPrintOptions) {
     [row.roles, row.assignedNames, row.responsibilityText].filter(Boolean).join("\n"), row.songDetails])
     .every(text => text.length < 240 && text.split(/\r\n?|\n/).length < 8));
   return {
-    keepRows,
+    keepRows: keepRows && !columns.length,
     title: options.title,
     context: [options.context ?? "", options.responsible ? "Responsible person: " + options.responsible : ""],
     notice: options.cancelled ? "Cancelled" : undefined,
-    headings: agendaColumns,
-    widths: ["5%", "8%", "7%", "36%", "23%", "21%"],
+    headings: [...agendaColumns, ...columns.map(column => column.label)],
+    widths: columns.length === 2 ? ["5%", "9%", "8%", "20%", "14%", "14%", "15%", "15%"]
+      : columns.length === 1 ? ["5%", "9%", "8%", "24%", "17%", "17%", "20%"]
+      : ["5%", "8%", "7%", "36%", "23%", "21%"],
     rows: rows.map(row => "section" in row ? row : { cells: [
       String(row.number), row.start, String(row.minutes),
       { main: row.title, detail: row.notes ? [row.notes] : [] },
       [row.roles, row.assignedNames, row.responsibilityText].filter(Boolean).join("\n"),
-      row.songDetails,
+      row.songDetails, ...(row.teamCells ?? []),
     ] }),
   };
 }
