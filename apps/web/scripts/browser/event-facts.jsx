@@ -147,6 +147,46 @@ async function check() {
   await waitFor(".event-facts-summary tbody tr");
   if (document.querySelector('[data-retry]') || document.querySelector('#event-detail-facts > form > fieldset input[type="number"]').value !== "42"
       || Object.values(reads).some(count => count !== 2)) throw Error("Retry changed draft or reloaded other data " + JSON.stringify(reads));
+  const writes = [];
+  const latest = {revision:"b".repeat(64),editable:true,facts:{visitors:48,custom:{venue:"Garden"},collection:{amount:"100.50",currency:"CHF"}}};
+  window.fetch = async (url, options) => {
+    if (!url.endsWith("/recorded-facts")) return standardFetch(url, options);
+    if (options.method !== "PUT") return Response.json({revision:"a".repeat(64),editable:true,facts:{visitors:40}});
+    writes.push(JSON.parse(options.body));
+    if (writes.length === 1) return Response.json({code:"facts_changed",current:latest},{status:409});
+    return Response.json({...latest,revision:"c".repeat(64),facts:{...latest.facts,visitors:42,firstTimeVisitors:4}});
+  };
+  root.render(<ServiceEventFactsPanel key="conflict" departmentId="a" csrfToken="b" eventId="editable" eventDate="2026-11-29" />);
+  (await waitFor("#event-detail-facts:not([open]) > summary")).click();
+  const countInput = await waitFor('#event-detail-facts > form > fieldset input[type="number"]');
+  const editCount = (el,value) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,value);
+    el.dispatchEvent(new Event("input",{bubbles:true}));
+  };
+  const venue = await waitFor("#event-detail-facts > form > fieldset select");
+  venue.value = "Hall";
+  venue.dispatchEvent(new Event("change",{bubbles:true}));
+  editCount(countInput,"42");
+  await new Promise(resolve => setTimeout(resolve,30));
+  editCount(countInput.form.querySelectorAll('input[type="number"]')[1],"4");
+  await new Promise(resolve => setTimeout(resolve,30));
+  countInput.form.requestSubmit();
+  const review = await waitFor(".facts-conflict");
+  if (!review.textContent.includes("48") || !review.textContent.includes("100.50 CHF") || !review.querySelector("button").disabled ||
+      writes[0].expectedRevision !== "a".repeat(64)) throw Error("Missing conflict details");
+  countInput.form.requestSubmit();
+  review.querySelector('input[name="fact-choice-visitors"][value="draft"]').click();
+  await new Promise(resolve => setTimeout(resolve,30));
+  if (!review.querySelector("button").disabled || !review.textContent.includes("Garden")) throw Error("Skipped custom conflict");
+  review.querySelector('input[name="fact-choice-venue"][value="saved"]').click();
+  (await waitFor(".facts-conflict button:enabled")).click();
+  await waitFor('#event-detail-facts > form > button[type="submit"]:enabled');
+  if (!countInput.form.checkValidity()) throw Error("Invalid "+countInput.form.querySelector("input:invalid")?.outerHTML);
+  countInput.form.requestSubmit();
+  await new Promise(resolve => setTimeout(resolve,80));
+  if (writes.length !== 2 || writes[1].expectedRevision !== latest.revision || writes[1].visitors !== 42 ||
+      writes[1].custom.venue !== undefined || writes[1].firstTimeVisitors !== 4 || writes[1].collection?.amount !== "100.50" || writes[1].collection?.currency !== "CHF")
+    throw Error("Incorrect merged facts " + JSON.stringify(writes));
   document.body.textContent = "PASS event facts";
 }
 check().catch(error => { document.body.textContent = String(error); });

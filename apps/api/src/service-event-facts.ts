@@ -22,7 +22,7 @@ const definitionFields = 'id,label,kind,unit,options,archived_at AS "archivedAt"
 const definitionOrder = 'sort_order ASC NULLS LAST,lower(label) COLLATE "C",id';
 type DefinitionInput = Pick<ServiceEventFactDefinition, "label" | "kind"> & { unit?: string; options?: string[]; sortOrder?: unknown };
 type DefinitionUpdate = DefinitionInput & { expectedRevision: string };
-type FactsInput = Omit<ServiceEventFacts, "custom"> & { custom?: Record<string, string | null> };
+type FactsInput = Omit<ServiceEventFacts, "custom"> & { expectedRevision?: string; custom?: Record<string, string | null> };
 const definitionBody = { type: "object", additionalProperties: false, required: ["label", "kind"], properties: {
   label: { type: "string", minLength: 1, maxLength: 80 },
   kind: { type: "string", enum: ["number", "select"] },
@@ -36,6 +36,7 @@ const definitionUpdateBody = { ...definitionBody, required: [...definitionBody.r
 const params = { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } as const;
 const count = { type: "integer", minimum: 0, maximum: 1_000_000 } as const;
 const body = { type: "object", additionalProperties: false, properties: {
+  expectedRevision: { type: "string", pattern: "^[a-f0-9]{64}$" },
   visitors: count, firstTimeVisitors: count,
   custom: { type: "object", maxProperties: 100, propertyNames: {
     pattern: "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
@@ -45,9 +46,11 @@ const body = { type: "object", additionalProperties: false, properties: {
     currency: { type: "string", pattern: "^[A-Z]{3}$" },
   } },
 } } as const;
-const eventFacts = `SELECT recorded_facts AS facts, source_system, cancelled_at, fact_definition_ids, built_in_fact_keys
+const factRevision = `encode(sha256(convert_to(jsonb_build_array(recorded_facts, fact_definition_ids, built_in_fact_keys)::text,'UTF8')),'hex')`;
+const eventFacts = `SELECT ${factRevision} AS revision, recorded_facts AS facts, source_system, cancelled_at, fact_definition_ids, built_in_fact_keys
   FROM service_events WHERE department_id=$1 AND id=$2`;
 type EventRow = {
+  revision: string;
   facts: ServiceEventFacts | null;
   source_system: string | null;
   cancelled_at: Date | null;
@@ -56,7 +59,7 @@ type EventRow = {
 };
 
 function factEntry(event: EventRow, facts: ServiceEventFacts = event.facts ?? {}) {
-  return { facts, editable: !event.cancelled_at, factDefinitionIds: event.fact_definition_ids,
+  return { facts, revision: event.revision, editable: !event.cancelled_at, factDefinitionIds: event.fact_definition_ids,
     builtInFactKeys: event.built_in_fact_keys, ...(event.source_system ? { importedEvent: true } : {}) };
 }
 
@@ -230,7 +233,7 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
   app.put<{ Params: { id: string }; Body: FactsInput }>(path, { schema: { params, body } }, async (request, reply) => {
     const departmentId = await scope(request, reply);
     if (!departmentId || !validateMutation(request, reply)) return reply;
-    const { custom: changes = {}, ...submitted } = request.body;
+    const { expectedRevision, custom: changes = {}, ...submitted } = request.body;
 
     const client = await pool!.connect();
     try {
@@ -244,6 +247,11 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
         await client.query("ROLLBACK");
         return !event ? reply.code(404).send({ error: "Event could not be found." })
           : reply.code(409).send({ error: "Facts cannot be changed on cancelled events." });
+      }
+      if (expectedRevision !== undefined && expectedRevision !== event.revision) {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({ code: "facts_changed", current: factEntry(event),
+          error: "The recorded facts changed. Review the latest values before saving." });
       }
       const activeBuiltIns: readonly ServiceEventBuiltInFact[] = event.built_in_fact_keys ?? serviceEventBuiltInFactKeys;
       const selectedDefinitions = event.fact_definition_ids;
@@ -278,10 +286,11 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
         }
       }
       const facts: ServiceEventFacts = Object.keys(custom).length ? { ...fixed, custom } : fixed;
-      await client.query("UPDATE service_events SET recorded_facts=$3::jsonb WHERE department_id=$1 AND id=$2",
+      const { rows: [updated] } = await client.query<{ revision: string }>(
+        `UPDATE service_events SET recorded_facts=$3::jsonb WHERE department_id=$1 AND id=$2 RETURNING ${factRevision} AS revision`,
         [departmentId, request.params.id, Object.keys(facts).length ? JSON.stringify(facts) : null]);
       await client.query("COMMIT");
-      return factEntry(event, facts);
+      return factEntry({ ...event, revision: updated.revision }, facts);
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;

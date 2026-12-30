@@ -143,6 +143,38 @@ try {
   await db.query("UPDATE church_calendar_calendars SET archived_at=now() WHERE id=$1", [calendar]);
   assert.deepEqual(await counts(calendar), [null, null]);
   await checkExport(calendar, []);
+  const edits = Fastify();
+  const writer = new pg.Client({ connectionString: process.env.ABSENCE_TEST_DATABASE_URL });
+  await writer.connect();
+  try {
+    await writer.query(`CREATE TEMP TABLE service_events(id uuid, department_id uuid, recorded_facts jsonb,
+      cancelled_at timestamptz, source_system text, fact_definition_ids uuid[], built_in_fact_keys text[])`);
+    await writer.query("INSERT INTO service_events(id,department_id) VALUES ($1,$2)", [ids[0],department]);
+    const pool = { query: writer.query.bind(writer), connect: async () => ({query:writer.query.bind(writer),release() {}}) };
+    registerServiceEventFactsRoutes(edits, {pool, available:()=>true, resolveScope:async()=>department,
+      validateMutation:()=>true,lockDepartmentForWrite:async()=>true});
+    const url = "/api/events/"+ids[0]+"/recorded-facts";
+    const read = async () => (await edits.inject(url)).json();
+    async function put(payload, status) {
+      const res = await edits.inject({method:"PUT",url,payload});
+      assert.equal(res.statusCode,status,res.body);
+      return res.json();
+    }
+    const original = await read();
+    assert.match(original.revision,/^[a-f0-9]{64}$/);
+    const saved = await put({expectedRevision:original.revision,visitors:40,collection:{currency:"CHF",amount:"99.50"}},200);
+    assert.notEqual(saved.revision,original.revision);
+    assert.deepEqual(await read(),saved);
+    const stale = await put({expectedRevision:original.revision,visitors:42},409);
+    assert.equal(stale.code,"facts_changed");
+    assert.deepEqual(stale.current,saved);
+    assert.deepEqual(await read(),saved);
+    const next = await put({...saved.facts,visitors:42,expectedRevision:saved.revision},200);
+    assert.equal(next.facts.collection.amount,"99.50");
+    await writer.query("UPDATE service_events SET built_in_fact_keys=ARRAY['visitors']");
+    await put({expectedRevision:next.revision,visitors:45},409);
+    assert.equal((await read()).facts.visitors,42);
+  } finally { await edits.close(); await writer.end(); }
   console.log("PASS CSV, calendar ownership, recurrence, cancellation, duplicate links, leap day and invalid filters");
 } finally {
   await app.close();

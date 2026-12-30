@@ -8,12 +8,15 @@ import { ImportedEventFactsComparison } from "./modules/churchtools-sync/Importe
 const definitionsPath = "/api/events/recorded-fact-definitions";
 const numberPattern = "-?(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,3})?";
 
-type SavedFacts = ServiceEventFactSelection & { facts: ServiceEventFacts; editable: boolean; importedEvent?: boolean };
+type SavedFacts = ServiceEventFactSelection & { revision?: string; facts: ServiceEventFacts; editable: boolean; importedEvent?: boolean };
 type ChurchToolsFact = { id: string; label: string; kind: "number" | "select"; unit?: string | null; value: string };
 type Draft = { visitors: string; firstTimeVisitors: string; amount: string; currency: string };
 
 async function readSavedFacts(response: Response) {
-  const value = await readJson<SavedFacts>(response);
+  return validateSavedFacts(await readJson<SavedFacts>(response));
+}
+
+function validateSavedFacts(value: SavedFacts) {
   if (!value?.facts || typeof value.facts !== "object" || Array.isArray(value.facts) ||
       typeof value.editable !== "boolean" ||
       (value.builtInFactKeys != null && !Array.isArray(value.builtInFactKeys)) ||
@@ -21,6 +24,59 @@ async function readSavedFacts(response: Response) {
     throw new Error("Event facts are unavailable.");
   }
   return value;
+}
+
+function FactConflict({ previous, latest, draft, custom, definitions, resolve }: {
+  previous: SavedFacts; latest: SavedFacts; draft: Draft; custom: Record<string,string | null>;
+  definitions: ServiceEventFactDefinition[];
+  resolve: (draft: Draft, custom: Record<string,string | null>) => void;
+}) {
+  const [choices, setChoices] = useState<Record<string, "saved" | "draft">>({});
+  const changedFields = JSON.stringify(previous.builtInFactKeys) !== JSON.stringify(latest.builtInFactKeys)
+    || JSON.stringify(previous.factDefinitionIds) !== JSON.stringify(latest.factDefinitionIds);
+  const before = toDraft(previous.facts);
+  const current = toDraft(latest.facts);
+  const merged = { ...draft };
+  const retained = { ...custom };
+  const differences: { id:string; label:string; saved:string; mine:string; conflict:boolean }[] = [];
+  function useSaved(id:string, label:string, old:string, saved:string, mine:string) {
+    if (old === saved) return false;
+    const conflict = !changedFields && mine !== old && mine !== saved;
+    differences.push({id,label,saved,mine,conflict});
+    return !conflict || choices[id] === "saved";
+  }
+  for (const field of ["visitors","firstTimeVisitors"] as const) {
+    if (useSaved(field, builtInEventFactLabel(field), before[field], current[field], draft[field])) merged[field] = current[field];
+  }
+  const amount = (value: Draft) => [value.amount,value.currency].join(" ").trim();
+  if (useSaved("collection", builtInEventFactLabel("collection"), amount(before), amount(current), amount(draft))) {
+    merged.amount = current.amount;
+    merged.currency = current.currency;
+  }
+  for (const field of definitions) {
+    const old = previous.facts.custom?.[field.id] ?? "";
+    const saved = latest.facts.custom?.[field.id] ?? "";
+    const mine = Object.hasOwn(custom,field.id) ? custom[field.id] ?? "" : old;
+    if (useSaved(field.id,field.label,old,saved,mine)) delete retained[field.id];
+  }
+  return <section className="facts-conflict">
+    <h4 role="alert">Recorded facts changed while you were editing.</h4>
+    {changedFields ? <p>The event uses a different set of fields. Loading the latest facts discards this draft.</p>
+      : <p>Review the saved changes. Your other edits will stay in the form.</p>}
+    {differences.map(({id,label,saved,mine,conflict}) => <fieldset key={id}>
+      <legend>{label}</legend>
+      {conflict ? (["saved","draft"] as const).map(choice => <label className="event-registration-toggle" key={choice}>
+        <input type="radio" name={"fact-choice-" + id} value={choice} checked={choices[id] === choice}
+          onChange={() => setChoices({...choices,[id]:choice})} />
+        {choice === "saved" ? "Saved" : "My draft"} · {(choice === "saved" ? saved : mine) || "No value"}
+      </label>) : <span>Saved · {saved || "No value"}</span>}
+    </fieldset>)}
+    <button type="button" className="button button-secondary"
+      disabled={differences.some(row => row.conflict && !choices[row.id])}
+      onClick={() => resolve(changedFields ? current : merged, changedFields ? {} : retained)}>
+      {changedFields ? "Discard draft and load latest facts" : "Update draft for review"}
+    </button>
+  </section>;
 }
 
 function toDraft(facts: ServiceEventFacts): Draft {
@@ -283,6 +339,7 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
   const [definitionRevision, setDefinitionRevision] = useState(0);
   const [custom, setCustom] = useState<Record<string, string | null>>({});
   const [entry, setEntry] = useState<SavedFacts>();
+  const [conflict, setConflict] = useState<SavedFacts>();
   const [importedFacts, setImportedFacts] = useState<ChurchToolsFact[] | null>(null);
   const [draft, setDraft] = useState(() => toDraft({}));
   const [calendars, setCalendars] = useState<{ id: string; name: string }[]>([]);
@@ -335,7 +392,7 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
     const controller = new AbortController();
     void fetch(endpoint, { headers: { "x-department-id": departmentId }, signal: controller.signal })
       .then(readSavedFacts).then((value) => {
-        if (!controller.signal.aborted) { setEntry(value); setDraft(toDraft(value.facts)); setCustom({}); setError(""); }
+        if (!controller.signal.aborted) { setEntry(value); setConflict(undefined); setDraft(toDraft(value.facts)); setCustom({}); setError(""); }
       }).catch((failure: Error) => { if (!controller.signal.aborted) { setEntry(undefined); setError(failure.message); } });
     return () => controller.abort();
   }, [departmentId, endpoint, eventId, open, entryRevision]);
@@ -384,7 +441,7 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!entry?.editable || saving || !canRecordFacts) return;
+    if (!entry?.editable || saving || conflict || !canRecordFacts) return;
     setStatus(""); setError(""); setSaving(true);
     const facts: ServiceEventFacts = {
       ...(activeBuiltIns.includes("visitors") && draft.visitors ? { visitors: Number(draft.visitors) } : {}),
@@ -394,7 +451,13 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
     try {
       const response = await fetch(endpoint, { method: "PUT", headers: {
         "Content-Type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken,
-      }, body: JSON.stringify({ ...facts, custom }) });
+      }, body: JSON.stringify({ ...facts, custom, expectedRevision: entry.revision }) });
+      if (response.status === 409) {
+        const result = await response.json();
+        if (result.code !== "facts_changed" || !result.current?.revision) throw new Error(result.error || "Event facts changed.");
+        setConflict(validateSavedFacts(result.current));
+        return;
+      }
       const value = await readSavedFacts(response);
       setEntry(value);
       setDraft(toDraft(value.facts));
@@ -436,7 +499,15 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
       </section>}
       {entry?.importedEvent && <p>These facts are saved in Smart-Church for this event.</p>}
       {entry ? canRecordFacts ? <form onSubmit={(event) => void save(event)}>
-        <fieldset disabled={!entry.editable || saving}>
+        {conflict && <FactConflict previous={entry} latest={conflict} draft={draft} custom={custom} definitions={definitions}
+          resolve={(updated, changes) => {
+            setEntry(conflict);
+            setDraft(updated);
+            setCustom(changes);
+            setConflict(undefined);
+            setStatus("Review the values and save when ready.");
+          }} />}
+        <fieldset disabled={!entry.editable || saving || Boolean(conflict)}>
           {total !== null && activeBuiltIns.includes("visitors") && <div className="event-facts-attendance">
             <p>{attendanceLabel} · {total} ({adults} {adultLabel}, {children} {childLabel})</p>
             {entry.editable && draft.visitors === "" && total <= 1_000_000 &&
@@ -462,7 +533,7 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
             </label>;
           })}
         </fieldset>
-        {entry.editable ? <button type="submit" className="button button-secondary" disabled={saving}>{saving ? "Saving…" : "Save facts"}</button>
+        {entry.editable ? <button type="submit" className="button button-secondary" disabled={saving || Boolean(conflict)}>{saving ? "Saving…" : "Save facts"}</button>
           : <p>Recorded facts are read-only for cancelled events.</p>}
       </form> : <p>{translate("events.factNoneSelected")}</p> : !error && <p role="status">Loading event facts…</p>}
       {entry && (hiddenBuiltIns.length > 0 || hiddenCustom.length > 0) && <section className="event-details-section">
