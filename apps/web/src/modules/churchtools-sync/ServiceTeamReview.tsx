@@ -80,7 +80,13 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
     return Boolean(id && activeContacts.has(id));
   }
   const title = (pending === "mixed" ? mixed : partial ? partialTitle : pending ? waiting : missingTitle) + (focus ? " · " + labels[focus] : "") + (excludedOnly ? " · " + excludedLabel : "");
-  const teamPrompt = partial ? partialPrompt : pending ? pendingPrompt : missingPrompt;
+  const [matchAny, setMatchAny] = useState(false);
+  const anyTeamLabel = {
+    en: "Match at least one selected team", de: "Mindestens ein ausgewähltes Team berücksichtigen",
+    fr: "Inclure les cultes correspondant à au moins une équipe cochée", it: "Includi i culti con almeno una squadra selezionata"
+  }[getActiveLanguage()];
+  const anySelected = matchAny && teams.length > 1;
+  const teamPrompt = anySelected ? title : partial ? partialPrompt : pending ? pendingPrompt : missingPrompt;
   const [reason, setReason] = useState<MissingTeamReason | "">("");
   const [all, markMatches, none] = {
     en: ["All reasons", "Mark matching services", "No services match this reason."],
@@ -102,7 +108,7 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
   function matches(row: typeof entries[number], issue: MissingTeamReason | "") {
     return row.missing.filter(item => (!issue || item.issues.includes(issue)) && (!teams.length || teams.includes(item.team)));
   }
-  const minimum = Math.max(1, teams.length);
+  const minimum = anySelected ? 1 : Math.max(1, teams.length);
   const matchingRows = entries.map(row => ({ ...row, missing: matches(row, reason) })).filter(row => row.missing.length >= minimum);
   const rows = excludedOnly ? matchingRows.map(row => ({ ...row, missing: row.missing.map(item => ({
     ...item, slots: item.slots.filter(slot => slot.index !== undefined && !linked(row.event, slot.index))
@@ -136,7 +142,7 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
       const line = body.insertRow();
       for (const field of fields) line.insertCell().textContent = field;
     }
-    const context = [teams.map(team => labels[team]).join(", "), reason && reasons[reason]].filter(Boolean).join(" · ");
+    const context = [anySelected && anyTeamLabel, teams.map(team => labels[team]).join(", "), reason && reasons[reason]].filter(Boolean).join(" · ");
     setPrintBlocked(!printAgendaView(table, title + " (" + rows.length + ")", context));
   }
   const draftSlots = pending && onDraft ? rows.flatMap(({ event, missing }) =>
@@ -197,7 +203,11 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
             onChange={() => setTeams(current => current.includes(team) ? current.filter(key => key !== team) : [...current, team])} />
           {labels[team]}
         </label>)}
-        {teams.length > 0 && <button type="button" className="button button-quiet" onClick={() => setTeams([])}>{resetTeams}</button>}
+        {teams.length > 1 && <label>
+          <input type="checkbox" checked={matchAny} onChange={event => setMatchAny(event.currentTarget.checked)} />
+          {anyTeamLabel}
+        </label>}
+        {teams.length > 0 && <button type="button" className="button button-quiet" onClick={() => { setTeams([]); setMatchAny(false); }}>{resetTeams}</button>}
       </fieldset></div>}
       {!rows.length && <p role="status">{teams.length || excludedOnly ? noMatches : none}</p>}
       <p>{checks.map(team => {

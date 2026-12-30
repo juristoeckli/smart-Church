@@ -469,12 +469,12 @@ async function check() {
       !csv.includes("Covered roster") || !csv.includes("Video · #6") || /Example|#3|Audio|Predigt/.test(csv))
     throw Error("Wrong outstanding team requests " + csv);
   const beforeReviewPrint = window.open;
-  const printReview = () => {
+  const printReview = (expectedRows = 1) => {
     const report = document.implementation.createHTMLDocument();
     let printed = false;
     window.open = () => ({ document:report, focus() {}, print() { printed = true; } });
     try { button("Print team review").click(); } finally { window.open = beforeReviewPrint; }
-    if (!printed || report.querySelectorAll("tbody tr").length !== 1) throw Error("Wrong printed team count");
+    if (!printed || report.querySelectorAll("tbody tr").length !== expectedRows) throw Error("Wrong printed team count");
     return report.body.textContent;
   };
   window.open = () => null;
@@ -545,6 +545,14 @@ async function check() {
   const combinedPrint = printReview();
   if (!combinedPrint.includes("Empty roster") || !combinedPrint.includes("Pastor or preacher, Audio") ||
       /Music|Example|Missing preacher/.test(combinedPrint)) throw Error("Team print ignored intersection");
+  teamFilter("Match at least one selected team").click();
+  await tick();
+  button("Teams without visible assignments (CSV)").click();
+  const anyPrint = printReview(2);
+  if (review.querySelectorAll("li").length !== 2 || !csv.includes("Missing preacher") ||
+      !csv.includes("Empty roster") || /Music|Example/.test(csv) || !button("Mark matching services (2)") ||
+      review.querySelector("option[value=hidden]").disabled || !anyPrint.includes("Missing preacher") ||
+      !anyPrint.includes("Empty roster")) throw Error("Any-team review scope " + csv);
   button("Clear team filters").click();
   await tick();
   const reason = review.querySelector("select");
