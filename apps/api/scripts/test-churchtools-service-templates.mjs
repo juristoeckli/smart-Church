@@ -96,6 +96,22 @@ const db = { query: async (sql, args) => {
   if (sql.includes("INSERT INTO service_plan_templates")) stored = args;
   return { rows: sql.includes("FROM service_staffing_roles") ? [localRole] : [], rowCount: 1 };
 }};
+const teams = list([{ id: 1, name: "Audio", serviceGroup: { name: "Hall" } },
+  { id: 2, name: "Audio", service_group_name: "Stream" }]);
+const teamEvent = services => readChurchToolsServiceTemplates("event", list([{ id: 14, templateName: "Teams", services }]), teams);
+const staffing = teamEvent([{ service_id: 1, count: 2 }, { serviceId: 2, count: 1 }]);
+assert.ok(teamEvent([{ serviceId: 1, service_id: 2, count: 1 }])[0].blocked.includes("invalid_service_roles"));
+const eventScope = { ...scope, kind: "event" };
+const review = await reviewChurchToolsServiceTemplates(db, eventScope, staffing);
+assert.deepEqual(review.rows[0].positions.map(p => p.category), ["Hall", "Hall", "Stream"]);
+const override = await reviewChurchToolsServiceTemplates(db, eventScope, staffing, true, [],
+  [{ sourceStaffingRoleKey: review.rows[0].staffingMappings[1].sourceStaffingRoleKey, staffingRoleId: localRole.id }]);
+assert.deepEqual(override.rows[0].positions.map(p => p.category), ["Hall", "Hall", "Tech"]);
+await applyChurchToolsServiceTemplates(db, eventScope, override, override.reviewHash, ["14"]);
+assert.deepEqual(JSON.parse(stored[4]), [
+  { name: "Audio", category: "Hall" }, { name: "Audio", category: "Hall" },
+  { name: "Audio", category: "Tech", staffingRoleId: localRole.id },
+]);
 const draft = await reviewChurchToolsServiceTemplates(db, scope, parsed);
 const sound = draft.rows[0].staffingMappings.find(role => role.sourceName === "Sound");
 const choices = [{ sourceStaffingRoleKey: sound.sourceStaffingRoleKey, staffingRoleId: localRole.id }];

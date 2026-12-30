@@ -15,7 +15,14 @@ export type ChurchToolsTemplateKind = "event" | "agenda";
 type Db = Pick<PoolClient, "query">;
 type Scope = { departmentId: string; instanceUrl: string; kind: ChurchToolsTemplateKind };
 type Raw = Record<string, unknown>;
-type Template = { sourceId: string; name: string; description: string; positions: Array<{ name: string }>;
+type CatalogPosition = { name: string; category?: string };
+function catalogPosition(row: Raw): CatalogPosition {
+  const group = object(row.serviceGroup) ?? object(row.service_group);
+  const category = [row.serviceGroupName, row.service_group_name, group?.name, group?.title].map(text).find(Boolean)?.slice(0, 80);
+  return { name: text(row.name), ...(category ? { category } : {}) };
+}
+
+type Template = { sourceId: string; name: string; description: string; positions: CatalogPosition[];
   sourceItems: ReturnType<typeof normalizeChurchToolsAgenda>["items"]; omitted: string[]; blocked: string[];
   eventDefaults?: ServiceEventTemplateDefaults; sourceAdminIds?: string[]; sourceCalendarId?: string;
   sourceStaffingSlots?: TemplateStaffingSourceSlot[];
@@ -86,7 +93,7 @@ function readItems(payload: unknown, limit: number, label: string) {
   });
 }
 
-function eventDefaults(row: Raw, roles: Map<string, string>, template: Template) {
+function eventDefaults(row: Raw, roles: Map<string, CatalogPosition>, template: Template) {
   const roleRows = row.services;
   const sourceSlots: TemplateStaffingSourceSlot[] = [];
   let count = 0;
@@ -95,7 +102,11 @@ function eventDefaults(row: Raw, roles: Map<string, string>, template: Template)
   else {
     for (const value of roleRows) {
       const role = object(value);
-      const serviceId = churchToolsAgendaSourceId(role?.serviceId);
+      const serviceId = churchToolsAgendaSourceId(role?.serviceId ?? role?.service_id);
+      if (role?.service_id != null && churchToolsAgendaSourceId(role.service_id) !== serviceId) {
+        template.blocked.push("invalid_service_roles");
+        break;
+      }
       const slots = role?.count;
       if (!serviceId || seen.has(serviceId) || typeof slots !== "number" || !Number.isSafeInteger(slots) || slots < 0) {
         template.blocked.push("invalid_service_roles");
@@ -103,10 +114,10 @@ function eventDefaults(row: Raw, roles: Map<string, string>, template: Template)
       }
       seen.add(serviceId);
       count += slots;
-      const name = roles.get(serviceId) ?? "";
-      if (slots) sourceSlots.push({ sourceServiceId: serviceId, sourceName: name, count: slots });
+      const { name = "", category } = roles.get(serviceId) ?? {};
+      if (slots) sourceSlots.push({ sourceServiceId: serviceId, sourceName: name, ...(category ? { category } : {}), count: slots });
       if (slots && (!name || name.length > 80)) template.omitted.push("unavailable_role_names");
-      else if (name && count <= 40) template.positions.push(...Array.from({ length: slots }, () => ({ name })));
+      else if (name && count <= 40) template.positions.push(...Array.from({ length: slots }, () => ({ name, ...(category ? { category } : {}) })));
     }
   }
   if (sourceSlots.length) template.sourceStaffingSlots = sourceSlots;
@@ -144,7 +155,7 @@ function eventDefaults(row: Raw, roles: Map<string, string>, template: Template)
   if (hasChurchToolsEventResponsibles(row) && (!adminIds || adminIds.length > 20)) template.unsupportedAdministrators = true;
 }
 
-function agendaDefaults(row: Raw, template: Template, roles: Map<string, string>) {
+function agendaDefaults(row: Raw, template: Template, roles: Map<string, CatalogPosition>) {
   if (!Array.isArray(row.items) || row.items.length > 100) {
     template.blocked.push("invalid_or_oversized_agenda");
     return;
@@ -170,7 +181,7 @@ function agendaDefaults(row: Raw, template: Template, roles: Map<string, string>
   });
   // Agenda templates have no service counts. Only a unique catalog match can supply a slot.
   const unique = new Map<string, string | null>();
-  for (const name of roles.values()) {
+  for (const { name } of roles.values()) {
     const key = nameKey(name.normalize("NFC"));
     unique.set(key, unique.has(key) ? null : name);
   }
@@ -179,9 +190,10 @@ function agendaDefaults(row: Raw, template: Template, roles: Map<string, string>
   const used = new Set(agenda.items.flatMap(({ plan }) => plan.responsiblePositions ?? []));
   if (used.size > 40) template.blocked.push("too_many_volunteer_slots");
   if (used.size) {
-    template.sourceStaffingSlots = [...roles].flatMap(([sourceServiceId, sourceName]) =>
-      used.has(sourceName) ? [{ sourceServiceId, sourceName, count: 1 }] : []);
-    template.positions = [...used].map(name => ({ name }));
+    template.sourceStaffingSlots = [...roles].flatMap(([sourceServiceId, { name: sourceName, category }]) =>
+      used.has(sourceName) ? [{ sourceServiceId, sourceName, ...(category ? { category } : {}), count: 1 }] : []);
+    const byName = new Map([...roles.values()].map(position => [position.name, position]));
+    template.positions = [...used].map(name => byName.get(name) ?? { name });
   }
   template.sourceItems = agenda.items;
   if (agenda.unsupported) template.omitted.push("unsupported_agenda_items");
@@ -193,7 +205,7 @@ function agendaDefaults(row: Raw, template: Template, roles: Map<string, string>
 
 export function readChurchToolsServiceTemplates(kind: ChurchToolsTemplateKind, payload: unknown, rolesPayload?: unknown) {
   const roles = new Map(kind === "event" || rolesPayload !== undefined
-    ? readItems(rolesPayload, 1000, "service roles").map(({ id, row }) => [id, text(row.name)])
+    ? readItems(rolesPayload, 1000, "service roles").map(({ id, row }) => [id, catalogPosition(row)])
     : []);
   return readItems(payload, 100, "templates").map(({ id, row }) => {
     const name = text(kind === "event" ? row.templateName : row.name);

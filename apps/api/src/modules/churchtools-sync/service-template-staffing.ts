@@ -8,7 +8,7 @@ type Scope = { departmentId: string; instanceUrl: string };
 type TemplateStaffingPosition = Pick<ServicePosition, "name" | "category" | "staffingRoleId">;
 export type TemplateStaffingRoleChoice = { id: string; name: string; category: string };
 export type TemplateStaffingRoleMapping = { sourceStaffingRoleKey: string; staffingRoleId: string };
-export type TemplateStaffingSourceSlot = { sourceServiceId: string; sourceName: string; count: number };
+export type TemplateStaffingSourceSlot = { sourceServiceId: string; sourceName: string; category?: string; count: number };
 export type TemplateStaffingRoleReview = {
   sourceStaffingRoleKey: string;
   sourceName: string;
@@ -67,7 +67,7 @@ export function resolveChurchToolsTemplateStaffingPositions(scope: Scope, slots:
   const sourceRoles: TemplateStaffingRoleReview[] = [];
   let unavailableRoleNames = false;
   let requestedSlots = 0;
-  for (const { sourceServiceId, sourceName, count } of slots) {
+  for (const { sourceServiceId, sourceName, category, count } of slots) {
     if (!Number.isSafeInteger(count) || count <= 0) continue;
     requestedSlots += count;
     const sourceStaffingRoleKey = churchToolsTemplateStaffingRoleKey(scope, sourceServiceId);
@@ -83,7 +83,7 @@ export function resolveChurchToolsTemplateStaffingPositions(scope: Scope, slots:
     if (requestedSlots > maxVolunteerSlots) continue;
     const position = {
       name: role?.name ?? sourceName,
-      ...(role ? { staffingRoleId: role.id, ...(role.category ? { category: role.category } : {}) } : {}),
+      ...(role ? { staffingRoleId: role.id, ...(role.category ? { category: role.category } : {}) } : category ? { category } : {}),
     };
     positions.push(...Array.from({ length: count }, () => ({ ...position })));
   }
