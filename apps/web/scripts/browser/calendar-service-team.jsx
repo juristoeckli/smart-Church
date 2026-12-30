@@ -89,7 +89,8 @@ async function test() {
       { title: "Restricted cue", songRestricted: true, position: "Video" },
       { title: "Opening", startTime: "10:05", responsiblePositions: ["Video", "Band"] },
       { agendaItemId: "camera-change", title: "Camera change", startTime: "10:15", position: "video" },
-      { title: "Message", responsiblePositions: ["Predigt","Audio"] },
+      { title: "Message", responsiblePositions: calls.length === 1 ? ["Predigt","Audio"] : ["Predigt"] },
+      { title: "Hidden audio", songRestricted: true, position: "Audio" },
       { title: "Restricted heading", isSectionHeading: true, songRestricted: true },
       { title: "Closing", position: "Moderation" },
     ], positions: [
@@ -155,13 +156,32 @@ async function test() {
   if ((await rosterPdf.slice(0,5).text())!=="%PDF-") throw Error("Invalid roster PDF");
   rosterNames.click();
   const statusPicker = document.querySelector(".calendar-team-status");
-  for (const [status, expected, role] of [["concealed",1,"Audio"],["sourceNameOnly",1,"Moderation"],["unfilled",2,"Video"],["declined",1,"Moderation"],["awaiting",1,"Band"],["confirmed",2,"Predigt"],["all",6,"Video"]]) {
+  for (const [status, expected, role] of [["cover",3,"Moderation"],["concealed",1,"Audio"],["sourceNameOnly",1,"Moderation"],["unfilled",2,"Video"],["declined",1,"Moderation"],["awaiting",1,"Band"],["confirmed",2,"Predigt"],["all",6,"Video"]]) {
     statusPicker.value = status;
     statusPicker.dispatchEvent(new Event("change",{bubbles:true}));
     await waitFor(()=>document.querySelectorAll(".church-calendar-event-link").length===expected &&
       [...document.querySelectorAll(".church-calendar-event-link")].some(el=>el.textContent.includes(role)));
     if(team().includes("Private person")) throw Error("Status filter exposed concealed person");
   }
+  const cuePicker = document.querySelector(".calendar-team-cues");
+  const changeScope = (picker,value) => {
+    picker.value = value;
+    picker.dispatchEvent(new Event("change",{bubbles:true}));
+  };
+  changeScope(cuePicker,"multiple");
+  await waitFor(()=>document.querySelectorAll(".church-calendar-event-link").length===3);
+  changeScope(statusPicker,"cover");
+  await waitFor(()=>statusPicker.value==="cover" && team().includes("Needs cover (3)"));
+  const needsCover = await rosterCsv();
+  if (!needsCover.includes("Moderation") || needsCover.split("Video").length!==3 || /Predigt|Audio|Band|Restricted cue/.test(needsCover))
+    throw Error("Wrong cue coverage roster " + needsCover);
+  changeScope(cuePicker,"none");
+  await waitFor(()=>team().includes("No matching team positions"));
+  if (document.querySelector(".calendar-duty-roster")) throw Error("Stale roster export");
+  changeScope(cuePicker,"linked");
+  changeScope(statusPicker,"all");
+  await waitFor(()=>document.querySelectorAll(".church-calendar-event-link").length===6);
+  changeScope(cuePicker,"");
   find("band soundcheck");
   await waitFor(() => document.querySelectorAll(".church-calendar-event-link").length === 1);
   if (document.querySelector(".staffing-role-description")?.textContent !== "Bring cables\nSoundcheck at 09:00" ||
@@ -185,6 +205,18 @@ async function test() {
     throw Error("Incorrect outstanding positions");
   [...document.querySelectorAll("button")].find(b => b.textContent === "Refresh team").click();
   await waitFor(() => !team().includes("Band"));
+  const refreshedScope = document.querySelector(".calendar-team-cues");
+  const refreshedStatus = document.querySelector(".calendar-team-status");
+  changeScope(refreshedStatus,"all");
+  changeScope(refreshedScope,"none");
+  await waitFor(()=>document.querySelectorAll(".church-calendar-event-link").length===1 && team().includes("Audio"));
+  const noCues = await rosterCsv();
+  if (!noCues.includes("Audio") || /Hidden audio|Private person|Predigt|Video/.test(noCues)) throw Error("Restricted cue affected visible links");
+  changeScope(refreshedScope,"");
+  changeScope(refreshedStatus,"unavailable");
+  await waitFor(()=>refreshedStatus.value==="all" && document.querySelectorAll(".church-calendar-event-link").length===6);
+  document.querySelector("button[aria-pressed]").click();
+  await waitFor(()=>document.querySelectorAll(".church-calendar-event-link").length===3);
   const categoryPicker = document.querySelector(".calendar-team-category");
   categoryPicker.value = "category:Média";
   categoryPicker.dispatchEvent(new Event("change",{bubbles:true}));

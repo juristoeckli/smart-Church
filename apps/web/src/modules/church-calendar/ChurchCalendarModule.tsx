@@ -227,6 +227,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
 }) {
   const statusOptions = {
     ...staffingIdentityLabels(getActiveLanguage()),
+    cover: { en: "Needs cover", de: "Ersatz nötig", fr: "À pourvoir", it: "Da coprire" }[getActiveLanguage()],
     unfilled: labels.unassigned, awaiting: labels.status.pending, confirmed: labels.status.accepted,
     declined: labels.status.declined, assigned: labels.assigned
   };
@@ -362,6 +363,13 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   }[getActiveLanguage()];
   const [cueSearch, setCueSearch] = useState("");
   const [teamSearch, setTeamSearch] = useState("");
+  const [cueScope, setCueScope] = useState("");
+  const [cueFilterLabel, allCues, withCues, multipleCues, withoutCues] = {
+    en: ["Run sheet links", "All positions", "With visible cues", "Multiple visible cues", "No visible cues"],
+    de: ["Ablaufverknüpfungen", "Alle Dienste", "Mit sichtbaren Ablaufpunkten", "Mehrere sichtbare Ablaufpunkte", "Keine sichtbaren Ablaufpunkte"],
+    fr: ["Liens au déroulement", "Tous les postes", "Avec éléments visibles", "Plusieurs éléments visibles", "Aucun élément visible"],
+    it: ["Collegamenti alla scaletta", "Tutti gli incarichi", "Con voci visibili", "Più voci visibili", "Nessuna voce visibile"],
+  }[getActiveLanguage()];
   const [teamCategory, setTeamCategory] = useState("");
   const [categoryLabel, allCategories, uncategorized] = {
     en: ["Role category", "All categories", "No category"],
@@ -375,6 +383,8 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   const myDutyCount = positions?.filter(row => row.myDuty).length ?? 0;
   const matching = (positions ?? []).filter(row => {
     if (myDutiesOnly && !row.myDuty) return false;
+    if (cueScope === "none" && row.cues.length > 0 || cueScope === "linked" && !row.cues.length ||
+        cueScope === "multiple" && row.cues.length < 2) return false;
     if (teamCategory && categoryKey(row) !== teamCategory) return false;
     if (!terms.length) return true;
     const label = staffingLabel(row);
@@ -392,6 +402,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
     sourceNameOnly: matching.filter(row => matchesTeamStaffing(row, "sourceNameOnly")),
     concealed: matching.filter(row => matchesTeamStaffing(row, "concealed")),
     unresolved: matching.filter(row => matchesTeamStaffing(row, "unresolved")),
+    cover: matching.filter(row => matchesTeamStaffing(row, "cover")),
     unfilled: matching.filter(row => matchesTeamStaffing(row, "unfilled")),
     awaiting: matching.filter(row => matchesTeamStaffing(row, "awaiting")),
     confirmed: matching.filter(row => matchesTeamStaffing(row, "confirmed")),
@@ -482,20 +493,30 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
             {teamCategory && !categories.has(teamCategory) && <option value={teamCategory} disabled>{labels.teamNoResults}</option>}
             {[...categories].map(([key, name]) => <option key={key} value={key} data-no-translate>{name}</option>)}
           </select>}
+          {(cueScope || positions.some(row => row.cues.length)) && <select className="calendar-team-cues"
+            aria-label={cueFilterLabel} value={cueScope} onChange={event => setCueScope(event.currentTarget.value)}>
+            <option value="">{allCues}</option>
+            <option value="linked">{withCues}</option>
+            <option value="multiple">{multipleCues}</option>
+            <option value="none">{withoutCues}</option>
+          </select>}
           {(myDutyCount > 0 || myDutiesOnly) && <label>
             <input type="checkbox" className="calendar-my-duties" checked={myDutiesOnly}
               onChange={e => {
                 setMyDutiesOnly(e.target.checked);
-                if (e.target.checked && (teamFilter === "claimable" || teamFilter === "unfilled" || teamFilter === "declined"))
+                if (e.target.checked && (teamFilter === "claimable" || teamFilter === "cover" || teamFilter === "unfilled" || teamFilter === "declined"))
                   setTeamFilter("all");
               }} />
             {myDutiesLabel} ({myDutyCount})
           </label>}
           <select className="calendar-team-status" aria-label={labels.assignments}
-            value={teamFilter} onChange={event => setTeamFilter(event.target.value as typeof teamFilter)}>
+            value={teamFilter} onChange={event => {
+              const value = event.currentTarget.value;
+              setTeamFilter(Object.hasOwn(filteredTeams, value) ? value as typeof teamFilter : "all");
+            }}>
             <option value="all">{labels.show} ({matching.length})</option>
             {(Object.keys(statusOptions) as (keyof typeof statusOptions)[]).map(status =>
-              <option key={status} value={status} disabled={myDutiesOnly && (status === "unfilled" || status === "declined")}>{statusOptions[status]} ({filteredTeams[status].length})</option>)}
+              <option key={status} value={status} disabled={myDutiesOnly && (status === "cover" || status === "unfilled" || status === "declined")}>{statusOptions[status]} ({filteredTeams[status].length})</option>)}
             {(teamFilter === "attention" || teamFilter === "claimable" || teamFilter === "requests") &&
               <option value={teamFilter}>{labels[teamFilter]} ({shown.length})</option>}
           </select>
