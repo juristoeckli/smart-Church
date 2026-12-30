@@ -329,6 +329,13 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
     }).catch(() => { if (!controller.signal.aborted) setPositions(null); });
     return () => controller.abort();
   }, [eventId, headers, open, retry]);
+  const [includeStaff, setIncludeStaff] = useState(false);
+  const includeStaffLabel = {
+    en: "Include assignees and responses in run sheet and exports",
+    de: "Eingeteilte Personen und Antworten in Ablauf und Exporten anzeigen",
+    fr: "Inclure les personnes affectées et leurs réponses dans le déroulement et les exports",
+    it: "Includi incaricati e risposte nella scaletta e nelle esportazioni"
+  }[getActiveLanguage()];
   const [cueSearch, setCueSearch] = useState("");
   const [teamSearch, setTeamSearch] = useState("");
   const [teamCategory, setTeamCategory] = useState("");
@@ -369,9 +376,16 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   }[getActiveLanguage()];
   const timeline = new Map<number, Cue & { role: string; slots: string[] }>();
   for (const position of shown) {
+    const slot = [position.category, position.name, "#" + (position.slot + 1)];
+    if (includeStaff) {
+      const label = staffingLabel(position);
+      const response = position.responseStatus ?? position.sourceResponseStatus;
+      slot.push(staffingPlaceholder(label) || label || (position.contactId ? labels.assigned : labels.unassigned));
+      if (response) slot.push(labels.status[response]);
+    }
     for (const cue of position.cues) {
       const entry = timeline.get(cue.index) ?? { ...cue, role: position.name, slots: [] as string[] };
-      entry.slots.push([position.category, position.name, "#" + (position.slot + 1)].filter(Boolean).join(" · "));
+      entry.slots.push(slot.filter(Boolean).join(" · "));
       timeline.set(cue.index, entry);
     }
   }
@@ -392,7 +406,11 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   }
   return <details onToggle={event => {
     setOpen(event.currentTarget.open);
-    if (!event.currentTarget.open) setPositions(undefined);
+    if (!event.currentTarget.open) {
+      setPositions(undefined);
+      setIncludeStaff(false);
+      setCueSearch("");
+    }
   }}>
     <summary className="church-calendar-signup-link">{labels.team}</summary>
     {open && positions && speakers && (!positions.length || (!teamCategory && !terms.length && teamFilter === "all")) &&
@@ -452,6 +470,8 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
           <button type="button" onClick={() => setRetry(value => value+1)}>{labels.refresh}</button>
           {timeline.size > 0 && <details className="calendar-team-timeline">
             <summary>{timelineLabel} ({cueTerms.length ? ordered.length + " / " : ""}{timeline.size})</summary>
+            <label><input type="checkbox" checked={includeStaff}
+              onChange={e => setIncludeStaff(e.target.checked)} />{includeStaffLabel}</label>
             <input type="search" aria-label={cueSearchLabel} placeholder={cueSearchLabel}
               value={cueSearch} onChange={e => setCueSearch(e.target.value)}
               onKeyDown={e => {

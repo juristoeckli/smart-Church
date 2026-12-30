@@ -87,7 +87,7 @@ async function test() {
       { title: "Restricted cue", songRestricted: true, position: "Video" },
       { title: "Opening", startTime: "10:05", responsiblePositions: ["Video", "Band"] },
       { agendaItemId: "camera-change", title: "Camera change", startTime: "10:15", position: "video" },
-      { title: "Message", position: "Predigt" },
+      { title: "Message", responsiblePositions: ["Predigt","Audio"] },
       { title: "Restricted heading", isSectionHeading: true, songRestricted: true },
       { title: "Closing", position: "Moderation" },
     ], positions: [
@@ -122,13 +122,23 @@ async function test() {
   };
   if (search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })))
     throw Error("Search could submit the appointment editor");
-  if (team().includes("Restricted heading") || team().includes("Restricted cue") || document.querySelectorAll(".calendar-role-cues").length !== 5)
+  if (team().includes("Restricted heading") || team().includes("Restricted cue") || document.querySelectorAll(".calendar-role-cues").length !== 6)
     throw Error("Wrong visible run-sheet items");
   const timeline = () => [...document.querySelectorAll(".calendar-team-timeline li")];
   const sharedCue = timeline().find(row => row.textContent.includes("Opening"));
   if (timeline().length !== 5 || !sharedCue || !["Band · #2","Stage · Video · #4","Média · Video · #5"]
       .every(role => sharedCue.textContent.includes(role)) || !timeline()[0].textContent.includes("Welcome") ||
       !timeline()[4].textContent.includes("Closing")) throw Error("Wrong shared calendar timeline");
+  const includeStaff = document.querySelector(".calendar-team-timeline input[type=checkbox]");
+  if (includeStaff.checked || timeline().some(row=>row.textContent.includes("Example"))) throw Error("Names included by default");
+  includeStaff.click();
+  await waitFor(()=>sharedCue.textContent.includes("Sam Example · pending"));
+  const namedCsv = await (await exportCues(".calendar-team-timeline","CSV")).text();
+  if (!namedCsv.includes("Alex Example · accepted") || !namedCsv.includes("Jo Example · declined") ||
+      !namedCsv.includes("Sam Example · pending") || !namedCsv.includes("Name hidden in ChurchTools · accepted") || /Private person|Restricted cue/.test(namedCsv))
+    throw Error("Incorrect team assignment export");
+  includeStaff.click();
+  await waitFor(()=>!sharedCue.textContent.includes("Sam Example"));
   const statusPicker = document.querySelector(".calendar-team-status");
   for (const [status, expected, role] of [["unfilled",2,"Video"],["declined",1,"Moderation"],["awaiting",1,"Band"],["confirmed",2,"Predigt"],["all",6,"Video"]]) {
     statusPicker.value = status;
