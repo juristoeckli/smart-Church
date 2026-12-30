@@ -611,6 +611,37 @@ async function check() {
     if (!csv.includes("Empty roster") || !csv.includes("without a visible host") || csv.includes("Covered roster"))
       throw Error("Matrix dropped review row " + compact);
   }
+  filter.value = "missingAnyTeam";
+  filter.dispatchEvent(new Event("change", { bubbles:true }));
+  await tick();
+  const splitColumns = [...matrix.querySelectorAll("label")].find(el=>el.textContent.trim()==="One column per role").querySelector("input");
+  splitColumns.click();
+  await tick();
+  const dateStatus = matrix.querySelector(".roster-role-status");
+  const scopeDates = async status => {
+    dateStatus.value = status;
+    dateStatus.dispatchEvent(new Event("change",{bubbles:true}));
+    await tick();
+  };
+  await scopeDates("Declined");
+  if (!button("Mark visible events (1)") || matrix.querySelector(".staffing-roster-table").textContent.includes("Empty roster"))
+    throw Error("Mark count ignored declined date filter");
+  button("Mark visible events (1)").click();
+  await tick();
+  button("Clear role columns").click();
+  await tick();
+  [...matrix.querySelectorAll(".roster-role-columns label")].find(label=>label.textContent.includes("Audio")).querySelector("input").click();
+  await tick();
+  await scopeDates("Missing");
+  if (button("Unmark visible events") || !document.querySelector(".event-outside-selection")?.textContent.includes("Missing preacher"))
+    throw Error("Filtered mark not preserved outside matrix");
+  await scopeDates("");
+  button("Unmark visible events (1)").click();
+  await tick();
+  splitColumns.click();
+  filter.value = "missingModeration";
+  filter.dispatchEvent(new Event("change", { bubbles:true }));
+  await tick();
   button("Mark visible events (1)").click();
   await tick();
   csv = "";

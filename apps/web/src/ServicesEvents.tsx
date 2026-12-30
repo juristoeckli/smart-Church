@@ -2280,8 +2280,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     : staffingFilter === "missingPreaching" ? missingPreachingLabel : missingTeamLabels[staffingFilter][getActiveLanguage()] : "";
   const staffingMatrix = canManage && scheduleView === "roster" && eventsDepartmentId === departmentId
     ? buildStaffingMatrix(dutyRosterEvents, contacts, dutyPositionMatches, formatEventDate, eventTimeLabel, staffingCategories, unavailableLabel, reviewLabel) : null;
+  const [matrixDates, setMatrixDates] = useState<string[] | null>(null);
+  const matrixDateIds = staffingMatrix && matrixDates !== null ? new Set(matrixDates) : null;
   const visibleRosterIds = comparisonAvailable && !isLoading && !loadError && eventsDepartmentId === departmentId
-    ? (staffingMatrix ? staffingMatrix.rows.map(row => row.event.id) : (scheduleView === "month" ? calendarEvents : dutyRosterEvents).map(event => event.id)) : [];
+    ? (staffingMatrix ? staffingMatrix.rows.map(row => row.event.id).filter(id => !matrixDateIds || matrixDateIds.has(id)) : (scheduleView === "month" ? calendarEvents : dutyRosterEvents).map(event => event.id)) : [];
   const visibleMarked = visibleRosterIds.filter(id => staffingComparison.marked.has(id)).length;
   const workloadSelection = canManage && scheduleView === "workload" && eventsDepartmentId === departmentId && staffingComparison.marked.size > 0
     ? matchingResponsibleEvents.filter(event => !event.cancelledAt && staffingComparison.marked.has(event.id)) : [];
@@ -3498,7 +3500,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             {reviewRoster && staffingFilter !== "emptyChurchTools" && visibleRosterIds.length > 0 &&
               <ServiceTeamReview contacts={contacts} onDraft={canEmailStaff ? preparePendingDraft : undefined} key={staffingFilter} cover={staffingFilter === "coverTeam"} partial={staffingFilter === "partialTeam"} pending={staffingFilter === "pendingMixed" ? "mixed" : staffingFilter.startsWith("pending") ? "unconfirmed" : false}
                 focus={staffingFilter === "pendingMixed" || staffingFilter === "partialTeam" || staffingFilter === "coverTeam" || staffingFilter === "pendingTeam" || staffingFilter === "missingAnyTeam" ? undefined :
-                  isPendingReviewTeam(staffingFilter) ? pendingReviewTeams[staffingFilter] : staffingFilter} events={scheduleView === "month" ? calendarEvents : dutyRosterEvents}
+                  isPendingReviewTeam(staffingFilter) ? pendingReviewTeams[staffingFilter] : staffingFilter} events={scheduleView === "month" ? calendarEvents : matrixDateIds ? dutyRosterEvents.filter(event => matrixDateIds.has(event.id)) : dutyRosterEvents}
                 directory={staffNames} openEvent={openScheduleEvent} openSlot={openRosterSlot} marked={staffingComparison.marked}
                 mark={ids => changeVisibleMarks(true, ids)} />}
             {comparisonAvailable && <details className="event-schedule-disclosure" open={staffingComparison.marked.size > 0 || undefined}>
@@ -3643,7 +3645,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             listCueTrigger.current = trigger;
             openRosterSlot(event, index);
           }} formatTime={eventTimeLabel} catalog={staffingRoleCatalog} key={departmentId} events={dutyRosterEvents} formatDate={formatEventDate} onOpenCue={openRosterCue} onEdit={openEditModal} />
-          <StaffingRosterMatrix activeRoleIds={new Set(staffingRoleCatalog.roles.filter(role => !role.archivedAt).map(role => role.id.toLowerCase()))}
+          <StaffingRosterMatrix onVisibleDates={setMatrixDates} activeRoleIds={new Set(staffingRoleCatalog.roles.filter(role => !role.archivedAt).map(role => role.id.toLowerCase()))}
             onOpenCue={openRosterCue} onPendingDraft={canEmailStaff ? preparePendingDraft : undefined} renderPlanner={(roleId, dates, fixedSlots) => {
             const role = staffingRoleCatalog.roles.find(item => !item.archivedAt && item.id.toLowerCase() === roleId);
             if (!role) return null;

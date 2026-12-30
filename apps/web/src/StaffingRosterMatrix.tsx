@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import { RosterAbsences } from "./modules/event-absences/RosterAbsences";
 import { StaffingCoverage } from "./StaffingCoverage";
 import { staffingStatus, overlappingDuties, visibleDutySlots, eventPreachers, responsiblePeople, staffingAssignment, staffingDirectory } from "./staffing-directory";
@@ -232,7 +232,7 @@ function rosterOverlaps(matrix: StaffingMatrix, schedule: ServiceEvent[], confir
   return { links, pairs };
 }
 
-export function StaffingRosterMatrix({ onOpenCue, onPendingDraft, departmentId, onReviewAbsences, schedule, activeRoleIds, renderPlanner, onOpenSlot, openPerson, matrix, location, today, onOpenEvent, onOpenLiveRunSheet, onNotice, markedEvents, onToggleMarked }: {
+export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft, departmentId, onReviewAbsences, schedule, activeRoleIds, renderPlanner, onOpenSlot, openPerson, matrix, location, today, onOpenEvent, onOpenLiveRunSheet, onNotice, markedEvents, onToggleMarked }: {
   openPerson?: (id: string) => void;
   matrix: StaffingMatrix;
   departmentId: string;
@@ -248,6 +248,7 @@ export function StaffingRosterMatrix({ onOpenCue, onPendingDraft, departmentId, 
   onOpenEvent: (event: ServiceEvent) => void;
   onOpenLiveRunSheet: (event: ServiceEvent) => void;
   onNotice: (message: string) => void;
+  onVisibleDates?: (ids: string[] | null) => void;
   markedEvents: ReadonlySet<string>;
   onToggleMarked: (id: string) => void;
 }) {
@@ -290,6 +291,14 @@ export function StaffingRosterMatrix({ onOpenCue, onPendingDraft, departmentId, 
   const coverageMatrix = byRole && (selectedColumns || roleStatus)
     ? coverageForSelection(matrix, displayMatrix, roleStatus) : matrix;
   const noColumns = byRole && selectedColumns !== null && !displayMatrix.categories.length;
+  const visibleDates = compact || (byRole && roleStatus) || noColumns
+    ? JSON.stringify(noColumns ? [] : displayMatrix.rows.filter(row => !compact || !row.event.cancelledAt).map(row => row.event.id))
+    : null;
+  useLayoutEffect(() => {
+    if (!onVisibleDates || visibleDates === null) return;
+    onVisibleDates(JSON.parse(visibleDates));
+    return () => onVisibleDates(null);
+  }, [onVisibleDates, visibleDates]);
   const [columnPrompt, showAll, clearColumns, pickColumn] = {
     en: ["Role columns", "Show all roles", "Clear role columns", "Choose a role column to print or export."],
     de: ["Dienstspalten", "Alle Dienste anzeigen", "Dienstspalten abwählen", "Zum Drucken oder Exportieren eine Dienstspalte wählen."],
@@ -400,7 +409,7 @@ export function StaffingRosterMatrix({ onOpenCue, onPendingDraft, departmentId, 
     <div className="table-scroll"><table className="people-table staffing-roster-table">
       <caption>Staffing roster by role category</caption>
       <thead><tr><th scope="col">Event</th>{displayMatrix.categories.map(({ key, name }) => <th scope="col" key={key}>{name}</th>)}</tr></thead>
-      <tbody>{displayMatrix.rows.filter(row => !compact || !row.event.cancelledAt).map((row) => <tr key={row.event.id}>
+      <tbody>{!noColumns && displayMatrix.rows.filter(row => !compact || !row.event.cancelledAt).map((row) => <tr key={row.event.id}>
         <th scope="row">
           <div className="event-actions">
             <button className="event-name-trigger" type="button" onClick={() => onOpenEvent(row.event)}>{row.event.title}</button>
