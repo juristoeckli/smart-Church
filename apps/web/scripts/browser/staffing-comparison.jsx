@@ -296,7 +296,7 @@ async function check() {
   const withDateConflict = window.fetch;
   window.fetch = async (url, options) => {
     const result = await withDateConflict(url, options);
-    return Response.json({...await result.json(),dateMismatch:undefined});
+    return Response.json({...await result.json(),dateMismatch:undefined, catalog:url.includes("/a/staffing") ? "limited" : "complete"});
   };
   root.render(<MarkedStaffingRefresh key="selective" events={events.slice(0,2)} departmentId="site" csrfToken="demo" t={s=>s} />);
   await tick();
@@ -304,6 +304,13 @@ async function check() {
   requireButton("Compare ChurchTools staffing (2)");
   await tick();
   const includeBoxes = () => document.querySelectorAll(".staffing-refresh-include");
+  requireButton("Leave out rosters needing review (1)");
+  await tick();
+  if (includeBoxes()[0].checked || !includeBoxes()[1].checked || appliedIds.length)
+    throw Error("Did not defer limited catalog without writing");
+  requireButton("Include all visible eligible rosters (2)");
+  await tick();
+  if (!button("Apply compared rosters (2)") || appliedIds.length) throw Error("Restoring eligible rosters wrote changes");
   includeBoxes()[0].click();
   await tick();
   if (!button("Apply compared rosters (1)") || exportRows("Export matching roles").length !== 2)

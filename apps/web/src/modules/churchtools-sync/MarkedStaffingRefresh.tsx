@@ -125,6 +125,23 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     }, index);
   }
   const included = applicable.filter(event => !heldIds.has(event.id));
+  const flagged = included.filter(event => reports[event.id]?.needsReview);
+  const [deferWarnings, restoreVisible] = {
+    en: ["Leave out rosters needing review", "Include all visible eligible rosters"],
+    de: ["Prüfbedürftige Dienstpläne auslassen", "Alle sichtbaren zulässigen Dienstpläne einbeziehen"],
+    fr: ["Écarter les plannings à vérifier", "Inclure tous les plannings visibles admissibles"],
+    it: ["Escludi i turni da verificare", "Includi tutti i turni visibili idonei"],
+  }[getActiveLanguage()];
+  function setIncluded(batch: T[], include: boolean) {
+    setHeldIds(previous => {
+      const next = new Set(previous);
+      for (const event of batch) {
+        if (include) next.delete(event.id);
+        else next.add(event.id);
+      }
+      return next;
+    });
+  }
   const [includeLabel, heldLabel] = {
     en: ["Include in refresh", "Left out of this refresh"],
     de: ["Bei Aktualisierung berücksichtigen", "Von dieser Aktualisierung ausgenommen"],
@@ -216,20 +233,16 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     </label>}
     {(gap || searching) && <small>{wholeEvent}</small>}
     {searching && <p role="status">{results} ({visible.length})</p>}
+    {!progress && reviewed && flagged.length > 0 && <button type="button" className="button button-secondary"
+      disabled={disabled} onClick={() => setIncluded(flagged, false)}>{deferWarnings} ({flagged.length})</button>}
+    {!progress && reviewed && applicable.length > included.length && <button type="button" className="button button-secondary"
+      disabled={disabled} onClick={() => setIncluded(applicable, true)}>{restoreVisible} ({applicable.length})</button>}
     <ol aria-live="polite">{visible.map(event => <li key={event.id}>
       {formatUserDate(event.eventDate)} · {event.startTime} · <span data-no-translate>{event.title}</span>
       {reviewed && !progress && applicable.includes(event) && <label>
         <input type="checkbox" className="staffing-refresh-include" disabled={disabled}
           aria-label={includeLabel + " · " + eventLabel(event)} checked={!heldIds.has(event.id)}
-          onChange={e => {
-            const include = e.currentTarget.checked;
-            setHeldIds(previous => {
-              const next = new Set(previous);
-              if (include) next.delete(event.id);
-              else next.add(event.id);
-              return next;
-            });
-          }} /> {includeLabel}
+          onChange={e => setIncluded([event], e.currentTarget.checked)} /> {includeLabel}
       </label>}
       {reports[event.id]?.comparison?.positionsChanged !== undefined &&
         <strong> · {reports[event.id].comparison?.positionsChanged ? changed : unchanged}</strong>}

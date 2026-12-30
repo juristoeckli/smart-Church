@@ -92,6 +92,8 @@ Smart-Church checks current role visibility before delivery. Native upcoming eve
 
 Choose **Print visible roles** in a staffing comparison to compare ChurchTools, saved and proposed counts side by side. The printout follows role filters and includes conflicting dates. Printing a filtered comparison leaves the scope of a refresh unchanged.
 
+Choose **Leave out rosters needing review** to exclude visible events with warnings before applying changes. **Include all visible eligible rosters** restores the selection without saving. Events with conflicting dates still require separate review.
+
 Clear **Include in refresh** beside an event to leave it out of **Apply compared rosters**. The comparison remains available to print, export or apply later. Selecting it again restores the event to the batch. A changed roster still requires a fresh comparison.
 
 A site administrator can open **ChurchTools Sync → ChurchTools staffing role mappings**, choose **Review staffing roles**, and link an upstream service definition to an active Smart-Church staffing role. Run an event sync or refresh staffing on an existing linked event to establish the source assignment. Members can follow the mapped role when both the imported slot and the native role are visible to them. The event keeps the original ChurchTools role name and assignment.
