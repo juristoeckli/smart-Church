@@ -9,7 +9,7 @@ import "./team-calendar.css";
 
 type Calendar = {
   overnightDate?: string;
-  people: { dayKeys?: Record<string, string>; displayName: string; categories: string[]; matchingCategories?: string[]; duties?: {role: string; category: string | null; accepted: boolean}[]; absences: AbsencePeriod[] }[];
+  people: { dayKeys?: Record<string, string>; displayName: string; categories: string[]; matchingCategories?: string[]; matchingRoles?: {category: string | null; role: string}[]; duties?: {role: string; category: string | null; accepted: boolean}[]; absences: AbsencePeriod[] }[];
   roles?: string[]; categories: string[]; hasMore: boolean;
   conflicts?: Record<string, { role: string; category: string | null; start: string | null; accepted: boolean }[]>;
   conflictsTruncated?: boolean;
@@ -347,17 +347,33 @@ function AbsenceTeamCounts({ people, dates, complete, onBlocked }: {
     fr: ["Absences par équipe", "Tous les résultats", "Page actuelle uniquement", "Sans catégorie", "Personnes", "Chaque personne compte une fois par équipe et par jour, même pour une absence partielle ou sans conflit.", "Imprimer les totaux"],
     it: ["Assenze per gruppo", "Tutti i risultati", "Solo pagina corrente", "Senza categoria", "Persone", "Ogni persona conta una volta per gruppo e giorno, anche per assenze parziali o senza conflitti.", "Stampa i totali"],
   }[getActiveLanguage()];
-  const title = heading + " · " + (complete ? all : page);
+  const [split, setSplit] = useState(false);
+  const [roleHeading, noRole, roleHelp] = {
+    en: ["Absences by team and role", "No role", "Each person counts once per role, team and day, even without a duty conflict."],
+    de: ["Abwesenheiten nach Team und Rolle", "Ohne Rolle", "Jede Person zählt pro Rolle, Team und Tag einmal, auch ohne Dienstkonflikt."],
+    fr: ["Absences par équipe et rôle", "Sans rôle", "Chaque personne compte une fois par rôle, équipe et jour, même sans conflit."],
+    it: ["Assenze per gruppo e ruolo", "Senza ruolo", "Ogni persona conta una volta per ruolo, gruppo e giorno, anche senza conflitti."]
+  }[getActiveLanguage()];
+  const available = people.length > 0 && people.every(person => person.matchingRoles);
+  const byRole = available && split;
+  const caption = byRole ? roleHeading : heading;
+  const title = caption + " · " + (complete ? all : page);
   const [selection, setSelection] = useState<{ team: string; day: string; people: Calendar["people"] }>();
   const showNames = { en: "Show names", de: "Namen anzeigen", fr: "Afficher les noms", it: "Mostra nomi" }[getActiveLanguage()];
   const groups = new Map<string, { name: string; members: Calendar["people"]; counts: number[] }>();
   if (open) for (const person of people) {
     const teams = new Map<string, string>();
-    for (const category of person.matchingCategories ?? person.categories) {
+    if (byRole) {
+      for (const duty of person.matchingRoles ?? []) {
+        const team = duty.category?.trim().normalize("NFC") ?? "";
+        const role = duty.role.trim().normalize("NFC");
+        if (role) teams.set(JSON.stringify([team.toLowerCase(), role.toLowerCase()]), (team || missing) + " · " + role);
+      }
+    } else for (const category of person.matchingCategories ?? person.categories) {
       const name = category.trim().normalize("NFC");
       if (name) teams.set(name.toLowerCase(), name);
     }
-    if (!teams.size) teams.set("", missing);
+    if (!teams.size) teams.set("", byRole ? noRole : missing);
     for (const [key, name] of teams) {
       const row = groups.get(key) ?? { name, members: [] as Calendar["people"], counts: dates.map(() => 0) };
       row.members.push(person);
@@ -369,14 +385,18 @@ function AbsenceTeamCounts({ people, dates, complete, onBlocked }: {
   const active = selection?.people === people ? groups.get(selection.team) : undefined;
   const rows = teams
     .map(([,row]) => [row.name, String(row.members.length), ...row.counts.map(String)]);
-  const table = [[heading, distinct, ...dates.map(day => formatUserDate(day))], ...rows];
+  const table = [[caption, distinct, ...dates.map(day => formatUserDate(day))], ...rows];
   return <details className="absence-team-counts" onToggle={e => { setOpen(e.currentTarget.open); if (!e.currentTarget.open) setSelection(undefined); }}>
     <summary>{title}</summary>
     {open && <>
-      <p>{help}</p>
+      {available && <label><input type="checkbox" checked={split} onChange={e => {
+        setSelection(undefined);
+        setSplit(e.currentTarget.checked);
+      }} /> {roleHeading}</label>}
+      <p>{byRole ? roleHelp : help}</p>
       <div className="event-absence-actions">
         <button className="button button-secondary" type="button" onClick={() =>
-          downloadServiceCsv("team-absence-counts-" + (complete ? "all-" : "page-") + dates[0] + ".csv", [[title, distinct, ...dates], ...rows])}>{heading} · CSV</button>
+          downloadServiceCsv((byRole ? "role-absence-counts-" : "team-absence-counts-") + (complete ? "all-" : "page-") + dates[0] + ".csv", [[title, distinct, ...dates], ...rows])}>{caption} · CSV</button>
         <button className="button button-secondary" type="button" onClick={() => {
           const popup = window.open("", "_blank", "width=1100,height=760");
           onBlocked(!popup);

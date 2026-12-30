@@ -82,6 +82,8 @@ try {
   assert.deepEqual((await read({category:"Audio",role:"Camera"})).daily,{});
   assert.equal((await read({role:"Camera"})).total,1);
   assert.deepEqual((await read({role:"Camera"})).people[0].matchingCategories,["Video"]);
+  assert.deepEqual(monitors.people[0].matchingRoles,[{category:"Audio",role:"Monitor"}]);
+  assert.deepEqual((await read({role:"Camera"})).people[0].matchingRoles,[{category:"Video",role:"Camera"}]);
   assert.deepEqual(monitors.people[0].matchingCategories,["Audio"]);
   assert.equal((await read({role:"Cam"})).total,0);
   await read({role:"Camera"},403,false);

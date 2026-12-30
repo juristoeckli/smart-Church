@@ -25,12 +25,12 @@ window.fetch=async (path, options)=>{
   });
   if(page2 && mode!=="duplicate")return Response.json({
     categories:["Tech"],hasMore:false,total:3,conflictsTruncated:mode==="truncated",
-    people:[{displayName:"=Sam",categories:["Tech","tech","Music","Unrelated"],matchingCategories:["Tech","tech","Music"],dayKeys:{[day]:"third"},absences:[{startsOn:day,endsOn:day}]}],
+    people:[{displayName:"=Sam",categories:["Tech","tech","Music","Unrelated"],matchingCategories:["Tech","tech","Music"],matchingRoles:[{category:"Tech",role:"Lights"},{category:"Music",role:"Vocals"}],dayKeys:{[day]:"third"},absences:[{startsOn:day,endsOn:day}]}],
     conflicts:{third:[{role:"Lights",category:"Tech",accepted:true,start:"11:00"}]}
   });
   return Response.json({
     total:3,categories:["Tech"], hasMore:!page2,
-    people:["first","second"].map(key=>({displayName:"Alex Example",categories:["Tech"],
+    people:["first","second"].map(key=>({displayName:"Alex Example",categories:["Tech"],matchingRoles:[{category:"tech",role:"video"},{category:"Tech",role:"Video"}],
       dayKeys:{[day]:key,...(key==="first" && path.includes("to=2027-02-07") ? {"2027-02-03":"midweek"} : {})},absences:[{startsOn:day,endsOn:day}]})),
     conflictsTruncated:false,
     conflicts:{
@@ -131,6 +131,16 @@ async function test(){
     throw Error("Unexpected absence totals " + countsCsv);
   action("Print team counts").click();
   if (printed.querySelectorAll("tbody tr").length !== 2 || /Sam|Alex/.test(printed.body.textContent)) throw Error("Team totals print");
+  teamCounts().querySelector("input").click();
+  await waitFor(()=>teamCounts().querySelectorAll("tbody tr").length===3);
+  if (teamCounts().querySelector(".absence-team-names")) throw Error("Stale team selection");
+  action("Absences by team and role · CSV").click();
+  const rolesCsv = await blob.text();
+  if (/Sam|Alex|third|first|second/.test(rolesCsv) || !rolesCsv.includes('"Tech · Video","2","2"') ||
+      !rolesCsv.includes('"Music · Vocals","1","1"')) throw Error(rolesCsv);
+  action("Print team counts").click();
+  if (!printed.body.textContent.includes("Tech · Lights") || /Sam|Alex/.test(printed.body.textContent)) throw Error("Role print");
+  teamCounts().querySelector("input").click();
   teamCounts().querySelector("summary").click();
   if(!panel().textContent.includes("(4)") || panel().textContent.includes("Hidden"))throw Error("Wrong totals across pages");
   [...panel().querySelectorAll("button")].find(b=>b.textContent.includes("Lights")).click();
