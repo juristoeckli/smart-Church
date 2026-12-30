@@ -2053,7 +2053,7 @@ function WorkspaceApp() {
       setPendingEventNavigation({ id, requestId: ++entityNavigationRequestId.current, cueTarget });
       setPage("Services & events");
     } : undefined,
-    onOpenEventRole: (page === modulePage("event-absences") && canManageEventAbsences) || (page === calendarPage && canManageEvents)
+    onOpenEventRole: (page === modulePage("event-absences") && canManageEventAbsences) || ((page === calendarPage || page === modulePage("reports")) && canManageEvents)
       ? (id: string, roleTarget: import("./module-registry").EventRoleTarget) => {
           setPendingEventNavigation({ id, requestId: ++entityNavigationRequestId.current, roleTarget });
           setPage("Services & events");

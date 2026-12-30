@@ -69,10 +69,13 @@ export function staffingLabel(position: ServicePosition) {
 
 export function matchesEventRoleTarget(event: ServiceEvent, target: import("./module-registry").EventRoleTarget) {
   const slot = event.positions?.[target.roleNumber - 1];
-  if (!slot || slot.contactId !== target.contactId || slot.name !== target.role ||
+  if (!slot || (!target.report && slot.contactId !== target.contactId) || slot.name !== target.role ||
       (target.category !== undefined && (slot.category?.trim() ?? "") !== target.category) ||
     (target.staffingRoleId !== undefined && (slot.staffingRoleId ?? null) !== target.staffingRoleId) ||
       (target.assignmentLabel !== undefined && (staffingLabel(slot) ?? null) !== target.assignmentLabel)) return false;
+  if (target.report) return !event.cancelledAt && event.eventDate === target.report.date &&
+    target.assignmentLabel !== undefined && target.category !== undefined &&
+    staffingStatus(slot).toLowerCase() === target.report.response;
   const expected = target.conflict;
   if (!expected) return true;
   return !event.cancelledAt && event.eventDate === expected.eventDate &&

@@ -7,7 +7,7 @@ export const eventStaffingSql = `
   SELECT event.id AS "eventRef", event.event_date::text AS "eventDate", event.title AS "eventTitle",
     CASE WHEN event.is_all_day THEN 'All day' ELSE concat_ws(' - ',to_char(event.start_time,'HH24:MI'),to_char(event.end_time,'HH24:MI')) END AS time,
     event.location, event.room, event.cancelled_at IS NOT NULL AS cancelled,
-    trim(slot.value->>'category') AS category, slot.value->>'name' AS role,
+    slot.num::int AS "roleNumber", trim(slot.value->>'category') AS category, slot.value->>'name' AS role,
     COALESCE(identity.name,'') AS person,
     duty.response
   FROM service_events event

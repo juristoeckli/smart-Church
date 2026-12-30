@@ -501,7 +501,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       columns = [
         { key: "eventDate", label: "Date" }, { key: "eventTitle", label: "Event" }, { key: "time", label: "Local time" },
         { key: "location", label: "Location" }, { key: "room", label: "Room" }, { key: "cancelled", label: "Cancelled" },
-        { key: "category", label: "Category" }, { key: "role", label: "Role" },
+        { key: "roleNumber", label: "Slot" }, { key: "category", label: "Category" }, { key: "role", label: "Role" },
         { key: "person", label: "Assigned person" }, { key: "response", label: "Response" },
       ];
       const result = await db.query(eventStaffingSql, [departmentId, filters.from ?? null, filters.to ?? null,
@@ -547,7 +547,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (rangeDays > 366) throw new Error("Choose a date range of 367 days or less.");
       columns = [
         { key: "eventDate", label: "Date" }, { key: "eventTitle", label: "Event" }, { key: "time", label: "Local time" },
-        { key: "location", label: "Location" }, { key: "room", label: "Room" }, { key: "role", label: "Role" },
+        { key: "location", label: "Location" }, { key: "room", label: "Room" }, { key: "roleNumber", label: "Slot" }, { key: "role", label: "Role" },
         { key: "category", label: "Category" }, { key: "person", label: "Assigned person" }, { key: "response", label: "Response" },
         { key: "absenceStartsOn", label: "Absence starts" }, { key: "absenceEndsOn", label: "Absence ends" },
         { key: "times", label: "Absence times (UTC)" }, { key: "reason", label: "Absence reason" },

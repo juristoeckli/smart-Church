@@ -144,6 +144,13 @@ async function test(){
   if(opened[0]!=="other" || opened[1].roleNumber!==6 || opened[1].contactId!=="alex")throw Error("Wrong conflict choice");
   const slot={name:"Video",category:"tech",contactId:"alex",sourceResponseStatus:"pending"};
   const service={eventDate:day,startTime:"10:15:00",endTime:"11:30:00",positions:[null,null,null,null,null,slot]};
+  const reportTarget = {roleNumber:6,role:"Video",category:"tech",assignmentLabel:"Alex",report:{date:day,response:"requested"}};
+  const reported = {...service,positions:[{...slot,assigneeName:"Alex"},null,null,null,null,{...slot,assigneeName:"Alex"}]};
+  if (!matchesEventRoleTarget(reported,reportTarget)) throw Error("Valid report slot rejected");
+  for (const change of [{assigneeName:"Sam"},{responseStatus:"accepted"},{category:"Stage"},{name:"Audio"}]) {
+    if (matchesEventRoleTarget({...reported,positions:[...reported.positions.slice(0,5),{...reported.positions[5],...change}]},reportTarget))
+      throw Error("Stale report slot accepted");
+  }
   if(!matchesEventRoleTarget(service,opened[1]))throw Error("Matching position rejected");
   for(const change of [{category:"Stage"},{responseStatus:"accepted"},{contactId:"other"},{name:"Audio"}]){
     if(matchesEventRoleTarget({...service,positions:[...service.positions.slice(0,5),{...slot,...change}]},opened[1]))

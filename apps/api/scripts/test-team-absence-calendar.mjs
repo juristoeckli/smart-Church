@@ -499,6 +499,7 @@ try {
     assert.equal(response.json().rows.length,1);
     assert.deepEqual(response.json().eventLinks,[localConflicts[0].eventId]);
     assert.ok(!response.json().rows[0].eventRef);
+    assert.equal(response.json().rows[0].roleNumber,localConflicts[0].roleNumber);
     assert.doesNotMatch(response.body,/do not disclose|contactId|absenceId|eventId/);
     const dayUrl=url.replaceAll("2027-01-31","2027-01-01");
     async function runFiltered(filter,expected=200) {
@@ -555,7 +556,7 @@ try {
       ["Legacy pastor","assigned"],["Assigned person unavailable","requested"],
     ]);
     assert.equal((await staffing("&dutyPerson=Staff01")).length,0);
-    assert.equal((await staffing("&dutyCategory=tech&dutyPerson=TaY")).length,1);
+    assert.deepEqual((await staffing("&dutyCategory=tech&dutyPerson=TaY")).map(row=>row.roleNumber),[2]);
     assert.equal((await staffing("&dutyPerson=Guest")).length,1);
     await db.query(`INSERT INTO service_events(id,department_id,event_date,cancelled_at,positions)
       VALUES(gen_random_uuid(),$1,'2027-03-01',now(),$2),(gen_random_uuid(),$1,'2027-03-01',NULL,$3)`,

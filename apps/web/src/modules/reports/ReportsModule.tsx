@@ -112,7 +112,7 @@ function CcliEventList({ songId, filters, request, onNavigateEntity, reviewedOnl
   </>;
 }
 
-export function ReportsModule({ department, departmentId, csrfToken, canManageSite, onNavigateEntity, state, onStateChange }: ModuleContext) {
+export function ReportsModule({ department, departmentId, csrfToken, canManageSite, onNavigateEntity, onOpenEventRole, state, onStateChange }: ModuleContext) {
   const [definitions, setDefinitions] = useState<ReportDefinition[]>([]);
   const [groups, setGroups] = useState<GroupOption[]>([]);
   const [historicalGroupTypes, setHistoricalGroupTypes] = useState<string[]>([]);
@@ -660,6 +660,13 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
           onChange={event => setSelectedRows(new Set(event.target.checked ? result.rows.keys() : []))} /> #</th>}
         {result.columns.map((column) => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>{result.rows.map((row, index) => {
         const eventId = result.eventLinks?.[index];
+        const roleTarget = (result.reportKey === "event-staffing" || result.reportKey === "event-absence-conflicts")
+          && !row.cancelled && typeof row.roleNumber === "number" && row.roleNumber > 0 && typeof row.role === "string"
+          && typeof row.eventDate === "string" && typeof row.response === "string" ? {
+            roleNumber: row.roleNumber, role: row.role, category: String(row.category ?? "").trim(),
+            assignmentLabel: String(row.person ?? "").trim() || null,
+            report: { date: row.eventDate, response: row.response }
+          } : undefined;
         const songId = result.songLinks?.[index];
         return <Fragment key={index}><tr>
           {canSelectSongs && <td><label><input type="checkbox" checked={selectedRows.has(index)}
@@ -674,6 +681,10 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
             ? <button type="button" className="button button-quiet" aria-expanded={usageSong?.id === songId && usageSong.column === column.key}
                 aria-label={[row.songTitle, column.label, row[column.key]].join(" · ")}
                 onClick={() => setUsageSong(usageSong?.id === songId && usageSong.column === column.key ? undefined : { id: songId, column: column.key })}>{row[column.key]}</button>
+            : column.key === "role" && eventId && roleTarget && onOpenEventRole
+            ? <button type="button" className="button button-quiet" data-no-translate
+                aria-label={[row.eventTitle, row.eventDate, roleTarget.category, roleTarget.role, "#" + roleTarget.roleNumber].filter(Boolean).join(" · ")}
+                onClick={() => onOpenEventRole(eventId, roleTarget)}>{roleTarget.role}</button>
             : column.key === "eventTitle" && eventId && onNavigateEntity
             ? <button type="button" className="button button-quiet" data-no-translate
                 aria-label={[row.eventTitle, row.eventDate, row.time, row.room].filter(Boolean).join(" · ")}
