@@ -54,10 +54,11 @@ async function test() {
     calls.push(url);
     if (options.headers["x-department-id"] !== "site")
       return Response.json({}, { status: 404 });
-    if (combined) return Response.json([{ id:"linked", title:"Service", kind:"service", eventDate:"2099-01-01",
+    if (combined) return Response.json([{ importedFrom:"churchtools", id:"linked", title:"Service", kind:"service", eventDate:"2099-01-01",
       startTime:"00:05", endTime:"01:00", viewerAgendaContactId:"me",
       positions:[{name:"Band", canRespond:true, responseStatus:"accepted"}, {name:"Band", canRespond:true},
-        {name:"Video",canRespond:true,sourceResponseStatus:"declined"}, {name:"Host",canRespond:true}],
+        {name:"Video",canRespond:true,sourceResponseStatus:"declined"}, {name:"Host",canRespond:true},
+        {name:"Band",contactId:"peer",sourceAssigneeName:"Peer Musician",responseStatus:"accepted"}],
       timePlan:[
         {title:"Opening",agendaItemId:"first",timing:"before-service",durationMinutes:10,position:"Host"},
         {title:"Shared",agendaItemId:"shared",timing:"before-service",songId:"song",durationMinutes:0,responsiblePositions:["Band","Host"],responsibleContactIds:["me"]},
@@ -296,6 +297,17 @@ async function test() {
   await waitFor(()=>document.querySelector("summary.church-calendar-signup-link"));
   document.querySelector("summary.church-calendar-signup-link").click();
   await waitFor(()=>document.querySelector(".calendar-direct-cues summary")?.textContent==="My run sheet (3)");
+  const myDuties = document.querySelector(".calendar-my-duties");
+  myDuties.click();
+  await waitFor(()=>document.querySelector(".calendar-duty-roster summary")?.textContent.includes("(3 / 5)"));
+  const myRoster = await rosterCsv();
+  if (myRoster.split("Band").length!==3 || !myRoster.includes("Host") || myRoster.includes("Video") ||
+      team().includes("Peer Musician")) throw Error("Imported personal duties mixed with peer or declined slots");
+  const myStatus = document.querySelector(".calendar-team-status");
+  myStatus.value="confirmed";
+  myStatus.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>document.querySelector(".calendar-duty-roster summary")?.textContent.includes("(1 / 5)"));
+  if ((await rosterCsv()).split("Band").length!==2) throw Error("Confirmed personal duty filter");
   const ownCues = [...document.querySelectorAll(".calendar-direct-cues li")];
   if (ownCues.length!==3 || !ownCues[0].textContent.includes("Opening") ||
       !ownCues[1].textContent.includes("Shared") || !ownCues[1].textContent.includes("Band · Host") ||
@@ -324,6 +336,13 @@ async function test() {
   if (!noCueRoster.includes("Guitar") || /Keys|Imported/.test(noCueRoster)) throw Error("Missing duty without cues");
   URL.createObjectURL = originalUrl;
   HTMLAnchorElement.prototype.click = originalClick;
+  const localMine = document.querySelector(".calendar-my-duties");
+  localMine.click();
+  await waitFor(()=>team().includes("Host") && !team().includes("Guitar"));
+  if (!team().includes("Sound") || !team().includes("Imported") || filter("Duties I can take (0)"))
+    throw Error("Personal duty selection kept incompatible claim filter");
+  localMine.click();
+  await waitFor(()=>filter("Duties I can take (1)"));
   filter("My pending requests (1)").click();
   await waitFor(() => team().includes("Host"));
   if (team().includes("Sound") || team().includes("Imported") || team().includes("Guitar")) throw Error("Wrong requests");

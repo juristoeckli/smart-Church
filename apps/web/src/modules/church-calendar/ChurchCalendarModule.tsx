@@ -229,6 +229,11 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
     unfilled: labels.unassigned, awaiting: labels.status.pending, confirmed: labels.status.accepted,
     declined: labels.status.declined, assigned: labels.assigned
   };
+  const [myDutiesOnly, setMyDutiesOnly] = useState(false);
+  const myDutiesLabel = {
+    en: "My active duties", de: "Meine aktiven Dienste",
+    fr: "Mes services actifs", it: "I miei incarichi attivi"
+  }[getActiveLanguage()];
   const [teamFilter, setTeamFilter] = useState<"all" | "attention" | "claimable" | "requests" | keyof typeof statusOptions>("all");
   const [claimNotice,setClaimNotice] = useState("");
   const [claiming,setClaiming] = useState<number>();
@@ -271,7 +276,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   const personalTitle = {
     en: "My run sheet", de: "Mein Ablauf", fr: "Mon déroulement", it: "La mia scaletta"
   }[getActiveLanguage()];
-  const [positions, setPositions] = useState<(ServicePosition & { slot: number; cues: Cue[] })[] | null>();
+  const [positions, setPositions] = useState<(ServicePosition & { slot: number; cues: Cue[]; myDuty: boolean })[] | null>();
   useEffect(() => {
     if (!open) return;
     let timer: number | undefined;
@@ -324,7 +329,9 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
       setPersonalCues([...mine.values()].sort((a, b) => a.index - b.index));
       setPositions(event ? (event.positions ?? []).map((position,slot) => ({
         cues: cues?.(position.name) ?? [],
-        ...position, slot, canClaim: canClaimServiceDuty(event,position), canRespond: !!position.canRespond && !event.importedFrom && !event.cancelledAt,
+        ...position, slot,
+        myDuty: !event.cancelledAt && !!position.canRespond && (position.responseStatus ?? position.sourceResponseStatus) !== "declined",
+        canClaim: canClaimServiceDuty(event,position), canRespond: !!position.canRespond && !event.importedFrom && !event.cancelledAt,
       })).filter(position => position.name.trim()) : null);
     }).catch(() => { if (!controller.signal.aborted) setPositions(null); });
     return () => controller.abort();
@@ -355,7 +362,9 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   const categoryKey = (position: ServicePosition) => "category:" + (position.category?.trim() || "");
   const categories = new Map((positions ?? []).map(row => [categoryKey(row), row.category?.trim() || uncategorized]));
   const terms = eventSearchTerms(teamSearch);
+  const myDutyCount = positions?.filter(row => row.myDuty).length ?? 0;
   const matching = (positions ?? []).filter(row => {
+    if (myDutiesOnly && !row.myDuty) return false;
     if (teamCategory && categoryKey(row) !== teamCategory) return false;
     if (!terms.length) return true;
     const label = staffingLabel(row);
@@ -421,7 +430,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
     }
   }}>
     <summary className="church-calendar-signup-link">{labels.team}</summary>
-    {open && positions && speakers && (!positions.length || (!teamCategory && !terms.length && teamFilter === "all")) &&
+    {open && positions && speakers && (!positions.length || (!myDutiesOnly && !teamCategory && !terms.length && teamFilter === "all")) &&
       (speakers.pastors.length > 0 || speakers.preachers.length > 0) &&
       <div className="calendar-event-speakers">
         {speakers.pastors.length > 0 && <div>{pastorLabel} · <strong data-no-translate>{speakers.pastors.join(", ")}</strong></div>}
@@ -459,15 +468,25 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
             {teamCategory && !categories.has(teamCategory) && <option value={teamCategory} disabled>{labels.teamNoResults}</option>}
             {[...categories].map(([key, name]) => <option key={key} value={key} data-no-translate>{name}</option>)}
           </select>}
+          {(myDutyCount > 0 || myDutiesOnly) && <label>
+            <input type="checkbox" className="calendar-my-duties" checked={myDutiesOnly}
+              onChange={e => {
+                setMyDutiesOnly(e.target.checked);
+                if (e.target.checked && (teamFilter === "claimable" || teamFilter === "unfilled" || teamFilter === "declined"))
+                  setTeamFilter("all");
+              }} />
+            {myDutiesLabel} ({myDutyCount})
+          </label>}
           <select className="calendar-team-status" aria-label={labels.assignments}
             value={teamFilter} onChange={event => setTeamFilter(event.target.value as typeof teamFilter)}>
             <option value="all">{labels.show} ({matching.length})</option>
             {(Object.keys(statusOptions) as (keyof typeof statusOptions)[]).map(status =>
-              <option key={status} value={status}>{statusOptions[status]} ({filteredTeams[status].length})</option>)}
+              <option key={status} value={status} disabled={myDutiesOnly && (status === "unfilled" || status === "declined")}>{statusOptions[status]} ({filteredTeams[status].length})</option>)}
             {(teamFilter === "attention" || teamFilter === "claimable" || teamFilter === "requests") &&
               <option value={teamFilter}>{labels[teamFilter]} ({shown.length})</option>}
           </select>
           {(["attention", "claimable", "requests"] as const).map(filter => {
+            if (filter === "claimable" && myDutiesOnly) return null;
             const active = teamFilter === filter;
             if (filter !== "attention" && !active && (!csrfToken || !positions.some(row => filter === "claimable" ? row.canClaim : row.canRespond && !row.churchToolsManaged))) return null;
             return <button key={filter} type="button" aria-pressed={active}
