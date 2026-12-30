@@ -1870,6 +1870,11 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           await db.query("BEGIN");
           if (!await deps.lockDepartmentForWrite(db, departmentId)) throw new Error("This location is read-only.");
           const personMap = new Map<string, string>();
+          const emailCounts = new Map<string, number>();
+          for (const person of people) {
+            const key = firstText(person.email, person.emailAddress).toLowerCase();
+            if (key) emailCounts.set(key, (emailCounts.get(key) ?? 0) + 1);
+          }
           const connection = await db.query("SELECT 1 FROM churchtools_sync_settings WHERE department_id=$1 AND instance_url=$2 AND encrypted_login_token=$3 AND enabled FOR SHARE",
             [departmentId, config.instance_url, config.encrypted_login_token]);
           if (!connection.rowCount) throw new Error("The ChurchTools connection changed during sync. Run the sync again.");
@@ -1880,16 +1885,27 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             const last = firstText(person.lastName, person.last_name, person.lastname, person.familyName) || ("Person " + sourceId);
             const email = firstText(person.email, person.emailAddress) || null;
             const phone = firstText(person.mobile, person.phonePrivate, person.phoneWork, person.phone) || null;
-            const found = await db.query<{ id: string; archived: boolean }>(`SELECT id, archived_at IS NOT NULL AS archived
-              FROM contacts WHERE department_id=$1 AND ((source_system='churchtools' AND source_id=$2)
-                OR (source_system IS NULL AND $3::text IS NOT NULL AND lower(email)=lower($3)))
-              ORDER BY CASE WHEN source_system='churchtools' THEN 0 ELSE 1 END, archived_at IS NOT NULL, id
-              LIMIT 1 FOR UPDATE`, [departmentId, sourceId, email]);
-            // Never use an archived record for membership or responsibility links.
-            if (found.rows[0]?.archived) continue;
+            // Shared mailboxes do not identify a volunteer. An existing source link takes
+            // precedence, and a reviewed migration must never be claimed by email.
+            const matchEmail = email && emailCounts.get(email.toLowerCase()) === 1 ? email : null;
+            const { rows: matches } = await db.query<{ id: string; archived: boolean; linked: boolean }>(`
+              SELECT person.id, person.archived_at IS NOT NULL AS archived,
+                     person.source_system IS NOT NULL AS linked
+              FROM contacts person WHERE person.department_id=$1 AND (
+                (person.source_system='churchtools' AND person.source_id=$2)
+                OR (person.source_system IS NULL AND person.archived_at IS NULL AND $3::text IS NOT NULL
+                    AND lower(person.email)=lower($3)
+                    AND NOT EXISTS (SELECT 1 FROM churchtools_migration_person_provenance proof WHERE proof.contact_id=person.id)))
+              ORDER BY person.source_system IS NULL, person.archived_at IS NOT NULL, person.id
+              LIMIT 2 FOR UPDATE OF person`, [departmentId, sourceId, matchEmail]);
+            const [firstMatch, secondMatch] = matches;
+            if (firstMatch?.archived) continue;
+            if (secondMatch?.linked && !secondMatch.archived) {
+              throw new Error("Multiple active contacts have the same ChurchTools person ID. Resolve duplicate links before syncing.");
+            }
             let localId: string;
-            if (found.rowCount) {
-              localId = found.rows[0].id;
+            if (firstMatch && (firstMatch.linked || !secondMatch)) {
+              localId = firstMatch.id;
               await db.query("UPDATE contacts SET first_name=$3,last_name=$4,email=$5,phone=$6,source_system='churchtools',source_id=$7,updated_at=now() WHERE id=$1 AND department_id=$2", [localId, departmentId, first, last, email, phone, sourceId]);
             } else {
               const inserted = await db.query<{ id: string }>("INSERT INTO contacts (id,department_id,first_name,last_name,email,phone,status,source_system,source_id) VALUES (gen_random_uuid(),$1,$2,$3,$4,$5,'member','churchtools',$6) RETURNING id", [departmentId, first, last, email, phone, sourceId]);

@@ -995,6 +995,34 @@ try {
     assert.deepEqual(await savedDirectory(), completeDirectory);
   }
   console.log("PASS incomplete groups and member pages preserve linked volunteers");
+  omitPage = "";
+  await query("UPDATE contacts SET archived_at=null WHERE id=$1", [duplicateContact]);
+  const duplicateSync = await app.inject({method:"POST",url:"/api/modules/sync/churchtools/run",headers:{admin:"yes",csrf:"yes"}});
+  assert.equal(duplicateSync.statusCode,400);
+  assert.match(duplicateSync.json().error,/Multiple active contacts/);
+  assert.deepEqual(await linkedMembers(), membersBefore);
+  assert.deepEqual(await savedDirectory(), completeDirectory);
+  assert.deepEqual(await roster(newId), linkedRoster);
+  await query("UPDATE contacts SET archived_at=now() WHERE id=$1", [duplicateContact]);
+  const familySource = globalThis.fetch;
+  const family = randomUUID(), localA = randomUUID(), localB = randomUUID(), unique = randomUUID();
+  await query(`INSERT INTO contacts(id,department_id,email,first_name) VALUES
+    ($1,$5,'family@example.org','Family'),($2,$5,'local@example.org','One'),
+    ($3,$5,'LOCAL@example.org','Two'),($4,$5,'unique@example.org','Unique')`,
+    [family,localA,localB,unique,dept]);
+  globalThis.fetch = async url => new URL(url).pathname === "/api/persons" ? Response.json({data:[
+    {id:92399,firstName:"Member"}, {id:92401,firstName:"Pastor"},
+    {id:93001,email:"Family@example.org",firstName:"First"}, {id:93002,email:"family@example.org",firstName:"Second"},
+    {id:93003,email:"local@example.org",firstName:"Third"}, {id:93004,email:"Unique@example.org",firstName:"Fourth"}
+  ]}) : familySource(url);
+  await runRoster();
+  await runRoster();
+  const identities = (await query("SELECT id,source_id,first_name FROM contacts WHERE department_id=$1",[dept])).rows;
+  for (const id of [family, localA, localB]) assert.equal(identities.find(row => row.id === id)?.source_id,null);
+  assert.equal(identities.find(row => row.id === unique)?.source_id,"93004");
+  for (const id of ["93001","93002","93003","93004"]) assert.equal(identities.filter(row => row.source_id === id).length,1);
+  assert.deepEqual(await linkedMembers(), membersBefore);
+  console.log("PASS duplicate person links roll back and shared email addresses do not merge volunteers");
   console.log("PASS concealed pastor cleared during incomplete sync without changing Band");
   console.log("PASS partial roster cancellation, restoration, local override and idempotent audit");
   console.log("PASS contradictory roster retry, preservation, independent event progress and genuine empty roster");

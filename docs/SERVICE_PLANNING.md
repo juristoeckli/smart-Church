@@ -46,6 +46,12 @@ Each run-sheet cue lists the responsible roles with their visible assignees. If 
 
 Managers can choose **Marked run sheets with visible team notes CSV / PDF** for internal coordination. Choose the team columns to include. Each count shows the number of marked services with notes in that column. All boxes start unchecked. Both formats include general notes, responsibilities and assigned names. The landscape PDF shows at most two team columns side by side. Each additional pair starts on a new page with the full schedule. Services without matching team notes retain their standard run sheet. Permissions and column counts are checked again at download. Local and imported columns stay separate. The export reads notes for each service, skips restricted songs and stops without downloading if a request fails or a shared run sheet changes owner. The ordinary marked CSV excludes team notes.
 
+### Check contact matches before syncing
+
+Direct sync uses an existing ChurchTools person ID first. It can link a local contact by email only when the address occurs once in the incoming directory and matches one eligible active local contact. Local contacts with reviewed migration links are excluded from email matching. Shared addresses can therefore result in separate imported records.
+
+If the sync reports multiple active contacts with the same ChurchTools person ID, review the contacts and their current duties in the affected location. Confirm which record belongs to the person before correcting duplicate links. Retry the sync after the duplicate is resolved. The failed run rolls back its directory, membership and roster changes.
+
 ## Verify a ChurchTools service after deployment
 
 Use an event manager account with access to the ChurchTools integration. This check is read-only. Record the Smart-Church build number and location before starting.
