@@ -46,7 +46,7 @@ const emptyRosterWarnings = {
   fr: "Événements ignorés après deux tentatives. Le planning était absent ou vide malgré les affectations indiquées. Vérifiez les droits et relancez la synchronisation.",
   it: "Eventi saltati dopo due tentativi. Il piano dei turni mancava o era vuoto nonostante gli incarichi in elenco. Controlla le autorizzazioni e sincronizza di nuovo.",
 };
-type StaffingSyncSummary = { missingServiceEvents?: ReviewService[]; missingServiceCount?: number; appendedEvents?: (ReviewService & { roles: string[] })[]; emptyRosterEvents?: ReviewService[]; emptyRosterConflicts?: number; positions: number; eventsWithPositions: number; eventsChecked: number; skippedAmbiguousRoster?: number; unmatchedPositions?: number; mixedEventsForReview?: number;
+type StaffingSyncSummary = { movedEvents?: ReviewService[]; missingServiceEvents?: ReviewService[]; missingServiceCount?: number; appendedEvents?: (ReviewService & { roles: string[] })[]; emptyRosterEvents?: ReviewService[]; emptyRosterConflicts?: number; positions: number; eventsWithPositions: number; eventsChecked: number; skippedAmbiguousRoster?: number; unmatchedPositions?: number; mixedEventsForReview?: number;
   breakdown?: { conflicts?: number; named: number; idOnly: number; hidden: number; vacant: number; accepted: number; pending: number };
   reviewEvents?: ReviewEvent[]; reviewTotal?: number };
 type ChurchToolsMigrationPreview = { omittedEnds?: OmittedEventEnd[]; previewAt?: string; personStatuses?: PersonStatuses; personLocations?: {addresses:number; pins:number; invalid:number}; complete: boolean; total: number; create: number; update: number; review: number; invalid: number; unmappedFields: number; startDate: string; endDate: string; bookingHistory?: { series: number; occurrences: number; anonymized: number } | null; songCatalog?: { songs: number; arrangements: number; conflicts: number } | null; eventAgendas?: { available: number; missing: number; forbidden: number; skipped: number; songSelections: number } | null; agendaGroupNotes?: { eligible: number; skipped: number } | null; groupMemberships?: { members: number; concealed: number; unknownRoles: number; withRestrictedDetails: number; eligibleCustomFields: number; excludedCustomFields: number } | null; sample: Array<{ area: string; name: string; email?: string | null; date?: string; action: string; relationshipsCount?: number; personStatusName?: string; personStatusTarget?: StatusTarget; locationAddressAvailable?: boolean; locationPinAvailable?: boolean; locationInvalid?: boolean; unmappedFields?: string[] }> };
@@ -364,6 +364,15 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false, onO
         }[getActiveLanguage()]} ({staffingSummary.missingServiceCount})</p>}
         <SkippedRosterList key={"missingServiceEvents:" + departmentId + ":" + status?.lastSyncAt + ":" + connectionRevision}
           events={staffingSummary.missingServiceEvents} departmentId={departmentId} csrfToken={csrfToken}
+          disabled={busy || !status?.configured} onOpenEvent={onOpenEvent} t={t} />
+        {Boolean(staffingSummary.movedEvents?.length) && <p role="status">{{
+          en: "Staffing updates held because service dates differ. Compare the rosters before applying changes.",
+          de: "Die Termine weichen ab. Vergleiche die zurückgestellten Dienstpläne vor der Übernahme.",
+          fr: "Les dates diffèrent. Comparez les plannings en attente avant de les appliquer.",
+          it: "Le date non coincidono. Confronta i turni in sospeso prima di applicarli."
+        }[getActiveLanguage()]} ({staffingSummary.movedEvents?.length})</p>}
+        <SkippedRosterList key={"movedEvents:" + departmentId + ":" + status?.lastSyncAt + ":" + connectionRevision}
+          events={staffingSummary.movedEvents} departmentId={departmentId} csrfToken={csrfToken}
           disabled={busy || !status?.configured} onOpenEvent={onOpenEvent} t={t} />
         {Boolean(staffingSummary.emptyRosterConflicts) && <p role="status">{emptyRosterWarnings[getActiveLanguage()]} ({staffingSummary.emptyRosterConflicts})</p>}
         <SkippedRosterList key={"emptyRosterEvents:" + departmentId + ":" + status?.lastSyncAt + ":" + connectionRevision}

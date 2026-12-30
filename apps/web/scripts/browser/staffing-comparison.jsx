@@ -1,4 +1,5 @@
 import "./text-download.mjs";
+import { SyncModule } from "../../src/modules/churchtools-sync/ChurchToolsSyncSettings";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { EventStaffingRefresh, refreshEventStaffing } from "../../src/modules/churchtools-sync/EventStaffingRefresh";
@@ -314,6 +315,20 @@ async function check() {
   await tick();
   if (!document.body.innerText.includes("Fewer positions in ChurchTools — Team · Pastor (1)"))
     throw Error("Role shortage lost after reviewed refresh");
+  window.fetch = async url => !url.endsWith("/sync/churchtools") && !url.endsWith("/staffing/comparison")
+    ? Response.json({}, {status:404}) : Response.json(url.endsWith("/staffing/comparison") ? {
+    revision:"a".repeat(64),roles:[],sourcePositions:1,savedPositions:1,proposedPositions:1,
+    dateMismatch:{sourceDate:"2026-11-30",savedDate:"2026-11-29"}
+  } : {configured:true,enabled:true,staffing:{positions:1,eventsWithPositions:1,eventsChecked:1,
+    movedEvents:[{id:"moved",title:"Moved worship",date:"2026-11-29",time:"10:00"}]}});
+  root.render(<SyncModule departmentId="site" csrfToken="demo" settingsPanel />);
+  await tick();
+  await tick();
+  if (!document.body.innerText.includes("Staffing updates held") || !document.body.innerText.includes("Moved worship"))
+    throw Error("Missing held roster " + document.body.innerText.slice(0,180));
+  requireButton("Compare ChurchTools staffing");
+  await tick();
+  if (!document.body.innerText.includes("2026-11-30")) throw Error("Missing source date in sync settings");
   document.body.textContent = "PASS staffing comparison";
 }
 check().catch(error => { document.body.textContent = String(error); });

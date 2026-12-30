@@ -1773,6 +1773,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           }
         });
         const departmentProfile = await pool!.query<{ time_zone: string }>("SELECT time_zone FROM departments WHERE id=$1", [departmentId]);
+        const movedEventIds = new Set<string>();
         const emptyRosterConflicts = new Set<string>();
         const partialRosterIds = new Set<string>();
         const detailedEvents = await readChurchToolsEventAssignments(config, token, events, emptyRosterConflicts, partialRosterIds);
@@ -1993,7 +1994,9 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               FOR UPDATE OF local`, [departmentId, config.instance_url, event.sourceId]);
             if (migrated) {
               await applyChurchToolsEventCancellation(db, departmentId, migrated.id, event.cancelled);
-              if (partialRosterIds.has(event.sourceId)) {
+              const moved = !event.cancelled && migrated.date !== event.date;
+              if (moved) movedEventIds.add(migrated.id);
+              if (moved || partialRosterIds.has(event.sourceId)) {
                 await redactPartialRoster(db, departmentId, migrated.id, migrated.positions ?? [],
                   assignmentsByEvent.get(event.sourceId) ?? [], config.instance_url, event.sourceId);
                 continue;
@@ -2135,6 +2138,9 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             }
           }
           const activeServices = services.filter(event => !event.cancelled);
+          const movedEvents = movedEventIds.size ? (await db.query(`${visibleStaffingConflictSql}
+            AND e.id=ANY($3::uuid[]) ORDER BY date,time,e.id`,
+            [departmentId, config.instance_url, [...movedEventIds]])).rows : [];
           const emptyRosterEvents = emptyRosterConflicts.size ? (await db.query(`${visibleStaffingConflictSql}
             AND COALESCE(p.source_event_id,e.source_id)=ANY($3::text[]) ORDER BY date,time,e.id`,
             [departmentId, config.instance_url, [...emptyRosterConflicts]])).rows : [];
@@ -2142,6 +2148,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             AND COALESCE(p.source_event_id,e.source_id)=ANY($3::text[]) ORDER BY date,time,e.id`,
             [departmentId, config.instance_url, [...missingServiceIds]])).rows : [];
           staffing = {
+            ...(movedEvents.length ? { movedEvents } : {}),
             missingServiceEvents, missingServiceCount: missingServiceIds.size,
             emptyRosterEvents,
             emptyRosterConflicts: emptyRosterConflicts.size, skippedAmbiguousRoster, unmatchedPositions, mixedEventsForReview, reviewEvents,
@@ -2154,7 +2161,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           await db.query(`UPDATE churchtools_sync_settings SET last_sync_at=clock_timestamp(),last_sync_error=NULL,
             people_count=$2,group_count=$3,service_count=$4,last_staffing_summary=$5::jsonb,updated_at=clock_timestamp()
             WHERE department_id=$1`, [departmentId, people.length, groups.length, services.length,
-            JSON.stringify({ ...staffing, appendedRefs, missingServiceEvents: missingServiceEvents.map(event => event.id), emptyRosterEvents: emptyRosterEvents.map(event => event.id), reviewEvents: reviewEvents.map(({ id, unmatched, roles }) => ({ id, unmatched, roles })) })]);
+            JSON.stringify({ ...staffing, appendedRefs, ...(movedEvents.length ? { movedEvents: movedEvents.map(event => event.id) } : {}), missingServiceEvents: missingServiceEvents.map(event => event.id), emptyRosterEvents: emptyRosterEvents.map(event => event.id), reviewEvents: reviewEvents.map(({ id, unmatched, roles }) => ({ id, unmatched, roles })) })]);
           await db.query("COMMIT");
         } catch (error) { await db.query("ROLLBACK"); throw error; }
         finally { db.release(); }
@@ -4259,6 +4266,11 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         staffing.missingServiceEvents = (await pool!.query(`${visibleStaffingConflictSql}
             AND e.id=ANY($3::uuid[]) ORDER BY date,time,e.id`,
           [dept,row.instance_url,staffing.missingServiceEvents])).rows;
+      }
+      if (staffing?.movedEvents?.length) {
+        staffing.movedEvents = (await pool!.query(`${visibleStaffingConflictSql}
+            AND e.id=ANY($3::uuid[]) ORDER BY date,time,e.id`,
+          [dept,row.instance_url,staffing.movedEvents])).rows;
       }
       if (staffing?.emptyRosterEvents?.length) {
         staffing.emptyRosterEvents = (await pool!.query(`${visibleStaffingConflictSql}
