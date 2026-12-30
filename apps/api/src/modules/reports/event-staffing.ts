@@ -44,6 +44,7 @@ export const eventStaffingSql = `
   ) duty
   WHERE event.department_id=$1 AND ($2::date IS NULL OR event.event_date >= $2::date)
     AND ($3::date IS NULL OR event.event_date <= $3::date)
+    AND ($9::text IS NULL OR lower(trim(slot.value->>'name'))=lower($9))
     AND ($4::text IS NULL OR lower(trim(slot.value->>'category'))=lower($4))
     AND ($5::text IS NULL OR (identity.name NOT IN ($6,$7,'Assigned person unavailable')
       AND strpos(lower(identity.name),lower($5))>0))

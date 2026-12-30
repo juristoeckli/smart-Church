@@ -507,3 +507,9 @@ If another manager saves changes while your form is open, review the latest valu
 The monthly attendance table shows how many eligible events have recorded counts. For example, 2 / 3 means one event still lacks counts. Check that coverage before comparing totals with last year. An empty count differs from a recorded zero.
 
 Use **Use attendance total as visitors** only when your church counts visitors the same way as attendance. It fills an empty draft and requires a separate save. For the date-range or marked-event CSV, enable **Include attendance columns**. Include events without recorded facts as well to capture services with attendance alone.
+
+### Filtering duty reports
+
+In Reports, choose Event staffing or Event absence conflicts. Role and category match complete names regardless of capitalization, so Audio excludes Audio assistant. Person matches part of a name. Combine these filters with duty status and date range, save the report for reuse, or export the filtered rows to Excel.
+
+For absence conflicts, choose Awaiting response, Confirmed, or Assigned without a request. An imported assignment without a recorded request is separate from a pending reply. Open a duty from the report using its original slot number, even when the filters hide earlier slots.

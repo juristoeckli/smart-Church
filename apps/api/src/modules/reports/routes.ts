@@ -22,7 +22,7 @@ import { groupGrowthSql, validGroupGrowthRange } from "./group-growth.js";
 import { canonicalTimeZone } from "../../calendar-time.js";
 
 type ReportKey = "people-directory" | "people-consent-history" | "people-status-changes" | "people-first-contact-trend" | "people-membership-growth" | "upcoming-birthdays" | "upcoming-anniversaries" | "group-summary" | "group-roster" | "group-leaders" | "group-hierarchy" | "group-growth" | "group-type-development" | "group-meeting-attendance" | "group-attendance-by-role" | "group-meeting-feedback" | "group-lifecycle" | "event-attendance" | "event-recorded-facts-monthly" | "event-staffing" | "event-absence-conflicts" | "event-service-plan" | "event-registration-summary" | "event-registration-details" | "check-in-trend" | "visitor-follow-up" | "worship-song-usage" | "worship-ccli-usage" | "resource-bookings" | "resource-utilization" | "finance-account-summary" | "finance-budget-vs-actual" | "finance-donor-giving";
-type ReportFilters = { dutyState?: string; dutyCategory?: string; dutyPerson?: string; from?: string; to?: string; groupId?: string; groupType?: string; status?: "member" | "visitor"; followUpStatus?: "needed" | "done" | "not_needed"; accountingYear?: number; period?: "month" | "week"; milestones?: "5"; songBreakdown?: "calendar"; includeUnusedSongs?: "yes"; songSearch?: string; missingCcli?: "yes"; songCategoryId?: string; songCalendarId?: string };
+type ReportFilters = { dutyState?: string; dutyRole?: string; dutyCategory?: string; dutyPerson?: string; from?: string; to?: string; groupId?: string; groupType?: string; status?: "member" | "visitor"; followUpStatus?: "needed" | "done" | "not_needed"; accountingYear?: number; period?: "month" | "week"; milestones?: "5"; songBreakdown?: "calendar"; includeUnusedSongs?: "yes"; songSearch?: string; missingCcli?: "yes"; songCategoryId?: string; songCalendarId?: string };
 type ReportRow = Record<string, string | number | boolean | null>;
 type SavedReport = { id: string; report_key: ReportKey; name: string; filters: ReportFilters; owner_user_id: string; updated_at: Date | string; share_scope: "private" | "department"; can_edit: boolean; schedule_days: number | null; notify_when_ready: boolean; next_run_at: Date | null; last_run_at: Date | null; last_run_status: string | null; run_history: { ranAt: string; status: string }[] };
 
@@ -88,18 +88,20 @@ function validDate(value: unknown) {
 function normalizeFilters(input: unknown, reportKey: ReportKey): ReportFilters | string {
   if (!input || typeof input !== "object" || Array.isArray(input)) return {};
   const value = input as Record<string, unknown>;
-  for (const key of Object.keys(value)) if (!["from", "to", "groupId", "groupType", "status", "followUpStatus", "accountingYear", "period", "milestones", "songBreakdown", "includeUnusedSongs", "songSearch", "missingCcli", "songCategoryId", "songCalendarId", "dutyCategory", "dutyPerson", "dutyState"].includes(key)) return "This report includes an unsupported filter.";
+  for (const key of Object.keys(value)) if (!["from", "to", "groupId", "groupType", "status", "followUpStatus", "accountingYear", "period", "milestones", "songBreakdown", "includeUnusedSongs", "songSearch", "missingCcli", "songCategoryId", "songCalendarId", "dutyCategory", "dutyRole", "dutyPerson", "dutyState"].includes(key)) return "This report includes an unsupported filter.";
   const filters: ReportFilters = {};
   if (value.dutyState !== undefined && value.dutyState !== "") {
-    if (reportKey !== "event-staffing" || typeof value.dutyState !== "string" || !dutyStates.includes(value.dutyState))
+    const allowedStates = reportKey === "event-staffing" ? dutyStates
+      : reportKey === "event-absence-conflicts" ? ["requested", "confirmed", "assigned"] : [];
+    if (typeof value.dutyState !== "string" || !allowedStates.includes(value.dutyState))
       return "Choose a valid duty status.";
     filters.dutyState = value.dutyState;
   }
-  for (const key of ["dutyCategory", "dutyPerson"] as const) {
+  for (const key of ["dutyCategory", "dutyRole", "dutyPerson"] as const) {
     const text = value[key];
     if (text === undefined || text === "") continue;
-    if ((reportKey !== "event-absence-conflicts" && reportKey !== "event-staffing") || typeof text !== "string" || text.length > 80 || /[\u0000-\u001f\u007f]/.test(text))
-      return "Choose a valid duty category or person.";
+    if ((reportKey !== "event-absence-conflicts" && reportKey !== "event-staffing") || typeof text !== "string" || text.length > (key === "dutyRole" ? 160 : 80) || /[\u0000-\u001f\u007f]/.test(text))
+      return "Choose a valid duty category, role or person.";
     if (text.trim()) filters[key] = text.trim();
   }
   if (value.from !== undefined) { if (!validDate(value.from)) return "Choose a valid start date."; filters.from = String(value.from); }
@@ -505,7 +507,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         { key: "person", label: "Assigned person" }, { key: "response", label: "Response" },
       ];
       const result = await db.query(eventStaffingSql, [departmentId, filters.from ?? null, filters.to ?? null,
-        filters.dutyCategory ?? null, filters.dutyPerson ?? null, ...staffingLabels, filters.dutyState ?? null]);
+        filters.dutyCategory ?? null, filters.dutyPerson ?? null, ...staffingLabels, filters.dutyState ?? null, filters.dutyRole ?? null]);
       if (result.rows.length > 10000) throw new Error("Choose a shorter date range or filter by role category or person. More than 10,000 duties matched.");
       rows = result.rows;
     } else if (reportKey === "event-service-plan") {
@@ -552,7 +554,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         { key: "absenceStartsOn", label: "Absence starts" }, { key: "absenceEndsOn", label: "Absence ends" },
         { key: "times", label: "Absence times (UTC)" }, { key: "reason", label: "Absence reason" },
       ];
-      rows = await absenceConflictReport(db, departmentId, filters.from, filters.to, filters.dutyCategory, filters.dutyPerson, true);
+      rows = await absenceConflictReport(db, departmentId, filters.from, filters.to, filters.dutyCategory, filters.dutyPerson, true, filters.dutyRole, filters.dutyState);
     } else if (reportKey === "visitor-follow-up") {
       columns = [{ key: "eventDate", label: "Event date" }, { key: "eventTitle", label: "Event" }, { key: "firstName", label: "First name" }, { key: "lastName", label: "Last name" }, { key: "followUpStatus", label: "Follow-up" }, { key: "checkedInAt", label: "Checked in" }];
       const result = await db.query("SELECT event.event_date::text AS \"eventDate\",event.title AS \"eventTitle\",contact.first_name AS \"firstName\",contact.last_name AS \"lastName\",checkin.follow_up_status AS \"followUpStatus\",checkin.checked_in_at AS \"checkedInAt\" FROM event_attendance_checkins checkin JOIN service_events event ON event.id=checkin.event_id JOIN contacts contact ON contact.id=checkin.contact_id WHERE event.department_id=$1 AND contact.department_id=$1 AND checkin.first_time_visitor=TRUE AND ($2::date IS NULL OR event.event_date >= $2::date) AND ($3::date IS NULL OR event.event_date <= $3::date) AND ($4::text IS NULL OR checkin.follow_up_status=$4) ORDER BY event.event_date DESC,contact.last_name,contact.first_name LIMIT 3000", [departmentId, filters.from ?? null, filters.to ?? null, filters.followUpStatus ?? null]);
@@ -752,7 +754,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     return reply.header("Cache-Control","private, no-store").send(result.rows.map(row => row.label));
   });
   app.get<{ Querystring: ExportFormatQuery & ReportFilters & { reportKey?: ReportKey } }>("/api/modules/reports/run", {
-    schema: { querystring: { type: "object", additionalProperties: false, required: ["reportKey"], properties: { ...exportFormatQuery.properties, dutyState: { type: "string", enum: dutyStates }, dutyCategory: { type: "string", maxLength: 80 }, dutyPerson: { type: "string", maxLength: 80 }, reportKey: { type: "string", enum: catalog.map((item) => item.key) }, from: { type: "string", format: "date" }, to: { type: "string", format: "date" }, groupId: uuid, groupType: { type: "string", maxLength: 85 }, status: { type: "string", enum: ["member", "visitor"] }, followUpStatus: { type: "string", enum: ["needed", "done", "not_needed"] }, accountingYear: { type: "integer", minimum: 1900, maximum: 2200 }, period: { type: "string", enum: ["month", "week"] }, milestones: { type: "string", enum: ["5"] }, songBreakdown: { type: "string", enum: ["calendar"] }, includeUnusedSongs: { type: "string", enum: ["yes"] }, songSearch: { type: "string", maxLength: 120 }, missingCcli: { type: "string", enum: ["yes"] }, songCategoryId: { type: "string", format: "uuid" }, songCalendarId: { type: "string", format: "uuid" } } } },
+    schema: { querystring: { type: "object", additionalProperties: false, required: ["reportKey"], properties: { ...exportFormatQuery.properties, dutyState: { type: "string", enum: dutyStates }, dutyRole: { type: "string", maxLength: 160 }, dutyCategory: { type: "string", maxLength: 80 }, dutyPerson: { type: "string", maxLength: 80 }, reportKey: { type: "string", enum: catalog.map((item) => item.key) }, from: { type: "string", format: "date" }, to: { type: "string", format: "date" }, groupId: uuid, groupType: { type: "string", maxLength: 85 }, status: { type: "string", enum: ["member", "visitor"] }, followUpStatus: { type: "string", enum: ["needed", "done", "not_needed"] }, accountingYear: { type: "integer", minimum: 1900, maximum: 2200 }, period: { type: "string", enum: ["month", "week"] }, milestones: { type: "string", enum: ["5"] }, songBreakdown: { type: "string", enum: ["calendar"] }, includeUnusedSongs: { type: "string", enum: ["yes"] }, songSearch: { type: "string", maxLength: 120 }, missingCcli: { type: "string", enum: ["yes"] }, songCategoryId: { type: "string", format: "uuid" }, songCalendarId: { type: "string", format: "uuid" } } } },
   }, async (request, reply) => {
     const departmentId = await department(request, reply);
     if (!departmentId) return reply;

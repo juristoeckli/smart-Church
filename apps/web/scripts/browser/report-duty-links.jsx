@@ -7,11 +7,12 @@ const root = createRoot(document.getElementById("root"));
 const day = "2027-04-11";
 const row = { eventDate: day, eventTitle: "Sunday", category: "Tech", role: "Audio", response: "confirmed", person: "Alex", roleNumber: 7 };
 const definitions = ["event-staffing","event-absence-conflicts"].map(key=>({key,title:key,description:""}));
-let target, eventLink;
+let target, eventLink, lastQuery;
 window.fetch = async url => {
   if (url === "/api/modules/reports/catalog") return Response.json(definitions);
   if (!url.startsWith("/api/modules/reports/run?")) return Response.json([]);
   const params = new URL(url,location.href).searchParams;
+  lastQuery = params;
   const reportKey = params.get("reportKey");
   const rows = reportKey === "event-absence-conflicts" || params.get("dutyState")==="confirmed" ? [row] :
     [{...row,person:"Sam",roleNumber:2,response:"requested"},row,{...row,cancelled:true}];
@@ -46,21 +47,28 @@ async function test() {
   const titles=[...document.querySelectorAll("td button")].filter(b=>b.textContent==="Sunday");
   titles[2].click();
   if(eventLink.join()!=="event,cancelled")throw Error("Cancelled event link");
+  set(document.querySelector('input[placeholder="Exact role"]'),"Audio");
   set(document.querySelector('option[value="confirmed"]').parentElement,"confirmed");
   await wait(()=>!roles().length && run());
   run().click();
   await wait(()=>roles().length===1);
   roles()[0].click();
-  if(target[1].roleNumber!==7)throw Error("Renumbered filtered duty");
+  if(target[1].roleNumber!==7 || lastQuery.get("dutyRole")!=="Audio")throw Error("Wrong filtered duty");
   set(document.querySelector('option[value="event-absence-conflicts"]').parentElement,"event-absence-conflicts");
   await wait(()=>!roles().length && document.querySelectorAll('input[type="date"]').length>=2);
   for(const input of document.querySelectorAll('input[type="date"]')) set(input,day);
   await wait(run);
+  if(document.querySelector('input[placeholder="Exact role"]').value)throw Error("Role retained on report change");
+  const status = document.querySelector('option[value="requested"]').parentElement;
+  if(status.value || status.options.length!==4)throw Error("Invalid conflict filters");
+  set(status,"requested");
+  await wait(()=>status.value==="requested" && run());
   target=null;
   run().click();
   await wait(()=>roles().length===1);
   roles()[0].click();
   if(target?.[1]?.roleNumber!==7 || !matchesEventRoleTarget(event,target[1]))throw Error("Conflict link");
+  if(lastQuery.get("dutyState")!=="requested")throw Error("Missing conflict status");
   root.unmount();
   document.body.textContent="PASS report duty links";
 }

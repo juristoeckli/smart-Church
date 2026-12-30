@@ -14,7 +14,7 @@ type ReportDefinition = { key: ReportKey; title: string; description: string; pe
 type ReportColumn = { key: string; label: string };
 type ReportResult = { eventLinks?: string[]; songLinks?: (string | null)[]; reportKey: ReportKey; title: string; generatedAt: string; columns: ReportColumn[]; rows: Array<Record<string, string | number | boolean | null>> };
 type GroupOption = { id: string; name: string };
-type Filters = { dutyState?: string; dutyCategory?: string; dutyPerson?: string; from?: string; to?: string; groupId?: string; groupType?: string; status?: string; followUpStatus?: string; accountingYear?: string; period?: string; milestones?: string; songBreakdown?: string; includeUnusedSongs?: string; songSearch?: string; missingCcli?: string; songCategoryId?: string; songCalendarId?: string };
+type Filters = { dutyState?: string; dutyRole?: string; dutyCategory?: string; dutyPerson?: string; from?: string; to?: string; groupId?: string; groupType?: string; status?: string; followUpStatus?: string; accountingYear?: string; period?: string; milestones?: string; songBreakdown?: string; includeUnusedSongs?: string; songSearch?: string; missingCcli?: string; songCategoryId?: string; songCalendarId?: string };
 type ScheduleStatus = "ready" | "unavailable" | "failed" | "too_large";
 const scheduleStatusLabels: Record<ScheduleStatus, string> = { ready: "Ready", unavailable: "Report unavailable", failed: "Failed", too_large: "Result too large" };
 type ScheduleFields = { notifyWhenReady?: boolean | null; scheduleDays?: 1 | 7 | null; nextRunAt?: string | null; lastRunAt?: string | null; lastRunStatus?: ScheduleStatus | null; runHistory?: { ranAt: string; status: ScheduleStatus }[] | null };
@@ -535,7 +535,7 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
     </> : definitions.length === 0 ? <p className="reports-empty">No reports are available for your permissions. Ask an administrator for Reports access and the relevant People, Groups, Events or Finance permissions.</p> : <div className="reports-layout">
       <section className="reports-panel">
         <h2>Choose a report</h2>
-        <label>Report<select value={reportKey} onChange={(event) => { setReportKey(event.target.value as ReportKey); setFilter("includeUnusedSongs", ""); setFilter("songSearch", ""); setFilter("missingCcli", ""); setFilter("songCategoryId", ""); setFilter("songCalendarId", ""); setFilter("milestones", ""); setFilter("dutyCategory", ""); setFilter("dutyPerson", ""); setFilter("dutyState", ""); }}><option value="">Select a report</option>{definitions.map((item) => <option key={item.key} value={item.key}>{item.title}</option>)}</select></label>
+        <label>Report<select value={reportKey} onChange={(event) => { setReportKey(event.target.value as ReportKey); setFilter("includeUnusedSongs", ""); setFilter("songSearch", ""); setFilter("missingCcli", ""); setFilter("songCategoryId", ""); setFilter("songCalendarId", ""); setFilter("milestones", ""); setFilter("dutyRole", ""); setFilter("dutyCategory", ""); setFilter("dutyPerson", ""); setFilter("dutyState", ""); }}><option value="">Select a report</option>{definitions.map((item) => <option key={item.key} value={item.key}>{item.title}</option>)}</select></label>
         {selected && <p className="reports-description">{selected.description}</p>}
         {reportKey === "worship-ccli-usage" && <>
           {categoryError && <p role="alert">{{ en: "Could not load song categories.", de: "Liedkategorien konnten nicht geladen werden.", fr: "Impossible de charger les catégories de chants.", it: "Impossibile caricare le categorie dei brani." }[getActiveLanguage()]}</p>}
@@ -622,18 +622,20 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
           <p>Based on audited changes for existing groups. Reversed changes within a period cancel out. The first and last periods can be partial.</p>
         </>}
         {(reportKey === "event-absence-conflicts" || reportKey === "event-staffing") && <div className="reports-filters">
-          {reportKey === "event-staffing" && <label>Duty status<select value={filters.dutyState ?? ""}
+          <label>Duty status<select value={filters.dutyState ?? ""}
             onChange={event => { setFilter("dutyState", event.target.value); }}>
-            <option value="">All duties including cancelled events</option>
-            <option value="cover">Needs cover (unfilled or declined)</option>
-            <option value="unfilled">Unfilled</option>
+            <option value="">{reportKey === "event-staffing" ? "All duties including cancelled events" : "All conflicting duties"}</option>
+            {reportKey === "event-staffing" && <option value="cover">Needs cover (unfilled or declined)</option>}
+            {reportKey === "event-staffing" && <option value="unfilled">Unfilled</option>}
             <option value="requested">Awaiting response</option>
             <option value="confirmed">Confirmed</option>
-            <option value="declined">Declined</option>
+            {reportKey === "event-staffing" && <option value="declined">Declined</option>}
             <option value="assigned">Assigned without a request</option>
-            <option value="unresolved">ChurchTools assignments with missing names</option>
-            <option value="cancelled">Cancelled events only</option>
-          </select></label>}
+            {reportKey === "event-staffing" && <option value="unresolved">ChurchTools assignments with missing names</option>}
+            {reportKey === "event-staffing" && <option value="cancelled">Cancelled events only</option>}
+          </select></label>
+          <label>Role<input type="search" maxLength={160} placeholder="Exact role" value={filters.dutyRole ?? ""}
+            onChange={event => setFilter("dutyRole", event.target.value)} /></label>
           <label>Role category<input type="search" maxLength={80} placeholder="Exact category" value={filters.dutyCategory ?? ""}
             onChange={event => { setFilter("dutyCategory", event.target.value); }} /></label>
           <label>Assigned person<input type="search" maxLength={80} placeholder="Name contains" value={filters.dutyPerson ?? ""}

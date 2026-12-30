@@ -513,6 +513,11 @@ try {
     assert.equal((await runFiltered("&dutyPerson=%25")).length,0);
     await runFiltered("&dutyCategory="+"x".repeat(81),400);
     await runFiltered("&dutyPerson=foo%0Abar",400);
+    await runFiltered("&dutyRole=foo%0Abar",400);
+    await runFiltered("&dutyRole="+"x".repeat(161),400);
+    const matchingRoles = await runFiltered("&dutyRole=%20rOlE%20&dutyCategory=Audio");
+    assert.deepEqual(matchingRoles.map(row=>row.role), ["Role","Role"]);
+    assert.equal((await runFiltered("&dutyRole=Rol")).length,0);
     const rosterId=randomUUID();
     await db.query(`INSERT INTO service_events (id,department_id,event_date,positions) VALUES ($1,$2,'2027-03-01',$3)`,
       [rosterId,dept,JSON.stringify([
@@ -558,6 +563,12 @@ try {
     assert.equal((await staffing("&dutyPerson=Staff01")).length,0);
     assert.deepEqual((await staffing("&dutyCategory=tech&dutyPerson=TaY")).map(row=>row.roleNumber),[2]);
     assert.equal((await staffing("&dutyPerson=Guest")).length,1);
+    assert.deepEqual((await staffing("&dutyRole=%20AuDiO%20&dutyCategory=Tech")).map(row=>row.roleNumber),[2]);
+    assert.equal((await staffing("&dutyRole=Aud")).length,0);
+    const roleBook = await reports.inject({url:"/api/modules/reports/run?reportKey=event-staffing&from=2027-03-01&to=2027-03-01&format=xlsx&dutyRole=Audio",headers:{manager:"yes"}});
+    assert.equal(roleBook.statusCode,200);
+    assert.match(worksheet(roleBook.rawPayload),/Taylor/);
+    assert.doesNotMatch(worksheet(roleBook.rawPayload),/Video|Pastor|Keys/);
     await db.query(`INSERT INTO service_events(id,department_id,event_date,cancelled_at,positions)
       VALUES(gen_random_uuid(),$1,'2027-03-01',now(),$2),(gen_random_uuid(),$1,'2027-03-01',NULL,$3)`,
       [dept,JSON.stringify([{name:"Cancelled role"}]),JSON.stringify([{name:"Camera",sourceAssigneeName:"Sam",sourceResponseStatus:"declined"}])]);
@@ -591,12 +602,17 @@ try {
       assert.doesNotMatch(exported,/Staff01|requested|confirmed/);
     } finally { await db.query("ROLLBACK"); }
     await runFiltered("&dutyState=cover",400);
+    const allConflicts = await runFiltered("");
+    assert.ok(allConflicts.length);
+    for (const state of ["requested", "confirmed", "assigned"]) {
+      assert.deepEqual(await runFiltered("&dutyState="+state), allConflicts.filter(row=>row.response===state));
+    }
     console.log("PASS staffing report imported names, guests, open slots, hidden assignments and stale replies");
     const save = await reports.inject({method:"POST",url:"/api/modules/reports/saved",headers:{manager:"yes",manage:"yes"},
-      payload:{reportKey:"event-absence-conflicts",name:"Audio team",filters:{from:"2027-01-01",to:"2027-01-01",dutyCategory:" Audio ",dutyPerson:" Staff00 "}}});
+      payload:{reportKey:"event-absence-conflicts",name:"Audio team",filters:{from:"2027-01-01",to:"2027-01-01",dutyCategory:" Audio ",dutyRole:" Role ",dutyPerson:" Staff00 "}}});
     assert.ok(save.statusCode<300,save.body);
     const saved=(await db.query("SELECT filters FROM saved_report_definitions")).rows[0];
-    assert.deepEqual(saved.filters,{from:"2027-01-01",to:"2027-01-01",dutyCategory:"Audio",dutyPerson:"Staff00"});
+    assert.deepEqual(saved.filters,{from:"2027-01-01",to:"2027-01-01",dutyCategory:"Audio",dutyRole:"Role",dutyPerson:"Staff00"});
     const workbook=await reports.inject({url:url+"&format=xlsx&dutyPerson=Staff25",headers:{manager:"yes"}});
     assert.equal(workbook.statusCode,200);
     assert.match(workbook.headers["cache-control"],/no-store/);
