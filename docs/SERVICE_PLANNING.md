@@ -40,6 +40,10 @@ When the ChurchTools event list omits staffing and the event detail returns an e
 
 In marked service comparisons, filter by role, category or staffing gap and use **Recheck matching services** after correcting ChurchTools. This reads only the matching services and keeps other comparisons. If the last match disappears, clear the filters to see all results again. Applying a comparison still updates the entire event roster.
 
+### Export team notes across marked services
+
+Managers can choose **Marked run sheets with visible team notes CSV** for internal coordination. This includes all visible team columns containing notes, regardless of the personal team filter. Local and imported columns stay separate. The export reads notes for each service, skips restricted songs and stops without downloading if a request fails or a shared run sheet changes owner. The ordinary marked CSV excludes team notes.
+
 ## Verify a ChurchTools service after deployment
 
 Use an event manager account with access to the ChurchTools integration. This check is read-only. Record the Smart-Church build number and location before starting.

@@ -1,4 +1,5 @@
 import { useEventDraft, type EventDraftRef } from "./use-event-draft";
+import { servicePlanCsvRows, type CsvRunSheet, type TeamNoteColumn } from "./service-plan-print";
 import { downloadServiceCsv } from "./service-exports";
 import { AgendaTeamPicker, AgendaTeamPreference, unavailableTeam } from "./AgendaTeamPreference";
 import { teamSelection, noteChoices, viewLabels, type NoteView } from "./agenda-note-view";
@@ -15,6 +16,74 @@ type Column = { key: string; label: string };
 type ItemNote = { itemId: string; category: string; categoryKey?: string; note: string };
 type NotesPayload = { notes: ItemNote[]; importedNotes?: ItemNote[]; canManage: boolean; error?: string;
   columns: Column[]; columnOptions: Column[]; columnSelection: string[] | null; ownerId: string };
+type TeamSheet = CsvRunSheet & { id: string; owner: string };
+
+export function TeamRunSheetCsv({ departmentId, scope, sheets }: {
+  departmentId: string; scope: string; sheets: () => TeamSheet[];
+}) {
+  const [progress, setProgress] = useState("");
+  const [failed, setFailed] = useState(false);
+  const pending = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    setProgress("");
+    setFailed(false);
+    return () => { pending.current?.abort(); pending.current = null; };
+  }, [scope, departmentId]);
+  const [label, failure] = {
+    en: ["Marked run sheets with visible team notes", "Could not verify every run sheet. Reload events and try again."],
+    de: ["Markierte Ablaufpläne mit sichtbaren Teamnotizen", "Nicht alle Ablaufpläne konnten geprüft werden. Anlässe neu laden und erneut versuchen."],
+    fr: ["Déroulés sélectionnés avec les notes visibles des équipes", "Impossible de vérifier chaque déroulé. Rechargez les événements et réessayez."],
+    it: ["Scalette selezionate con note visibili dei gruppi", "Impossibile verificare tutte le scalette. Ricarica gli eventi e riprova."],
+  }[getActiveLanguage()];
+  async function download() {
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setFailed(false);
+    try {
+      const plans = sheets();
+      const teams: Map<string, TeamNoteColumn>[] = [];
+      for (const plan of plans) {
+        setProgress((teams.length + 1) + "/" + plans.length);
+        const response = await fetch("/api/events/" + encodeURIComponent(plan.id) + "/agenda-group-notes", {
+          headers: { "x-department-id": departmentId }, cache: "no-store", signal: controller.signal,
+        });
+        if (!response.ok) throw Error();
+        const data = await response.json() as NotesPayload;
+        if (controller.signal.aborted) return;
+        if (data.ownerId !== plan.owner || !Array.isArray(data.columns) || !Array.isArray(data.notes)) throw Error();
+        const allowed = new Set(plan.plan.flatMap(item =>
+          !item.songRestricted && !item.isSectionHeading && item.agendaItemId ? [item.agendaItemId] : []));
+        const columns = new Map<string, TeamNoteColumn>();
+        const labels = new Map(data.columns.map(column => [column.key, column.label]));
+        function append(id: string, label: string, item: ItemNote) {
+          if (!allowed.has(item.itemId) || !item.note) return;
+          const column = columns.get(id) ?? { label, notes: new Map<string, string[]>() };
+          column.notes.set(item.itemId, [...(column.notes.get(item.itemId) ?? []), item.note]);
+          columns.set(id, column);
+        }
+        for (const item of data.notes) {
+          const key = item.categoryKey ?? item.category.toLowerCase();
+          const name = labels.get(key);
+          if (name) append("local:" + key, "Team · " + name, item);
+        }
+        for (const item of data.importedNotes ?? []) append("import:" + item.category, "ChurchTools · " + item.category, item);
+        teams.push(columns);
+      }
+      if (plans.length) downloadServiceCsv("team-run-sheets-" + plans[0].eventDate + ".csv", servicePlanCsvRows(plans, teams));
+    } catch {
+      if (!controller.signal.aborted) setFailed(true);
+    } finally {
+      if (pending.current === controller) { pending.current = null; setProgress(""); }
+    }
+  }
+  return <>
+    <button type="button" className="button button-secondary team-run-sheet-csv" disabled={!!progress}
+      onClick={() => void download()}>{label} CSV {progress}</button>
+    {failed && <span role="alert">{failure}</span>}
+  </>;
+}
+
 type AgendaRow = {
   timing?: "before-service" | "service";
   searchDetails?: string; restricted?: boolean; song?: boolean;

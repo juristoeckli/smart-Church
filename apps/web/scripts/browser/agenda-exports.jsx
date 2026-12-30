@@ -3,7 +3,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { MissingRunSheetRoles } from "../../src/MissingRunSheetRoles";
 import { buildOwnDutyRows, ownDutyCsv, ownDutyPrintHtml } from "../../src/OwnDutyExports";
-import { EventAgendaGroupNotes } from "../../src/EventAgendaGroupNotes";
+import { EventAgendaGroupNotes, TeamRunSheetCsv } from "../../src/EventAgendaGroupNotes";
 import { FillCueTimes, RunSheetTimingReview } from "../../src/RunSheetTimingReview";
 import { FillSongDurations, fillMissingSongDurations, SongTimingReview, servicePlanArrangementPatch, servicePlanSongPatch } from "../../src/WorshipArrangementDuration";
 import { configureRealtime } from "../../src/realtime";
@@ -121,6 +121,34 @@ async function check() {
       servicePlanArrangementPatch({ title: "New" }, timedSong, "band").durationMinutes !== 3)
     throw Error("Arrangement edits must preserve shared time slots");
   const root = createRoot(document.getElementById("root"));
+  const savedNotesFetch = window.fetch;
+  let wrongOwner = true;
+  window.fetch = async (url, options) => {
+    if (options.headers["x-department-id"] !== "site" || options.cache !== "no-store") throw Error("Wrong export scope");
+    const first = url === "/api/events/a/agenda-group-notes";
+    return Response.json({ ownerId: first ? "a" : wrongOwner ? "different" : "shared",
+      columns: [{ key: "audio", label: "Audio" }],
+      notes: [{ itemId: "cue", category: "Audio", note: first ? "=Test" : "Unmute" },
+        { itemId: "cue", category: "Hidden", note: "Private" }, { itemId: "hidden", category: "Audio", note: "Private" }],
+      importedNotes: first ? [{ itemId: "cue", category: "Audio", note: "Monitor" },
+        { itemId: "hidden", category: "Private", note: "Private" }] : [] });
+  };
+  root.render(<TeamRunSheetCsv departmentId="site" scope="test" sheets={() => ["a","b"].map(id => ({
+    id, owner: id === "a" ? id : "shared", eventDate:"2026-11-29", title:id, songs:[song],
+    plan:[{ title:"Song", agendaItemId:"cue", songId:song.id }, { title:"Private", agendaItemId:"hidden", songRestricted:true }]
+  }))} />);
+  await waitFor(() => document.querySelector(".team-run-sheet-csv"));
+  document.querySelector(".team-run-sheet-csv").click();
+  await waitFor(() => document.querySelector('[role="alert"]'));
+  if (blob) throw Error("Exported partial or changed agenda");
+  wrongOwner = false;
+  document.querySelector(".team-run-sheet-csv").click();
+  await waitFor(() => blob);
+  const teamRows = (await blob.text()).split("\r\n");
+  if (!teamRows[0].endsWith('"Team · Audio","ChurchTools · Audio"') || !teamRows[1].endsWith("\"'=Test\",\"Monitor\"")
+      || !teamRows[3].endsWith('"Unmute",""') || /Private|Hidden/.test(teamRows.join())) throw Error("Team export scope");
+  blob = undefined;
+  window.fetch = savedNotesFetch;
   root.render(<EventSongSequence plan={[{ ...cue, title: "Opening", position: "Audio", durationMinutes: 5 },
     { ...cue, arrangementId:"alternate", responsiblePositions: ["Band", "band", "Video"] }, { ...cue, position: "Private", songRestricted: true }]}
     positions={[{ name: "  BAND ", canRespond: true, responseStatus: "pending" },

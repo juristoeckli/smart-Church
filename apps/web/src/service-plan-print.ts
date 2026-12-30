@@ -25,6 +25,7 @@ export function servicePlanSectionHeading(plan: ServicePlanItem[], index: number
 
 export { servicePlanSongDetails };
 type ServicePlanPrintRow = { section: string } | {
+  cueId?: string;
   musicFields?: (string | number)[];
   number: number; start: string; minutes: string | number; title: string; notes?: string;
   roles: string; assignedNames: string; responsibilityText?: string; songDetails: string;
@@ -75,6 +76,7 @@ function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, r
       : item.timing ? item.timing === "before-service" ? "Before service" : "Service" : item.startTime ?? "";
     const section = servicePlanSectionHeading(plan, index);
     return [...(section ? [{ section }] : []), {
+      cueId: item.songRestricted ? undefined : item.agendaItemId,
       musicFields: musicFields.get(index),
       number: ++number,
       start,
@@ -113,11 +115,16 @@ function pdfCellChunks(value: string) {
   return chunks;
 }
 
-export function servicePlanCsvRows(plans: (ServicePlanPrintOptions & { eventDate: string })[]) {
+export type CsvRunSheet = ServicePlanPrintOptions & { eventDate: string };
+export type TeamNoteColumn = { label: string; notes: Map<string, string[]> };
+
+export function servicePlanCsvRows(plans: CsvRunSheet[], teams?: Map<string, TeamNoteColumn>[]) {
+  const headers = new Map<string, string>();
+  for (const columns of teams ?? []) for (const [id, column] of columns) headers.set(id, column.label);
   const rows: (string | number)[][] = [["Date", "Run sheet", "Context", "Status", "Event responsible", "Section",
     "#", "Start", "Minutes", "Cue", "Notes", "Roles", "Assigned people", "Responsibilities",
-    "Song", "Arrangement", "Key", "BPM", "Time signature", "Playing seconds", "Song details"]];
-  for (const options of plans) {
+    "Song", "Arrangement", "Key", "BPM", "Time signature", "Playing seconds", "Song details", ...headers.values()]];
+  for (const [index, options] of plans.entries()) {
     const prefix = [options.eventDate, options.title, options.context ?? "", options.cancelled ? "Cancelled" : "", options.responsible ?? ""];
     let section = "";
     for (const row of servicePlanPrintRows(options)) {
@@ -127,7 +134,8 @@ export function servicePlanCsvRows(plans: (ServicePlanPrintOptions & { eventDate
         continue;
       }
       rows.push([...prefix, section, row.number, row.start, row.minutes, row.title, row.notes ?? "", row.roles,
-        row.assignedNames, row.responsibilityText ?? "", ...(row.musicFields ?? ["", "", "", "", "", ""]), row.songDetails]);
+        row.assignedNames, row.responsibilityText ?? "", ...(row.musicFields ?? ["", "", "", "", "", ""]), row.songDetails,
+        ...Array.from(headers.keys(), key => row.cueId ? teams?.[index]?.get(key)?.notes.get(row.cueId)?.join("\n") ?? "" : "")]);
     }
   }
   return rows;

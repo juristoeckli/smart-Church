@@ -46,7 +46,7 @@ import { visiblePlanTitle, effectiveServicePlanRoles, personalPlanMatcher, servi
 import { planArrangement, rehearsalLinks, returningSongIndex } from "./service-plan-song-details";
 import { EventSongSequence } from "./EventSongSequence";
 import { FillCueTimes, RunSheetTimingReview } from "./RunSheetTimingReview";
-import { EventAgendaGroupNotes, type AgendaNavigator } from "./EventAgendaGroupNotes";
+import { EventAgendaGroupNotes, TeamRunSheetCsv, type AgendaNavigator } from "./EventAgendaGroupNotes";
 import { EventCalendarCreate } from "./EventCalendarCreate";
 import { ScheduleIssueReport } from "./ScheduleIssueReport";
 import { EventListCalendarLinks, ServiceEventCalendarLinks } from "./ServiceEventCalendarLinks";
@@ -3500,6 +3500,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                   <button type="button" className="button button-secondary marked-run-sheets-csv" onClick={() => downloadRunSheetCsv(markedRunSheets)}>
                     <Download size={15} />{({ en: "Marked run sheets", de: "Markierte Ablaufpläne", fr: "Déroulés sélectionnés", it: "Scalette selezionate" })[getActiveLanguage()]} CSV ({markedRunSheets.length}/{markedScheduleEvents.length})
                   </button>
+                  {departmentId === eventsDepartmentId && <TeamRunSheetCsv departmentId={departmentId}
+                    scope={JSON.stringify([accountId, markedRunSheets.map(event => [event.id, event.sharedAgendaSourceId, event.timePlan])])}
+                    sheets={() => markedRunSheets.map(event => ({ ...runSheetPrintOptions(event),
+                      id: event.id, owner: event.sharedAgendaSourceId ?? event.id, eventDate: event.eventDate }))} />}
                   <button type="button" className="button button-secondary marked-run-sheets" onClick={printMarkedRunSheets}>
                     <Printer size={15} />{({ en: "Print marked run sheets", de: "Markierte Ablaufpläne drucken",
                       fr: "Imprimer les déroulés sélectionnés", it: "Stampa scalette selezionate" })[getActiveLanguage()]}
