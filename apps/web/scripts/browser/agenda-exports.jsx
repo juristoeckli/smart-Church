@@ -818,6 +818,13 @@ async function check() {
     const editor = await waitFor(()=>document.querySelector(".event-agenda-cell-editor textarea"));
     if (!editor.getAttribute("aria-label").includes("Finale") || editor.value || document.activeElement !== editor)
       throw Error("Incorrect local gap target");
+    const fromCue = editor.closest("form").querySelector(".agenda-cue-note-source");
+    const importedSource = [...fromCue.options].find(option => option.textContent.includes("Audio · ChurchTools"));
+    if (!importedSource || fromCue.options.length !== 2) throw Error("Wrong visible cue sources");
+    fromCue.value = importedSource.value;
+    fromCue.dispatchEvent(new Event("change", { bubbles:true }));
+    await waitFor(() => editor.value === "Imported mic");
+    if (document.activeElement !== editor || fromCue.isConnected) throw Error("Cue reuse did not focus draft");
     [...editor.closest("form").querySelectorAll("button")].find(b=>b.textContent==="Cancel").click();
     await waitFor(()=>!editor.isConnected);
     partial.querySelector("input").click();
@@ -954,7 +961,7 @@ async function check() {
       writes[1][1].note !== "Open inputs\n\nCheck levels" || !writes[0][0].endsWith("/item0") || writes[0][1].expectedNote !== null ||
       writes[0][1].note !== "Check levels" || writes[0][1].category !== "audio")
     throw Error("Wrong next note or write scope");
-  if (document.querySelector(".agenda-note-source")) throw Error("Filtered-out notes offered for reuse");
+  if (document.querySelector(".agenda-note-source, .agenda-cue-note-source")) throw Error("Filtered-out notes offered for reuse");
   window.WebSocket = TestSocket;
   configureRealtime("demo", true);
   const notesFetch = window.fetch;

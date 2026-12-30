@@ -751,7 +751,16 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
               const itemId = row.restricted ? undefined : row.itemId;
               const note = itemId ? notes.get(noteKey(itemId, key)) : undefined;
               const active = edit?.itemId === itemId && edit?.key === key ? edit : undefined;
-              const sources = active && !working && !active.review && !active.value && !active.baseNote
+              const canReuse = active && !working && !active.review && !active.value && !active.baseNote;
+              const cueSources = canReuse && itemId && !row.isHeading ? [
+                ...local.filter(column => column.key !== key).map(column => ({
+                  label: column.label + " · Smart-Church", text: notes.get(noteKey(itemId, column.key)) ?? "",
+                })),
+                ...imported.map(team => ({
+                  label: team + " · ChurchTools", text: importedCells.get(noteKey(itemId, team))?.join("\n") ?? "",
+                })),
+              ].filter(source => source.text.trim() && source.text.length <= 4000) : [];
+              const sources = canReuse
                 ? rows.flatMap((source, sourceIndex) => {
                     if (!source.itemId || source.itemId === itemId || source.isHeading || source.restricted ||
                         (filtered && !visible.has(sourceIndex))) return [];
@@ -779,6 +788,19 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
                         fr: "Réunir les deux dans le brouillon", it: "Combina entrambe nella bozza" }[getActiveLanguage()]}
                     </button>}
                   </section>}
+                  {cueSources.length > 0 && <label>
+                    {{en: "Copy a note from this cue into the draft for", de: "Notiz dieses Punkts in den Entwurf kopieren für",
+                      fr: "Copier une note de cet élément dans le brouillon pour", it: "Copia una nota di questa voce nella bozza per"}[getActiveLanguage()]} <span data-no-translate>{label}</span>
+                    <select className="agenda-cue-note-source" value="" onChange={change => {
+                      const selected = cueSources[change.currentTarget.selectedIndex - 1];
+                      if (!selected) return;
+                      setEdit({ ...active, value: selected.text });
+                      change.currentTarget.form?.querySelector("textarea")?.focus();
+                    }}>
+                      <option value="">—</option>
+                      {cueSources.map((source, i) => <option key={i} value={i} data-no-translate>{source.label}</option>)}
+                    </select>
+                  </label>}
                   {sources.length > 0 && <label>
                     {{en: "Reuse a note from this team", de: "Notiz dieses Teams übernehmen",
                       fr: "Réutiliser une note de cette équipe", it: "Riutilizza una nota di questa squadra"}[getActiveLanguage()]}
