@@ -544,6 +544,13 @@ async function check() {
   const gapsText = document.querySelector(".live-note-gaps").textContent;
   if (!gapsText.includes("(1)") || !gapsText.includes("Opening block") || !gapsText.includes("10:00") ||
       /Hidden|Talk|Local mic/.test(gapsText)) throw Error("Wrong live note gaps " + gapsText);
+  const checklist = document.querySelector(".live-note-checklist");
+  checklist.open = true;
+  [...checklist.querySelectorAll("button")].find(el=>el.textContent==="CSV").click();
+  const missingCsv = await blob.text();
+  if (!missingCsv.includes("Opening block") || !missingCsv.includes("Talk") || missingCsv.indexOf("Opening block") > missingCsv.indexOf("Talk")
+      || !missingCsv.includes("Audio · ChurchTools") || /Hidden|Local mic|Imported mic|Bring water/.test(missingCsv))
+    throw Error("Wrong team checklist " + missingCsv);
   const partialNotes = document.querySelector(".live-partial-notes");
   const talkGap = [...partialNotes.querySelectorAll("li")].find(row => row.textContent.includes("Talk"));
   if (talkGap?.querySelector("bdi")?.textContent !== "Audio · ChurchTools" || !talkGap.textContent.includes("10:05") ||

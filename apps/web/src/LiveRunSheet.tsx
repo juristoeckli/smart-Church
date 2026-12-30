@@ -413,6 +413,15 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
     const missing = missingNoteTeams(teamNotes.choices, teamNotes.active, teamNotes.forItem(item.agendaItemId));
     return missing.length ? [{item, missing}] : [];
   }) : [];
+  const [checklistLabel, itemLabel, missingLabel, printChecklist] = {
+    en: ["Team note checklist", "Plan item", "Missing notes from", "Print checklist"],
+    de: ["Checkliste für Teamnotizen", "Ablaufpunkt", "Fehlende Notizen von", "Checkliste drucken"],
+    fr: ["Suivi des notes d’équipe", "Élément", "Notes manquantes de", "Imprimer la liste"],
+    it: ["Verifica note di squadra", "Voce", "Note mancanti da", "Stampa elenco"],
+  }[getActiveLanguage()];
+  const missingByItem = new Map(partial.map(({item, missing}) => [item, missing] as const));
+  const allSelected = missingNoteTeams(teamNotes.choices, teamNotes.active, []);
+  for (const item of gaps) missingByItem.set(item, allSelected);
   const setListLabel = {
     en: "Set list", de: "Liedliste", fr: "Liste des chants", it: "Elenco dei canti"
   }[getActiveLanguage()];
@@ -641,6 +650,19 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
           </li>;
         })}
       </ol>)}
+    </details>}
+    {missingByItem.size > 0 && <details className="live-note-checklist">
+      <summary>{checklistLabel} ({missingByItem.size})</summary>
+      <PersonalDutyExports title={event.title + " · " + checklistLabel} printAction={printChecklist}
+        context={[event.eventDate, timeZone, event.location, event.room].filter(Boolean).join(" · ")}
+        roster={{ headings: [translate("events.time"), itemLabel, missingLabel],
+          rows: event.timePlan.flatMap(item => {
+            const missing = missingByItem.get(item);
+            if (!missing) return [];
+            const slot = schedule.get(item);
+            return [[slot ? scheduledLabel(slot) : noTime, [sections.get(item), visiblePlanTitle(item)].filter(Boolean).join(" · "),
+              missing.map(team => team.label).join(", ")]];
+          }) }} />
     </details>}
     {partial.length > 0 && <details className="live-partial-notes">
       <summary>{{ en: "Some teams missing notes", de: "Notizen einzelner Teams fehlen",
