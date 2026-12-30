@@ -12,12 +12,13 @@ const labels = {
 type DutyRow = { time: string; duration?: number | string; title: string; responsibility: string; notes: string; teamNotes: string[] };
 type ScheduleRow = { duration?: number | string; eventId: string; index: number; notes?: string; date: string; time: string; event: string; roles: string; title: string };
 
-export function PersonalDutyExports({ title, context, team, rows = [], schedule, setList, printAction }: {
+export function PersonalDutyExports({ title, context, team, rows = [], schedule, roster, setList, printAction }: {
   title: string;
   context: string;
   team?: string;
   rows?: DutyRow[];
   schedule?: ScheduleRow[];
+  roster?: { headings: string[]; rows: string[][] };
   setList?: boolean;
   printAction?: string;
 }) {
@@ -45,7 +46,7 @@ export function PersonalDutyExports({ title, context, team, rows = [], schedule,
     const output = document.createElement("table");
     const header = output.createTHead().insertRow();
     const roles = { en: "Roles", de: "Dienste", fr: "Rôles", it: "Ruoli" }[getActiveLanguage()];
-    const headings = schedule ? [translate("events.date"), translate("events.time"), translate("events.gathering"), roles, item, translate("events.durationInMinutes"), ...(withCueNotes ? [notes] : [])]
+    const headings = roster ? roster.headings : schedule ? [translate("events.date"), translate("events.time"), translate("events.gathering"), roles, item, translate("events.durationInMinutes"), ...(withCueNotes ? [notes] : [])]
       : [translate("events.time"), translate("events.durationInMinutes"), item, ...(setList ? (withTeam ? [notes] : []) : [translate("events.responsiblePeople"), notes])];
     for (const label of headings) {
       const cell = document.createElement("th");
@@ -53,6 +54,13 @@ export function PersonalDutyExports({ title, context, team, rows = [], schedule,
       header.append(cell);
     }
     const body = output.createTBody();
+    if (roster) {
+      for (const values of roster.rows) {
+        const line = body.insertRow();
+        for (const value of values) line.insertCell().textContent = value;
+      }
+      return output;
+    }
     if (schedule) {
       for (const row of schedule) {
         const line = body.insertRow();
@@ -71,7 +79,7 @@ export function PersonalDutyExports({ title, context, team, rows = [], schedule,
   async function pdf() {
     setWorking(true);
     setError("");
-    try { await downloadAgendaViewPdf(table(), title, subtitle, schedule ? item : notes); }
+    try { await downloadAgendaViewPdf(table(), title, subtitle, roster ? title : schedule ? item : notes); }
     catch { setError(failed); }
     finally { setWorking(false); }
   }

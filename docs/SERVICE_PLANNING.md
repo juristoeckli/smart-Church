@@ -319,6 +319,8 @@ In the list and month views, **Export staffing** and **Print staffing** include 
 
 Use **Search my cues** to find assignments by service, date, exact cue number (such as **#2**), section, title, role, notes or song details. Every word must match the same cue and its service. Exports use only matching cues. Searching a note does not include it in exports.
 
+Open **Duty roster** in the calendar's service team to print or export all shown positions to CSV or PDF, including unfilled duties and roles without a run-sheet item. Team search, category and status filters apply. The roster keeps the original slot numbers and includes response status. Choose **Include names in roster exports** to include visible assignee names separately from the run-sheet setting.
+
 The team run sheet shows roles and slot numbers by default. Turn on **Include assignees and responses in run sheet and exports** to see visible names and response statuses next to each cue. ChurchTools placeholders remain in place for hidden names. Closing the service team resets this option.
 
 In a linked calendar service, use the team search to select positions by slot number, then open **Run sheet for shown positions** to narrow the cues. In that second search, `#4` means the fourth agenda item. Combine it with a title, time, date or role. Print, PDF and CSV use the matching cues. Escape clears the cue search and preserves the team selection.

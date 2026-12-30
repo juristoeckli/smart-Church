@@ -139,6 +139,19 @@ async function test() {
     throw Error("Incorrect team assignment export");
   includeStaff.click();
   await waitFor(()=>!sharedCue.textContent.includes("Sam Example"));
+  const rosterCsv = async () => (await exportCues(".calendar-duty-roster","CSV")).text();
+  const anonymousRoster = await rosterCsv();
+  if (/Example|Private person|hidden in ChurchTools/.test(anonymousRoster) || !anonymousRoster.includes("Predigt") ||
+      anonymousRoster.split("Video").length!==3) throw Error("Incorrect anonymous duty roster");
+  const rosterNames = document.querySelector(".calendar-duty-roster input");
+  rosterNames.click();
+  await waitFor(()=>rosterNames.checked);
+  const namedRoster = await rosterCsv();
+  if (!namedRoster.includes("Alex Example") || !namedRoster.includes("Name hidden in ChurchTools") ||
+      namedRoster.includes("Private person") || !namedRoster.includes("declined")) throw Error("Incorrect roster names");
+  const rosterPdf = await exportCues(".calendar-duty-roster","PDF");
+  if ((await rosterPdf.slice(0,5).text())!=="%PDF-") throw Error("Invalid roster PDF");
+  rosterNames.click();
   const statusPicker = document.querySelector(".calendar-team-status");
   for (const [status, expected, role] of [["unfilled",2,"Video"],["declined",1,"Moderation"],["awaiting",1,"Band"],["confirmed",2,"Predigt"],["all",6,"Video"]]) {
     statusPicker.value = status;
@@ -178,6 +191,9 @@ async function test() {
       !statusPicker.querySelector("option[value=unfilled]").textContent.includes("(1)") ||
       team().includes("Moderation")) throw Error("Calendar category filter ignored");
   if (timeline().length!==2 || timeline().some(row=>/Band|Stage/.test(row.textContent))) throw Error("Unfiltered cue timeline");
+  const mediaRoster = await rosterCsv();
+  if (!mediaRoster.includes("Média") || !mediaRoster.includes("Video") || /Band|Stage|Example/.test(mediaRoster))
+    throw Error("Roster ignored category");
   const oldOpen = window.open;
   const printed = document.implementation.createHTMLDocument();
   let didPrint = false;
@@ -187,6 +203,15 @@ async function test() {
   } finally { window.open = oldOpen; }
   if (!didPrint || printed.querySelectorAll("tbody tr").length!==2 || !printed.body.textContent.includes("Camera change") ||
       /Stage|Band|Restricted/.test(printed.body.textContent)) throw Error("Wrong printed calendar cues");
+  const printedRoster = document.implementation.createHTMLDocument();
+  let rosterPrinted = false;
+  window.open = ()=>({document:printedRoster,focus(){},print(){rosterPrinted=true;}});
+  try {
+    [...document.querySelectorAll(".calendar-duty-roster button")].find(el=>el.textContent==="Print duty roster").click();
+  } finally { window.open = oldOpen; }
+  const printedSlot = printedRoster.querySelector("tbody tr");
+  if (!rosterPrinted || printedRoster.querySelectorAll("tbody tr").length!==1 || printedSlot?.cells[0].textContent!=="5" ||
+      !printedSlot.textContent.includes("Média") || !printedSlot.textContent.includes("Video")) throw Error("Wrong printed duty roster");
   const teamCsv = await (await exportCues(".calendar-team-timeline","CSV")).text();
   if (!teamCsv.includes("Média · Video · #5") || !teamCsv.includes("10:15") || !teamCsv.includes("Camera change") ||
       /Stage|Band|Example|Restricted/.test(teamCsv)) throw Error("Incorrect team cue export " + teamCsv);
@@ -284,8 +309,6 @@ async function test() {
     throw Error("Personal calendar cue export " + ownCsv);
   const ownPdf = await exportCues(".calendar-direct-cues","PDF");
   if ((await ownPdf.slice(0,5).text())!=="%PDF-") throw Error("Invalid calendar PDF");
-  URL.createObjectURL = originalUrl;
-  HTMLAnchorElement.prototype.click = originalClick;
   const previousSummary = document.querySelector("summary.church-calendar-signup-link");
   combined = false;
   personal = true;
@@ -297,6 +320,10 @@ async function test() {
   filter("Duties I can take (1)").click();
   await waitFor(() => !team().includes("Keys"));
   if (!team().includes("Guitar") || team().includes("Imported")) throw Error("Wrong eligible duties");
+  const noCueRoster = await rosterCsv();
+  if (!noCueRoster.includes("Guitar") || /Keys|Imported/.test(noCueRoster)) throw Error("Missing duty without cues");
+  URL.createObjectURL = originalUrl;
+  HTMLAnchorElement.prototype.click = originalClick;
   filter("My pending requests (1)").click();
   await waitFor(() => team().includes("Host"));
   if (team().includes("Sound") || team().includes("Imported") || team().includes("Guitar")) throw Error("Wrong requests");

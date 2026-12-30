@@ -329,6 +329,13 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
     }).catch(() => { if (!controller.signal.aborted) setPositions(null); });
     return () => controller.abort();
   }, [eventId, headers, open, retry]);
+  const [rosterNames, setRosterNames] = useState(false);
+  const [rosterTitle, printRoster, roleHeading, personHeading, responseHeading, includeNames] = {
+    en: ["Duty roster", "Print duty roster", "Role", "Assignee", "Response", "Include names in roster exports"],
+    de: ["Dienstplan", "Dienstplan drucken", "Dienst", "Eingeteilte Person", "Antwort", "Namen im Dienstplan exportieren"],
+    fr: ["Planning de service", "Imprimer le planning", "Rôle", "Personne affectée", "Réponse", "Inclure les noms dans les exports du planning"],
+    it: ["Turni di servizio", "Stampa turni", "Ruolo", "Incaricato", "Risposta", "Includi nomi nelle esportazioni dei turni"]
+  }[getActiveLanguage()];
   const [includeStaff, setIncludeStaff] = useState(false);
   const includeStaffLabel = {
     en: "Include assignees and responses in run sheet and exports",
@@ -409,6 +416,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
     if (!event.currentTarget.open) {
       setPositions(undefined);
       setIncludeStaff(false);
+      setRosterNames(false);
       setCueSearch("");
     }
   }}>
@@ -468,6 +476,23 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
             </button>;
           })}
           <button type="button" onClick={() => setRetry(value => value+1)}>{labels.refresh}</button>
+          {service && shown.length > 0 && <details className="calendar-duty-roster">
+            <summary>{rosterTitle} ({shown.length} / {positions.length})</summary>
+            <label><input type="checkbox" checked={rosterNames}
+              onChange={e => setRosterNames(e.target.checked)} />{includeNames}</label>
+            <PersonalDutyExports title={rosterTitle} context={service.date + " · " + service.title}
+              printAction={printRoster} roster={{
+                headings: ["#", translate("events.date"), translate("events.gathering"), categoryLabel, roleHeading, personHeading, responseHeading],
+                rows: shown.map(position => {
+                  const label = staffingLabel(position);
+                  const response = position.responseStatus ?? position.sourceResponseStatus;
+                  const assignment = label || position.contactId ? labels.assigned : labels.unassigned;
+                  return [String(position.slot + 1), service.date, service.title, position.category?.trim() || uncategorized,
+                    position.name, rosterNames && label ? staffingPlaceholder(label) || label : assignment,
+                    response ? labels.status[response] : ""];
+                })
+              }} />
+          </details>}
           {timeline.size > 0 && <details className="calendar-team-timeline">
             <summary>{timelineLabel} ({cueTerms.length ? ordered.length + " / " : ""}{timeline.size})</summary>
             <label><input type="checkbox" checked={includeStaff}
