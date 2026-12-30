@@ -327,6 +327,23 @@ function RotationComparison({ labels, people, targets, schedule, selected, choos
     return () => { pending.current?.abort(); pending.current = null; };
   }, [scope]);
   const current = review?.scope === scope ? review.result : undefined;
+  const [rankCoverage, setRankCoverage] = useState(false);
+  const verified = typeof current === "object" && !current.incomplete;
+  const [rankLabel, capacityLabel] = {
+    en: ["Rank checked volunteers by most compatible services", "Compatible services"],
+    de: ["Geprüfte Freiwillige nach Anzahl möglicher Einsätze sortieren", "Mögliche Einsätze"],
+    fr: ["Classer les bénévoles vérifiés par nombre de services compatibles", "Services compatibles"],
+    it: ["Ordina i volontari verificati per numero di servizi compatibili", "Servizi compatibili"],
+  }[getActiveLanguage()];
+  // Rank only the checked page so changing the order cannot change the absence request.
+  const candidates = (expanded ? visible : []).map(row => {
+    const affected = typeof current === "object" ? current.absent.get(row.person.id) : undefined;
+    const matches = rotationMatches(targets, roleId, row.person.id, qualifications, fixedSlots,
+      id => Boolean(affected?.has(id) || row.workload?.conflicts.has(id)));
+    const capacity = verified && rankCoverage ? rotationSelection(matches).selected.size : 0;
+    return { ...row, affected, matches, capacity };
+  });
+  if (verified && rankCoverage) candidates.sort((a, b) => b.capacity - a.capacity);
   async function checkAbsences() {
     if (pending.current) return;
     const controller = new AbortController();
@@ -358,14 +375,13 @@ function RotationComparison({ labels, people, targets, schedule, selected, choos
         onClick={() => void checkAbsences()}>{check} ({ids.length}){current === "busy" && "…"}</button>
       {current === "failed" && <p role="alert">{failure}</p>}
       {typeof current === "object" && current.incomplete && <p role="status">{partial}</p>}
-      <ul>{visible.map(({ person, workload, minutes, untimed }) => {
-        const affected = typeof current === "object" ? current.absent.get(person.id) : undefined;
-        const matches = rotationMatches(targets, roleId, person.id, qualifications, fixedSlots,
-          id => Boolean(affected?.has(id) || workload?.conflicts.has(id)));
-        const verified = typeof current === "object" && !current.incomplete;
+      {verified && <label><input type="checkbox" className="rotation-rank-coverage" checked={rankCoverage}
+        onChange={event => setRankCoverage(event.currentTarget.checked)} /> {rankLabel}</label>}
+      <ul>{candidates.map(({ person, workload, minutes, untimed, affected, matches, capacity }) => {
         return <li key={person.id}>
         <button type="button" className="button button-secondary" aria-pressed={person.id === selected}
           onClick={() => choose(person.id)}><bdi data-no-translate>{labels.get(person.id) ?? personName(person)}</bdi></button>
+        {verified && rankCoverage && <small className="rotation-capacity"> · {capacityLabel} {capacity} / {targets.length}</small>}
         {order !== "duties" && <small className="rotation-hours">
           {untimed && !minutes ? "—" : Math.floor(minutes / 60) + ":" + String(minutes % 60).padStart(2, "0") + " h"}
           {untimed > 0 && " · " + incompleteLabel + " (" + untimed + ")"}

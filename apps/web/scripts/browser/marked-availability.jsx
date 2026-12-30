@@ -307,10 +307,15 @@ async function check() {
   await until(() => comparison.querySelector('[role="alert"]'));
   check.click();
   await until(() => comparison.querySelector(".rotation-absence"));
-  if (comparison.querySelector(".rotation-matches button")) throw Error("Incomplete check allowed selection");
+  if (comparison.querySelector(".rotation-matches button, .rotation-rank-coverage")) throw Error("Incomplete check allowed selection");
   if (comparison.textContent.includes("Absent (0)") || !comparison.querySelector('[role="status"]')) throw Error("Incomplete check implied availability");
   check.click();
   await until(() => comparison.textContent.includes("Absent (0)"));
+  const rank = comparison.querySelector(".rotation-rank-coverage");
+  rank.click();
+  await until(() => comparison.querySelectorAll(".rotation-capacity").length === 2);
+  const capacities = [...comparison.querySelectorAll(".rotation-capacity")].map(el => Number(el.textContent.match(/\d+/)[0]));
+  if (capacities[0] < capacities[1] || !capacities[0] || inputs.length) throw Error("Wrong compatible services " + capacities);
   const away = comparison.querySelector(".rotation-absence");
   if (!away.textContent.includes("Service 5")) throw Error("Wrong affected service");
   away.querySelector("summary").click();
