@@ -449,6 +449,15 @@ async function check() {
   if (pendingSummary.querySelectorAll("li").length !== 1 || !csv.includes("Covered roster") ||
       !csv.includes("Pastor or preacher, Audio") || csv.includes("Example") || csv.includes("Music") ||
       !csv.includes("Predigt · #1") || !csv.includes("Audio · #2") || !csv.includes("Awaiting confirmation")) throw Error("Wrong pending team review " + csv);
+  filter.value = "pendingAudio";
+  filter.dispatchEvent(new Event("change", { bubbles:true }));
+  await tick();
+  const audioRequests = document.querySelector(".service-team-review");
+  audioRequests.open = true;
+  audioRequests.querySelector("button").click();
+  if (audioRequests.querySelectorAll(".team-review-position").length !== 1 ||
+      !csv.includes("Audio · #2") || csv.includes("Predigt") || csv.includes("Video ·"))
+    throw Error("Audio requests must isolate audio positions in review and export " + csv);
   filter.value = "pendingMixed";
   filter.dispatchEvent(new Event("change", { bubbles:true }));
   await tick();
