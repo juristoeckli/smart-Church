@@ -92,7 +92,8 @@ function normalizeFilters(input: unknown, reportKey: ReportKey): ReportFilters |
   const filters: ReportFilters = {};
   if (value.dutyState !== undefined && value.dutyState !== "") {
     const allowedStates = reportKey === "event-staffing" ? dutyStates
-      : reportKey === "event-absence-conflicts" ? ["requested", "confirmed", "assigned"] : [];
+      : reportKey === "event-absence-conflicts" ? ["requested", "confirmed", "assigned"]
+      : reportKey === "event-service-plan" ? ["cover"] : [];
     if (typeof value.dutyState !== "string" || !allowedStates.includes(value.dutyState))
       return "Choose a valid duty status.";
     filters.dutyState = value.dutyState;
@@ -102,6 +103,8 @@ function normalizeFilters(input: unknown, reportKey: ReportKey): ReportFilters |
     if (text === undefined || text === "") continue;
     if ((reportKey !== "event-absence-conflicts" && reportKey !== "event-staffing" && reportKey !== "event-service-plan") || typeof text !== "string" || text.length > (key === "dutyRole" ? 160 : 80) || /[\u0000-\u001f\u007f]/.test(text))
       return "Choose a valid duty category, role or person.";
+    if (reportKey === "event-service-plan" && filters.dutyState === "cover" && key === "dutyPerson" && text.trim())
+      return "Clear the person filter to find roles needing cover.";
     if (text.trim()) filters[key] = text.trim();
   }
   if (value.from !== undefined) { if (!validDate(value.from)) return "Choose a valid start date."; filters.from = String(value.from); }
@@ -513,12 +516,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     } else if (reportKey === "event-service-plan") {
       columns = [{ key: "eventDate", label: "Date" }, { key: "eventTitle", label: "Event" }, { key: "location", label: "Location" }, { key: "phase", label: "Phase" }, { key: "section", label: "Section" }, { key: "sectionDuration", label: "Section duration" }, { key: "itemNumber", label: "Order" }, { key: "startTime", label: "Start time" }, { key: "durationMinutes", label: "Duration (minutes)" }, { key: "itemTitle", label: "Plan item" }, { key: "songTitle", label: "Song" },
         { key: "arrangement", label: "Arrangement" }, { key: "musicalKey", label: "Key" }, { key: "bpm", label: "BPM" },
-        { key: "meter", label: "Time signature" }, { key: "position", label: "Roles" }, { key: "responsible", label: "Responsible people" }, { key: "instructions", label: "Responsibility instructions" }, { key: "notes", label: "Notes" }];
+        { key: "meter", label: "Time signature" }, { key: "position", label: "Roles" }, { key: "uncoveredRoles", label: "Roles needing cover" }, { key: "responsible", label: "Responsible people" }, { key: "instructions", label: "Responsibility instructions" }, { key: "notes", label: "Notes" }];
       const result = await db.query(servicePlanReportSql, [departmentId, filters.from ?? null, filters.to ?? null, actorId, ...staffingLabels,
         filters.dutyRole ?? null, filters.dutyCategory ?? null, filters.dutyPerson ?? null]);
       if (result.rows.length > 10000) throw new Error("Choose a shorter date range. More than 10,000 service plan items matched.");
       // Schedule first so a team-only report retains the full plan's order and times.
-      rows = scheduledReportRows(result.rows).filter(row => row.matchesTeam).map(({ matchesTeam, ...row }) => row);
+      rows = scheduledReportRows(result.rows).filter(row => row.matchesTeam && (filters.dutyState !== "cover" || row.uncoveredRoles)).map(({ matchesTeam, ...row }) => row);
     } else if (reportKey === "event-registration-summary") {
       columns = [{ key: "eventDate", label: "Date" }, { key: "eventTitle", label: "Event" }, { key: "capacity", label: "Capacity" }, { key: "registered", label: "Registered" }, { key: "waitlisted", label: "Waitlisted" }, { key: "cancelled", label: "Cancelled" }, { key: "checkedIn", label: "Checked in" }, { key: "remaining", label: "Remaining places" }];
       const result = await db.query(

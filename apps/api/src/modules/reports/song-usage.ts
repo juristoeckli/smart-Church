@@ -94,6 +94,7 @@ export const overallSongUsageSql = `WITH entries AS (${songEntries()})
 
 interface PlanRow {
   matchesTeam: boolean;
+  uncoveredRoles: string;
   eventRef: string;
   itemTitle: string;
   eventStart: string | null;
@@ -178,6 +179,8 @@ export const servicePlanReportSql = `WITH policy AS (
     CASE WHEN NOT scope.restricted AND plan.value ? 'responsibilityText' THEN team.names END AS "roleNames",
     (($7::text IS NULL AND $8::text IS NULL AND $9::text IS NULL)
       OR (NOT scope.restricted AND team.matches)) AS "matchesTeam",
+    CASE WHEN scope.restricted OR event.cancelled_at IS NOT NULL OR plan.value->>'isSectionHeading'='true'
+      THEN '' ELSE COALESCE(team.uncovered,'') END AS "uncoveredRoles",
     CASE WHEN scope.restricted THEN '' ELSE COALESCE(team.roles,'') END AS position,
     CASE WHEN scope.restricted THEN '' ELSE COALESCE(team.people,'') END AS responsible, CASE WHEN scope.restricted THEN '' ELSE COALESCE(plan.value->>'notes','') END AS notes
   FROM service_events event CROSS JOIN policy
@@ -224,6 +227,16 @@ export const servicePlanReportSql = `WITH policy AS (
         AND (NULLIF(slot.value->>'contactId','') IS NULL OR (c.id IS NOT NULL AND c.archived_at IS NULL))
     )
     SELECT (SELECT string_agg(role,', ' ORDER BY seq) FROM roles) AS roles,
+      (SELECT string_agg(role,', ' ORDER BY seq) FROM roles
+        WHERE ($7::text IS NULL OR lower(role)=lower($7))
+          AND ($8::text IS NULL OR EXISTS (
+            SELECT 1 FROM jsonb_array_elements(event.positions) slot
+            WHERE lower(trim(slot->>'name'))=lower(roles.role) AND lower(trim(slot->>'category'))=lower($8)
+          ))
+          AND NOT EXISTS (
+            SELECT 1 FROM people p WHERE p.role=roles.role AND NULLIF(trim(p.name),'') IS NOT NULL
+              AND ($8::text IS NULL OR lower(p.category)=lower($8))
+          )) AS uncovered,
       CASE WHEN $9::text IS NOT NULL THEN EXISTS (
         SELECT 1 FROM people p WHERE p.name NOT IN ($5,$6) AND strpos(lower(p.name),lower($9)) > 0
           AND ($7::text IS NULL OR lower(p.role)=lower($7))

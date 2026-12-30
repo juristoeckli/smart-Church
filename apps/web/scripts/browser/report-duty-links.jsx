@@ -75,11 +75,16 @@ async function test() {
   set(document.querySelector('option[value="event-service-plan"]').parentElement,"event-service-plan");
   await wait(()=>!roles().length && run());
   if(document.querySelector('option[value="requested"]'))throw Error("Plan cannot filter by reply");
+  const assigned=document.querySelector('input[placeholder="Name contains"]');
+  set(assigned,"Alex");
+  set(document.querySelector('option[value="cover"]').parentElement,"cover");
+  await wait(()=>assigned.disabled && !assigned.value);
   set(document.querySelector('input[placeholder="Exact role"]'),"Host");
   await wait(run);
   run().click();
   const cue=()=>[...document.querySelectorAll("td button")].find(b=>b.textContent==="Welcome");
   await wait(cue);
+  if(lastQuery.get("dutyState")!=="cover" || lastQuery.has("dutyPerson"))throw Error("Wrong role coverage filter");
   cue().click();
   if(lastQuery.get("dutyRole")!=="Host" || target.join()!=="service,cue" || document.querySelectorAll("td button").length!==1)throw Error("Wrong run-sheet link");
   root.unmount();

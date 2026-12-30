@@ -622,6 +622,14 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
           <p>Based on audited changes for existing groups. Reversed changes within a period cancel out. The first and last periods can be partial.</p>
         </>}
         {(reportKey === "event-absence-conflicts" || reportKey === "event-staffing" || reportKey === "event-service-plan") && <div className="reports-filters">
+          {reportKey === "event-service-plan" && <label>Role coverage<select value={filters.dutyState ?? ""}
+            onChange={event => {
+              const dutyState = event.currentTarget.value || undefined;
+              setFilters(current => ({ ...current, dutyState, dutyPerson: dutyState ? undefined : current.dutyPerson }));
+            }}>
+            <option value="">All plan items</option>
+            <option value="cover">Roles needing cover</option>
+          </select></label>}
           {reportKey !== "event-service-plan" && <label>Duty status<select value={filters.dutyState ?? ""}
             onChange={event => { setFilter("dutyState", event.target.value); }}>
             <option value="">{reportKey === "event-staffing" ? "All duties including cancelled events" : "All conflicting duties"}</option>
@@ -638,7 +646,7 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
             onChange={event => setFilter("dutyRole", event.target.value)} /></label>
           <label>Role category<input type="search" maxLength={80} placeholder="Exact category" value={filters.dutyCategory ?? ""}
             onChange={event => { setFilter("dutyCategory", event.target.value); }} /></label>
-          <label>Assigned person<input type="search" maxLength={80} placeholder="Name contains" value={filters.dutyPerson ?? ""}
+          <label>Assigned person<input disabled={reportKey === "event-service-plan" && filters.dutyState === "cover"} type="search" maxLength={80} placeholder="Name contains" value={filters.dutyPerson ?? ""}
             onChange={event => { setFilter("dutyPerson", event.target.value); }} /></label>
         </div>}
         {reportKey === "people-directory" && <label>Person status<select value={filters.status ?? ""} onChange={(event) => setFilter("status", event.target.value)}><option value="">All statuses</option><option value="member">Member</option><option value="visitor">Visitor</option></select></label>}

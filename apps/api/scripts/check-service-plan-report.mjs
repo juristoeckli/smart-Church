@@ -202,11 +202,15 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   assert.ok(!("roleNames" in result.rows[0]));
   assert.equal(result.rows[0].position,"Pastor, Audio, Band, Host, Keys");
   assert.equal(result.rows[0].responsible,"Test Staff00, Test Staff02, Alex Guest, Taylor, Name hidden in ChurchTools, Assigned in ChurchTools (name unavailable)");
+  assert.equal(result.rows[0].uncoveredRoles,"");
+  assert.deepEqual((await run("&dutyState=cover")).json().rows,[]);
   const sheet=await excel();
   assert.match(sheet,/Alex Guest, Taylor/);
   assert.match(sheet,/Alex Guest opens with Taylor/);
   await db.query("INSERT INTO event_position_responses VALUES($1,3,$2,'declined')",[eventId,people[0]]);
   await db.query("UPDATE service_events SET time_plan=jsonb_set(time_plan,'{0,responsibleContactIds}','[]'::jsonb) WHERE id=$1",[eventId]);
+  assert.deepEqual((await run("&dutyState=cover")).json().rows.map(r=>r.uncoveredRoles),["Band"]);
+  assert.deepEqual((await run("&dutyState=cover&dutyRole=Audio")).json().rows,[]);
   const declined=(await run()).json().rows[0].responsible;
   assert.ok(!declined.includes("Staff00"));
   assert.ok(declined.includes("Alex Guest"));
