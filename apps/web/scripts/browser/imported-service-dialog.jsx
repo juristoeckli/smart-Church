@@ -75,7 +75,7 @@ window.fetch = async (url, options) => {
   if (url === "/api/events/local") return Response.json(local);
   if (url === "/api/events") return Response.json([local, saved,
     { ...event, title: "Empty roster", id: "empty", eventDate: "2099-11-29", startTime: "23:00", endTime: "00:15", positions: [] },
-    { ...event, id: "partial", title: "Missing preacher", eventDate: "2099-11-28", positions: [...event.positions.slice(1),
+    { ...event, id: "partial", title: "Missing preacher", eventDate: "2099-11-28", positions: [...event.positions.slice(1).map((p,i)=>i===0 ? {...p, contactId:"sam", canRespond:true, churchToolsManaged:true} : p),
       { name: "Predigt", sourceAssigneeName: "Name hidden in ChurchTools", contactId: "private" },
       { name: "Predigt", sourceAssigneeName: "Declined Example", sourceResponseStatus: "declined" },
       { name: "Predigt" }, { name: "Predigt", sourceAssigneeName: "Assigned in ChurchTools (name unavailable)" }, { category:"Technik", name:"Audio" }] },
@@ -400,6 +400,13 @@ async function check() {
   let csv = "";
   URL.createObjectURL = blob => { csv = blob.content; return "blob:mock"; };
   HTMLAnchorElement.prototype.click = () => {};
+  filter.value = "myAssigned";
+  filter.dispatchEvent(new Event("change", { bubbles:true }));
+  await tick();
+  button("Export my duties").click();
+  if(!csv.includes("Missing preacher") || !csv.includes("Audio") || !csv.includes("Assigned") ||
+    /Video|Covered roster|Empty roster|Moderation/.test(csv)) throw Error("Wrong personal assigned scope "+csv);
+  csv="";
   filter.value = "coverTeam";
   filter.dispatchEvent(new Event("change", { bubbles:true }));
   await tick();

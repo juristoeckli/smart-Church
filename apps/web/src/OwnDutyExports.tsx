@@ -74,9 +74,9 @@ export function ownDutyCsv(rows: readonly OwnDuty[], include = false) {
   return `\uFEFF${[columns(include, direct), ...rows.map(row => values(row, include, direct))].map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
 }
 
-export function ownDutyPrintHtml(rows: readonly OwnDuty[], departmentLocation: string, pendingOnly: boolean, include = false, confirmedOnly = false) {
+export function ownDutyPrintHtml(rows: readonly OwnDuty[], departmentLocation: string, pendingOnly: boolean, include = false, confirmedOnly = false, assignedOnly = false) {
   const direct = include && rows.some(row => row.direct?.length);
-  const title = pendingOnly ? "My pending duties" : confirmedOnly ? "My confirmed duties" : "My service schedule";
+  const title = pendingOnly ? "My pending duties" : confirmedOnly ? "My confirmed duties" : assignedOnly ? "My duties without a request" : "My service schedule";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title>
     <style>@page{margin:12mm}body{font:12px/1.4 Arial,sans-serif;color:#17211a}h1{font-size:22px}table{width:100%;border-collapse:collapse}
     caption{text-align:left;padding:6px 0}thead{display:table-header-group}tr{break-inside:avoid}
@@ -123,7 +123,7 @@ export function OwnDutyExports({ timeZone, rows, departmentLocation, scope, onNo
   month?: string;
   rows: OwnDuty[];
   departmentLocation: string;
-  scope: "all" | "pending" | "confirmed";
+  scope: "all" | "pending" | "confirmed" | "assigned";
   onNotice: (message: string) => void;
 }) {
   const pendingOnly = scope === "pending";
@@ -142,7 +142,7 @@ export function OwnDutyExports({ timeZone, rows, departmentLocation, scope, onNo
     const url = URL.createObjectURL(new Blob([content], { type: calendar ? "text/calendar;charset=utf-8" : "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = (pendingOnly ? "my-pending-duties" : confirmedOnly ? "my-confirmed-duties" : "my-service-schedule") + (month ? "-" + month : "") + (calendar ? ".ics" : ".csv");
+    link.download = (pendingOnly ? "my-pending-duties" : confirmedOnly ? "my-confirmed-duties" : scope === "assigned" ? "my-assigned-duties" : "my-service-schedule") + (month ? "-" + month : "") + (calendar ? ".ics" : ".csv");
     document.body.append(link);
     link.click();
     link.remove();
@@ -157,7 +157,7 @@ export function OwnDutyExports({ timeZone, rows, departmentLocation, scope, onNo
     }
     popup.opener = null;
     popup.document.open();
-    popup.document.write(ownDutyPrintHtml(rows, [departmentLocation, month].filter(Boolean).join(" · "), pendingOnly, include, confirmedOnly));
+    popup.document.write(ownDutyPrintHtml(rows, [departmentLocation, month].filter(Boolean).join(" · "), pendingOnly, include, confirmedOnly, scope === "assigned"));
     popup.document.close();
     popup.document.getElementById("print-own-duty")?.addEventListener("click", () => popup.print());
   }

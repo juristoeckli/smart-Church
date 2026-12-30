@@ -90,7 +90,7 @@ function slotMap(rows: ReturnType<typeof timedRunSheet>, groups: ReturnType<type
   return schedule;
 }
 
-export function PersonalRunSheets({ contacts = [], openPerson, events, formatDate, onOpen, onCue, timeZone, matchesPosition, pendingOnly, confirmedOnly, catalog, openSong }: {
+export function PersonalRunSheets({ contacts = [], openPerson, events, formatDate, onOpen, onCue, timeZone, matchesPosition, pendingOnly, confirmedOnly, assignedOnly, catalog, openSong }: {
   contacts?: Contact[];
   openPerson?: (id: string) => void;
   catalog?: ReadonlyMap<string, WorshipSong>;
@@ -98,6 +98,7 @@ export function PersonalRunSheets({ contacts = [], openPerson, events, formatDat
   matchesPosition?: (position: ServicePosition) => boolean;
   pendingOnly?: boolean;
   confirmedOnly?: boolean;
+  assignedOnly?: boolean;
   events: readonly ServiceEvent[];
   formatDate: (date: string) => string;
   onOpen: (event: ServiceEvent) => void;
@@ -132,7 +133,7 @@ export function PersonalRunSheets({ contacts = [], openPerson, events, formatDat
     const positions = (event.positions ?? []).filter(position =>
       (!matchesPosition || matchesPosition(position)) &&
       (!pendingOnly || dutyResponse(position) === "pending"));
-    const viewer = pendingOnly || confirmedOnly ? undefined : event.viewerAgendaContactId;
+    const viewer = pendingOnly || confirmedOnly || assignedOnly ? undefined : event.viewerAgendaContactId;
     const matchesItem = personalPlanMatcher(positions, viewer);
     const items = event.timePlan.flatMap((item, index) => matchesItem(item) ? [{ item, index }] : []);
     return items.length ? [{ event, items, positions, viewer }] : [];
