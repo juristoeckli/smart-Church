@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Clock3, X } from "lucide-react";
-import { planArrangement, rehearsalLinks, servicePlanSongDetails } from "./service-plan-song-details";
+import { planArrangement, rehearsalLinks, rehearsalSeconds, missingDurationLabels, servicePlanSongDetails } from "./service-plan-song-details";
 import type { Contact, ServiceEvent, ServicePosition, WorshipSong, LiveRunSheetStatus } from "@smart-church/contracts";
 import { staffingPlaceholder } from "./StaffingPerson";
 import { CueRoleAssignments, cueTeamLines } from "./ServicePlanPeople";
@@ -318,6 +318,7 @@ export function LiveRunSheetDialog({ onClose, ...props }: LiveRunSheetProps & { 
 
 export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = [], contacts, timeZone, departmentId, csrfToken, canManage, expanded = false }: LiveRunSheetProps & { expanded?: boolean }) {
   const [open, setOpen] = useState(false);
+  const [songReview, setSongReview] = useState("");
   const [showSongs, setShowSongs] = useState(false);
   const [showCues, setShowCues] = useState(false);
   const [showGaps, setShowGaps] = useState(false);
@@ -398,6 +399,23 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
     en: "Next song block", de: "Nächster Liedblock", fr: "Prochain bloc de chants", it: "Prossimo blocco di canti"
   }[getActiveLanguage()];
   const songCues = visible ? event.timePlan.filter(item => item.songId && !item.songRestricted && !item.isSectionHeading) : [];
+  const [reviewSongs, allSongs, missingVersion, noChart, noAudio, noMatches] = {
+    en: ["Rehearsal check", "All songs", "No active arrangement", "No chart link", "No audio link", "No matching songs."],
+    de: ["Probencheck", "Alle Lieder", "Kein aktives Arrangement", "Kein Notenlink", "Kein Audiolink", "Keine passenden Lieder."],
+    fr: ["Vérification pour la répétition", "Tous les chants", "Aucun arrangement actif", "Sans lien de partition", "Sans lien audio", "Aucun chant correspondant."],
+    it: ["Controllo prove", "Tutti i canti", "Nessun arrangiamento attivo", "Senza link allo spartito", "Senza link audio", "Nessun canto corrispondente."]
+  }[getActiveLanguage()];
+  const songChecks: Record<string, string> = { version: missingVersion, chart: noChart, audio: noAudio, duration: missingDurationLabels[getActiveLanguage()] };
+  const songRows = showSongs ? songCues.map(item => {
+    const song = songs.find(candidate => candidate.id === item.songId);
+    const version = item.arrangementUnavailable ? null : item.arrangementId;
+    const arrangement = planArrangement(song, version);
+    const links = rehearsalLinks(song, arrangement);
+    const available = song?.active && arrangement?.active;
+    const gaps = available ? [!links.chart && "chart", !links.audio && "audio", !rehearsalSeconds(arrangement) && "duration"] : ["version"];
+    return { item, song, arrangement, version, gaps };
+  }) : [];
+  const reviewedSongs = songReview ? songRows.filter(row => row.gaps.includes(songReview)) : songRows;
   function upcomingCue(active: NonNullable<LiveRunSheetStatus["active"]>) {
     const { index, title, agendaItemId } = active;
     if (!event.timePlan) return null;
@@ -504,20 +522,26 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
     {songCues.length > 0 && <details className="live-set-list" open={showSongs} onToggle={e => setShowSongs(e.currentTarget.open)}>
       <summary>{setListLabel} ({songCues.length})</summary>
       {showSongs && <>
-        <PersonalDutyExports setList key={teamNotes.active} title={event.title + " · " + setListLabel}
+        <label>{reviewSongs}
+          <select value={songReview} onChange={e => setSongReview(e.target.value)}>
+            <option value="">{allSongs} ({songRows.length})</option>
+            {Object.entries(songChecks).map(([key, label]) =>
+              <option key={key} value={key}>{label} ({songRows.filter(row => row.gaps.includes(key)).length})</option>)}
+          </select>
+        </label>
+        {!reviewedSongs.length ? <p role="status">{noMatches}</p> : <PersonalDutyExports setList key={JSON.stringify([teamNotes.active, songReview])}
+          title={[event.title, setListLabel, songChecks[songReview]].filter(Boolean).join(" · ")}
           context={[event.eventDate, timeZone, event.location, event.room].filter(Boolean).join(" · ")}
-          team={teamNotes.label} rows={songCues.map(item => {
+          team={teamNotes.label} rows={reviewedSongs.map(({item, song, version, arrangement}) => {
             const slot = schedule.get(item);
-            const song = songs.find(candidate => candidate.id === item.songId);
-            const version = item.arrangementUnavailable ? null : item.arrangementId;
             return {
               time: slot ? scheduledLabel(slot) : noTime, duration: cueDuration(item, slot),
-              title: [sections.get(item), item.title, song && servicePlanSongDetails(song, planArrangement(song, version), version, getActiveLanguage())].filter(Boolean).join("\n"),
+              title: [sections.get(item), item.title, song && servicePlanSongDetails(song, arrangement, version, getActiveLanguage())].filter(Boolean).join("\n"),
               responsibility: "", notes: "",
               teamNotes: teamNotes.forItem(item.agendaItemId).map(note => note.category + " · " + note.note),
             };
-          })} />
-        <ol>{songCues.map((item, index) => {
+          })} />}
+        <ol>{reviewedSongs.map(({item}, index) => {
           const slot = schedule.get(item);
           return <li key={item.agendaItemId ?? index}>
             {slot ? scheduledLabel(slot) : noTime} · <strong data-no-translate>{visiblePlanTitle(item)}</strong>{details(item)}

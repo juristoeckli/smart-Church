@@ -484,6 +484,9 @@ async function check() {
     return Response.json({ ...await (await previousFetch(url)).json(), ownerId: "shared" });
   }
   window.fetch = async url => url.includes("agenda-group-notes") ? liveNotes(url) : Response.json({ active: { mode: "running", title: "Opening block", index: 0, remainingMs: null } });
+  const liveCatalog = [{...timedSong, arrangements: timedSong.arrangements.map(version => version.id === "alternate"
+    ? {...version, chartUrl:"https://example.test/chart", audioUrl:"http://example.test/unsafe", durationSeconds:undefined}
+    : {...version, audioUrl:"https://example.test/audio"})}];
   let setListTarget;
   root.render(<LiveRunSheet expanded openSong={(id,version,item)=>setListTarget=[id,version,item.title]} event={{ id: "test", title: "Sunday", eventDate: "2099-01-01", startTime: "10:00",
     viewerAgendaContactId: "self", positions: [{ name: "Band", canRespond: true, sourceAssigneeName:"Jo" }, { name: "Audio", canRespond: true, responseStatus: "declined" }],
@@ -496,7 +499,7 @@ async function check() {
       { title: "Private song", startTime:"10:15", durationMinutes:2, songId:song.id, songRestricted:true },
       { title: "Closing music", startTime:"10:17", durationMinutes:5, songId:song.id, arrangementId:"alternate" },
       { ...cue, title:"Final reprise" },
-    ] }} noteView={{ focus: "" }} songs={[timedSong]} contacts={[]} timeZone="UTC" departmentId="demo" csrfToken="" canManage={false} />);
+    ] }} noteView={{ focus: "" }} songs={liveCatalog} contacts={[]} timeZone="UTC" departmentId="demo" csrfToken="" canManage={false} />);
   await waitFor(() => document.querySelector(".personal-run-sheet"));
   await waitFor(() => document.querySelector('section[aria-label="Next for me"]'));
   await waitFor(() => document.querySelector(".live-note-gaps summary"));
@@ -573,6 +576,22 @@ async function check() {
   await waitFor(()=>blob?.type==="application/pdf");
   if ((await blob.slice(0,5).text())!=="%PDF-") throw Error("Invalid set list PDF");
   let selected;
+  const musicFilter = setList.querySelector("select");
+  for (const [value,count] of [["chart",2],["audio",1],["duration",1],["version",0]]) {
+    musicFilter.value = value;
+    musicFilter.dispatchEvent(new Event("change",{bubbles:true}));
+    await waitFor(()=>setList.querySelectorAll("ol > li").length===count &&
+      (value!=="duration" || setList.querySelector("select").value==="duration"));
+    if (!count) {
+      if (songExport("CSV")) throw Error("Empty song report offered export");
+      continue;
+    }
+    songExport("CSV").click();
+    const report = await blob.text();
+    if (report.includes("Closing music") !== (value!=="chart") ||
+        report.includes("Final reprise") !== (value==="chart") || report.includes("Private song"))
+      throw Error("Wrong rehearsal check " + value);
+  }
   let running = false;
   window.fetch = async (url, options) => {
     if (!url.endsWith("/live-run-sheet")) return Response.json({ columns:[], notes:[] });
@@ -587,11 +606,20 @@ async function check() {
       { title:"Welcome",startTime:"10:00",durationMinutes:5 },
       { title:"Reading",startTime:"10:05",durationMinutes:5 },
       { title:"Closing song",startTime:"10:10",durationMinutes:3,songId:song.id },
-      { ...cue,title:"Closing reprise" }
+      { ...cue,title:"Closing reprise" },
+      { ...cue,title:"Withdrawn version",startTime:"10:15",durationMinutes:3,arrangementUnavailable:true }
     ]}} noteView={{focus:""}} songs={[timedSong]} contacts={[]} timeZone="UTC" departmentId="demo" csrfToken="" canManage />);
   const scheduledPreview = () => document.querySelector('section[aria-label="Next song block"]')?.textContent;
   await waitFor(()=>button("Start live run sheet") && !button("Start live run sheet").disabled);
   if(!scheduledPreview()?.includes("Closing reprise")) throw Error("No scheduled preview");
+  const versions = document.querySelector(".live-set-list");
+  versions.open = true;
+  const versionSelect = await waitFor(()=>versions.querySelector("select"));
+  versionSelect.value = "version";
+  versionSelect.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>versions.querySelectorAll("ol > li").length===1);
+  if (!versions.textContent.includes("Withdrawn version") || versions.textContent.includes("Band version") || versions.querySelector("a"))
+    throw Error("Unavailable arrangement fell back to the default");
   button("Start live run sheet").click();
   await waitFor(()=>button("Stop live run sheet"));
   if(scheduledPreview() || !document.body.textContent.includes("Closing reprise")) throw Error("Duplicated or missing live block");
