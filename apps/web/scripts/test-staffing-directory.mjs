@@ -182,12 +182,14 @@ for (const query of ["MULLER rene", "sam technik", "Elodie weiss band", "29.11.2
 for (const query of ["Pat Example", "Archived", "ChurchTools", "Advent missing"]) assert.ok(!search(query), query);
 assert.ok(search("Pat Example", { ...service, positions: [{ name: "Audio", contactId: "1" }] }));
 const agendaSearch = { ...service, positions: [], responsibleContactIds: [], timePlan: [
-  { title: "Welcome", position: "Host", responsiblePositions: ["Moderation"], responsibleContactIds: ["2", "missing-id"] },
-  { title: "Secret hymn", songRestricted: true, position: "Choir", responsibleContactIds: ["1"] },
-  { title: "Announcements", isSectionHeading: true, responsiblePositions: ["Stage"] },
+  { title: "Welcome", notes: "Prepare lectern", responsibilityText: "Élodie with [Moderation] and [hidden-token]", position: "Host", responsiblePositions: ["Moderation"], responsibleContactIds: ["2", "missing-id"] },
+  { title: "Secret hymn", notes: "Private-note", responsibilityText: "Hidden-person", songRestricted: true, position: "Choir", responsibleContactIds: ["1"] },
+  { title: "Announcements", notes: "Unused-note", isSectionHeading: true, responsiblePositions: ["Stage"] },
 ] };
 assert.ok(search("Welcome host moderation sam Zurich", agendaSearch));
 assert.ok(search("Announcements", agendaSearch));
+assert.ok(search("elodie lectern Zurich moderation", agendaSearch));
+for (const term of ["hidden-token", "Private-note", "Hidden-person", "Unused-note"]) assert.ok(!search(term, agendaSearch), term);
 for (const term of ["Secret", "Choir", "Pat Example", "missing-id", "Stage"]) assert.ok(!search(term, agendaSearch), term);
 const incomplete = { pastorNames: [], positions: [
   { name:"Pastor", sourcePastorName:"Sam" }, { name:"Pastor", guestAssigneeName:"Sam" },

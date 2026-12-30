@@ -144,7 +144,8 @@ export function matchesEventSearch(event: ServiceEvent, directory: ReadonlyMap<s
     if (item.songRestricted) continue;
     fields.push(item.title);
     if (item.isSectionHeading) continue;
-    fields.push(item.position, ...(item.responsiblePositions ?? []));
+    // Only index cue details shown in the event dialog. Linked roles are indexed separately.
+    fields.push(item.notes, item.responsibilityText?.replace(/\[[^\[\]]+\]\??/g, " "), item.position, ...(item.responsiblePositions ?? []));
     for (const id of item.responsibleContactIds ?? []) {
       const name = directory.get(id) ?? directory.get(id.toLowerCase());
       if (name && !isStaffingPlaceholder(name)) fields.push(name);
