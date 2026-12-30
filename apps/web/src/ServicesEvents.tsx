@@ -2028,6 +2028,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     missingPreacher: { en: "ChurchTools services without a visible preacher", de: "ChurchTools-Gottesdienste ohne sichtbaren Prediger", fr: "Cultes ChurchTools sans prédicateur visible", it: "Culti ChurchTools senza predicatore visibile" },
     pendingPastor: { en: "ChurchTools pastor awaiting confirmation", de: "ChurchTools-Pastor ohne Zusage mit offener Anfrage", fr: "Pasteur ChurchTools en attente de confirmation", it: "Pastore ChurchTools in attesa di conferma" },
     pendingPreacher: { en: "ChurchTools preacher awaiting confirmation", de: "ChurchTools-Prediger ohne Zusage mit offener Anfrage", fr: "Prédicateur ChurchTools en attente de confirmation", it: "Predicatore ChurchTools in attesa di conferma" },
+    partialTeam: { en: "Partially staffed ChurchTools teams", de: "Teilweise besetzte ChurchTools-Teams", fr: "Équipes ChurchTools partiellement pourvues", it: "Squadre ChurchTools parzialmente coperte" },
     pendingTeam: { en: "ChurchTools teams awaiting confirmation", de: "ChurchTools-Teams ohne Zusage mit offenen Anfragen", fr: "Équipes ChurchTools en attente de confirmation", it: "Squadre ChurchTools in attesa di conferma" },
     missingAnyTeam: { en: "ChurchTools services missing any team", de: "ChurchTools-Gottesdienste mit fehlenden Teams", fr: "Cultes ChurchTools avec équipes manquantes", it: "Culti ChurchTools con squadre mancanti" },
     missingAudio: { en: "ChurchTools services without visible audio staff", de: "ChurchTools-Gottesdienste ohne sichtbaren Tondienst", fr: "Cultes ChurchTools sans équipe son visible", it: "Culti ChurchTools senza tecnici audio visibili" },
@@ -3489,8 +3490,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
               </div>
             </details>
             {reviewRoster && staffingFilter !== "emptyChurchTools" && visibleRosterIds.length > 0 &&
-              <ServiceTeamReview key={staffingFilter} pending={staffingFilter.startsWith("pending")}
-                focus={staffingFilter === "pendingTeam" || staffingFilter === "missingAnyTeam" ? undefined :
+              <ServiceTeamReview key={staffingFilter} partial={staffingFilter === "partialTeam"} pending={staffingFilter.startsWith("pending")}
+                focus={staffingFilter === "partialTeam" || staffingFilter === "pendingTeam" || staffingFilter === "missingAnyTeam" ? undefined :
                   staffingFilter === "pendingPastor" ? "missingPastor" : staffingFilter === "pendingPreacher" ? "missingPreacher" : staffingFilter} events={scheduleView === "month" ? calendarEvents : dutyRosterEvents}
                 directory={staffNames} openEvent={openScheduleEvent} openSlot={openRosterSlot} marked={staffingComparison.marked}
                 mark={ids => changeVisibleMarks(true, ids)} />}

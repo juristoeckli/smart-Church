@@ -77,7 +77,7 @@ window.fetch = async (url, options) => {
     { ...event, id: "partial", title: "Missing preacher", eventDate: "2099-11-28", positions: [...event.positions.slice(1),
       { name: "Predigt", sourceAssigneeName: "Name hidden in ChurchTools", contactId: "private" },
       { name: "Predigt", sourceAssigneeName: "Declined Example", sourceResponseStatus: "declined" },
-      { name: "Predigt" }, { name: "Predigt", sourceAssigneeName: "Assigned in ChurchTools (name unavailable)" }] },
+      { name: "Predigt" }, { name: "Predigt", sourceAssigneeName: "Assigned in ChurchTools (name unavailable)" }, { category:"Technik", name:"Audio" }] },
     { ...event, title: "Covered roster", positions: event.positions.map((p,i) => i < 2 ? {...p, sourceResponseStatus:"pending"} : i === 2 ? {...p, sourceResponseStatus:"accepted"} : p), id: "covered", eventDate: "2099-11-30" }]);
   if (url === "/api/events/service") return Response.json(saved);
   if (url.endsWith("/empty/staffing/comparison")) return Response.json({ roles: [], sourcePositions: 0, reviewRequired: 0, revision: "b".repeat(64) });
@@ -374,7 +374,7 @@ async function check() {
   const partialRoster = [...document.querySelectorAll(".event-clickable-row")].find(row => row.textContent.includes("Missing preacher"));
   if (!coveredDuties.some(row => row.textContent.includes("Audio") && row.textContent.includes("Awaiting response")) ||
       !coveredDuties.some(row => row.textContent.includes("Video") && row.textContent.includes("Accepted")) ||
-      !partialRoster.querySelector(".event-row-disclosure summary").textContent.includes("6/8") ||
+      !partialRoster.querySelector(".event-row-disclosure summary").textContent.includes("6/9") ||
       ![...partialRoster.querySelectorAll(".event-position-row")].some(row => row.textContent.includes("Declined Example") &&
         row.textContent.includes("· Declined")))
     throw Error("Imported assignment response or coverage mismatch");
@@ -399,6 +399,15 @@ async function check() {
   let csv = "";
   URL.createObjectURL = blob => { csv = blob.content; return "blob:mock"; };
   HTMLAnchorElement.prototype.click = () => {};
+  filter.value = "partialTeam";
+  filter.dispatchEvent(new Event("change", { bubbles:true }));
+  await tick();
+  const partialReview = document.querySelector(".service-team-review");
+  partialReview.open = true;
+  partialReview.querySelector("button").click();
+  if (partialReview.querySelectorAll("li").length !== 1 || partialReview.querySelectorAll(".team-review-position").length !== 1 ||
+      !csv.includes("Technik · Audio · #9") || !csv.includes("Missing preacher") || /Example|Covered roster|Empty roster/.test(csv))
+    throw Error("Wrong partially staffed team " + csv.slice(-220));
   filter.value = "sourceNameOnly";
   filter.dispatchEvent(new Event("change", { bubbles:true }));
   await tick();
