@@ -504,6 +504,28 @@ async function check() {
   await waitFor(() => document.querySelector('section[aria-label="Next for me"]'));
   await waitFor(() => document.querySelector(".live-note-gaps summary"));
   if (!document.body.textContent.includes("Band · Jo")) throw Error("Missing live cue assignee");
+  const teamCues = document.querySelector(".live-team-cues");
+  teamCues.open = true;
+  const includeTeam = await waitFor(()=>teamCues.querySelector('input[type="checkbox"]'));
+  const cueCsv = [...teamCues.querySelectorAll("button")].find(el=>el.textContent==="CSV");
+  cueCsv.click();
+  const plainCues = await blob.text();
+  if (!plainCues.includes("Talk") || /Local mic|Imported mic|Hidden|Opening block/.test(plainCues)) throw Error("Wrong team cue CSV " + plainCues);
+  includeTeam.click();
+  await waitFor(()=>includeTeam.checked);
+  cueCsv.click();
+  const notedCues = await blob.text();
+  if (!notedCues.includes("Local mic") || /Hidden|Opening block/.test(notedCues)) throw Error("Wrong notes in cue CSV " + notedCues);
+  const teamAction = label => [...teamCues.querySelectorAll("button")].find(el=>el.textContent===label);
+  teamAction("Print team cues").click();
+  if (!printed.includes("10:05") || !printed.includes("Local mic") || /Imported mic|Hidden|Opening block/.test(printed))
+    throw Error("Wrong team printout " + printed);
+  blob = undefined;
+  teamAction("PDF").click();
+  await waitFor(()=>blob?.type==="application/pdf");
+  if ((await blob.slice(0,5).text()) !== "%PDF-") throw Error("Invalid team cue PDF");
+  teamCues.open = false;
+  await waitFor(()=>!teamCues.querySelector("button"));
   const initialReads = reads;
   notifyNotes("/api/events/other/agenda-group-notes/item1");
   await new Promise(resolve => setTimeout(resolve, 20));

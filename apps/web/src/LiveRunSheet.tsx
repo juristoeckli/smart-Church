@@ -384,6 +384,22 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
       </li>)}</ul>
     </div>;
   }
+  const exportCue = (item: (typeof personal)[number]) => {
+    const slot = schedule.get(item);
+    const song = item.songId && songs.find(candidate => candidate.id === item.songId);
+    const version = item.arrangementUnavailable ? null : item.arrangementId;
+    const roleNames = (role: string) => servicePlanRoleAssignees({ title: item.title, position: role },
+      event.positions ?? [], contacts).map(name => staffingPlaceholder(name) ?? name);
+    return {
+      time: slot ? scheduledLabel(slot) : noTime,
+      duration: cueDuration(item, slot),
+      title: [sections.get(item), item.title, song && servicePlanSongDetails(song, planArrangement(song, version), version, getActiveLanguage())].filter(Boolean).join("\n"),
+      responsibility: [...cueTeamLines(item, event.positions ?? [], contacts),
+        servicePlanResponsibilityText(item, roleNames, event.positions)].filter(Boolean).join(" · "),
+      notes: item.notes ?? "",
+      teamNotes: teamNotes.forItem(item.agendaItemId).map(note => note.category + " · " + note.note),
+    };
+  };
   const cueLabel = {
     en: "Team cues in service order", de: "Teamhinweise im Ablauf",
     fr: "Consignes par ordre de déroulement", it: "Indicazioni in ordine di servizio",
@@ -537,22 +553,7 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
       <summary>{personalLabel} ({personal.length}){upcoming && " · " + scheduledLabel(upcoming)}</summary>
       <PersonalDutyExports key={teamNotes.active} title={event.title + " · " + personalLabel}
         context={[event.eventDate, timeZone, event.location, event.room].filter(Boolean).join(" · ")}
-        team={teamNotes.label} rows={personal.map(item => {
-          const slot = schedule.get(item);
-          const song = item.songId && songs.find(candidate => candidate.id === item.songId);
-          const version = item.arrangementUnavailable ? null : item.arrangementId;
-          const roleNames = (role: string) => servicePlanRoleAssignees({ title: item.title, position: role },
-            event.positions ?? [], contacts).map(name => staffingPlaceholder(name) ?? name);
-          return {
-            time: slot ? scheduledLabel(slot) : noTime,
-            duration: cueDuration(item, slot),
-            title: [sections.get(item), item.title, song && servicePlanSongDetails(song, planArrangement(song, version), version, getActiveLanguage())].filter(Boolean).join("\n"),
-            responsibility: [...cueTeamLines(item, event.positions ?? [], contacts),
-              servicePlanResponsibilityText(item, roleNames, event.positions)].filter(Boolean).join(" · "),
-            notes: item.notes ?? "",
-            teamNotes: teamNotes.forItem(item.agendaItemId).map(note => note.category + " · " + note.note),
-          };
-        })} />
+        team={teamNotes.label} rows={personal.map(exportCue)} />
       <ol>{personal.map((item, index) => {
         const slot = schedule.get(item);
         return <li key={item.agendaItemId ?? index}>
@@ -624,8 +625,13 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
         })}</ol>
       </>}
     </details>}
-    {teamNotes.choices.length > 0 && <details open={showCues} onToggle={event => setShowCues(event.currentTarget.open)}>
+    {teamNotes.choices.length > 0 && <details className="live-team-cues" open={showCues} onToggle={event => setShowCues(event.currentTarget.open)}>
       <summary>{cueLabel} ({cues.length})</summary>
+      {showCues && cues.length > 0 && teamNotes.loaded && !teamNotes.missing && <PersonalDutyExports
+        key={JSON.stringify([event.id, teamNotes.active])} title={event.title + " · " + cueLabel}
+        context={[event.eventDate, timeZone, event.location, event.room].filter(Boolean).join(" · ")}
+        printAction={{ en: "Print team cues", de: "Teamhinweise drucken", fr: "Imprimer les consignes", it: "Stampa indicazioni" }[getActiveLanguage()]}
+        team={teamNotes.label} rows={cues.map(exportCue)} />}
       {showCues && (cues.length === 0 ? <p>{viewLabels[getActiveLanguage()][3]}</p> : <ol>
         {cues.map(item => {
           const row = rows.find(entry => entry.item === item);
