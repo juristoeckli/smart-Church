@@ -49,6 +49,34 @@ function AllConflictDuties({ query, headers, save, refresh, timeZone }: {
     it: ["Tutti gli incarichi corrispondenti", "Annulla esportazione", "Esportazione incompleta. Aggiorna i conflitti e riprova."]
   }[getActiveLanguage()];
   useEffect(() => () => active.current?.abort(), []);
+  const [pdfState, setPdfState] = useState<"idle" | "working" | "error">("idle");
+  const pdfRequest = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setPdfState("idle");
+    return () => { pdfRequest.current?.abort(); pdfRequest.current = null; };
+  }, [preview]);
+  async function savePdf() {
+    if (!preview?.length || !table.current || pdfRequest.current) return;
+    const controller = new AbortController();
+    pdfRequest.current = controller;
+    setPdfState("working");
+    try {
+      const cells = (row: HTMLTableRowElement) => Array.from(row.cells, cell => cell.textContent ?? "");
+      const headings = cells(table.current.rows[0]);
+      const rows = Array.from(table.current.tBodies[0].rows, row => ({ cells: cells(row) }));
+      const { downloadServiceTablePdf } = await import("../../service-table-pdf");
+      if (controller.signal.aborted) return;
+      await downloadServiceTablePdf({
+        title: label, context: [timeZone], headings, rows,
+        widths: ["17%", "25%", "16%", "12%", "18%", "12%"],
+      }, "absence-duties-" + preview[0].eventDate, controller.signal);
+      if (!controller.signal.aborted) setPdfState("idle");
+    } catch {
+      if (!controller.signal.aborted) setPdfState("error");
+    } finally {
+      if (pdfRequest.current === controller) pdfRequest.current = null;
+    }
+  }
   async function download(showPreview = false) {
     if (active.current) return;
     const controller = new AbortController();
@@ -93,6 +121,10 @@ function AllConflictDuties({ query, headers, save, refresh, timeZone }: {
         if (table.current) setBlocked(!printAgendaView(table.current, label, timeZone));
       }}>{print}</button>
       <button type="button" className="button button-secondary" onClick={() => save(preview)}>CSV</button>
+      <button type="button" className="button button-secondary" disabled={pdfState === "working"}
+        aria-busy={pdfState === "working"} onClick={() => void savePdf()}>PDF</button>
+      {pdfState === "error" && <p role="alert">{{ en: "Could not create the PDF.", de: "PDF konnte nicht erstellt werden.",
+        fr: "Impossible de créer le PDF.", it: "Impossibile creare il PDF." }[getActiveLanguage()]}</p>}
       <button type="button" className="button button-quiet" onClick={() => setPreview(undefined)}>{close}</button>
       {blocked && <p role="alert">{popup}</p>}
       <div className="event-conflict-table-wrap"><table ref={table}>

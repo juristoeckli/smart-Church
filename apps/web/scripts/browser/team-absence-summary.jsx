@@ -515,7 +515,16 @@ async function test(){
   exportMode="empty";
   previewPanel.querySelectorAll("button")[1].click();
   if(await blob.text()!==combinedDuties)throw Error("Preview CSV changed after roster edits");
+  const dutyPdf=[...previewPanel.querySelectorAll("button")].find(button=>button.textContent==="PDF");
+  dutyPdf.click();
+  await waitFor(()=>blob?.type==="application/pdf" && !dutyPdf.disabled);
+  if(await blob.slice(0,5).text()!=="%PDF-" || !file.startsWith("absence-duties-"))throw Error("Invalid duty PDF");
   const lastBlob=blob;
+  dutyPdf.click();
+  [...previewPanel.querySelectorAll("button")].find(button=>button.textContent==="Close preview").click();
+  await waitFor(()=>!document.querySelector(".absence-duty-preview"));
+  await new Promise(resolve=>setTimeout(resolve,250));
+  if(blob!==lastBlob)throw Error("Closed preview downloaded stale PDF");
   allDuties.click();
   await waitFor(()=>!document.querySelector(".absence-all-duties") && document.body.textContent.includes("No assigned role conflicts"));
   if(blob!==lastBlob || document.querySelector(".absence-export-error"))throw Error("Stale empty export");
