@@ -1546,7 +1546,11 @@ function mapChurchToolsEventPositions(assignments: JsonObject[], serviceRoles: M
     const inlineRoleName = inlineServiceName(item);
     const visibleRoleName = inlineRoleName || firstText(serviceRoles.get(serviceId)?.name);
     const roleName = visibleRoleName || firstText(concealed || requireRoleMetadata ? undefined : item.title);
-    const name = roleName || (!concealed && !serviceId && !requireRoleMetadata ? firstText(item.name) : "");
+    // With no service reference, only a separate assignee field disambiguates
+    // a legacy role label during a single-event refresh.
+    const legacyRole = !concealed && !serviceId && (!requireRoleMetadata ||
+      firstText(item.assigneeName, item.assignee_name)) ? firstText(item.name) : "";
+    const name = roleName || legacyRole;
     if (!name && (concealed || requireRoleMetadata)) return [];
     if (!name) {
       const message = "ChurchTools returned an event assignment with no visible service name. Check the integration account’s service permissions.";
@@ -1557,7 +1561,9 @@ function mapChurchToolsEventPositions(assignments: JsonObject[], serviceRoles: M
     const inlineCategory = inlineServiceCategory(item);
     const group = staffingGroupId(item);
     const category = (inlineCategory || firstText(group ? groups?.get(group) : serviceRoles.get(serviceId)?.category)).slice(0, 80);
-    const sourceAssigneeName = conflict ? "" : churchToolsAssigneeName(item, roleName);
+    // Legacy slots can carry the role in name and the volunteer in assigneeName.
+    // Compare against the resolved role so a bare role never becomes its own assignee.
+    const sourceAssigneeName = conflict ? "" : churchToolsAssigneeName(item, name);
     const sourceResponseStatus = (personId || sourceAssigneeName) && typeof item.isAccepted === "boolean"
       ? (item.isAccepted ? "accepted" : "pending") as "accepted" | "pending" : undefined;
     const assignmentId = churchToolsStaffingAssignmentId(item.id);

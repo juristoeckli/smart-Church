@@ -292,6 +292,16 @@ try {
   delete guestSpeaker.person;
   await refresh();
   assert.deepEqual(await roster(), expanded);
+  eventServices.push({ id: 205, name: "Guest pastor", assigneeName: "Visiting speaker", isAccepted: true },
+    { id: 206, name: "Stage audio", assignee_name: "Sound volunteer", isAccepted: false });
+  for (let pass = 0; pass < 2; pass++) {
+    await refresh();
+    const updated = await roster();
+    assert.deepEqual(updated[0], local);
+    assert.equal(updated.length, expanded.length + 2);
+    assert.equal(updated.find(row => row.name === "Guest pastor")?.sourceAssigneeName, "Visiting speaker");
+    assert.equal(updated.find(row => row.name === "Stage audio")?.sourceAssigneeName, "Sound volunteer");
+  }
   console.log("PASS standalone staffing names without person IDs remain unlinked on refresh");
   console.log("PASS manual refresh queues mapped changes for eligible subscribers only");
   console.log("PASS newly visible ChurchTools pastor after concealment and idempotent refresh");

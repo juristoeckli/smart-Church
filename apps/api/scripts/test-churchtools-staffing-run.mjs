@@ -1142,6 +1142,21 @@ try {
   await runRoster();
   assert.deepEqual(await eventAdmins(),[]);
   console.log("PASS event administrators from verified and direct contacts, conflicting fields and explicit removal");
+  fresh.eventServices.push(
+    { id: 7501, name: "Guest pastor", assigneeName: "Guest Speaker", isAccepted: true },
+    { id: 7502, name: "Stage audio", assignee_name: "Sound Volunteer", is_accepted: false },
+    { id: 7503, name: "Stage video" }
+  );
+  for (let pass = 0; pass < 2; pass++) {
+    await runRoster();
+    const legacy = (await roster(newId)).filter(slot => ["Guest pastor", "Stage audio", "Stage video"].includes(slot.name));
+    assert.deepEqual(legacy.map(slot => [slot.name, slot.sourceAssigneeName, slot.sourceResponseStatus]), [
+      ["Guest pastor", "Guest Speaker", "accepted"], ["Stage audio", "Sound Volunteer", "pending"],
+      ["Stage video", undefined, undefined]
+    ]);
+  }
+  fresh.eventServices.splice(-3);
+  console.log("PASS legacy role labels preserve explicit volunteers and vacancies on repeated import");
   foreignConflict = true;
   const foreignRun = await app.inject({method:"POST",url:"/api/modules/sync/churchtools/run",headers:{admin:"yes",csrf:"yes"}});
   assert.equal(foreignRun.statusCode,400);
