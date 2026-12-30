@@ -62,7 +62,7 @@ window.fetch = async (url, options) => {
       positions: [{ name: "Piano" }, { name: "Piano", contactId: "other", responseStatus: "declined" }],
       timePlan: [{ title: "Alternate", responsiblePositions: ["Piano", "Choir"], responsibleContactIds: ["me"], songId: "hymn", arrangementId: "alternate" }, { title: "Unknown", songId: "hymn", arrangementUnavailable: true }] },
     { ...event, id: "cancelled", title: "Cancelled report", eventDate: "2001-01-02", cancelledAt: today + "T10:00:00Z" },
-    { ...event, id: "parallel", title: "Rehearsal", startTime: "10:30", endTime: "11:30",
+    { ...event, id: "parallel", title: "Rehearsal", room: "Stage", startTime: "10:30", endTime: "11:30",
       positions: [{ ...audio, name: "Lighting", responseStatus: "accepted" }] },
     { ...event, id: "other", title: "Next gathering", eventDate: next.toISOString().slice(0, 10), positions: [{ ...audio, responseStatus: "accepted" }, audio] }]);
   if (url.includes("agenda-group-notes")) return Response.json({ ownerId: event.id, columns: [], columnOptions: [], notes: [], importedNotes: [] });
@@ -214,6 +214,7 @@ async function test() {
   if (!mySongs()?.textContent.includes("Gathering × 1") || [...mySongs().querySelectorAll(".song-service-cues")].some(row => row.textContent.includes("Rehearsal"))) throw Error("Incorrect pending songs");
   const pair = calendar().querySelector(".personal-duty-overlaps");
   if (!pair?.textContent.includes("Overlaps my other duties (1)") || !pair.textContent.includes("Lighting #1") ||
+      !pair.textContent.includes("10:30–11:00 · 30 min") || !pair.textContent.includes("Hall · Stage") ||
       pair.textContent.includes("Private") || !calendar().querySelector(".schedule-calendar-event").textContent.includes("Overlaps my other duties"))
     throw Error("Missing overlap with filtered assignment");
   if ((blob.content).includes("Band") || calendar().querySelector(".is-confirmed")) throw Error("Accepted duty leaked");
@@ -235,7 +236,10 @@ async function test() {
   (await waitFor(() => calendar().querySelector(".personal-duty-conflicts summary"))).click();
   calendar().querySelector(".personal-duty-conflicts button").click();
   await waitFor(() => document.querySelector(".event-my-duty-requests")?.textContent.includes("Audio"));
-  if (!document.querySelector(".event-my-duty-requests").textContent.includes("Overlaps my absence"))
+  const warningText = document.querySelector(".event-my-duty-requests").textContent;
+  if (!warningText.includes("Hall · Stage · Lighting #1 · 10:30–11:00 · 30 min"))
+    throw Error("Missing exact personal duty overlap");
+  if (!warningText.includes("Overlaps my absence"))
     throw Error("Missing absence warning at response time");
   const closeDetails = () => document.querySelector(".event-my-duty-requests").closest(".modal-backdrop")
     .dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));

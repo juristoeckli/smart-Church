@@ -256,6 +256,23 @@ export function reviewedStaffingSlot(schedule: readonly ServiceEvent[], staffing
   return { event, index, name: role.name };
 }
 
+// Point events use a one-minute window for detection only.
+function hasDutyDuration(event: ServiceEvent) {
+  return event.isAllDay || (event.endTime && event.endTime.slice(0, 5) !== event.startTime.slice(0, 5));
+}
+
+export function dutyOverlapTime(first: ServiceEvent, second: ServiceEvent) {
+  if (!hasDutyDuration(first) || !hasDutyDuration(second)) return "";
+  const [a, b] = eventWindow(first);
+  const [c, d] = eventWindow(second);
+  const start = Math.max(a, c);
+  const end = Math.min(b, d);
+  if (!(start < end)) return "";
+  const clock = (minute: number) => new Date(minute * 60000).toISOString().slice(11, 16);
+  const overnight = Math.floor(start / 1440) !== Math.floor(end / 1440);
+  return clock(start) + "–" + clock(end) + (overnight ? " (+1)" : "") + " · " + (end - start) + " min";
+}
+
 export function conflictingVolunteerSlots(target: ServiceEvent, events: ServiceEvent[], contactId: string) {
   if (!contactId || target.cancelledAt) return [];
   const [start, end] = eventWindow(target);
@@ -279,9 +296,6 @@ export function overlappingDuties(events: ServiceEvent[], selected: ReadonlyMap<
   slots.sort((a, b) => a.start - b.start);
   const ongoing = new Map<string, Slot[]>();
   const conflicts: { contactId: string; first: ServiceEvent; second: ServiceEvent; minutes?: number }[] = [];
-  // Point events use a one-minute window for detection only.
-  const hasDuration = ({ event }: Slot) => event.isAllDay ||
-    (event.endTime && event.endTime.slice(0, 5) !== event.startTime.slice(0, 5));
   for (const current of slots) {
     for (const contactId of new Set(visibleDuties(current.event))) {
       const matches = selected.get(contactId);
@@ -289,7 +303,7 @@ export function overlappingDuties(events: ServiceEvent[], selected: ReadonlyMap<
       const concurrent = (ongoing.get(contactId) ?? []).filter(item => item.end > current.start);
       for (const prior of concurrent) {
         if (prior.event.id !== current.event.id && (matches.has(prior.event.id) || matches.has(current.event.id))) {
-          const minutes = hasDuration(prior) && hasDuration(current)
+          const minutes = hasDutyDuration(prior.event) && hasDutyDuration(current.event)
             ? Math.min(prior.end, current.end) - current.start : undefined;
           conflicts.push({ contactId, first: prior.event, second: current.event, minutes });
         }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { isPastorServiceRole } from "../../../packages/contracts/src/pastor-service-role.ts";
-import { matchesChurchToolsRoster, isChurchToolsRosterFilter, rotationSelection, rotationWorkloads, matchesRosterReadiness, serviceRoleFamilies, reviewedStaffingSlot, nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchingScheduleCues, matchesTeamStaffing, teamStaffingFilters, archivedRemovalScope, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+import { matchesChurchToolsRoster, isChurchToolsRosterFilter, rotationSelection, rotationWorkloads, matchesRosterReadiness, serviceRoleFamilies, reviewedStaffingSlot, nextServiceGatherings, dutyOverlapTime, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchingScheduleCues, matchesTeamStaffing, teamStaffingFilters, archivedRemovalScope, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
 
 const midnightTarget = { id: "target", eventDate: "2027-01-01", startTime: "00:00", endTime: "01:00",
   positions: [{ name: "Band", contactId: "lee", sourceResponseStatus: "accepted" }] };
@@ -342,6 +342,11 @@ assert.deepEqual(visibleDutySlots({positions: [
   {contactId:"1", roleNumber:2, role:"Audio", category:"Tech"},
   {contactId:"1", roleNumber:4, role:"Moderation", category:"Stage"},
 ]);
+assert.equal(dutyOverlapTime(active, overlap), "");
+assert.equal(dutyOverlapTime(active, { ...overlap, endTime: "02:00" }), "00:15–01:00 · 45 min");
+assert.equal(dutyOverlapTime(active, { ...active, startTime: "23:45" }), "23:45–01:00 (+1) · 75 min");
+assert.equal(dutyOverlapTime(active, { ...overlap, isAllDay: true }), "00:00–01:00 · 60 min");
+assert.equal(dutyOverlapTime(active, { ...overlap, startTime: "01:00", endTime: "02:00" }), "");
 const collision = conflictingVolunteerSlots(active, [
   active, { ...overlap, positions: [
     {name:"Private",contactId:"1",sourceAssigneeName:"Name hidden in ChurchTools"},

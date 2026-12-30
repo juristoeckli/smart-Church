@@ -3,7 +3,7 @@ import { useTeamPreference } from "./AgendaTeamPreference";
 import { MarkedServiceSongs } from "./MarkedServiceSongs";
 import { VolunteerWorkload } from "./VolunteerWorkload";
 import { StaffingFilterPresets, type StaffingPreset } from "./StaffingFilterPresets";
-import { matchesEventRoleTarget, overlappingDuties, visibleDutySlots, conflictingVolunteerSlots, matchesRosterReadiness, type RosterReadiness, serviceRoleFamilies, isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, matchesChurchToolsRoster, isChurchToolsRosterFilter, withVisiblePastors, type ChurchToolsRosterFilter, eventPreachers, buildDutyCandidateContext, serviceEditTargets, archivedRemovalScope, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, isStaffingPlaceholder, staffingDirectory, eventSearchTerms, matchesEventSearch, matchingScheduleCues, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
+import { matchesEventRoleTarget, overlappingDuties, visibleDutySlots, dutyOverlapTime, conflictingVolunteerSlots, matchesRosterReadiness, type RosterReadiness, serviceRoleFamilies, isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, matchesChurchToolsRoster, isChurchToolsRosterFilter, withVisiblePastors, type ChurchToolsRosterFilter, eventPreachers, buildDutyCandidateContext, serviceEditTargets, archivedRemovalScope, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, isStaffingPlaceholder, staffingDirectory, eventSearchTerms, matchesEventSearch, matchingScheduleCues, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 import { ResponsiblePeople, StaffingPerson, staffingPlaceholder } from "./StaffingPerson";
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
@@ -2319,7 +2319,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       <strong>{({ en: "Overlaps my other duties", de: "Überschneidung mit meinen anderen Diensten",
         fr: "Chevauchement avec mes autres services", it: "Sovrapposizione con altri miei servizi" })[getActiveLanguage()]}</strong>
       {overlaps.map(({ event, slot }) => <div key={event.id + ":" + slot.roleNumber} data-no-translate>
-        {formatEventDate(event.eventDate)} · {eventTimeLabel(event)} · {event.title} · {slot.role} #{slot.roleNumber}
+        {formatEventDate(event.eventDate)} · {eventTimeLabel(event)} · {[event.title, event.location, event.room, slot.role + " #" + slot.roleNumber, dutyOverlapTime(dutyEvent, event)].filter(Boolean).join(" · ")}
       </div>)}
     </div>}
   </>;
@@ -3689,9 +3689,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             <summary>{overlapLabel} ({monthPairs.length})</summary>
             {monthPairs.map(({ first, second, contactId }) =>
               <div className="event-duty-quick-filters" key={JSON.stringify([first.id, second.id, contactId])}>
+                <strong data-no-translate>{dutyOverlapTime(first, second)}</strong>
                 {[first, second].map(event => <button type="button" className="button button-secondary" key={event.id}
                   onClick={() => openScheduleEvent(event)}>
-                  {formatEventDate(event.eventDate)} · {eventTimeLabel(event)} · <bdi data-no-translate>{event.title} · {visibleDutySlots(event)
+                  {formatEventDate(event.eventDate)} · {eventTimeLabel(event)} · <bdi data-no-translate>{[event.title, event.location, event.room].filter(Boolean).join(" · ")} · {visibleDutySlots(event)
                     .filter(slot => slot.contactId === contactId && slot.role && event.positions?.[slot.roleNumber - 1]?.canRespond)
                     .map(slot => slot.role + " #" + slot.roleNumber).join(", ")}</bdi>
                 </button>)}
