@@ -1,5 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { servicePlanLinkFromHash } from "../../src/service-plan-link";
 import { ArrangementRepair } from "../../src/ArrangementRepair";
 import { ArrangementImpact, PlanArrangementPicker } from "../../src/WorshipPlanning";
 
@@ -146,6 +147,24 @@ async function check() {
   if (!template.includes("Shared service") || !template.includes("#1 · Over scheduled time by at least 0:15 · Minimum slot 6 min") ||
       (template.match(/Minimum slot/g) ?? []).length !== 1 || /Archived|Hidden|Unrelated/.test(template))
     throw Error("Incorrect template overrun " + template);
+  const dept = "11111111-1111-4111-8111-111111111111";
+  const eventId = "22222222-2222-4222-8222-222222222222";
+  const cueId = "33333333-3333-4333-8333-333333333333";
+  const duplicate = "44444444-4444-4444-8444-444444444444";
+  const linked = {...shared,id:eventId,timePlan:[cue,{...cue,agendaItemId:cueId},
+    {...cue,agendaItemId:duplicate},{...cue,agendaItemId:duplicate},{...cue,agendaItemId:"unstable"},
+    {...cue,agendaItemId:dept,songRestricted:true}]};
+  root.render(<ArrangementImpact departmentId={dept} today="2027-01-01" song={song} events={[linked]}
+    plans={[]} draft={{arrangements:[{...song.arrangements[0],isDefault:true,bpm:100}]}} />);
+  await new Promise(resolve=>setTimeout(resolve,60));
+  const links = [...document.querySelectorAll(".arrangement-impact a")];
+  const target = "#services-events/" + dept + "/" + eventId;
+  if (links.length !== 2 || links[0].hash !== target || links[1].hash !== target + "/cue/" + cueId ||
+      links.some(link => link.target !== "_blank" || !link.relList.contains("noopener") || link.search))
+    throw Error("Wrong saved cue links " + links.map(link=>link.hash));
+  const destination = servicePlanLinkFromHash(links[1].hash);
+  if (destination?.departmentId !== dept || destination.eventId !== eventId || destination.linkedCueId !== cueId)
+    throw Error("Saved cue cannot be resolved by Services & Events");
   document.body.textContent = "PASS template arrangement";
 }
 check().catch(error => { document.body.textContent = String(error); });

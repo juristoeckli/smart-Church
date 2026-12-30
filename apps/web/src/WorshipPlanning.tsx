@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowDown, ArrowUp, Bookmark, Music2, Plus, Search, Trash2, X } from "lucide-react";
+import { serviceCueLinkUrl, servicePlanLinkUrl } from "./service-plan-link";
 import { songTimingWarnings } from "./live-run-sheet-schedule";
 import { liveSegments, scheduleServicePlan, type Contact, type ServiceEvent, type ServicePlanItem, type ServicePlanTemplate, type WorshipSong, type WorshipSongArrangement } from "@smart-church/contracts";
 import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEditor";
@@ -128,7 +129,8 @@ function arrangementSummary(...args: Parameters<typeof arrangementFields>) {
   return arrangementFields(...args).filter(Boolean).join(" · ") || "—";
 }
 
-export function ArrangementImpact({ song, draft, events, today, plans, catalog = [] }: {
+export function ArrangementImpact({ song, draft, events, today, plans, catalog = [], departmentId }: {
+  departmentId?: string;
   catalog?: readonly WorshipSong[];
   plans: readonly ServicePlanTemplate[];
   song?: WorshipSong; draft: SongDraft; events?: readonly ServiceEvent[]; today: string;
@@ -185,6 +187,12 @@ export function ArrangementImpact({ song, draft, events, today, plans, catalog =
   const schedules = new Map(events?.map(entry => [entry.id, entry.timePlan ?? []]));
   const excessLabel = { en: "Over scheduled time by at least", de: "Zeitüberschreitung mindestens",
     fr: "Dépassement minimal", it: "Sforamento minimo" }[getActiveLanguage()];
+  const [openPlan, openCue] = {
+    en: ["Open saved run sheet in a new tab", "Open saved cue in a new tab"],
+    de: ["Gespeicherten Ablauf in neuem Tab öffnen", "Gespeicherten Ablaufpunkt in neuem Tab öffnen"],
+    fr: ["Ouvrir le déroulé enregistré dans un nouvel onglet", "Ouvrir l’élément enregistré dans un nouvel onglet"],
+    it: ["Apri la scaletta salvata in una nuova scheda", "Apri la voce salvata in una nuova scheda"]
+  }[getActiveLanguage()];
   const templatePlans = new Map(plans.map(plan => [plan.id, plan.items]));
   const minimum = { en: "Minimum slot", de: "Mindestdauer", fr: "Durée minimale", it: "Durata minima" }[getActiveLanguage()];
   const impacts = usage.flatMap(({ event, usesDefault }) => {
@@ -197,7 +205,18 @@ export function ArrangementImpact({ song, draft, events, today, plans, catalog =
       return item && !item.arrangementUnavailable && (item.arrangementId
         ? impacted.some(version => version.id === item.arrangementId) : implicit);
     });
-    return [{ event, cues, plan }];
+    const eventUrl = departmentId && servicePlanLinkUrl(window.location.href, departmentId, event.id);
+    const cueIds = new Map<string, number>();
+    for (const { agendaItemId: id } of plan) {
+      if (id) cueIds.set(id, (cueIds.get(id) ?? 0) + 1);
+    }
+    const linkedCues = cues.map(cue => {
+      const id = plan[cue.index].agendaItemId;
+      const href = id && departmentId && cueIds.get(id) === 1
+        ? serviceCueLinkUrl(window.location.href, departmentId, event.id, id) : null;
+      return { ...cue, href };
+    });
+    return [{ event, eventUrl, cues: linkedCues, plan }];
   });
   const timingPreview = (plan: ServicePlanItem[], indexes: number[]) => {
     const touched = new Set<number>();
@@ -227,12 +246,14 @@ export function ArrangementImpact({ song, draft, events, today, plans, catalog =
   return <aside className="arrangement-impact directory-card">
     <strong>{heading} · {events ? impacts.length : unavailable}</strong>
     {defaultAffected && <p>{inheritedLabel} · <span data-no-translate>{arrangementSummary(before, song)} → {arrangementSummary(after, draft)}</span></p>}
-    <ul>{impacts.map(({ event, cues, plan }) => <li key={event.id}>
+    <ul>{impacts.map(({ event, eventUrl, cues, plan }) => <li key={event.id}>
       {formatUserDate(event.eventDate)} {event.startTime} · <span data-no-translate>{event.title}</span>
+      {eventUrl && <> · <a href={eventUrl} target="_blank" rel="noopener noreferrer">{openPlan}</a></>}
       <ul>{cues.map(cue => <li key={cue.index}>
         <span data-no-translate>#{cue.index + 1} · {cue.title}</span> · {cue.arrangementId
           ? <>{changeLabel(cue.arrangementId)} · <span data-no-translate>{label(affected.find(item => item.id === cue.arrangementId))}</span></>
           : inheritedLabel}
+        {cue.href && <> · <a href={cue.href} target="_blank" rel="noopener noreferrer">{openCue}</a></>}
       </li>)}</ul>
       {timingPreview(plan, cues.map(cue => cue.index))}
     </li>)}</ul>
@@ -1148,7 +1169,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
               return { ...current, arrangements: [...current.arrangements, { ...item, active: true, managedSourceId: managedSource?.id }] };
             })} />}
           <ArrangementUndo draft={songDraft} undo={choice => setSongDraft(current => undoArrangementRemoval(current, choice))} />
-          {songDraft.id && <ArrangementImpact catalog={songs} plans={plans} song={songs.find(song => song.id === songDraft.id)} draft={songDraft} events={usageEvents} today={today} />}
+          {songDraft.id && <ArrangementImpact departmentId={departmentId} catalog={songs} plans={plans} song={songs.find(song => song.id === songDraft.id)} draft={songDraft} events={usageEvents} today={today} />}
           <p className="worship-license-notice">{translate("events.linkLicenseNotice")}</p><div className="form-actions">{songDraft.id && <button className="button button-danger" type="button" disabled={busy || markSaving} onClick={() => { const current = songs.find((song) => song.id === songDraft.id); if (current) void archiveSong(current); }}><Trash2 size={14} />{translate("events.archiveSong")}</button>}<button className="button button-secondary" type="button" onClick={() => setSongDraft(null)}>{translate("events.cancel")}</button><button className="button button-primary" type="submit" disabled={busy}>{translate("events.saveSong")}</button></div>
         </form> : usageRangeInvalid ? null : <div className="worship-list">{filteredSongs.slice(firstSongIndex, lastSongIndex).map((song) => {
           const history = usage?.get(song.id) ?? [];
