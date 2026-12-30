@@ -134,6 +134,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
   const [summary, setSummary] = useState(false);
   const [minHours, setMinHours] = useState("");
   const [maxHours, setMaxHours] = useState("");
+  const [overlapOnly, setOverlapOnly] = useState(false);
   const [unknownOnly, setUnknownOnly] = useState(false);
   const [minLabel, maxLabel, unknownOnlyLabel, invalidHours] = {
     en: ["Minimum scheduled hours", "Maximum scheduled hours", "Only volunteers with untimed events", "The maximum must be at least the minimum."],
@@ -199,6 +200,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
       && person.time.minutes / 60 >= lower && person.time.minutes / 60 <= upper
       && person.time.peakMinutes / 60 >= weeklyMinimum
       && (reviewLimit ? person.time.weeks.some(week => matchesWeek(person, week)) : person.time.peakMinutes / 60 <= weeklyMaximum)
+      && (!overlapOnly || person.time.overlapMinutes > 0)
       && (!unknownOnly || person.time.unknown.size > 0)));
   const [showConflicts, setShowConflicts] = useState(false);
   const [conflictTitle, conflictHelp, noConflicts] = {
@@ -274,13 +276,15 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
     en: ["Time", "Location", "Room"], de: ["Zeit", "Ort", "Raum"],
     fr: ["Horaire", "Lieu", "Salle"], it: ["Orario", "Luogo", "Sala"],
   }[getActiveLanguage()];
-  const columns = summary ? [t.columns[0], dateLabel, eventLabel, peakLabel, weeksLabel, hoursLabel, unknownLabel, shareLabel + " (n=" + eventCount + ")", t.Confirmed, t.Requested, t.Assigned, t.Declined, peakWeekLabel, linkTitle, confirmedHours, extraHours, consecutiveLabel, ...(reviewLimit ? [flaggedWeeks] : [])] : [...t.columns, linkTitle, ...serviceColumns];
+  const overlapHours = { en: "Overlapping time (h:mm)", de: "Überschneidungen (h:mm)",
+    fr: "Temps en chevauchement (h:mm)", it: "Tempo sovrapposto (h:mm)" }[getActiveLanguage()];
+  const columns = summary ? [t.columns[0], dateLabel, eventLabel, peakLabel, weeksLabel, hoursLabel, unknownLabel, shareLabel + " (n=" + eventCount + ")", t.Confirmed, t.Requested, t.Assigned, t.Declined, peakWeekLabel, linkTitle, confirmedHours, extraHours, consecutiveLabel, overlapHours, ...(reviewLimit ? [flaggedWeeks] : [])] : [...t.columns, linkTitle, ...serviceColumns];
   type Person = typeof people[number];
   function summaryValues(person: Person) {
     return [person.name, person.dutyDates, person.dutyEvents, person.peak, person.stretch.count,
       person.time.minutes, person.time.unknown.size, person.dutyEvents, person.confirmed,
       person.requested, person.assigned, person.declined, person.time.peakMinutes, links[person.link], person.confirmedMinutes, person.time.minutes - person.confirmedMinutes,
-      person.consecutiveDays.count, ...(reviewLimit ? [person.time.weeks.filter(week => matchesWeek(person, week)).length] : [])];
+      person.consecutiveDays.count, person.time.overlapMinutes, ...(reviewLimit ? [person.time.weeks.filter(week => matchesWeek(person, week)).length] : [])];
   }
   const ranked = summary ? people.map(person => ({ person, values: summaryValues(person) })).sort((a, b) => {
     const left = a.values[sort.column], right = b.values[sort.column];
@@ -288,11 +292,12 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
       ? left - right : String(left).localeCompare(String(right), getActiveLanguage(), { numeric: true });
     return sort.descending ? -difference : difference;
   }).map(row => row.person) : [];
-  const metricLabels = { ...t, days: consecutiveLabel, flaggedWeeks, confirmedHours, extraHours, peak: peakLabel, peakWeek: peakWeekLabel, share: shareLabel, weeks: weeksLabel, hours: hoursLabel, untimed: unknownLabel };
-  type Metric = "days" | "flaggedWeeks" | "confirmedHours" | "extraHours" | "peakWeek" | "peak" | "share" | "weeks" | "hours" | "untimed" | typeof statuses[number];
+  const metricLabels = { ...t, overlapHours, days: consecutiveLabel, flaggedWeeks, confirmedHours, extraHours, peak: peakLabel, peakWeek: peakWeekLabel, share: shareLabel, weeks: weeksLabel, hours: hoursLabel, untimed: unknownLabel };
+  type Metric = "overlapHours" | "days" | "flaggedWeeks" | "confirmedHours" | "extraHours" | "peakWeek" | "peak" | "share" | "weeks" | "hours" | "untimed" | typeof statuses[number];
   const [expanded, setExpanded] = useState<{ id: string; metric: Metric }>();
   function matchesMetric(person: Person, row: Person["rows"][number], metric: Metric) {
     if (metric === "flaggedWeeks") return reviewLimit && row.status !== "Declined" && person.time.weeks.some(week => matchesWeek(person, week) && week.events.has(row.event.id));
+    if (metric === "overlapHours") return row.status !== "Declined" && person.time.overlapEvents.has(row.event.id);
     if (metric === "confirmedHours") return row.status === "Confirmed" && person.time.known.has(row.event.id);
     if (metric === "extraHours") return (row.status === "Requested" || row.status === "Assigned") && person.additionalEvents.has(row.event.id);
     if (metric === "peakWeek") return row.status !== "Declined" && person.time.peakWeeks.some(week => week.events.has(row.event.id));
@@ -316,7 +321,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
       </li>)}</ul>;
   }
   function metricCell(person: Person, metric: Metric, count: number) {
-    const value = metric === "share" ? workloadShare(count, eventCount) : metric === "hours" || metric === "peakWeek" || metric === "confirmedHours" || metric === "extraHours" ? hours(count) : count;
+    const value = metric === "share" ? workloadShare(count, eventCount) : metric === "hours" || metric === "peakWeek" || metric === "confirmedHours" || metric === "extraHours" || metric === "overlapHours" ? hours(count) : count;
     const label = metricLabels[metric];
     const open = expanded?.id === person.id && expanded.metric === metric;
     return <td>{count ? <button type="button" className="staffing-person-link"
@@ -326,6 +331,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
   function reportRows(print: boolean) {
     if (summary) return ranked.map(person => {
       const values = summaryValues(person);
+      values[17] = hours(person.time.overlapMinutes);
       values[12] = hours(person.time.peakMinutes);
       values[14] = hours(person.confirmedMinutes);
       values[15] = hours(person.time.minutes - person.confirmedMinutes);
@@ -461,11 +467,11 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
         onChange={e => { setMinHours(e.target.value); setExpanded(undefined); }} /></label>
       <label>{weeklyMaximumLabel}<input type="number" min={0} step="any" value={maxWeekly}
         onChange={e => { setMaxWeekly(e.target.value); setExpanded(undefined);
-          if (!e.target.value) { setLimitMode("within"); if (sort.column === 17) setSort({column: 2, descending: true}); }
+          if (!e.target.value) { setLimitMode("within"); if (sort.column === 18) setSort({column: 2, descending: true}); }
         }} /></label>
       {maxWeekly !== "" && <label>{limitLabel}<select value={limitMode} onChange={e => {
         setLimitMode(e.target.value); setExpanded(undefined);
-        if (sort.column === 17) setSort({column: 2, descending: true});
+        if (sort.column === 18) setSort({column: 2, descending: true});
       }}>
         <option value="within">{within}</option>
         <option value="crossing">{crossing}</option>
@@ -476,12 +482,16 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
       <label>{maxLabel}<input type="number" min={0} step="any" value={maxHours}
         onChange={e => { setMaxHours(e.target.value); setExpanded(undefined); }} /></label>
       {(lower > upper || (!reviewLimit && weeklyMinimum > weeklyMaximum)) && <p role="alert">{invalidHours}</p>}
+      <label><input type="checkbox" checked={overlapOnly}
+        onChange={e => { setOverlapOnly(e.target.checked); setExpanded(undefined); }} />
+        {{ en: "Only volunteers with overlapping timed events", de: "Nur Personen mit zeitlich überlappenden Terminen",
+          fr: "Uniquement les bénévoles avec des horaires qui se chevauchent", it: "Solo volontari con orari sovrapposti" }[getActiveLanguage()]}</label>
       <label><input type="checkbox" checked={unknownOnly}
         onChange={e => { setUnknownOnly(e.target.checked); setExpanded(undefined); }} /> {unknownOnlyLabel}</label>
       <p>{explanation} {shareHelp} {peakHelp} {weeksHelp} {hoursHelp} {splitHelp}</p>
     </>}
     <div className="form-actions">
-      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumConsecutive(""); setMinimumWeeks(""); setMinimumDaily(""); setMinHours(""); setMinWeekly(""); setMaxWeekly(""); setLimitMode("within"); setMaxHours(""); setUnknownOnly(false); setMinimumDays(""); setHideOverlaps(false); setHideAbsences(false); setQualifiedOnly(false); setRoleBasis(false); setSort({ column: 2, descending: true }); setExpanded(undefined); }}>{t.reset}</button>
+      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumConsecutive(""); setMinimumWeeks(""); setMinimumDaily(""); setMinHours(""); setMinWeekly(""); setMaxWeekly(""); setLimitMode("within"); setMaxHours(""); setUnknownOnly(false); setOverlapOnly(false); setMinimumDays(""); setHideOverlaps(false); setHideAbsences(false); setQualifiedOnly(false); setRoleBasis(false); setSort({ column: 2, descending: true }); setExpanded(undefined); }}>{t.reset}</button>
       <button className="button button-secondary" type="button" onClick={exportWorkload} disabled={!total}><Download size={15} />{t.export}</button>
       <button className="button button-secondary" type="button" onClick={() => printWorkload()} disabled={!total}><Printer size={15} />{t.print}</button>
       {summary && <>
@@ -593,6 +603,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
           {metricCell(person, "confirmedHours", person.confirmedMinutes)}
           {metricCell(person, "extraHours", person.time.minutes - person.confirmedMinutes)}
           {metricCell(person, "days", person.consecutiveDays.count)}
+          {metricCell(person, "overlapHours", person.time.overlapMinutes)}
           {reviewLimit && metricCell(person, "flaggedWeeks", person.time.weeks.filter(week => matchesWeek(person, week)).length)}
         </tr>
         {expanded?.id === person.id && person.rows.some(row => matchesMetric(person, row, expanded.metric))

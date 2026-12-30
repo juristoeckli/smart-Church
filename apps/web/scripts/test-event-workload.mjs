@@ -10,6 +10,15 @@ const time = scheduledDutyTime([
   { ...shift("cancelled", "10:00", "20:00"), cancelledAt: "2026-03-20" },
 ]);
 assert.equal(time.minutes, 225);
+assert.equal(time.overlapMinutes, 35);
+assert.deepEqual([...time.overlapEvents].sort(), ["nested", "next", "night"]);
+const triple = scheduledDutyTime([
+  shift("a","08:00","10:00"), shift("b","08:30","09:30"), shift("c","09:00","11:00"),
+  shift("d","11:00","12:00"), shift("e","11:20","11:30"),
+]);
+assert.equal(triple.overlapMinutes, 100);
+assert.deepEqual([...triple.overlapEvents].sort(), ["a","b","c","d","e"]);
+assert.equal(scheduledDutyTime([shift("a","08:00","09:00"),shift("b","09:00","10:00")]).overlapMinutes,0);
 assert.deepEqual(time.weeks.map(w => [w.monday, w.sunday, w.minutes, [...w.events]]), [
   ["2026-03-23", "2026-03-29", 105, ["second", "night", "nested"]],
   ["2026-03-30", "2026-04-05", 120, ["night", "next"]],

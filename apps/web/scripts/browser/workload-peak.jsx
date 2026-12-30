@@ -375,6 +375,12 @@ await checkOrder(14, "descending", "Lee Example");
 const lee = document.querySelector("tbody tr").cells;
 if (lee[5].textContent !== "2:30" || lee[14].textContent !== "1:30" || lee[15].textContent !== "1:00")
   throw Error("Overlapping hours split");
+if (lee[17].textContent !== "1:00") throw Error("Overnight overlap duration");
+lee[17].querySelector("button").click();
+await tick();
+const overlapList = lee[17].closest("tr").nextElementSibling;
+if (overlapList.querySelectorAll("li").length !== 3 || !["Event 0","Event 1","Band"].every(value=>overlapList.textContent.includes(value))
+    || overlapList.textContent.includes("Event 5")) throw Error("Wrong overlapping duties " + overlapList.textContent);
 lee[14].querySelector("button").click();
 await tick();
 if (lee[14].closest("tr").nextElementSibling.querySelectorAll("li").length !== 1) throw Error("Pending duty in confirmed hours");
@@ -391,8 +397,17 @@ const breakdown = [...new DOMParser().parseFromString(report, "text/html").query
   .filter(row => row.cells[0].textContent.includes("Lee")).map(row => [row.cells[7].textContent,row.cells[8].textContent].join("/"));
 if (breakdown.join() !== "1:00/0:00,0:30/1:00") throw Error("Weekly confirmation hours " + breakdown);
 click("Export workload");
-if (!(await blob.text()).includes("Additional unconfirmed (h:mm)")) throw Error("Missing confirmation hours export");
+const hoursCsv = await blob.text();
+if (!hoursCsv.includes("Overlapping time (h:mm)") || !hoursCsv.split("\n").find(row=>row.includes("Lee Example"))?.trim().endsWith('"1:00"')) throw Error("Overlap CSV " + hoursCsv);
+if (!hoursCsv.includes("Additional unconfirmed (h:mm)")) throw Error("Missing confirmation hours export");
 
+const overlapFilter = label("Only volunteers with overlapping timed events").querySelector("input");
+overlapFilter.click();
+await tick();
+if (!listed("Lee") || listed("Pat")) throw Error("Wrong overlapping volunteers");
+overlapFilter.click();
+await tick();
+if (!listed("Pat")) throw Error("Overlap filter failed to clear");
 const limitInput = label("Maximum hours in the busiest week").querySelector("input");
 await weeklyLimit("1",limitInput);
 const mode = label("Weekly limit review").querySelector("select");

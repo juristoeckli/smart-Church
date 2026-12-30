@@ -123,8 +123,22 @@ export function scheduledDutyTime(events: readonly ServiceEvent[]) {
     intervals.push([day + start, day + end + (end < start ? 1440 : 0), event.id]);
   }
   let minutes = 0;
+  let overlapMinutes = 0;
+  let overlapThrough = -Infinity;
+  let longestId: string | undefined;
+  const overlapEvents = new Set<string>();
   let through = -Infinity;
   for (const [start, end, id] of intervals.sort(([a], [b]) => a - b)) {
+    // Starts are sorted. Intersect with the furthest previous end and count
+    // the union of those intersections, even when three services coincide.
+    if (start < through && longestId !== undefined) {
+      const stop = Math.min(end, through);
+      overlapMinutes += Math.max(0, stop - Math.max(start, overlapThrough));
+      overlapThrough = Math.max(overlapThrough, stop);
+      overlapEvents.add(longestId);
+      overlapEvents.add(id);
+    }
+    if (end > through) longestId = id;
     // Retain overlapping assignments for review, charging each minute only once.
     for (let cursor = start; cursor < end;) {
       const monday = mondayOf(cursor / 1440);
@@ -141,7 +155,7 @@ export function scheduledDutyTime(events: readonly ServiceEvent[]) {
   const allWeeks = [...weeks.keys()].sort((a, b) => a - b).map(key => weeks.get(key)!);
   const peakMinutes = allWeeks.reduce((peak, week) => Math.max(peak, week.minutes), 0);
   const peakWeeks = allWeeks.filter(week => peakMinutes > 0 && week.minutes === peakMinutes);
-  return { minutes, intervals, known, unknown, peakMinutes, peakWeeks, weeks: allWeeks.filter(week => week.minutes > 0), allWeeks };
+  return { minutes, overlapMinutes, overlapEvents, intervals, known, unknown, peakMinutes, peakWeeks, weeks: allWeeks.filter(week => week.minutes > 0), allWeeks };
 }
 
 // Both lists are sorted by start time. Merge touching confirmed duties before
