@@ -358,7 +358,16 @@ export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft
       }))
     };
   }, [roleMatrix, byRole, selectedColumns]);
-  const statusLabels: Record<string, string> = { Missing: absent, Unfilled: vacant, Declined: declined, Requested: requested };
+  const [confirmed, assigned] = {
+    en: ["Confirmed duty", "Assigned without a request"],
+    de: ["Bestätigter Dienst", "Eingeteilt ohne Anfrage"],
+    fr: ["Service confirmé", "Affectation sans demande"],
+    it: ["Servizio confermato", "Assegnazione senza richiesta"]
+  }[getActiveLanguage()];
+  const statusLabels: Record<string, string> = { Missing: absent, Unfilled: vacant, Declined: declined,
+    Requested: requested, Confirmed: confirmed, Assigned: assigned };
+  // Vacancies and missing slots describe the team, not an individual volunteer.
+  const volunteerStatus = byRole && personQuery && roleStatus !== "Missing" && roleStatus !== "Unfilled" ? roleStatus : "";
   const displayMatrix = !byRole || !roleStatus ? scopedMatrix : {
     ...scopedMatrix,
     reviewLabel: [scopedMatrix.reviewLabel, statusLabels[roleStatus]].filter(Boolean).join(" · "),
@@ -368,10 +377,13 @@ export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft
         // Other roster filters can hide an existing assignment from the displayed cells.
         return scopedMatrix.categories.some(column => !row.slotKeys?.has(column.key));
       }
-      return [...row.roles.values()].some(duties => duties.some(duty => duty.status === roleStatus));
+      return [...row.roles.values()].some(duties => duties.some(duty => duty.status === roleStatus
+        && (!volunteerStatus || matchesVolunteer(duty, personQuery, selectedVolunteer))));
     })
   };
-  const matchingDuties = personQuery && !compact ? volunteerSchedule(displayMatrix, personQuery, selectedVolunteer) : [];
+  const matchingDuties = personQuery && !compact
+    ? volunteerSchedule(displayMatrix, personQuery, selectedVolunteer).filter(duty => !volunteerStatus || duty.status === volunteerStatus)
+    : [];
   const draftKey = selectedVolunteer || (volunteers.size === 1 ? volunteers.keys().next().value : undefined);
   const draftDuties = onPendingDraft && draftKey?.startsWith("contact:")
     ? matchingDuties.filter(duty => duty.key === draftKey && !duty.event.cancelledAt &&
@@ -478,7 +490,7 @@ export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft
         fr: "Limitez le planning à 10 événements correspondants pour vérifier le courriel.",
         it: "Limita il piano a 10 eventi corrispondenti per verificare l’email."
       }[getActiveLanguage()]}</small>}
-      {personQuery && <span role="status">{matrix.rows.length} / {sourceMatrix.rows.length}</span>}
+      {personQuery && <span role="status">{noColumns ? 0 : displayMatrix.rows.filter(row => !compact || !row.event.cancelledAt).length} / {sourceMatrix.rows.length}</span>}
       <label className="event-registration-toggle"><input type="checkbox" checked={showOverlaps}
         onChange={event => setShowOverlaps(event.currentTarget.checked)} />{checkLabel}</label>
       {showOverlaps && <label className="event-registration-toggle"><input type="checkbox" checked={confirmedOnly}

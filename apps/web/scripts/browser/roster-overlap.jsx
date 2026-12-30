@@ -1071,6 +1071,32 @@ async function check() {
   reviewVolunteer().click();
   if(volunteerDraft[0].length!==10 || volunteerDraft[0].some(slot=>slot.event.cancelledAt || slot.index!==1))
     throw Error("Excluded volunteer duties reached email review");
+  const filteredService = { ...early, positions:[
+    { ...role, responseStatus:"accepted" }, { ...role, name:"Piano", churchToolsManaged:true },
+    { ...role, name:"Guest", contactId:"someone", sourceAssigneeName:"Other", responseStatus:"pending" }
+  ] };
+  showDates([filteredService]);
+  await pause();
+  [...document.querySelectorAll(".staffing-roster-tools label")].find(l=>l.textContent.trim()==="One column per role").querySelector("input").click();
+  await pause();
+  const responseFilter = document.querySelector(".roster-role-status");
+  async function selectResponse(status) {
+    responseFilter.value = status;
+    responseFilter.dispatchEvent(new Event("change",{bubbles:true}));
+    await pause();
+  }
+  await selectResponse("Requested");
+  if(matchingExport() || reviewVolunteer() || !matrixButton("Export matrix").disabled) throw Error("Teammate response matched volunteer");
+  await selectResponse("Confirmed");
+  matchingExport().click();
+  const confirmedSchedule = await csv.text();
+  if(!confirmedSchedule.includes("Audio") || confirmedSchedule.includes("Piano")) throw Error("Mixed confirmed duties");
+  reviewVolunteer().click();
+  if(volunteerDraft[0].length!==1 || volunteerDraft[0][0].index!==0) throw Error("Wrong confirmed duty");
+  await selectResponse("Assigned");
+  matchingExport().click();
+  const assignedSchedule = await csv.text();
+  if(!assignedSchedule.includes("Piano") || assignedSchedule.includes("Audio") || reviewVolunteer()) throw Error("Mixed assigned duties");
   document.body.textContent = "PASS roster overlaps";
 }
 check().catch(error => { document.body.textContent = String(error); });
