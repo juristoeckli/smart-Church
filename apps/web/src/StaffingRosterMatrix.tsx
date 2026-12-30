@@ -232,7 +232,25 @@ export function StaffingRosterMatrix({ onOpenCue, onPendingDraft, departmentId, 
 }) {
   const [compact, setCompact] = useState(false);
   const [byRole, setByRole] = useState(false);
-  const displayMatrix = useMemo(() => byRole ? splitRosterColumns(matrix, compact) : matrix, [matrix, byRole, compact]);
+  const roleMatrix = useMemo(() => byRole ? splitRosterColumns(matrix, compact) : matrix, [matrix, byRole, compact]);
+  const [selectedColumns, setSelectedColumns] = useState<Set<string> | null>(null);
+  const displayMatrix = useMemo(() => {
+    if (!byRole || !selectedColumns) return roleMatrix;
+    return {
+      ...roleMatrix,
+      categories: roleMatrix.categories.filter(column => selectedColumns.has(column.key)),
+      rows: roleMatrix.rows.map(row => ({
+        ...row, roles: new Map([...row.roles].filter(([key]) => selectedColumns.has(key)))
+      }))
+    };
+  }, [roleMatrix, byRole, selectedColumns]);
+  const noColumns = byRole && selectedColumns !== null && !displayMatrix.categories.length;
+  const [columnPrompt, showAll, clearColumns, pickColumn] = {
+    en: ["Role columns", "Show all roles", "Clear role columns", "Choose a role column to print or export."],
+    de: ["Dienstspalten", "Alle Dienste anzeigen", "Dienstspalten abwählen", "Zum Drucken oder Exportieren eine Dienstspalte wählen."],
+    fr: ["Colonnes des rôles", "Afficher tous les rôles", "Désélectionner les colonnes", "Sélectionnez un rôle pour imprimer ou exporter."],
+    it: ["Colonne dei ruoli", "Mostra tutti i ruoli", "Deseleziona le colonne", "Scegli un ruolo per stampare o esportare."]
+  }[getActiveLanguage()];
   const roleColumnLabel = {
     en: "One column per role", de: "Eine Spalte pro Dienst",
     fr: "Une colonne par rôle", it: "Una colonna per ruolo"
@@ -247,7 +265,7 @@ export function StaffingRosterMatrix({ onOpenCue, onPendingDraft, departmentId, 
   const [confirmedOnly, setConfirmedOnly] = useState(false);
   const bothConfirmed = { en: "Both duties confirmed", de: "Beide Dienste bestätigt",
     fr: "Les deux services confirmés", it: "Entrambi i turni confermati" }[getActiveLanguage()];
-  const overlaps = showOverlaps ? rosterOverlaps(matrix, schedule, confirmedOnly) : undefined;
+  const overlaps = showOverlaps ? rosterOverlaps(displayMatrix, schedule, confirmedOnly) : undefined;
   const [checkLabel, overlapLabel, none] = ({
     en: ["Check linked volunteers across all events", "Overlapping duty", "No overlapping duties found."],
     de: ["Verknüpfte Mitarbeitende in allen Veranstaltungen prüfen", "Zeitgleicher Dienst", "Keine Überschneidungen gefunden."],
@@ -288,13 +306,31 @@ export function StaffingRosterMatrix({ onOpenCue, onPendingDraft, departmentId, 
       {showOverlaps && <label className="event-registration-toggle"><input type="checkbox" checked={confirmedOnly}
         onChange={event => setConfirmedOnly(event.currentTarget.checked)} />{bothConfirmed}</label>}
       {overlaps?.pairs.length === 0 && <span role="status">{none}</span>}
-      <button className="button button-secondary" type="button" onClick={() => download(staffingMatrixCsv(displayMatrix, compact), compact ? "event-staffing-counts.csv" : "event-staffing-matrix.csv")}><Download size={15} />Export matrix</button>
-      <button className="button button-secondary" type="button" onClick={print}><Printer size={15} />Print matrix</button>
+      <button className="button button-secondary" type="button" disabled={noColumns} onClick={() => download(staffingMatrixCsv(displayMatrix, compact), compact ? "event-staffing-counts.csv" : "event-staffing-matrix.csv")}><Download size={15} />Export matrix</button>
+      <button className="button button-secondary" type="button" disabled={noColumns} onClick={print}><Printer size={15} />Print matrix</button>
       <label className="event-registration-toggle"><input type="checkbox" checked={byRole}
         onChange={event => setByRole(event.currentTarget.checked)} />{roleColumnLabel}</label>
       <label className="event-registration-toggle"><input type="checkbox" checked={compact}
         onChange={event => setCompact(event.currentTarget.checked)} />{compactLabels[getActiveLanguage()][0]}</label>
     </div>
+    {byRole && (roleMatrix.categories.length > 0 || selectedColumns) && <details className="event-tag-filter roster-role-columns">
+      <summary>{columnPrompt} ({displayMatrix.categories.length}/{roleMatrix.categories.length})</summary>
+      <fieldset>
+        <legend>{columnPrompt}</legend>
+        <button type="button" className="button button-quiet" onClick={() => setSelectedColumns(null)}>{showAll}</button>
+        <button type="button" className="button button-quiet" onClick={() => setSelectedColumns(new Set())}>{clearColumns}</button>
+        {roleMatrix.categories.map(column => <label key={column.key}>
+          <input type="checkbox" checked={!selectedColumns || selectedColumns.has(column.key)}
+            onChange={event => {
+              const next = new Set(selectedColumns ?? roleMatrix.categories.map(item => item.key));
+              if (event.currentTarget.checked) next.add(column.key); else next.delete(column.key);
+              setSelectedColumns(next);
+            }} />
+          <span data-no-translate>{column.name}</span>
+        </label>)}
+      </fieldset>
+    </details>}
+    {noColumns && <p role="status">{pickColumn}</p>}
     {compact && <p role="status">{compactHelp}</p>}
     {overlaps && overlaps.pairs.length > 0 && <details className="roster-overlap-review">
       <summary>{reviewLabel} ({overlaps.pairs.length})</summary>

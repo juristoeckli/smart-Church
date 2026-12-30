@@ -144,6 +144,27 @@ async function check() {
   byRole.click();
   await pause();
   const headings = [...table.tHead.rows[0].cells].map(cell=>cell.textContent);
+  const columns = document.querySelector(".roster-role-columns");
+  columns.open = true;
+  const [allRoles, clearRoles] = columns.querySelectorAll("button");
+  clearRoles.click();
+  await pause();
+  if (!matrixButton("Print matrix").disabled || !matrixButton("Export matrix").disabled)
+    throw Error("Empty role selection allowed an export");
+  const chooseColumn = name => [...columns.querySelectorAll("label")].find(label=>label.textContent.trim()===name).querySelector("input").click();
+  chooseColumn("Tech · Audio");
+  await pause();
+  chooseColumn("Tech · Video");
+  await pause();
+  matrixButton("Export matrix").click();
+  const chosenCsv = await csv.text();
+  matrixButton("Print matrix").click();
+  for (const output of [chosenCsv, compactHtml, table.tHead.textContent]) {
+    if (!output.includes("Tech · Audio") || !output.includes("Tech · Video") || output.includes("Tech · Band"))
+      throw Error("Role column selection ignored");
+  }
+  allRoles.click();
+  await pause();
   const videoColumn = headings.indexOf("Tech · Video");
   const band = headings.indexOf("Tech · Band");
   if (videoColumn<1 || band<1 || table.tBodies[0].rows[1].cells[videoColumn].querySelector("summary")?.textContent!=="Requested 1" ||
