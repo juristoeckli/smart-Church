@@ -484,7 +484,8 @@ async function check() {
     return Response.json({ ...await (await previousFetch(url)).json(), ownerId: "shared" });
   }
   window.fetch = async url => url.includes("agenda-group-notes") ? liveNotes(url) : Response.json({ active: { mode: "running", title: "Opening block", index: 0, remainingMs: null } });
-  root.render(<LiveRunSheet expanded event={{ id: "test", title: "Sunday", eventDate: "2099-01-01", startTime: "10:00",
+  let setListTarget;
+  root.render(<LiveRunSheet expanded openSong={(id,version,item)=>setListTarget=[id,version,item.title]} event={{ id: "test", title: "Sunday", eventDate: "2099-01-01", startTime: "10:00",
     viewerAgendaContactId: "self", positions: [{ name: "Band", canRespond: true, sourceAssigneeName:"Jo" }, { name: "Audio", canRespond: true, responseStatus: "declined" }],
     timePlan: [
       { title: "Opening block", agendaItemId: "start", startTime: "10:00", durationMinutes: 5 },
@@ -550,6 +551,27 @@ async function check() {
   exportButton("PDF").click();
   await waitFor(() => blob?.type === "application/pdf");
   if ((await blob.slice(0, 5).text()) !== "%PDF-") throw Error("Invalid personal PDF");
+  const setList = document.querySelector(".live-set-list");
+  setList.open = true;
+  await waitFor(()=>setList.querySelectorAll("ol > li").length===3);
+  const setListItems = setList.querySelectorAll("ol > li");
+  setListItems[1].querySelector("button").click();
+  if (setListTarget?.join()!=="hymn,alternate,Closing music") throw Error("Set list lost arrangement");
+  setListItems[2].querySelector("button").click();
+  if (setListTarget?.join()!=="hymn,band,Final reprise") throw Error("Set list lost reprise");
+  const songExport = label => [...setList.querySelectorAll("button")].find(el=>el.textContent===label);
+  songExport("CSV").click();
+  const listCsv = await blob.text();
+  songExport("Print set list").click();
+  for (const output of [listCsv, printed]) {
+    if (!["10:00", "10:17", "Closing music", "Final reprise", "F#", "120", "4/4"].every(text=>output.includes(text)) ||
+        output.indexOf("Closing music") > output.indexOf("Final reprise") ||
+        /Private song|Bring water|Local mic|Imported mic|Band · Jo/.test(output)) throw Error("Wrong set list " + output.slice(-300));
+  }
+  blob = undefined;
+  songExport("PDF").click();
+  await waitFor(()=>blob?.type==="application/pdf");
+  if ((await blob.slice(0,5).text())!=="%PDF-") throw Error("Invalid set list PDF");
   let selected;
   let running = false;
   window.fetch = async (url, options) => {

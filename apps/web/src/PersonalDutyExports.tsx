@@ -12,17 +12,21 @@ const labels = {
 type DutyRow = { time: string; duration?: number | string; title: string; responsibility: string; notes: string; teamNotes: string[] };
 type ScheduleRow = { duration?: number | string; eventId: string; index: number; notes?: string; date: string; time: string; event: string; roles: string; title: string };
 
-export function PersonalDutyExports({ title, context, team, rows = [], schedule }: {
+export function PersonalDutyExports({ title, context, team, rows = [], schedule, setList }: {
   title: string;
   context: string;
   team?: string;
   rows?: DutyRow[];
   schedule?: ScheduleRow[];
+  setList?: boolean;
 }) {
   const [include, setInclude] = useState(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const [item, notes, includeLabel, printLabel, blocked, failed] = labels[getActiveLanguage()];
+  const printSongs = {
+    en: "Print set list", de: "Liedliste drucken", fr: "Imprimer la liste des chants", it: "Stampa elenco dei canti"
+  }[getActiveLanguage()];
   const [includedSchedule, setIncludedSchedule] = useState<string>();
   const scheduleKey = schedule?.some(row => row.notes)
     ? JSON.stringify(schedule.map(({ eventId, index, date, time, duration, title, roles, notes }) => [eventId, index, date, time, duration, title, roles, notes]))
@@ -41,7 +45,7 @@ export function PersonalDutyExports({ title, context, team, rows = [], schedule 
     const header = output.createTHead().insertRow();
     const roles = { en: "Roles", de: "Dienste", fr: "Rôles", it: "Ruoli" }[getActiveLanguage()];
     const headings = schedule ? [translate("events.date"), translate("events.time"), translate("events.gathering"), roles, item, translate("events.durationInMinutes"), ...(withCueNotes ? [notes] : [])]
-      : [translate("events.time"), translate("events.durationInMinutes"), item, translate("events.responsiblePeople"), notes];
+      : [translate("events.time"), translate("events.durationInMinutes"), item, ...(setList ? (withTeam ? [notes] : []) : [translate("events.responsiblePeople"), notes])];
     for (const label of headings) {
       const cell = document.createElement("th");
       cell.textContent = label;
@@ -58,7 +62,7 @@ export function PersonalDutyExports({ title, context, team, rows = [], schedule 
     for (const row of rows) {
       const line = body.insertRow();
       const details = [row.notes, ...(withTeam ? row.teamNotes : [])].filter(Boolean).join("\n");
-      for (const value of [row.time, row.duration, row.title, row.responsibility, details])
+      for (const value of [row.time, row.duration, row.title, ...(setList ? (withTeam ? [details] : []) : [row.responsibility, details])])
         line.insertCell().textContent = String(value ?? "");
     }
     return output;
@@ -74,7 +78,7 @@ export function PersonalDutyExports({ title, context, team, rows = [], schedule 
     {scheduleKey && <label><input type="checkbox" className="include-cue-notes" checked={withCueNotes}
       onChange={e => setIncludedSchedule(e.target.checked ? scheduleKey : undefined)} />{cueLabel}</label>}
     {hasNotes && <label><input type="checkbox" checked={include} onChange={e => setInclude(e.target.checked)} />{includeLabel}</label>}
-    <button className="button button-secondary" type="button" onClick={() => setError(printAgendaView(table(), title, subtitle) ? "" : blocked)}>{printLabel}</button>
+    <button className="button button-secondary" type="button" onClick={() => setError(printAgendaView(table(), title, subtitle) ? "" : blocked)}>{setList ? printSongs : printLabel}</button>
     <button className="button button-secondary" type="button" onClick={() => downloadAgendaView(table(), [title, subtitle].join("-"))}>CSV</button>
     <button className="button button-secondary" type="button" disabled={working} onClick={pdf}>PDF</button>
     {error && <span role="alert">{error}</span>}

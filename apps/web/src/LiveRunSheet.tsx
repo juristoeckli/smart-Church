@@ -318,6 +318,7 @@ export function LiveRunSheetDialog({ onClose, ...props }: LiveRunSheetProps & { 
 
 export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = [], contacts, timeZone, departmentId, csrfToken, canManage, expanded = false }: LiveRunSheetProps & { expanded?: boolean }) {
   const [open, setOpen] = useState(false);
+  const [showSongs, setShowSongs] = useState(false);
   const [showCues, setShowCues] = useState(false);
   const [showGaps, setShowGaps] = useState(false);
   const visible = expanded || open;
@@ -390,6 +391,9 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
     const missing = missingNoteTeams(teamNotes.choices, teamNotes.active, teamNotes.forItem(item.agendaItemId));
     return missing.length ? [{item, missing}] : [];
   }) : [];
+  const setListLabel = {
+    en: "Set list", de: "Liedliste", fr: "Liste des chants", it: "Elenco dei canti"
+  }[getActiveLanguage()];
   const nextSongLabel = {
     en: "Next song block", de: "Nächster Liedblock", fr: "Prochain bloc de chants", it: "Prossimo blocco di canti"
   }[getActiveLanguage()];
@@ -497,6 +501,30 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
       </li>)}</ol>
     </section>}
   </LiveRunSheetSession>
+    {songCues.length > 0 && <details className="live-set-list" open={showSongs} onToggle={e => setShowSongs(e.currentTarget.open)}>
+      <summary>{setListLabel} ({songCues.length})</summary>
+      {showSongs && <>
+        <PersonalDutyExports setList key={teamNotes.active} title={event.title + " · " + setListLabel}
+          context={[event.eventDate, timeZone, event.location, event.room].filter(Boolean).join(" · ")}
+          team={teamNotes.label} rows={songCues.map(item => {
+            const slot = schedule.get(item);
+            const song = songs.find(candidate => candidate.id === item.songId);
+            const version = item.arrangementUnavailable ? null : item.arrangementId;
+            return {
+              time: slot ? scheduledLabel(slot) : noTime, duration: cueDuration(item, slot),
+              title: [sections.get(item), item.title, song && servicePlanSongDetails(song, planArrangement(song, version), version, getActiveLanguage())].filter(Boolean).join("\n"),
+              responsibility: "", notes: "",
+              teamNotes: teamNotes.forItem(item.agendaItemId).map(note => note.category + " · " + note.note),
+            };
+          })} />
+        <ol>{songCues.map((item, index) => {
+          const slot = schedule.get(item);
+          return <li key={item.agendaItemId ?? index}>
+            {slot ? scheduledLabel(slot) : noTime} · <strong data-no-translate>{visiblePlanTitle(item)}</strong>{details(item)}
+          </li>;
+        })}</ol>
+      </>}
+    </details>}
     {teamNotes.choices.length > 0 && <details open={showCues} onToggle={event => setShowCues(event.currentTarget.open)}>
       <summary>{cueLabel} ({cues.length})</summary>
       {showCues && (cues.length === 0 ? <p>{viewLabels[getActiveLanguage()][3]}</p> : <ol>
