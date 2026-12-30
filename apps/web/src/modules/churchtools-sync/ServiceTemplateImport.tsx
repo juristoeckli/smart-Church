@@ -19,6 +19,7 @@ const endpoint = "/api/modules/sync/churchtools/service-templates";
 const labels: Record<string, string> = {
   create: "Ready to import", already_imported: "Already imported", source_changed: "Source changed since import",
   archived_local_copy: "Local copy is archived", unsupported: "Needs review", name_conflict: "Template name conflict",
+  unavailable_role_teams: "Some team names are unavailable. Check role mappings before import.",
   invalid_service_roles: "Invalid source role slots", unavailable_role_names: "Source role names were unavailable",
   too_many_volunteer_slots: "More than 40 volunteer slots", description_shortened: "Description shortened to 1,000 characters",
   default_event_title: "Default event title could not be copied", default_calendar: "Default calendar needs a verified shared calendar link",

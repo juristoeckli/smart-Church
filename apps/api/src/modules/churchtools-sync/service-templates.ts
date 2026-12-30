@@ -93,12 +93,17 @@ function readItems(payload: unknown, limit: number, label: string) {
   });
 }
 
+function missingTeam(row: Raw) {
+  const group = object(row.serviceGroup) ?? object(row.service_group);
+  return !catalogPosition(row).category && churchToolsAgendaSourceId(row.serviceGroupId ?? row.service_group_id ?? group?.id);
+}
+
 export async function loadTemplateRoles(read: (path: string) => Promise<Raw>, optionalGroupError: (error: unknown) => boolean) {
   const services = await loadTemplateCatalog("services", read);
   const roles = readItems(services, 1000, "service roles").map(({ row }) => {
-    const group = object(row.serviceGroup) ?? object(row.service_group);
-    const id = churchToolsAgendaSourceId(row.serviceGroupId ?? row.service_group_id ?? group?.id);
-    return { row, missing: id && !catalogPosition(row).category ? id : null };
+    const missing = missingTeam(row);
+
+    return { row, missing };
   });
   if (!roles.some(role => role.missing)) return services;
   try {
@@ -224,8 +229,12 @@ function agendaDefaults(row: Raw, template: Template, roles: Map<string, Catalog
 }
 
 export function readChurchToolsServiceTemplates(kind: ChurchToolsTemplateKind, payload: unknown, rolesPayload?: unknown) {
+  const missingTeams = new Set<string>();
   const roles = new Map(kind === "event" || rolesPayload !== undefined
-    ? readItems(rolesPayload, 1000, "service roles").map(({ id, row }) => [id, catalogPosition(row)])
+    ? readItems(rolesPayload, 1000, "service roles").map(({ id, row }) => {
+      if (missingTeam(row)) missingTeams.add(id);
+      return [id, catalogPosition(row)] as const;
+    })
     : []);
   return readItems(payload, 100, "templates").map(({ id, row }) => {
     const name = text(kind === "event" ? row.templateName : row.name);
@@ -234,6 +243,9 @@ export function readChurchToolsServiceTemplates(kind: ChurchToolsTemplateKind, p
     if (!name || name.length > 160) template.blocked.push("invalid_template_name");
     if (kind === "event") eventDefaults(row, roles, template);
     else agendaDefaults(row, template, roles);
+    for (const slot of template.sourceStaffingSlots ?? []) {
+      if (missingTeams.has(slot.sourceServiceId)) slot.missingTeam = true;
+    }
     if (!template.positions.length && !template.sourceItems.length && !template.description) template.blocked.push("nothing_importable");
     return { ...template, omitted: [...new Set(template.omitted)], blocked: [...new Set(template.blocked)] };
   });
@@ -289,6 +301,8 @@ export async function reviewChurchToolsServiceTemplates(db: Db, scope: Scope, te
       calendarName: selectedCalendar?.name ?? null, calendarScope: selectedCalendar?.scope ?? null } : undefined;
     if (selectedCalendar) omissions.delete("default_calendar");
     const resolvedStaffing = sourceStaffingSlots && resolveChurchToolsTemplateStaffingPositions(scope, sourceStaffingSlots, staffing.selected);
+    if (resolvedStaffing?.unavailableTeams)
+      omissions.add("unavailable_role_teams");
     if (resolvedStaffing && !resolvedStaffing.unavailableRoleNames) omissions.delete("unavailable_role_names");
     if (sourceItems.some(({ sourceSongId, sourceArrangementId }, index) =>
       (sourceSongId && !items[index].songId) || (sourceArrangementId && !items[index].arrangementId))) omissions.add("unlinked_songs_or_arrangements");

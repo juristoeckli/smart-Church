@@ -8,7 +8,7 @@ type Scope = { departmentId: string; instanceUrl: string };
 type TemplateStaffingPosition = Pick<ServicePosition, "name" | "category" | "staffingRoleId">;
 export type TemplateStaffingRoleChoice = { id: string; name: string; category: string };
 export type TemplateStaffingRoleMapping = { sourceStaffingRoleKey: string; staffingRoleId: string };
-export type TemplateStaffingSourceSlot = { sourceServiceId: string; sourceName: string; category?: string; count: number };
+export type TemplateStaffingSourceSlot = { sourceServiceId: string; sourceName: string; category?: string; missingTeam?: boolean; count: number };
 export type TemplateStaffingRoleReview = {
   sourceStaffingRoleKey: string;
   sourceName: string;
@@ -67,12 +67,14 @@ export function resolveChurchToolsTemplateStaffingPositions(scope: Scope, slots:
   const positions: TemplateStaffingPosition[] = [];
   const sourceRoles: TemplateStaffingRoleReview[] = [];
   let unavailableRoleNames = false;
+  let unavailableTeams = false;
   let requestedSlots = 0;
-  for (const { sourceServiceId, sourceName, category, count } of slots) {
+  for (const { sourceServiceId, sourceName, category, missingTeam, count } of slots) {
     if (!Number.isSafeInteger(count) || count <= 0) continue;
     requestedSlots += count;
     const sourceStaffingRoleKey = churchToolsTemplateStaffingRoleKey(scope, sourceServiceId);
     const role = selected.get(sourceStaffingRoleKey);
+    if (!role && missingTeam) unavailableTeams = true;
     sourceRoles.push({
       sourceStaffingRoleKey, ...(category ? { sourceCategory: category } : {}), sourceName: Array.from(sourceName).slice(0, 160).join(""), count,
       staffingRoleId: role?.id ?? null, staffingRoleName: role?.name ?? null, staffingRoleCategory: role?.category ?? null,
@@ -88,5 +90,5 @@ export function resolveChurchToolsTemplateStaffingPositions(scope: Scope, slots:
     };
     positions.push(...Array.from({ length: count }, () => ({ ...position })));
   }
-  return { positions, sourceRoles, unavailableRoleNames };
+  return { positions, sourceRoles, unavailableRoleNames, unavailableTeams };
 }

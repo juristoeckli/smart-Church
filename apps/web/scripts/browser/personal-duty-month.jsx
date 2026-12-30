@@ -664,7 +664,8 @@ async function test() {
       ![...rehearsal.querySelectorAll(".song-service-cues > .button")].every(b => b.textContent.includes("× 2"))) throw Error("Wrong rehearsal list " + rehearsal.textContent);
   if (rehearsal.querySelectorAll(".song-run-sheet-cue").length !== 4 || rehearsal.textContent.includes("Hidden")) throw Error("Incorrect marked cues");
   const responsible = rehearsal.querySelector("select");
-  if (responsible.options.length !== 3 || !rehearsal.querySelector(".song-service-cues small").textContent.includes("Audio, Video, Moderation · Jo Lee"))
+  if (responsible.options.length !== 3 || [...rehearsal.querySelector(".song-service-cues small").querySelectorAll(".cue-role-assignment")]
+      .map(row => row.textContent.trim()).join("|") !== "Audio · Jo Lee|Video —|Moderation —")
     throw Error("Missing responsible people " + responsible.options.length + " " + rehearsal.querySelector(".song-service-cues small").textContent);
   responsible.value = "singer";
   responsible.dispatchEvent(new Event("change", { bubbles: true }));

@@ -116,6 +116,12 @@ const teamEvent = services => readChurchToolsServiceTemplates("event", list([{ i
 const staffing = teamEvent([{ service_id: 1, count: 2 }, { serviceId: 2, count: 1 }]);
 assert.ok(teamEvent([{ serviceId: 1, service_id: 2, count: 1 }])[0].blocked.includes("invalid_service_roles"));
 const eventScope = { ...scope, kind: "event" };
+const incomplete = readChurchToolsServiceTemplates("event", list([sourceEvent]), byGroup);
+const partial = await reviewChurchToolsServiceTemplates(db, eventScope, incomplete);
+assert.ok(partial.rows[0].omitted.includes("unavailable_role_teams"));
+const repaired = await reviewChurchToolsServiceTemplates(db, eventScope, incomplete, true, [],
+  [{ sourceStaffingRoleKey: partial.rows[0].staffingMappings[0].sourceStaffingRoleKey, staffingRoleId: localRole.id }]);
+assert.ok(!repaired.rows[0].omitted.includes("unavailable_role_teams"));
 const review = await reviewChurchToolsServiceTemplates(db, eventScope, staffing);
 assert.deepEqual(review.rows[0].staffingMappings.map(role => role.sourceCategory), ["Hall", "Stream"]);
 assert.deepEqual(review.rows[0].positions.map(p => p.category), ["Hall", "Hall", "Stream"]);

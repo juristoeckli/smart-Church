@@ -12,7 +12,7 @@ window.fetch = async (_, options) => {
   }
   return Response.json({
     reviewHash: "review-" + name, staffingRoleChoices: [{ id: "audio", name: "Audio", category: "Tech" }],
-    rows: [{ sourceId: "8", status: "create", name: "Sunday", omitted: [], blocked: [],
+    rows: [{ sourceId: "8", status: "create", name: "Sunday", omitted: name === "Sound" ? ["unavailable_role_teams"] : [], blocked: [],
       staffingMappings: [{ sourceStaffingRoleKey: "source", sourceName: "Sound", sourceCategory: "Hall", count: 2 },
         { sourceStaffingRoleKey: "stream", sourceName: "Sound", sourceCategory: "Stream", count: 1 }],
       positions: [{ name, category: name === "Audio" ? "Tech" : "Hall" }, { name, category: name === "Audio" ? "Tech" : "Hall" }, { name: "Sound", category: "Stream" }], items: ["Intro", "Talk"].map(title => ({ title, responsiblePositions: [name] })) }],
@@ -33,6 +33,7 @@ async function run() {
   await wait();
   document.querySelector("summary").click();
   if (!document.body.innerText.includes("Intro · Sound")) throw Error("Missing initial role");
+  if (!document.body.innerText.includes("Some team names are unavailable")) throw Error("Missing team warning");
   const labels = [...document.querySelectorAll("fieldset select")].map(select => select.closest("label").innerText);
   if (!labels[0].includes("Hall · Sound") || !labels[0].includes("Sunday × 2") || !labels[1].includes("Stream · Sound")) throw Error("Indistinguishable source teams");
   await select(document.querySelector("fieldset select"), "audio");
