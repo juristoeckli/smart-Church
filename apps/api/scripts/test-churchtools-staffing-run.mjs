@@ -68,6 +68,7 @@ const data = Buffer.concat([cipher.update("test-token"), cipher.final()]);
 const token = ["v1", iv, cipher.getAuthTag(), data].map(value => value.toString("base64url")).join(".");
 const local = { name: "Audio", guestAssigneeName: "Local guest" };
 const pages = [];
+let initialDetailReads = 0;
 const second = randomUUID();
 await db.connect();
 try {
@@ -112,8 +113,15 @@ try {
     if (pathname === "/api/events") {
       const currentPage = Number(searchParams.get("page") || 1);
       pages.push(currentPage);
-      return Response.json({ data: [events[currentPage - 1]], meta: { pagination: { currentPage, total: 2, perPage: 1 } } });
+      const indexed = events[currentPage - 1];
+      const row = currentPage === 1 && !initialDetailReads
+        ? { ...indexed, eventServices: indexed.eventServices.map(slot => slot.id === 41 ? { ...slot, name: "Stale index name" } : slot) }
+        : indexed;
+      return Response.json({ data: [row], meta: { pagination: { currentPage, total: 2, perPage: 1 } } });
     }
+    // The first detail is nonempty but omits the pastor. Only the retry has the full roster.
+    if (pathname === "/api/events/101" && ++initialDetailReads === 1)
+      return Response.json({data:{...events[0],eventServices:events[0].eventServices.slice(1)}});
     const responses = {
       "/api/persons": [], "/api/groups": [], "/api/resources": [],
       "/api/events/101": events[0], "/api/events/102": events[1],
@@ -157,6 +165,7 @@ try {
     && site === dept && detail.action === "churchtools-sync"));
   const { staffing } = response.json();
   assert.deepEqual(pages, [1, 2]);
+  assert.equal(initialDetailReads, 2);
   assert.equal(staffing.eventsChecked, 2);
   assert.equal(staffing.positions, 4);
   assert.deepEqual(staffing.breakdown,{conflicts:0,named:4,idOnly:0,hidden:0,vacant:0,accepted:0,pending:2});
@@ -165,6 +174,7 @@ try {
   assert.equal(staffing.reviewEvents[0].id, second);
   const roster = async id => (await query("SELECT positions FROM service_events WHERE id=$1", [id])).rows[0].positions;
   assert.equal((await roster(event)).length, 2);
+  assert.ok((await roster(event)).some(slot => slot.name === "Pastor" && slot.sourceAssigneeName === "Test Pastor"));
   assert.ok((await roster(event)).some(position => position.sourceAssigneeName === "Test Tech"));
   const mixed = await roster(second);
   assert.equal(mixed.length, 2);

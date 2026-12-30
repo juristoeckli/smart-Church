@@ -1270,13 +1270,13 @@ async function readChurchToolsEventAssignments(config: Settings, token: string, 
     const id = idOf(row);
     if (!id) return row;
     // Never reconstruct names from a potentially stale or differently permissioned index.
-    const expectsRoster = row.isCanceled !== true && churchToolsAssignments(row).some(item => item.isValid !== false);
-    const detail = await readChurchToolsEventDetails(config, token, id, expectsRoster);
+    const expectedSlots = row.isCanceled === true ? 0 : churchToolsAssignments(row).filter(item => item.isValid !== false).length;
+    const detail = await readChurchToolsEventDetails(config, token, id, expectedSlots);
     if (detail && (row.isCanceled === true || detail.data.isCanceled === true) && !detail.assignments.length) {
       partialRosterIds?.add(id);
     }
     // A missing field is not an instruction to remove the saved roster.
-    if (!detail || (detail.omitted && !partialRosterIds) || (expectsRoster && detail.data.isCanceled !== true && detail.assignments.length === 0)) {
+    if (!detail || (detail.omitted && !partialRosterIds) || (expectedSlots > 0 && detail.data.isCanceled !== true && detail.assignments.length === 0)) {
       if (!skipped) throw new Error("ChurchTools did not return a complete event roster. Check event permissions and retry the migration preview.");
       skipped.add(id);
       return row;
@@ -1293,7 +1293,7 @@ async function readChurchToolsEventAssignments(config: Settings, token: string, 
   return skipped?.size ? results.filter(row => !skipped.has(idOf(row))) : results;
 }
 
-async function readChurchToolsEventDetails(config: Settings, token: string, id: string, retryEmpty: boolean) {
+async function readChurchToolsEventDetails(config: Settings, token: string, id: string, expectedSlots: number) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const { data } = await get(config.instance_url, token, `events/${encodeURIComponent(id)}`);
     if (!data || idOf(data) !== id) break;
@@ -1304,7 +1304,9 @@ async function readChurchToolsEventDetails(config: Settings, token: string, id: 
       return data.isCanceled === true ? { data, assignments: [] as JsonObject[], omitted: true } : null;
     }
     if (!Array.isArray(assignments) || assignments.some(item => !item || typeof item !== "object" || Array.isArray(item))) break;
-    if (!attempt && retryEmpty && data.isCanceled !== true && assignments.length === 0) continue;
+    // Retry a transiently truncated roster once. Count explicit withdrawals as returned
+    // slots. The index may lag, so only the detail supplies assignments and names.
+    if (!attempt && data.isCanceled !== true && assignments.length < expectedSlots) continue;
     return { data, assignments: objectRows(assignments).map(staffingFields) };
   }
   throw new Error("ChurchTools did not return event staffing. Check the integration account's event access.");
@@ -4325,7 +4327,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       let candidates: Array<{ ref?: string; concealed: boolean; position?: ReturnType<typeof mapChurchToolsEventPositions>[number] }>;
       try {
         const token = decrypt(config.encrypted_login_token);
-        const detail = await readChurchToolsEventDetails(config, token, event.source_id, true);
+        const detail = await readChurchToolsEventDetails(config, token, event.source_id, 1);
         if (!detail) return reply.code(502).send({ error: "ChurchTools omitted the event roster. Check the integration's event permissions." });
         const { data, assignments } = detail;
         if (data.isCanceled === true) return reply.code(409).send({ error: "This event was cancelled in ChurchTools." });
