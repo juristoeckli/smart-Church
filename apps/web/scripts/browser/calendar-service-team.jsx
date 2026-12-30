@@ -15,6 +15,17 @@ async function waitFor(check) {
 }
 
 async function test() {
+  let report;
+  const originalUrl = URL.createObjectURL;
+  const originalClick = HTMLAnchorElement.prototype.click;
+  URL.createObjectURL = blob => { report = blob; return "blob:test"; };
+  HTMLAnchorElement.prototype.click = () => {};
+  const exportCues = async (selector, format) => {
+    report = undefined;
+    [...document.querySelectorAll(selector+" button")].find(el=>el.textContent===format).click();
+    await waitFor(()=>report);
+    return report;
+  };
   let navigation, profile, cueNavigation, swapBody, finishDecision;
   const decisions = [];
   let swapStatus = "pending", incoming = false, swapped = false;
@@ -157,6 +168,18 @@ async function test() {
       !statusPicker.querySelector("option[value=unfilled]").textContent.includes("(1)") ||
       team().includes("Moderation")) throw Error("Calendar category filter ignored");
   if (timeline().length!==2 || timeline().some(row=>/Band|Stage/.test(row.textContent))) throw Error("Unfiltered cue timeline");
+  const oldOpen = window.open;
+  const printed = document.implementation.createHTMLDocument();
+  let didPrint = false;
+  window.open = ()=>({document:printed,focus(){},print(){didPrint=true;}});
+  try {
+    [...document.querySelectorAll(".calendar-team-timeline button")].find(el=>el.textContent==="Print team run sheet").click();
+  } finally { window.open = oldOpen; }
+  if (!didPrint || printed.querySelectorAll("tbody tr").length!==2 || !printed.body.textContent.includes("Camera change") ||
+      /Stage|Band|Restricted/.test(printed.body.textContent)) throw Error("Wrong printed calendar cues");
+  const teamCsv = await (await exportCues(".calendar-team-timeline","CSV")).text();
+  if (!teamCsv.includes("Média · Video · #5") || !teamCsv.includes("10:15") || !teamCsv.includes("Camera change") ||
+      /Stage|Band|Example|Restricted/.test(teamCsv)) throw Error("Incorrect team cue export " + teamCsv);
   timeline()[1].querySelector("button").click();
   if (cueNavigation.id!=="linked" || cueNavigation.cueTarget.role!=="Video" || cueNavigation.cueTarget.agendaItemId!=="camera-change")
     throw Error("Wrong filtered timeline link");
@@ -232,6 +255,13 @@ async function test() {
   if (cueNavigation.cueTarget.role!=="Host") throw Error("Personal role link lost role");
   ownCues[1].querySelector("button").click();
   if (cueNavigation.cueTarget.role || cueNavigation.cueTarget.agendaItemId!=="shared") throw Error("Shared cue lost direct link");
+  const ownCsv = await (await exportCues(".calendar-direct-cues","CSV")).text();
+  if (!ownCsv.includes("10:30") || ownCsv.split("Shared").length !== 2 || /Private|Skip|Video/.test(ownCsv))
+    throw Error("Personal calendar cue export " + ownCsv);
+  const ownPdf = await exportCues(".calendar-direct-cues","PDF");
+  if ((await ownPdf.slice(0,5).text())!=="%PDF-") throw Error("Invalid calendar PDF");
+  URL.createObjectURL = originalUrl;
+  HTMLAnchorElement.prototype.click = originalClick;
   const previousSummary = document.querySelector("summary.church-calendar-signup-link");
   combined = false;
   personal = true;

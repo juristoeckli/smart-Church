@@ -12,13 +12,14 @@ const labels = {
 type DutyRow = { time: string; duration?: number | string; title: string; responsibility: string; notes: string; teamNotes: string[] };
 type ScheduleRow = { duration?: number | string; eventId: string; index: number; notes?: string; date: string; time: string; event: string; roles: string; title: string };
 
-export function PersonalDutyExports({ title, context, team, rows = [], schedule, setList }: {
+export function PersonalDutyExports({ title, context, team, rows = [], schedule, setList, printAction }: {
   title: string;
   context: string;
   team?: string;
   rows?: DutyRow[];
   schedule?: ScheduleRow[];
   setList?: boolean;
+  printAction?: string;
 }) {
   const [include, setInclude] = useState(false);
   const [working, setWorking] = useState(false);
@@ -78,7 +79,7 @@ export function PersonalDutyExports({ title, context, team, rows = [], schedule,
     {scheduleKey && <label><input type="checkbox" className="include-cue-notes" checked={withCueNotes}
       onChange={e => setIncludedSchedule(e.target.checked ? scheduleKey : undefined)} />{cueLabel}</label>}
     {hasNotes && <label><input type="checkbox" checked={include} onChange={e => setInclude(e.target.checked)} />{includeLabel}</label>}
-    <button className="button button-secondary" type="button" onClick={() => setError(printAgendaView(table(), title, subtitle) ? "" : blocked)}>{setList ? printSongs : printLabel}</button>
+    <button className="button button-secondary" type="button" onClick={() => setError(printAgendaView(table(), title, subtitle) ? "" : blocked)}>{printAction ?? (setList ? printSongs : printLabel)}</button>
     <button className="button button-secondary" type="button" onClick={() => downloadAgendaView(table(), [title, subtitle].join("-"))}>CSV</button>
     <button className="button button-secondary" type="button" disabled={working} onClick={pdf}>PDF</button>
     {error && <span role="alert">{error}</span>}

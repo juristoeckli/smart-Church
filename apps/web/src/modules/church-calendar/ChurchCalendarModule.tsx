@@ -48,6 +48,7 @@ import { isPastorServiceRole, applyServiceRoleSlotCounts, eventDescriptionPlainT
 import { restrictedStaffingRoleIds, useStaffingRoleCandidates } from "../../staffing-role-candidates";
 import { getActiveLanguage, translate, translateFor } from "../../i18n";
 import { personalRoleKeys, roleKey } from "../../service-plan-responsibility-ui";
+import { PersonalDutyExports } from "../../PersonalDutyExports";
 import { scheduledRoleCues } from "../../RunSheetStaffing";
 import { eventPreachers, withVisiblePastors, eventSearchTerms, matchesTeamStaffing, staffingLabel } from "../../staffing-directory";
 import { staffingPlaceholder } from "../../StaffingPerson";
@@ -261,12 +262,15 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   const [pastorLabel, preachingLabel] = {
     en: ["Pastor", "Preaching"], de: ["Pastor", "Predigt"], fr: ["Pasteur", "Prédication"], it: ["Pastore", "Predicazione"],
   }[getActiveLanguage()];
-  type PersonalCue = { index: number; label: string; agendaItemId?: string; direct: boolean; roles: string[] };
+  type Cue = ReturnType<ReturnType<typeof scheduledRoleCues>>[number];
+  type PersonalCue = Cue & { direct: boolean; roles: string[] };
+  const [service, setService] = useState<{ date: string; title: string }>();
+  const printTeam = { en: "Print team run sheet", de: "Teamablauf drucken", fr: "Imprimer le déroulement d’équipe", it: "Stampa scaletta del team" }[getActiveLanguage()];
   const [personalCues, setPersonalCues] = useState<PersonalCue[]>([]);
   const personalTitle = {
     en: "My run sheet", de: "Mein Ablauf", fr: "Mon déroulement", it: "La mia scaletta"
   }[getActiveLanguage()];
-  const [positions, setPositions] = useState<(ServicePosition & { slot: number; cues: { index: number; label: string; agendaItemId?: string }[] })[] | null>();
+  const [positions, setPositions] = useState<(ServicePosition & { slot: number; cues: Cue[] })[] | null>();
   useEffect(() => {
     if (!open) return;
     let timer: number | undefined;
@@ -315,6 +319,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
           }
         }
       }
+      setService(event && { date: event.eventDate, title: event.title });
       setPersonalCues([...mine.values()].sort((a, b) => a.index - b.index));
       setPositions(event ? (event.positions ?? []).map((position,slot) => ({
         cues: cues?.(position.name) ?? [],
@@ -360,13 +365,18 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
     en: "Run sheet for shown positions", de: "Ablauf für angezeigte Dienste",
     fr: "Déroulement des postes affichés", it: "Scaletta per gli incarichi visualizzati"
   }[getActiveLanguage()];
-  const timeline = new Map<number, { label: string; agendaItemId?: string; role: string; slots: string[] }>();
+  const timeline = new Map<number, Cue & { role: string; slots: string[] }>();
   for (const position of shown) {
     for (const cue of position.cues) {
-      const entry = timeline.get(cue.index) ?? { label: cue.label, agendaItemId: cue.agendaItemId, role: position.name, slots: [] as string[] };
+      const entry = timeline.get(cue.index) ?? { ...cue, role: position.name, slots: [] as string[] };
       entry.slots.push([position.category, position.name, "#" + (position.slot + 1)].filter(Boolean).join(" · "));
       timeline.set(cue.index, entry);
     }
+  }
+  const ordered = [...timeline.values()].sort((a, b) => a.index - b.index);
+  function exportCue(cue: Cue, roles: string[]) {
+    return { eventId, index: cue.index, date: service!.date, event: service!.title, time: cue.time,
+      duration: cue.duration, title: "#" + (cue.index + 1) + " · " + cue.title, roles: roles.join(" / ") };
   }
   return <details onToggle={event => {
     setOpen(event.currentTarget.open);
@@ -386,6 +396,8 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
           onClick={() => onOpenEventCue(eventId, { label, agendaItemId, role: direct ? undefined : roles[0] })}>{label}</button> : label}
         {roles.length > 0 && <div>{[direct && labels.directCues, ...roles].filter(Boolean).join(" · ")}</div>}
       </li>)}</ul>
+      {service && <PersonalDutyExports title={personalTitle} context={service.date + " · " + service.title}
+        schedule={personalCues.map(cue => exportCue(cue, cue.direct ? [labels.directCues, ...cue.roles] : cue.roles))} />}
     </details>}
     {open && claimNotice && <div role="status">{claimNotice}</div>}
     {open && (positions === null ? <div role="status">{labels.unavailable} <button type="button" onClick={() => setRetry(retry+1)}>{labels.retry}</button></div>
@@ -428,12 +440,14 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
           <button type="button" onClick={() => setRetry(value => value+1)}>{labels.refresh}</button>
           {timeline.size > 0 && <details className="calendar-team-timeline">
             <summary>{timelineLabel} ({timeline.size})</summary>
-            <ol>{[...timeline].sort(([a], [b]) => a - b).map(([index, { label, agendaItemId, role, slots }]) =>
+            <ol>{ordered.map(({ index, label, agendaItemId, role, slots }) =>
               <li key={index} data-no-translate>
                 {onOpenEventCue ? <button type="button" className="calendar-open-cue staffing-person-link"
                   onClick={() => onOpenEventCue(eventId, { label, agendaItemId, role })}>{label}</button> : label}
                 <div>{slots.join(" / ")}</div>
               </li>)}</ol>
+            {service && <PersonalDutyExports title={timelineLabel} context={service.date + " · " + service.title}
+              printAction={printTeam} schedule={ordered.map(cue => exportCue(cue, cue.slots))} />}
           </details>}
           {!shown.length && <p role="status">{terms.length || teamFilter !== "attention" ? labels.teamNoResults : labels.done}</p>}
         </div>

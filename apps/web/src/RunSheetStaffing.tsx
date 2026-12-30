@@ -31,8 +31,10 @@ export function runSheetRoleCues(plan: ServicePlanItem[], timeAt: (item: Service
   });
   return (name?: string) => (name === undefined ? direct : cues.get(roleKey(name)) ?? []).map(index => {
     const item = plan[index];
-    const label = ["#" + (index + 1), timeAt(item, index), sections.get(item), item.title].filter(Boolean).join(" · ");
-    return { index, label, agendaItemId: item.agendaItemId };
+    const time = timeAt(item, index);
+    const title = [sections.get(item), item.title].filter(Boolean).join(" · ");
+    const label = ["#" + (index + 1), time, title].filter(Boolean).join(" · ");
+    return { index, label, time, title, duration: item.durationMinutes, agendaItemId: item.agendaItemId };
   });
 }
 
