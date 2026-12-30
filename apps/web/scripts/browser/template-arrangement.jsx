@@ -1,4 +1,5 @@
 import React from "react";
+import { servicePlanSongPatch } from "../../src/WorshipArrangementDuration";
 import { createRoot } from "react-dom/client";
 import { servicePlanLinkFromHash } from "../../src/service-plan-link";
 import { ArrangementRepair } from "../../src/ArrangementRepair";
@@ -40,6 +41,37 @@ async function check() {
   if (!hidden.disabled || hidden.textContent.includes("Fixture") || document.querySelector("input")) throw Error("Restricted song visible");
   const versions = { ...song, timeSignature: "6/8", arrangements: [...song.arrangements,
     { id: "short", active: true, name: "Short", durationSeconds: 119, key: "D", bpm: 110, timeSignature: "4/4" }] };
+  let patch;
+  root.render(<PlanSongPicker item={{}} songs={[versions]} onChoose={(choice, id) => {
+    patch = servicePlanSongPatch({ durationMinutes: 5 }, choice, id);
+  }} />);
+  await new Promise(resolve => setTimeout(resolve, 70));
+  const search = document.querySelector("input[type=search]");
+  const findVersion = async text => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(search, text);
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await new Promise(resolve => setTimeout(resolve, 70));
+  };
+  await findVersion("Short 90 BPM");
+  if (document.querySelector("select").options.length !== 1) throw Error("Combined terms from different versions");
+  await findVersion("fixture short 110 4/4");
+  const picker = document.querySelector("select");
+  if (picker.options.length !== 2 || !picker.options[1].textContent.includes("Short · D · 110 BPM")) throw Error("Alternate song lookup");
+  picker.selectedIndex = 1;
+  picker.dispatchEvent(new Event("change", { bubbles: true }));
+  await new Promise(resolve => setTimeout(resolve, 70));
+  if (patch?.songId !== "song" || patch.arrangementId !== "short" || patch.durationMinutes !== 2)
+    throw Error("Alternate arrangement timing");
+  root.render(<PlanSongPicker item={patch} songs={[versions]} onChoose={(choice, id) => {
+    patch = servicePlanSongPatch(patch, choice, id);
+  }} />);
+  await new Promise(resolve => setTimeout(resolve, 70));
+  if (!picker.selectedOptions[0].textContent.includes("Short · D")) throw Error("Alternate selection lost");
+  picker.value = "song";
+  picker.dispatchEvent(new Event("change", { bubbles: true }));
+  if (patch.arrangementId !== "band" || patch.durationMinutes !== 4) throw Error("Cannot restore default arrangement");
+  if (servicePlanSongPatch({ durationMinutes: 0 }, versions, "short").durationMinutes !== undefined)
+    throw Error("Reprise changed duration");
   root.render(<PlanArrangementPicker item={{ durationMinutes: 5, arrangementId: "short" }} song={versions}
     onChange={() => { throw Error("Preview changed the plan"); }} />);
   await new Promise(resolve => setTimeout(resolve, 70));

@@ -55,12 +55,12 @@ export function servicePlanArrangementPatch(item: ServicePlanItem, song: Worship
   };
 }
 
-export function servicePlanSongPatch(item: ServicePlanItem, song: WorshipSong | undefined): Partial<ServicePlanItem> {
+export function servicePlanSongPatch(item: ServicePlanItem, song: WorshipSong | undefined, arrangementId = activeDefaultArrangementId(song)): Partial<ServicePlanItem> {
   if (item.songRestricted) return {};
   return {
     songId: song?.id,
     title: song?.title ?? item.title,
-    ...servicePlanArrangementPatch(item, song, activeDefaultArrangementId(song)),
+    ...servicePlanArrangementPatch(item, song, arrangementId),
     ...(!song && item.durationMinutes === 0 ? { durationMinutes: undefined } : {}),
   };
 }
