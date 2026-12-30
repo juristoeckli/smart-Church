@@ -1557,7 +1557,7 @@ async function clearStaleChurchToolsStaffingResponses(db: PoolClient, eventId: s
   await cancelReplacedPositionSwaps(db, eventId, replaced);
 }
 
-function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRoles = new Map<string, ChurchToolsEventRole>(), allowWatchIdentity = false, omittedEnds?: OmittedEventEnd[], groups?: ReadonlyMap<string, string>, embeddedSongs?: AgendaItem[]) {
+function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRoles = new Map<string, ChurchToolsEventRole>(), allowWatchIdentity = false, omittedEnds?: OmittedEventEnd[], groups?: ReadonlyMap<string, string>, embeddedSongs?: AgendaItem[], responsibilities?: WeakMap<object, unknown>) {
   return events.flatMap((row) => {
     const sourceId = idOf(row);
     const start = parseChurchToolsEventDateTime(row.startDate ?? row.start ?? row.startDateTime ?? row.date, row.date, row.startTime, timeZone);
@@ -1568,7 +1568,7 @@ function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRole
     if (omitted) omittedEnds?.push({ title, ...omitted });
     const assignments = churchToolsAssignments(row);
     const positions = mapChurchToolsEventPositions(assignments, serviceRoles, false, allowWatchIdentity, groups);
-    const roleNames = positions.map(position => position.name);
+
     const agenda = objectRows(Array.isArray(row.agenda?.items) ? row.agenda.items : Array.isArray(row.agendaItems) ? row.agendaItems : []);
     const boundary = embeddedSongs && !isAllDay
       ? agendaServiceBoundary(agenda, Array.isArray(row.agenda?.items)
@@ -1617,7 +1617,7 @@ function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRole
           ...(notes ? { notes: notes.slice(0, 500) } : {}) };
         if (sourceSongId && (item.durationMinutes ?? item.duration) === 0) plan.durationMinutes = 0;
         if (when) applyAgendaOffset(plan, start, when, undefined, !dated);
-        if (embeddedSongs && item.responsible) applyAgendaResponsibility(plan, item.responsible, roleNames);
+        if (item.responsible) responsibilities?.set(plan, item.responsible);
         if (sourceSongId) embeddedSongs?.push({ plan, sourceSongId, sourceArrangementId: churchToolsAgendaSourceId(song.arrangementId),
           ...(!suppliedTitle ? { needsCatalogTitle: true as const } : {}) });
         return [plan];
@@ -1798,8 +1798,9 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           }) };
         });
         const embeddedSongs: AgendaItem[] = [];
+        const responsibilities = new WeakMap<object, unknown>();
         const services = mapEvents(staffedEvents, departmentProfile.rows[0]?.time_zone ?? "Europe/Zurich",
-          serviceCatalog.roles, !serviceCatalog.limited, undefined, serviceCatalog.groups, embeddedSongs);
+          serviceCatalog.roles, !serviceCatalog.limited, undefined, serviceCatalog.groups, embeddedSongs, responsibilities);
         const protectedAgenda = await churchToolsAgendaGrantLookup(pool, config, token, staffedEvents, false);
         const assignmentsByEvent = new Map(staffedEvents.map(event => [idOf(event), churchToolsAssignments(event)]));
         let skippedAmbiguousRoster = 0;
@@ -2081,10 +2082,18 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               skippedAmbiguousRoster++;
               continue;
             }
+            // Resolve cues against the roster being saved, after song resolution and the row lock.
+            const preserveRoster = partialRosterIds.has(event.sourceId);
+            const roleNames = (preserveRoster && found.rowCount ? found.rows[0].positions ?? [] : positions)
+              .map(slot => slot.name);
+            for (const cue of event.timePlan) {
+              const responsible = responsibilities.get(cue);
+              if (responsible) applyAgendaResponsibility(cue, responsible, roleNames);
+            }
             const data = [departmentId, event.title.slice(0, 160), event.date, event.isAllDay ?? false, event.start, event.end, event.location.slice(0, 160), event.description, event.room.slice(0, 160), JSON.stringify(positions), event.hasEmbeddedAgenda ? JSON.stringify(event.timePlan) : null, event.sourceId];
             if (found.rowCount) {
               // A partial roster must not freeze schedule changes or invalidate saved duty replies.
-              const preserveRoster = partialRosterIds.has(event.sourceId);
+
               await db.query(`UPDATE service_events SET title=$3,kind='service',event_date=$4,is_all_day=$5,
                 start_time=$6,end_time=$7,location=$8,description=$9,room=$10,
                 positions=CASE WHEN $13::boolean THEN positions ELSE $11::jsonb END,

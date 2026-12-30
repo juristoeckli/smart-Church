@@ -721,6 +721,14 @@ try {
   assert.equal(detailPlan[0].position,"Pastor");
   assert.deepEqual(detailPlan[1].responsiblePositions,["Band","Pastor"]);
   assert.equal(detailPlan[1].songId,localSong);
+  const fullAgendaSource = globalThis.fetch;
+  globalThis.fetch = async url => new URL(url).pathname === "/api/events/103"
+    ? Response.json({data:{...fresh,eventServices:fresh.eventServices.slice(1),agenda:{
+        items:[{...detailedAgenda.items[0],title:"Revised opening",duration:180},detailedAgenda.items[1]]
+      }}}) : indexSource(url);
+  await runRoster();
+  assert.deepEqual(await readPlan(), [{...detailPlan[0],title:"Revised opening",durationMinutes:3},detailPlan[1]]);
+  globalThis.fetch = fullAgendaSource;
   assert.doesNotMatch(JSON.stringify(detailPlan),/Private team cue|Hidden detail|Reprise/);
   delete fresh.agenda;
   await runRoster();
