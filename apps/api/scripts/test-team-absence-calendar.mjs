@@ -416,6 +416,13 @@ try {
   const dutyKey = overnightCalendar.people[0].dayKeys["2027-01-30"];
   assert.equal(overnightCalendar.conflicts[dutyKey][0].role,"Audio");
   assert.equal(overnightCalendar.conflicts[dutyKey][0].end,"00:31");
+  const weekly = await read({from:"2027-01-29",to:"2027-01-31",eventId:overnightId,conflicts:"true"});
+  const overnightPerson = weekly.people.find(person => person.conflictDayKeys?.["2027-01-30"] === dutyKey);
+  assert.ok(overnightPerson, "Missing overnight service in multi-day conflict review");
+  assert.equal(overnightPerson.dayKeys["2027-01-30"],undefined);
+  assert.ok(overnightPerson.dayKeys["2027-01-31"]);
+  assert.equal(weekly.conflicts[dutyKey][0].end,"00:31");
+  assert.equal(weekly.people.some(person => "priorDays" in person),false);
   const overnightTarget = await conflicts({calendar:"true",from:"2027-01-30",to:"2027-01-30",dayKey:dutyKey,role:"Audio",page:"1"});
   assert.deepEqual(overnightTarget.map(row => [row.eventId,row.roleNumber,row.endTime]),[[overnightId,1,"00:31"]]);
   await db.query("DELETE FROM service_events WHERE id=ANY($1::uuid[])",[ids]);

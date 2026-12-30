@@ -9,7 +9,7 @@ import "./team-calendar.css";
 
 type Calendar = {
   overnightDate?: string;
-  people: { dayKeys?: Record<string, string>; displayName: string; categories: string[]; matchingCategories?: string[]; matchingRoles?: {category: string | null; role: string}[]; duties?: {role: string; category: string | null; accepted: boolean}[]; absences: AbsencePeriod[] }[];
+  people: { dayKeys?: Record<string, string>; conflictDayKeys?: Record<string, string>; displayName: string; categories: string[]; matchingCategories?: string[]; matchingRoles?: {category: string | null; role: string}[]; duties?: {role: string; category: string | null; accepted: boolean}[]; absences: AbsencePeriod[] }[];
   roles?: string[]; categories: string[]; hasMore: boolean;
   conflicts?: Record<string, { role: string; category: string | null; start: string | null; end?: string; accepted: boolean }[]>;
   conflictsTruncated?: boolean;
@@ -24,13 +24,17 @@ function dutyTime(start: string | null, end?: string | null) {
   return end ? start + "–" + end + (end < start ? " (+1)" : "") : start;
 }
 
+function conflictDayKey(person: Calendar["people"][number], day: string) {
+  return person.dayKeys?.[day] ?? person.conflictDayKeys?.[day];
+}
+
 function calendarCell(data: Calendar, person: Calendar["people"][number], day: string, time: Intl.DateTimeFormat, away: string, showConflicts: boolean) {
   const unique = absenceDayLabels(person.absences, day, time, away);
   if (data.overnightDate) {
     const next = data.overnightDate;
     for (const label of absenceDayLabels(person.absences, next, time, away)) unique.push(formatUserDate(next) + " " + label);
   }
-  const key = person.dayKeys?.[day];
+  const key = conflictDayKey(person, day);
   const duties = (showConflicts && key ? data.conflicts?.[key] ?? [] : []).map(duty =>
     [dutyTime(duty.start, duty.end), duty.category, duty.role,
       translate(duty.accepted ? "events.accepted" : "events.awaitingResponse")].filter(Boolean).join(" · "));
@@ -92,7 +96,7 @@ function ConflictSummary({ data, dates, onReview, positionButton, closePicker, a
   const groups = dates.flatMap(day => {
     const categories = new Map<string, { name: string; duties: { person: string; category?: string | null; key: string; role: string; start: string | null; end?: string; accepted: boolean }[] }>();
     for (const person of data.people) {
-      const key = person.dayKeys?.[day];
+      const key = conflictDayKey(person, day);
       if (!key) continue;
       for (const duty of data.conflicts?.[key] ?? []) {
         const name = duty.category?.trim() ?? "";
@@ -603,7 +607,7 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
         if ((day ? data.daily?.[day] : data.total) !== expected || !data.people.length ||
           (showConflicts && (data.conflictsTruncated || !data.conflicts))) throw new Error();
         for (const person of data.people) {
-          const keys = Object.values(person.dayKeys ?? {});
+          const keys = Object.values({ ...person.conflictDayKeys, ...person.dayKeys });
           if (!keys.length || keys.some(key => seen.has(key))) throw new Error();
           count++;
           keys.forEach(key => seen.add(key));
@@ -833,10 +837,10 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
                 const content = <>{unique.map(label => <span key={label}>{label}</span>)}
                   {duties.map((duty, index) => <small key={index} data-no-translate>⚠ {duty}</small>)}</>;
                 const personName = person.displayName.trim();
-                return <td key={day}>{onConflicts && unique.length > 0 && personName && personName.length <= 120
+                return <td key={day}>{onConflicts && (unique.length > 0 || duties.length > 0) && personName && personName.length <= 120
                   ? <button type="button" className="team-calendar-conflict" title={searchDuty}
                       aria-label={[searchDuty, personName, formatUserDate(day), ...unique, ...duties].join(" · ")}
-                      onClick={() => onConflicts(day, day, category, personName, eventOnly, person.dayKeys?.[day], role, responseFilter)}>{content}</button>
+                      onClick={() => onConflicts(day, day, category, personName, eventOnly, conflictDayKey(person, day), role, responseFilter)}>{content}</button>
                   : content}</td>;
               })}
             </tr>)}</tbody>

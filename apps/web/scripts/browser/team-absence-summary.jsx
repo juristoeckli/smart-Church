@@ -41,7 +41,8 @@ window.fetch=async (path, options)=>{
   return Response.json({
     total:3,categories:["Tech"], hasMore:!page2,
     people:["first","second"].map(key=>({displayName:"Alex Example",categories:["Tech"],matchingRoles:[{category:"tech",role:"video"},{category:"Tech",role:"Video"}],
-      dayKeys:{[day]:key,...(key==="first" && path.includes("to=2027-02-07") ? {"2027-02-03":"midweek"} : {})},absences:[{startsOn:day,endsOn:day}]})),
+      dayKeys:{[day]:key,...(key==="first" && path.includes("to=2027-02-07") ? {"2027-02-04":"away-next-day"} : {})},
+      conflictDayKeys:key==="first" && path.includes("to=2027-02-07") ? {"2027-02-03":"midweek"} : undefined,absences:[{startsOn:day,endsOn:day}]})),
     conflictsTruncated:false,
     conflicts:{
       first:[{role:"Audio",category:"Tech",accepted:true,start:"10:00"}],
@@ -296,6 +297,11 @@ async function test(){
   range.value = "7";
   range.dispatchEvent(new Event("change",{bubbles:true}));
   await waitFor(()=>panel()?.textContent.includes("Keys"));
+  const overnightButton = [...document.querySelectorAll("td button.team-calendar-conflict")].find(b=>b.textContent.includes("Keys"));
+  if (!overnightButton) throw Error("Overnight duty missing from service date");
+  overnightButton.click();
+  if (target?.[0]!=="2027-02-03" || target[5]!=="midweek") throw Error("Wrong overnight duty lookup");
+  target=null;
   panel().querySelector('input[type="checkbox"]').click();
   await waitFor(()=>panel().querySelector('.conflict-comparison button[aria-label^="Tech," i]')?.textContent.trim() === "2 / 2");
   all().click();

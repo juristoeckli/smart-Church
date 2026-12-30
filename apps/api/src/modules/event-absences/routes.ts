@@ -313,7 +313,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
     // UNION collapses duplicate all-day records across the two absence sources.
     // Timed absences use a half-open window in the location's time zone.
-    const { rows: [result] } = await pool!.query<{ people: { dayKeys: Record<string, string> }[]; roles: string[]; categories: string[]; daily: Record<string, number>; total: number }>(`
+    const { rows: [result] } = await pool!.query<{ people: { dayKeys: Record<string, string>; priorDays: Record<string, string> | null }[]; roles: string[]; categories: string[]; daily: Record<string, number>; total: number }>(`
       WITH periods AS (
         SELECT contact_id, starts_on, ends_on, NULL::timestamptz AS starts_at, NULL::timestamptz AS ends_at
           FROM event_person_absences
@@ -381,6 +381,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           'dayKeys',(SELECT json_object_agg(day::text,encode(sha256(convert_to($1::uuid::text || ':' || person.id::text || ':' || day::text,'UTF8')),'hex'))
             FROM (SELECT $2::date + n AS day FROM generate_series(0,$3::date-$2::date) n) days
             WHERE EXISTS (SELECT 1 FROM ranges r WHERE r.contact_id=person.id AND day BETWEEN r.display_start AND r.ends_on)),
+          'priorDays',CASE WHEN $17::boolean THEN (
+            SELECT json_object_agg(day::text,encode(sha256(convert_to($1::uuid::text || ':' || person.id::text || ':' || day::text,'UTF8')),'hex'))
+            FROM (SELECT DISTINCT starts_on - 1 AS day FROM ranges
+              WHERE contact_id=person.id AND starts_on > $2::date AND starts_on <= $3::date) prior
+          ) END,
           'duties',ARRAY(SELECT json_build_object('role',role,'category',label,'accepted',status='accepted')
             FROM duties WHERE $9::uuid IS NOT NULL AND id=person.id AND role <> ''
               AND ($4::text IS NULL OR key=lower($4)) AND ($14::text IS NULL OR lower(role)=lower($14)) AND ($15::text IS NULL OR status=$15) ORDER BY num),
@@ -397,12 +402,15 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             ORDER BY starts_on,ends_on,starts_at,ends_at)
         ) FROM selected person ORDER BY person.last_name,person.first_name,person.id) AS people`,
       [departmentId, from, to, category?.trim() || null, q?.trim() || null, calendarPageSize + 1, (page - 1) * calendarPageSize, awayOn ?? null,
-        request.query.eventId ?? null, ...staffingPrivacyLabels, window?.startsAtUtc ?? null, window?.endsAtUtc ?? null, request.query.role?.trim() || null, request.query.response ?? null, through]);
-    const people = result.people.slice(0, calendarPageSize);
+        request.query.eventId ?? null, ...staffingPrivacyLabels, window?.startsAtUtc ?? null, window?.endsAtUtc ?? null, request.query.role?.trim() || null, request.query.response ?? null, through, Boolean(request.query.conflicts)]);
+    const pageRows = result.people.slice(0, calendarPageSize);
+    // The day before an absence can contain an overnight service. Keep these
+    // candidate keys private and separate from actual absence dates and totals.
+    const people = pageRows.map(({ priorDays: _priorDays, ...person }) => person);
     const calendar = { ...(through !== to ? { overnightDate: through } : {}), daily: result.daily, total: result.total, roles: result.roles, categories: result.categories,
       people, hasMore: result.people.length > calendarPageSize };
     if (!request.query.conflicts || !people.length) return calendar;
-    const calendarKeys = people.flatMap(person => Object.values(person.dayKeys));
+    const calendarKeys = pageRows.flatMap(person => Object.values({ ...person.priorDays, ...person.dayKeys }));
     const rows = await readDutyConflicts(pool!, departmentId, from, to, {
       calendarKeys, category, q, role: request.query.role, response: request.query.response,
       eventId: request.query.eventId, calendar: true, limit: 5001, offset: 0,
@@ -414,7 +422,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       (conflicts[row.calendarKey] ??= []).push({ role: row.role, category: row.category,
         start: row.startTime, ...(row.endTime ? { end: row.endTime } : {}), accepted: row.responseStatus === "accepted" });
     }
-    return { ...calendar, conflicts };
+    return { ...calendar, conflicts, people: people.map((person, index) => {
+      const matches = Object.entries(pageRows[index].priorDays ?? {}).filter(([day, key]) => !person.dayKeys[day] && conflicts[key]?.length);
+      return matches.length ? { ...person, conflictDayKeys: Object.fromEntries(matches) } : person;
+    }) };
   });
 
   const conflictPageSize = 50;
