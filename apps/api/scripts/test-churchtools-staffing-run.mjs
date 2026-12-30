@@ -589,6 +589,22 @@ try {
   assert.deepEqual(await roster(event),beforeEmpty);
   assert.deepEqual((await settings()).emptyRosterEvents.map(row=>row.id),[event]);
   assert.ok(JSON.stringify(await roster(second)).includes("Updated with no roster in index"));
+  globalThis.fetch=emptySource;
+  reads=0;
+  await runRoster();
+  assert.equal(reads,2);
+  assert.deepEqual(await roster(event),beforeEmpty);
+  assert.deepEqual((await settings()).emptyRosterEvents.map(row=>row.id),[event]);
+  reads=0;
+  globalThis.fetch=async url=>{
+    if(new URL(url).pathname!=="/api/events/101") return normalSource(url);
+    reads++;
+    return Response.json({data:{...events[0],eventServices:reads===1 ? [] : listedRoles}});
+  };
+  await runRoster();
+  assert.equal(reads,2);
+  assert.deepEqual(await roster(event),beforeEmpty);
+  assert.equal((await settings()).emptyRosterConflicts,0);
   events[0].eventServices=listedRoles;
   console.log("PASS omitted staffing with and without index roles protects saved roles and allows independent event updates");
   globalThis.fetch=emptySource;
@@ -667,6 +683,21 @@ try {
   assert.equal((await roster(newId))[0].churchToolsStaffingRef, undefined);
   assert.equal((await roster(newId))[0].contactId, recoveredContact);
   await query("INSERT INTO event_position_responses(event_id, position_index, contact_id, status) VALUES ($1,0,$2,'accepted')", [newId, recoveredContact]);
+  const directRoles = fresh.eventServices;
+  const directFetch = globalThis.fetch;
+  delete fresh.eventServices;
+  reads = 0;
+  globalThis.fetch = async url => {
+    if (new URL(url).pathname !== "/api/events/103") return directFetch(url);
+    reads++;
+    return Response.json({ data: { ...fresh, eventServices: [] } });
+  };
+  await runRoster();
+  assert.equal(reads, 2);
+  assert.deepEqual((await settings()).emptyRosterEvents.map(row => row.id), [newId]);
+  assert.equal((await roster(newId))[0].contactId, recoveredContact);
+  globalThis.fetch = directFetch;
+  fresh.eventServices = directRoles;
   fresh.eventServices[1].id = 52;
   fresh.eventServices[0].name = "Changed pastor";
   fresh.name = "Rescheduled service";

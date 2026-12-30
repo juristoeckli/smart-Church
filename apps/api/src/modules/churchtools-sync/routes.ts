@@ -1271,7 +1271,9 @@ async function readChurchToolsEventAssignments(config: Settings, token: string, 
     if (!id) return row;
     // Never reconstruct names from a potentially stale or differently permissioned index.
     const expectedSlots = row.isCanceled === true ? 0 : churchToolsAssignments(row).filter(item => item.isValid !== false).length;
-    const detail = await readChurchToolsEventDetails(config, token, id, expectedSlots);
+    const indexHasRoster = Array.isArray(row.eventServices ?? row.event_services ?? row.services);
+    const retryThreshold = !indexHasRoster && row.isCanceled !== true && partialRosterIds ? 1 : expectedSlots;
+    const detail = await readChurchToolsEventDetails(config, token, id, retryThreshold);
     if (detail && (row.isCanceled === true || detail.data.isCanceled === true) && !detail.assignments.length) {
       partialRosterIds?.add(id);
     }
@@ -1776,7 +1778,13 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const movedEventIds = new Set<string>();
         const emptyRosterConflicts = new Set<string>();
         const partialRosterIds = new Set<string>();
+        const withoutIndexRoster = new Set(events.filter(row =>
+          !Array.isArray(row.eventServices ?? row.event_services ?? row.services)).map(row => idOf(row)));
         const detailedEvents = await readChurchToolsEventAssignments(config, token, events, emptyRosterConflicts, partialRosterIds);
+        // An omitted index cannot confirm an empty detail. Check the saved roster under
+        // the event lock. Explicit withdrawal rows still count as a supplied roster.
+        const uncertainEmpty = new Set(detailedEvents.filter(row => row.isCanceled !== true &&
+          withoutIndexRoster.has(idOf(row)) && !churchToolsAssignments(row).length).map(row => idOf(row)));
         const serviceCatalog = await churchToolsEventRoles(config, token, detailedEvents);
 
         const missingServiceIds = new Set(detailedEvents
@@ -1996,6 +2004,10 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               await applyChurchToolsEventCancellation(db, departmentId, migrated.id, event.cancelled);
               const moved = !event.cancelled && migrated.date !== event.date;
               if (moved) movedEventIds.add(migrated.id);
+              if (uncertainEmpty.has(event.sourceId) && migrated.positions?.some(slot => slot.churchToolsManaged)) {
+                emptyRosterConflicts.add(event.sourceId);
+                continue;
+              }
               if (moved || partialRosterIds.has(event.sourceId)) {
                 await redactPartialRoster(db, departmentId, migrated.id, migrated.positions ?? [],
                   assignmentsByEvent.get(event.sourceId) ?? [], config.instance_url, event.sourceId);
@@ -2086,6 +2098,10 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               continue;
             }
             // Resolve cues against the roster being saved, after song resolution and the row lock.
+            if (uncertainEmpty.has(event.sourceId) && found.rows[0]?.positions?.length) {
+              emptyRosterConflicts.add(event.sourceId);
+              partialRosterIds.add(event.sourceId);
+            }
             const preserveRoster = partialRosterIds.has(event.sourceId);
             const roleNames = (preserveRoster && found.rowCount ? found.rows[0].positions ?? [] : positions)
               .map(slot => slot.name);

@@ -36,6 +36,8 @@ Select **ChurchTools services missing any team** and open **Teams without visibl
 
 The staffing filter can find active ChurchTools services without a visible pastor, audio volunteer, video or projection volunteer, musician or host. These filters also find services where the role was never imported. A hidden name, unresolvable contact or declined assignment does not establish visible coverage. One visible, non-declined assignment covers a team for this check. Mark the services to compare them with ChurchTools. A missing team may be intentional. Switch between the list, month and roster matrix to keep the same review filter. The matrix includes matching services even when no roles are visible. Its detailed and compact CSVs and printouts identify the selected review. When a ChurchTools review filter is active, staffing exports and printouts keep services with no saved positions. The CSV identifies matching services in the Staffing review column. Marked services outside the filter leave this column blank.
 
+When the ChurchTools event list omits staffing and the event detail returns an empty roster, sync retries once. If both reads are empty, check the sync report. Previously imported duties remain in place until the source confirms removal through an explicitly empty list and detail or withdrawn assignments.
+
 ## Verify a ChurchTools service after deployment
 
 Use an event manager account with access to the ChurchTools integration. This check is read-only. Record the Smart-Church build number and location before starting.
