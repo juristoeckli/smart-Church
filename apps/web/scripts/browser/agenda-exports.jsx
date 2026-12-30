@@ -181,7 +181,7 @@ async function check() {
   if (teamPages.length !== 2 || teamPages[0].headings.slice(6).join() !== "Audio,Band"
       || teamPages[1].headings.slice(6).join() !== "Video" || teamPages[1].rows[0].cells[6] !== "Video instruction"
       || teamPages[0].rows.length < 4 || !teamPages[0].rows.some(row => row.cells[6].includes("End of instruction"))
-      || teamPages.some(page => page.widths.length !== page.headings.length || !page.rows[0].cells[5].includes("119 BPM")
+      || teamPages.some(page => !page.repeatService || !page.keepRows || page.widths.length !== page.headings.length || !page.rows[0].cells[5].includes("119 BPM")
         || page.rows.some(row => row.cells.length !== page.headings.length))
       || JSON.stringify(teamPages).includes("Secret")) throw Error("Team PDF columns, continuation or restricted cue");
   const printable = await selectTeams();

@@ -170,12 +170,13 @@ export function servicePlanPdfTable(options: ServicePlanPrintOptions, columns: T
     [row.roles, row.assignedNames, row.responsibilityText].filter(Boolean).join("\n"), row.songDetails])
     .every(text => text.length < 240 && text.split(/\r\n?|\n/).length < 8));
   return {
-    keepRows: keepRows && !columns.length,
+    keepRows,
+    repeatService: columns.length > 0,
     title: options.title,
     context: [options.context ?? "", options.responsible ? "Responsible person: " + options.responsible : ""],
     notice: options.cancelled ? "Cancelled" : undefined,
     headings: [...agendaColumns, ...columns.map(column => column.label)],
-    widths: columns.length === 2 ? ["5%", "9%", "8%", "20%", "14%", "14%", "15%", "15%"]
+    widths: columns.length === 2 ? ["4%", "8%", "8%", "19%", "13%", "14%", "17%", "17%"]
       : columns.length === 1 ? ["5%", "9%", "8%", "24%", "17%", "17%", "20%"]
       : ["5%", "8%", "7%", "36%", "23%", "21%"],
     rows: rows.map(row => "section" in row ? row : { cells: [
