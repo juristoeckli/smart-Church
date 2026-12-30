@@ -443,11 +443,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
   const conflictPageSize = 50;
   const legacyConflictLimit = 5000;
-  app.get<{ Querystring: { from: string; to: string; category?: string; role?: string; response?: "accepted" | "pending" | "assigned"; q?: string; page?: number; exportDuties?: boolean; eventId?: string; calendar?: boolean; dayKey?: string } }>("/api/modules/event-absences/role-conflicts", {
+  app.get<{ Querystring: { from: string; to: string; category?: string; role?: string; response?: "accepted" | "pending" | "assigned"; q?: string; page?: number; exportDuties?: boolean; previewLinks?: boolean; eventId?: string; calendar?: boolean; dayKey?: string } }>("/api/modules/event-absences/role-conflicts", {
     schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
       from: date, to: date, category: { type: "string", maxLength: 80 }, role: { type: "string", maxLength: 160 }, response: { type: "string", enum: ["accepted", "pending", "assigned"] }, q: { type: "string", maxLength: 120 },
       eventId: uuid, calendar: { type: "boolean" }, dayKey: { type: "string", pattern: "^[0-9a-f]{64}$" },
-      exportDuties: { type: "boolean" },
+      exportDuties: { type: "boolean" }, previewLinks: { type: "boolean" },
       page: { type: "integer", minimum: 1, maximum: Math.floor(Number.MAX_SAFE_INTEGER / conflictPageSize) },
     } } },
   }, async (request, reply) => {
@@ -473,8 +473,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const duties = await readDutyConflicts(client, departmentId, from, to,
           { ...filters, dutiesOnly: true, limit: null, offset: 0 });
         await client.query("COMMIT");
-        return { duties: duties.map(({ eventDate, eventTitle, isAllDay, startTime, endTime, location, room,
+        return { duties: duties.map(({ eventId, contactId, eventDate, eventTitle, isAllDay, startTime, endTime, location, room,
           roleNumber, role, category, personName, responseStatus }) => ({
+          ...(request.query.previewLinks ? { eventId, contactId } : {}),
           eventDate, eventTitle, isAllDay, startTime, endTime, location, room, roleNumber, role, category, personName, responseStatus
         })) };
       } catch (error) {

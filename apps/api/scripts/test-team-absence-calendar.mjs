@@ -318,6 +318,10 @@ try {
     assert.equal(exported.statusCode,200,exported.body);
     assert.deepEqual(exported.json().duties.map(row=>[row.role,row.roleNumber,row.responseStatus]),[["Monitor",5,"accepted"]]);
     assert.doesNotMatch(exported.body,/absence|reason|contactId|eventId|periods/i);
+    const previewUrl = snapshot+"&previewLinks=true";
+    assert.equal((await app.inject({method:"GET",url:previewUrl})).statusCode,403);
+    const previewLinks = await app.inject({method:"GET",url:previewUrl,headers:{manager:"yes"}});
+    assert.deepEqual(previewLinks.json().duties,[{...exported.json().duties[0],eventId:service,contactId:people[0]}]);
     assert.equal((await app.inject({method:"GET",url:snapshot+"&page=1",headers:{manager:"yes"}})).statusCode,400);
     const accepted = await read({eventId:service,response:"accepted"});
     assert.equal(accepted.total,1);

@@ -18,7 +18,17 @@ type ConflictPeriod = {
 };
 
 type DutyRow = Pick<RoleConflict, "eventDate" | "eventTitle" | "isAllDay" | "startTime" | "endTime" |
-  "location" | "room" | "roleNumber" | "role" | "category" | "personName" | "responseStatus">;
+  "location" | "room" | "roleNumber" | "role" | "category" | "personName" | "responseStatus"> & Partial<Pick<RoleConflict, "eventId" | "contactId">>;
+
+function DutyLink({ row, open }: { row: DutyRow; open?: ModuleContext["onOpenEventRole"] }) {
+  const { eventId, contactId, roleNumber } = row;
+  const label = <span data-no-translate>{conflictRole(row)}</span>;
+  if (!open || !eventId || !contactId || !roleNumber) return label;
+  return <button type="button" className="button button-quiet"
+    onClick={() => open(eventId, { roleNumber, role: row.role, contactId,
+      conflict: { category: row.category?.trim() ?? "", response: row.responseStatus,
+        eventDate: row.eventDate, start: row.startTime ?? null, end: row.endTime } })}>{label}</button>;
+}
 
 function distinctDuties(rows: RoleConflict[]) {
   return [...new Map(rows.map(row => [
@@ -26,7 +36,8 @@ function distinctDuties(rows: RoleConflict[]) {
   ])).values()];
 }
 
-function AllConflictDuties({ query, headers, save, refresh, timeZone }: {
+function AllConflictDuties({ query, headers, save, refresh, timeZone, open }: {
+  open?: ModuleContext["onOpenEventRole"];
   refresh: () => void; timeZone: string;
   query: string; headers: HeadersInit; save: (rows: DutyRow[]) => void;
 }) {
@@ -87,6 +98,7 @@ function AllConflictDuties({ query, headers, save, refresh, timeZone }: {
     const params = new URLSearchParams(query);
     params.delete("page");
     params.set("exportDuties", "true");
+    if (showPreview && open) params.set("previewLinks", "true");
     setBusy(true);
     try {
       const result = await fetch(`/api/modules/event-absences/role-conflicts?${params}`, {
@@ -132,7 +144,7 @@ function AllConflictDuties({ query, headers, save, refresh, timeZone }: {
         <tbody>{preview.map((row, index) => <tr key={index}>
           <td>{formatUserDate(row.eventDate)} · {conflictTime(row)}</td>
           <td data-no-translate>{[row.eventTitle, row.location, row.room].filter(Boolean).join(" · ")}</td>
-          <td data-no-translate>{conflictRole(row)}</td><td data-no-translate>{row.category}</td>
+          <td><DutyLink row={row} open={open} /></td><td data-no-translate>{row.category}</td>
           <td data-no-translate>{row.personName}</td><td>{row.responseStatus}</td>
         </tr>)}</tbody>
       </table></div>
@@ -413,7 +425,7 @@ function EventAbsencesPanel({ onOpenEventRole, absenceEvent, department, departm
         <><button type="button" className="button button-secondary absence-duties-csv" onClick={() => exportDuties(pageDuties, "page-" + page)}>
           {exportLabel} · CSV ({pageDuties.length})
         </button>
-        <AllConflictDuties key={conflictQuery + ":" + conflictRevision}
+        <AllConflictDuties open={onOpenEventRole} key={conflictQuery + ":" + conflictRevision}
           query={conflictQuery} headers={headers} save={rows => exportDuties(rows, "all")} timeZone={department.timeZone}
           refresh={() => { setPage(1); setConflictRevision(current => current + 1); }} /></>}
       {validConflictRange && conflictsError && <p className="event-absences-message is-error" role="alert">{conflictsError}</p>}
@@ -422,10 +434,7 @@ function EventAbsencesPanel({ onOpenEventRole, absenceEvent, department, departm
         <div>{conflictTime(conflict)}</div>
       </td><td>{onNavigateEntity ? <button className="button button-quiet" type="button" onClick={() => onNavigateEntity("event", conflict.eventId)}>{conflict.eventTitle}</button> : conflict.eventTitle}
         <div data-no-translate>{[conflict.location, conflict.room].filter(Boolean).join(" · ")}</div>
-      </td><td>{onOpenEventRole && conflict.roleNumber ? <button type="button" className="button button-quiet"
-        onClick={() => onOpenEventRole(conflict.eventId, { roleNumber: conflict.roleNumber!, role: conflict.role, contactId: conflict.contactId,
-          conflict: { category: conflict.category?.trim() ?? "", response: conflict.responseStatus, eventDate: conflict.eventDate, start: conflict.startTime ?? null, end: conflict.endTime } })}>
-        <span data-no-translate>{conflictRole(conflict)}</span></button> : <span data-no-translate>{conflictRole(conflict)}</span>}</td><td>{conflict.category || "—"}</td><td>{conflict.personName}</td><td>{conflict.responseStatus}</td>{calendarScope ? <td>
+      </td><td><DutyLink row={conflict} open={onOpenEventRole} /></td><td>{conflict.category || "—"}</td><td>{conflict.personName}</td><td>{conflict.responseStatus}</td>{calendarScope ? <td>
         {(conflict.periods?.length ? conflict.periods : [conflict]).map((period, index) =>
           <div key={index}>{periodLabel(period, time)}{period.reason && <> · {reasons[period.reason]}</>}</div>)}
       </td> : <><td>{periodLabel(conflict, time)}</td><td>{conflict.reason ? reasons[conflict.reason] : "—"}</td></>}</tr>)}</tbody></table></div> : !conflictsLoading && !conflictsError && <p className="event-absences-empty">No assigned role conflicts match these filters.</p>}

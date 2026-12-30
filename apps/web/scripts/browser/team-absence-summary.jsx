@@ -446,7 +446,8 @@ async function test(){
           return new Promise((_,reject)=>options.signal.addEventListener("abort",()=>reject(Error())));
         }
         const {absenceId,contactId,eventId,reason,absenceStartsOn,absenceEndsOn,...row}=duty;
-        return Response.json({duties:[row,{...row,roleNumber:5},{...row,roleNumber:7}]});
+        const link = standalone.get("previewLinks")==="true" ? {eventId,contactId} : {};
+        return Response.json({duties:[row,{...row,...link,roleNumber:5},{...row,...link,roleNumber:7}]});
       }
       return Response.json(exportMode!=="empty" && standalone.get("response")==="accepted" ? [
         duty,{...duty,absenceId:"second-id"},{...duty,roleNumber:5}
@@ -504,6 +505,12 @@ async function test(){
   document.querySelector(".absence-preview-duties").click();
   await waitFor(()=>document.querySelectorAll(".absence-duty-preview tbody tr").length===3);
   const previewPanel=document.querySelector(".absence-duty-preview");
+  const previewRows = previewPanel.querySelectorAll("tbody tr");
+  if (previewRows[0].querySelector("button")) throw Error("Missing identifiers offered navigation");
+  previewRows[2].querySelector("button").click();
+  if (openedConflict[0]!=="night-id" || openedConflict[1].roleNumber!==7 || openedConflict[1].contactId!=="private-id"
+      || openedConflict[1].conflict.category!=="Audio" || openedConflict[1].conflict.end!=="00:31")
+    throw Error("Preview opened wrong duty");
   const reportDoc=document.implementation.createHTMLDocument();
   const beforePrint=window.open;
   let didPrint=false;
