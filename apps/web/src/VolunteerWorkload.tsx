@@ -47,7 +47,11 @@ const labels = {
   },
 };
 const statuses = ["Confirmed", "Requested", "Declined", "Assigned"] as const;
-const emptyFilters = { link: "" as WorkloadLink | "", fromDate: "", toDate: "", query: "", status: "" };
+function serviceLabel(event: ServiceEvent) {
+  return [event.title, event.location, event.room].filter(Boolean).join(" · ");
+}
+
+const emptyFilters = { service: "", link: "" as WorkloadLink | "", fromDate: "", toDate: "", query: "", status: "" };
 
 function VacancyAvailability({ departmentId, eventId, contactId, hideOverlaps, hideAbsences, localOverlap, children }: {
   departmentId?: string; eventId: string; contactId: string; hideOverlaps: boolean; hideAbsences: boolean;
@@ -72,7 +76,7 @@ function VacancyAvailability({ departmentId, eventId, contactId, hideOverlaps, h
   </div>;
 }
 
-export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVacancy, history, today, scheduleRange, events, contacts, matchesCategory, onOpenEvent, openPerson, onNotice }: {
+export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVacancy, history, today, scheduleRange, events: allEvents, contacts, matchesCategory, onOpenEvent, openPerson, onNotice }: {
   departmentId?: string;
   meetsRequirements?: (id: string, required: string[], date: string) => boolean;
   onReviewVacancy?: (event: ServiceEvent, index: number, contactId: string) => void;
@@ -83,6 +87,8 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
   const [localFilters, setFilters] = useState(emptyFilters);
   const filters = scheduleRange ? { ...localFilters, fromDate: "", toDate: "" } : localFilters;
   const { fromDate, toDate, query, status } = filters;
+  const serviceQuery = filters.service.trim().toLowerCase();
+  const events = serviceQuery ? allEvents.filter(event => serviceLabel(event).toLowerCase().includes(serviceQuery)) : allEvents;
   const t = labels[getActiveLanguage()];
   const invalidRange = Boolean(fromDate && toDate && fromDate > toDate);
   const [eventLimit, setEventLimit] = useState(5);
@@ -290,7 +296,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
         <button type="button" className="button button-secondary" data-no-translate onClick={e => {
           const snapshot = event.positions?.[index];
           onOpenEvent(event, snapshot ? { role, roleNumber: index + 1, snapshot } : undefined, e.currentTarget);
-        }}>{event.title}</button>
+        }}>{serviceLabel(event)}</button>
         <span>{formatUserDate(event.eventDate)}{(metric === "hours" || metric === "confirmedHours" || metric === "extraHours") && " · " + event.startTime.slice(0, 5) + "–" + event.endTime?.slice(0, 5)} · <span data-no-translate>{category && category + " · "}{role}</span> · {t[status]}</span>
       </li>)}</ul>;
   }
@@ -382,6 +388,8 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
     <div className="form-row">
       {!scheduleRange && <><label>{t.from}<input type="date" value={fromDate} max={toDate || undefined} onChange={e => setFilters({...filters, fromDate:e.target.value})} /></label>
       <label>{t.to}<input type="date" value={toDate} min={fromDate || undefined} onChange={e => setFilters({...filters, toDate:e.target.value})} /></label></>}
+      <label>{({ en: "Service, location or room", de: "Anlass, Ort oder Raum", fr: "Événement, lieu ou salle", it: "Evento, luogo o sala" })[getActiveLanguage()]}
+        <input type="search" value={filters.service} onChange={e => setFilters({...filters, service:e.target.value})} /></label>
       <label>{t.search}<input type="search" value={query} onChange={e => setFilters({...filters, query:e.target.value})} /></label>
       <label>{linkTitle}<select value={filters.link} onChange={event => {
         setFilters({ ...filters, link: event.currentTarget.value as WorkloadLink | "" });
@@ -407,7 +415,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
         <summary>{includedLabel} ({eventCount})</summary>
         <ul>{countedEvents.map(event => <li key={event.id}>
           <button type="button" className="staffing-person-link" onClick={e => onOpenEvent(event, undefined, e.currentTarget)}>
-            {formatUserDate(event.eventDate)} {event.isAllDay ? "" : event.startTime} · <span data-no-translate>{event.title}</span>
+            {formatUserDate(event.eventDate)} {event.isAllDay ? "" : event.startTime} · <span data-no-translate>{serviceLabel(event)}</span>
           </button>
         </li>)}</ul>
       </details>
@@ -455,7 +463,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
       <ul>{conflicts.map(({ contactId, first, second }) => <li key={contactId + ":" + first.id + ":" + second.id}>
         <strong data-no-translate>{names.get(contactId)}</strong>
         {[first, second].map(item => <div key={item.id}>
-          <span data-no-translate>{formatUserDate(item.eventDate)} · {item.isAllDay ? translate("events.allDay") : [item.startTime, item.endTime].filter(Boolean).join("–")} · {item.title}</span>
+          <span data-no-translate>{formatUserDate(item.eventDate)} · {item.isAllDay ? translate("events.allDay") : [item.startTime, item.endTime].filter(Boolean).join("–")} · {serviceLabel(item)}</span>
           {visibleDutySlots(item).filter(slot => slot.contactId === contactId && slot.role).map(slot =>
             <button key={slot.roleNumber} type="button" className="button button-secondary"
               data-no-translate onClick={e => onOpenEvent(item, slot, e.currentTarget)}>
@@ -502,14 +510,14 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
               hideOverlaps={hideOverlaps} hideAbsences={hideAbsences}>
             {group.map(({ index, needsCheck }) => <button key={index} type="button"
             className="button button-secondary" data-no-translate onClick={() => onReviewVacancy(event, index, id)}>
-            {formatUserDate(event.eventDate)} {event.isAllDay ? "" : event.startTime} · {event.title} · {event.positions?.[index]?.name} #{index + 1}
+            {formatUserDate(event.eventDate)} {event.isAllDay ? "" : event.startTime} · {serviceLabel(event)} · {event.positions?.[index]?.name} #{index + 1}
             {needsCheck && <strong> · {({ en: "Qualification unconfirmed for this date", de: "Qualifikation für dieses Datum unbestätigt", fr: "Qualification non confirmée pour cette date", it: "Qualifica non confermata per questa data" })[getActiveLanguage()]}</strong>}
           </button>)}
             {overlaps.length > 0 && <div>
               <strong>{conflictTitle}</strong>
               {overlaps.map(({ event: other, slot }) => <button type="button" className="staffing-person-link" data-no-translate
                 key={other.id + ":" + slot.roleNumber} onClick={e => onOpenEvent(other, slot, e.currentTarget)}>
-                {formatUserDate(other.eventDate)} {other.isAllDay ? "" : other.startTime} · {other.title} · {slot.role}
+                {formatUserDate(other.eventDate)} {other.isAllDay ? "" : other.startTime} · {serviceLabel(other)} · {slot.role}
               </button>)}
             </div>}
           </VacancyAvailability>;

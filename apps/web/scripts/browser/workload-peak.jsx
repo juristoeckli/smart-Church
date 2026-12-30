@@ -4,7 +4,7 @@ import { VolunteerWorkload } from "../../src/VolunteerWorkload";
 
 const contacts = ["Lee", "Pat"].map(id => ({ id, firstName: id, lastName: "Example" }));
 const events = [1,1,2,2,3,3].map((day, i) => ({
-  id: String(i), title: "Event " + i, eventDate: "2027-01-0" + day, startTime: "10:00", endTime: "11:00",
+  id: String(i), room: i ? "Chapel" : "Studio", location: "West", title: "Event " + i, eventDate: "2027-01-0" + day, startTime: "10:00", endTime: "11:00",
   positions: [{ name: "Audio", contactId: "Lee", responseStatus: i === 5 ? "declined" : "accepted" },
     ...(i === 0 ? [{ name: "Band", contactId: "Lee" }, { name: "Video", contactId: "Pat" }] : [])],
 }));
@@ -33,6 +33,26 @@ async function hours(field, value) {
   await tick();
 }
 const listed = name => document.querySelector('button[aria-label*="' + name + ' Example · Busiest day"]');
+const service = label("Service, location or room").querySelector("input");
+async function filterService(value) {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(service, value);
+  service.dispatchEvent(new Event("input", { bubbles: true }));
+  await tick();
+}
+await filterService(" chapel ");
+if (!listed("Lee") || listed("Pat")) throw Error("Room did not narrow workload");
+const overlaps = [...document.querySelectorAll("summary")].find(el => el.textContent.includes("Overlapping duties"));
+overlaps.click();
+await tick();
+if (!overlaps.parentElement.textContent.includes("Event 0 · West · Studio") ||
+    !overlaps.parentElement.textContent.includes("Event 1 · West · Chapel"))
+  throw Error("Room filter hid a collision in another room");
+overlaps.click();
+await filterService("WEST");
+if (!listed("Pat")) throw Error("Location did not restore matching volunteer");
+await filterService("Event 2");
+if (!listed("Lee") || listed("Pat")) throw Error("Title did not narrow workload");
+await filterService("");
 const consecutive = label("Minimum consecutive duty days").querySelector("input");
 async function filterDays(value) {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(consecutive, value);
@@ -44,7 +64,7 @@ if (!listed("Lee") || listed("Pat")) throw Error("Consecutive day threshold");
 document.querySelector('button[aria-label="Lee Example · Consecutive duty days · 3"]').click();
 await tick();
 const run = [...document.querySelectorAll("tbody li button")];
-if (run.length !== 6 || run.some(el => el.textContent === "Event 5") || !run.some(el => el.textContent === "Event 4"))
+if (run.length !== 6 || run.some(el => el.textContent.includes("Event 5")) || !run.some(el => el.textContent === "Event 4 · West · Chapel"))
   throw Error("Consecutive days excluded a role or included a decline");
 await filterDays("");
 await hours("Maximum", "1.5");
@@ -74,7 +94,7 @@ document.querySelector('button[aria-label="Lee Example · Busiest day · 2"]').c
 await tick();
 const duties = [...document.querySelectorAll("tbody li button")];
 if (duties.length !== 5 || duties.some(el => /Event [45]/.test(el.textContent))) throw Error("Incorrect peak dates");
-duties.find(el => el.textContent === "Event 3").click();
+duties.find(el => el.textContent === "Event 3 · West · Chapel").click();
 if (opened.join() !== "3,Audio") throw Error("Wrong duty target");
 // Avoid native file reads racing the headless browser's virtual clock.
 window.Blob = class extends Blob {
