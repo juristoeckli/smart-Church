@@ -961,6 +961,9 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const [generatedServices, setGeneratedServices] = useState<GeneratedService[]>([]);
   type AppointmentSection = "All" | "Calendar" | "Registration" | "Events" | "Resources";
   const [appointmentSection, setAppointmentSection] = useState<AppointmentSection>("All");
+  function plannedServiceTime({startTime, endTime}: {startTime: string; endTime: string | null}) {
+    return [startTime, endTime].filter(Boolean).join("–") + (endTime && endTime < startTime ? " (+1)" : "");
+  }
   type PlannedService = Omit<GeneratedService, "eventId"> & { endTime: string | null; schedule: string; allowsPublicSignup?: boolean };
   const [serviceDates, setServiceDates] = useState<PlannedService[]>([]);
   const [selectedDates, setSelectedDates] = useState<Set<string>>(new Set());
@@ -1752,7 +1755,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       const assignmentSummary = staffAssignments.length ? ` ${staffAssignments.length} role assignments will be copied to each event.` : "";
       const registrationSummary = eventRegistrationEnabled ? (registrationCapacity ? ` Each event will have public registration with ${registrationCapacity} places and a waitlist.` : " Each event will have public registration without a capacity limit.") : "";
       if (!window.confirm(single && preview.occurrence
-        ? `Create one ${eventKind} event “${preview.occurrence.title}” at ${preview.occurrence.location} on ${preview.occurrence.date} ${preview.occurrence.allDay ? "(all day)" : [preview.occurrence.startTime, preview.occurrence.endTime].filter(Boolean).join("–")} using “${templateName}”?${staffingSummary}${assignmentSummary}${registrationSummary}`
+        ? `Create one ${eventKind} event “${preview.occurrence.title}” at ${preview.occurrence.location} on ${preview.occurrence.date} ${preview.occurrence.allDay ? "(all day)" : plannedServiceTime(preview.occurrence)} using “${templateName}”?${staffingSummary}${assignmentSummary}${registrationSummary}`
         : `Preview: create ${preview.planned} ${eventKind} events using “${templateName}” through ${eventGenerationThrough}?${staffingSummary}${assignmentSummary}${registrationSummary} ${preview.alreadyLinked} already-linked and ${preview.skippedCancelled} cancelled occurrences will be skipped.`)) return;
       const result = await api<{ generated?: GeneratedService[]; created: number; alreadyLinked: number; skippedCancelled: number }>(`/api/modules/church-calendar/appointments/${editing.appointmentId}/service-events`, { method: "POST", headers: mutationHeaders, body: JSON.stringify(single ? { ...body, expectedSchedule: preview.schedule } : body) });
       if (access !== groupAccessVersion.current) return;
@@ -2637,7 +2640,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
                   return next;
                 });
               }} />
-              {date.title} · {date.location} · {date.date} · {date.allDay ? labels.allDay : [date.startTime,date.endTime].filter(Boolean).join("–")}
+              {date.title} · {date.location} · {date.date} · {date.allDay ? labels.allDay : plannedServiceTime(date)}
               {!canSelectServiceDate(date) && <small>Public registration unavailable for this appointment</small>}
               {date.original.slice(0,16) !== date.date + "T" + date.startTime && <small> (original {date.original.replace("T"," ").slice(0,16)})</small>}
             </label>

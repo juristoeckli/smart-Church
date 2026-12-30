@@ -490,7 +490,7 @@ async function test() {
         const dates=["08","15",movedService ? "18" : "17"].map(hour=>({original:day+"T"+hour+":00:00", date:hour==="15" ? new Date(Date.parse(day+"T00:00:00Z")+86400000).toISOString().slice(0,10) : day, startTime:hour==="15" ? "08:00" : hour+":00",endTime:hour==="15" ? "08:30" : hour+":30",schedule:hour,allowsPublicSignup:hour!=="15"})).filter(row=>!body.selectedSchedules || body.selectedSchedules.includes(row.schedule));
         return Response.json({planned:dates.length,dates,generated:body.preview ? undefined : dates.map(row=>({...row,eventId:"service-"+row.schedule,title:"Generated "+row.schedule})),created:body.preview ? 0 : dates.length,alreadyLinked:0,skippedCancelled:0});
       }
-      return Response.json({generated:body.preview ? undefined : [{original,date:day,startTime:"11:00",eventId:"new-service"}],planned:1,originalStartAt:original,schedule:"confirmed-time",occurrence:{title:"Advent",location:"Chapel",date:day,startTime:"11:00",endTime:"12:00"},alreadyLinked:0,skippedCancelled:0,created:1});
+      return Response.json({generated:body.preview ? undefined : [{original,date:day,startTime:"11:00",eventId:"new-service"}],planned:1,originalStartAt:original,schedule:"confirmed-time",occurrence:{title:"Advent",location:"Chapel",date:day,startTime:"11:00",endTime:"00:30"},alreadyLinked:0,skippedCancelled:0,created:1});
     }
     return Response.json([]);
   };
@@ -532,7 +532,7 @@ async function test() {
   if (!single().getClientRects().length || title.getClientRects().length || title.value!=="Moved worship") throw Error("Draft changed while switching sections");
   single().click();
   await waitFor(()=>confirmations.length && !single().disabled);
-  if (generation.length !== 1 || !generation[0].preview || !confirmations[0].includes("11:00–12:00") || !confirmations[0].includes("Chapel")) throw Error("Unexpected preview " + confirmations);
+  if (generation.length !== 1 || !generation[0].preview || !confirmations[0].includes("11:00–00:30 (+1)") || !confirmations[0].includes("Chapel")) throw Error("Unexpected preview " + confirmations);
   approve = true;
   single().click();
   await waitFor(()=>generation.length === 3);

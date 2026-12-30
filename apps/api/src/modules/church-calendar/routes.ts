@@ -130,6 +130,16 @@ const roleSlotCountsSchema = { type: "array", maxItems: serviceRoleSlotLimit, it
   properties: { staffingRoleId: { type: "string", format: "uuid" }, count: {} },
 } } as const;
 
+// Service events store one local date. An earlier end clock means the next day.
+function fitsTimedService(start: string, end: string) {
+  const date = start.slice(0, 10);
+  const endDate = end.slice(0, 10);
+  const from = start.slice(11, 16);
+  const to = end.slice(11, 16);
+  return (date === endDate && to > from) ||
+    (to < from && endDate === localDateTime(addDays(startOfDay(start), 1)).slice(0, 10));
+}
+
 async function loadCalendarEventTemplate(client: PoolClient, departmentId: string, actorId: string, templateId: string, calendarId: string,
   roleSlotCounts: readonly StaffingRoleSlotCount[] = [], expectedRevision?: string,
 ) {
@@ -1778,10 +1788,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const localStart = appointmentWallTime(Date.parse(instants.startsAtUtc), locationZone);
         const localEnd = appointmentWallTime(Date.parse(instants.endsAtUtc), locationZone);
         const date = localStart.slice(0, 10);
-        if (localEnd.slice(0, 10) !== date) { await client.query("ROLLBACK"); return responseError(reply, 400, "An appointment occurrence crosses midnight in the location time zone and cannot be converted into a service event."); }
+        if (!fitsTimedService(localStart, localEnd)) { await client.query("ROLLBACK"); return responseError(reply, 400, "A timed service must span less than 24 hours in local time."); }
         const startTime = localStart.slice(11, 16);
         const endTime = localEnd.slice(11, 16);
-        if (endTime <= startTime) { await client.query("ROLLBACK"); return responseError(reply, 400, "The appointment duration is not valid for a service event."); }
+
         planned.push({ original, title, location, date, startTime, endTime, allDay });
       }
       const schedules = planned.map(item => JSON.stringify([item.original,
@@ -2226,10 +2236,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const endTime = normalized.allDay ? null : localEnd.slice(11, 16);
         const allDayEndsOnNextMidnight = normalized.allDay
           && localEnd === localDateTime(addDays(startOfDay(localStart), 1));
-        if ((!normalized.allDay && (!instants || instants.shifted || !endTime || endTime <= startTime))
-          || (localEnd.slice(0, 10) !== eventDate && !allDayEndsOnNextMidnight)) {
+        if ((!normalized.allDay && (!instants || instants.shifted || !fitsTimedService(localStart, localEnd)))
+          || (normalized.allDay && localEnd.slice(0, 10) !== eventDate && !allDayEndsOnNextMidnight)) {
           await client.query("ROLLBACK");
-          return responseError(reply, 400, "The appointment must fit on one location calendar day to create a linked event.");
+          return responseError(reply, 400, normalized.allDay ? "Choose one calendar day for an all-day service." : "Choose valid local times less than 24 hours apart for the linked service.");
         }
         const template = await loadCalendarEventTemplate(client, departmentId, userId(request), createEventTemplateId, normalized.calendarId, request.body.roleSlotCounts, request.body.templateRevision);
         if (template.error !== undefined) {

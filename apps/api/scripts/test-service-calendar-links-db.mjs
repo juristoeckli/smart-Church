@@ -407,7 +407,7 @@ try {
       '{"frequency":"manual","dates":["2026-12-01","2026-12-02","2026-12-03"]}','Europe/Zurich','','')`,[seriesId,publicId,dept]);
     await db.query(`INSERT INTO church_calendar_appointment_exceptions(appointment_id,original_start,cancelled,overrides) VALUES
       ($1,'2026-12-02 10:00',true,'{}'),($1,'2026-12-03 10:00',false,'{"title":"Advent","place":"Chapel","startsAt":"2026-12-04T12:00","endsAt":"2026-12-04T13:00"}')`,[seriesId]);
-    await db.query("INSERT INTO church_calendar_extra_dates VALUES($1,'2026-12-03 15:00','2026-12-03 16:00')",[seriesId]);
+    await db.query("INSERT INTO church_calendar_extra_dates VALUES($1,'2026-12-03 15:00','2026-12-04 00:30')",[seriesId]);
     const generate = (originalStartAt,preview=true,expectedSchedule,selectedSchedules,registrationEnabled,plan=templateId,templateRevision) => calendarApp.inject({method:"POST",url:base+"appointments/"+seriesId+"/service-events",
       payload:{originalStartAt,expectedSchedule,selectedSchedules,registrationEnabled,templateRevision,throughDate:originalStartAt?.slice(0,10) ?? "2026-12-03",templateId:plan,kind:"service",preview}});
     const selected="2026-12-03T10:00:00";
@@ -441,6 +441,15 @@ try {
     assert.equal((await db.query("SELECT id FROM service_events WHERE recurrence_id=$1",[seriesId])).rowCount,0);
     const newAppointment={requireUnlinkedCalendar:undefined,linkedEventId:undefined,internalOnly:false,createEventTemplateId:templateId,
       title:"Template check",startsAt:"2026-12-22T10:00:00",endsAt:"2026-12-22T11:00:00"};
+    const overnight={...newAppointment,title:"Night vigil",startsAt:"2026-12-31T23:00:00",endsAt:"2027-01-01T00:30:00",templateRevision:await revision()};
+    for(const endsAt of ["2027-01-01T23:00:00","2027-01-02T00:30:00"]) {
+      const rejected=await create({...overnight,endsAt});
+      assert.equal(rejected.statusCode,400,rejected.body);
+    }
+    const vigil=await create(overnight);
+    assert.ok([200,201].includes(vigil.statusCode),vigil.body);
+    const readTimes = async id => (await db.query("SELECT event_date::text,start_time::text,end_time::text FROM service_events WHERE id=$1",[id])).rows[0];
+    assert.deepEqual(await readTimes(vigil.json().linkedEventId),{event_date:"2026-12-31",start_time:"23:00:00",end_time:"00:30:00"});
     const staleAppointment=await create({...newAppointment,templateRevision:oldRevision});
     assert.equal(staleAppointment.statusCode,409,staleAppointment.body);
     assert.match(staleAppointment.body,/service template changed/);
@@ -521,6 +530,7 @@ try {
     assert.equal(extraPreview.dates[0].original,"2026-12-03T15:00:00");
     const extraCreated=(await generate(undefined,false,undefined,[extraSchedule])).json();
     assert.equal(extraCreated.created,1);
+    assert.deepEqual(await readTimes(extraCreated.generated[0].eventId),{event_date:"2026-12-03",start_time:"15:00:00",end_time:"00:30:00"});
     const extraPlan=(await db.query("SELECT time_plan FROM service_events WHERE id=$1",[extraCreated.generated[0].eventId])).rows[0].time_plan;
     assert.match(extraPlan[0].agendaItemId,/^[0-9a-f-]{36}$/);
     assert.equal(new Set([extraPlan[0].agendaItemId,generatedCueId,templateCueId]).size,3);
