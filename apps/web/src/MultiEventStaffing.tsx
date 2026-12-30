@@ -674,8 +674,10 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
     reason, rows: needsReview.filter(row => row.reasons?.includes(reason)),
   })).filter(group => group.rows.length);
   const selectedReason = reasons.find(group => group.reason === issueFilter);
+  const readyRows = previewRows.filter(row => row.status === "ready" && !row.pendingSwaps);
+  const readyOnly = issueFilter === "ready" && readyRows.length > 0 && needsReview.length > 0;
   const filteredReview = Boolean(issueFilter && needsReview.length);
-  const displayedRows = selectedReason?.rows ?? (filteredReview ? needsReview : previewRows);
+  const displayedRows = readyOnly ? readyRows : selectedReason?.rows ?? (filteredReview ? needsReview : previewRows);
   const [exportLabel, detailsLabel, reasonsLabel] = {
     en: ["Export visible preview", "Date, time and place", "Reasons"],
     de: ["Sichtbare Vorschau exportieren", "Datum, Zeit und Ort", "Gründe"],
@@ -705,7 +707,7 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
       }),
     ];
     if (print) return printRows(rows, printLabel, displayedRows.length + " / " + previewRows.length);
-    downloadRows(rows, filteredReview ? "staffing-exceptions.csv" : "staffing-preview.csv");
+    downloadRows(rows, readyOnly ? "staffing-ready.csv" : filteredReview ? "staffing-exceptions.csv" : "staffing-preview.csv");
   }
   function printRows(rows: (string | number)[][], title: string, context: string) {
     const table = document.createElement("table");
@@ -1074,7 +1076,7 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
             {replacements.length < included.length && <button type="button" className="button button-secondary" disabled={Boolean(busy)}
               onClick={() => excludeReviewed(replacements.map(item => item.row))}>{excludeReplacements} ({replacements.length})</button>}
           </section>}
-        {review.key === key && !selectedReason && needsReview.length > 0 && <div className="actions">
+        {review.key === key && !readyOnly && !selectedReason && needsReview.length > 0 && <div className="actions">
           {firstVacancies.length > 0 && <button className="button button-secondary" type="button"
             disabled={Boolean(busy)} onClick={() => {
               setSlots(current => ({ ...Object.fromEntries(firstVacancies), ...current }));
@@ -1091,11 +1093,15 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
             {skipSwaps} ({swapDates.length})
           </button>}
         </div>}
-        {needsReview.length > 0 && <label><input type="checkbox" disabled={Boolean(busy)} checked={filteredReview}
+        {needsReview.length > 0 && readyRows.length > 0 && <label><input type="checkbox" disabled={Boolean(busy)} checked={readyOnly}
+          onChange={e => setIssueFilter(e.target.checked ? "ready" : "")} />
+          {({ en: "Show only ready dates without pending swaps", de: "Nur bereite Termine ohne offene Tauschanfragen", fr: "Dates prêtes sans échange en attente uniquement", it: "Solo date pronte senza scambi in sospeso" })[getActiveLanguage()]} ({readyRows.length}/{previewRows.length})
+        </label>}
+        {needsReview.length > 0 && <label><input type="checkbox" disabled={Boolean(busy)} checked={filteredReview && !readyOnly}
           onChange={e => setIssueFilter(e.target.checked ? "all" : "")} />
           {({ en: "Show only exceptions and pending swaps", de: "Nur Ausnahmen und offene Tauschanfragen", fr: "Exceptions et échanges en attente uniquement", it: "Solo eccezioni e scambi in sospeso" })[getActiveLanguage()]} ({needsReview.length}/{previewRows.length})
         </label>}
-        {filteredReview && reasons.length > 0 && <label>
+        {filteredReview && !readyOnly && reasons.length > 0 && <label>
           {({ en: "Exception reason", de: "Ausnahmegrund", fr: "Motif de l’exception", it: "Motivo dell’eccezione" })[getActiveLanguage()]}
           <select disabled={Boolean(busy)} value={selectedReason?.reason ?? "all"} onChange={e => setIssueFilter(e.target.value)}>
             <option value="all">{({ en: "All exceptions", de: "Alle Ausnahmen", fr: "Toutes les exceptions", it: "Tutte le eccezioni" })[getActiveLanguage()]} ({needsReview.length})</option>
@@ -1110,7 +1116,7 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
           disabled={Boolean(busy) || !canReview} onClick={() => exportPreview()}>{exportLabel} · CSV ({displayedRows.length})</button>}
         {review.key === key && displayedRows.length > 0 && <button className="button button-secondary" type="button"
           disabled={Boolean(busy) || !canReview} onClick={() => exportPreview(true)}>{printLabel} ({displayedRows.length})</button>}
-        {filteredReview && <p role="status">Show all dates to apply assignments.</p>}
+        {filteredReview && <p role="status">{({ en: "Show all dates to apply assignments.", de: "Zum Zuweisen alle Termine anzeigen.", fr: "Affichez toutes les dates pour appliquer les affectations.", it: "Mostra tutte le date per applicare le assegnazioni." })[getActiveLanguage()]}</p>}
         <div className="table-scroll"><table className="people-table">
           <thead><tr><th scope="col">{translate("events.gathering")}</th><th scope="col">{translate("events.multiStaffPosition")}</th><th scope="col">{translate("events.multiStaffResult")}</th></tr></thead>
           <tbody>{displayedRows.map(row => <tr key={row.eventId}>

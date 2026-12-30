@@ -425,7 +425,30 @@ async function check() {
   const projection = bulk.querySelector(".staffing-projection");
   if (!projection || !projection.textContent.includes("2026-12") || !projection.textContent.includes("Events 2 · 0:00 h · Untimed 2 → Events 2 · 0:00 h · Untimed 2"))
     throw Error("Duplicate assignment or exceptions counted " + projection?.textContent);
+  const readyFilter = [...bulk.querySelectorAll("label")].find(l => l.textContent.includes("Show only ready dates")).querySelector("input");
+  readyFilter.click();
+  await until(() => bulk.querySelectorAll("tbody tr").length === 1);
+  if (!bulk.querySelector("tbody").textContent.includes("Service 2") || !bulk.querySelector("button.button-primary")?.disabled ||
+      !bulk.textContent.includes("CSV (1)") || !bulk.textContent.includes("Print staffing preview (1)") || exceptions.querySelector("input").checked)
+    throw Error("Ready filter lost scope or enabled partial apply");
+  const clickBeforeReady = HTMLAnchorElement.prototype.click;
+  let readyDownload;
+  try {
+    HTMLAnchorElement.prototype.click = function () { readyDownload = [this.download, new Promise(resolve => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("GET", this.href);
+      xhr.onloadend = () => resolve(xhr.responseText);
+      xhr.send();
+    })]; };
+    shortcut("CSV (1)").click();
+    const readyCsv = await readyDownload[1];
+    if (readyDownload[0] !== "staffing-ready.csv" || !readyCsv.includes("Service 2") || /Service [01]/.test(readyCsv))
+      throw Error("Ready export included unavailable dates");
+  } finally {
+    HTMLAnchorElement.prototype.click = clickBeforeReady;
+  }
   exceptions.querySelector("input").click();
+  await until(() => !readyFilter.checked);
   const reason = await until(() => bulk.querySelector('option[value="absence"]')?.parentElement);
   if (!reason.querySelector('[value="qualification"]').textContent.includes("(2)")) throw Error("Lost multi-cause dates");
   if (bulk.querySelector(".staffing-projection")) throw Error("Projection shown for exception subset");
