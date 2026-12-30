@@ -10,7 +10,7 @@ const event = {
     { name: "Predigt", category: "Programm", sourcePastorName: "Alex Example" },
     { name: "Audio", category: "Technik", sourceAssigneeName: "Sam Example" },
     { name: "Video", category: "Technik", sourceAssigneeName: "Jo Example" },
-    { name: "Band", category: "Musik", sourceAssigneeName: "Kim Example" },
+    { name: "E-Gitarre #2", category: "Musik", sourceAssigneeName: "Kim Example" },
     { name: "Moderation", category: "Programm", sourceAssigneeName: "Lou Example" },
   ]
 };

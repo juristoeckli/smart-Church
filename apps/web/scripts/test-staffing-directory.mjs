@@ -78,6 +78,10 @@ for (const [name, expected] of [
   ["Kamera 2", ["Video"]], ["Re\u0301gie vide\u0301o", ["Video"]], ["Proiezione", ["Video"]],
   ["Band (Gitarre)", ["Music"]], ["Musik", ["Music"]], ["Vocals #3", ["Music"]], ["Chitarra", ["Music"]],
   ["Moderation", ["Moderation"]], ["Service host", ["Moderation"]], ["Présidence", ["Moderation"]],
+  ["FOH-Technik", ["Audio"]], ["Livestream Ton", ["Audio"]], ["Bildregie", ["Video"]],
+  ["E-Gitarre #2", ["Music"]], ["Backing Vocals", ["Music"]], ["Akustikgitarre", ["Music"]],
+  ["Guitare électrique", ["Music"]], ["Chitarra acustica", ["Music"]], ["GD-Leitung", ["Moderation"]],
+  ["Tonregie / Bildmischer", ["Audio","Video"]], ["Monitor", []], ["Organ donation", []],
   ["Tonhalle", []], ["Bandage", []], ["Bildung", []], ["Predigt", []],
 ]) {
   assert.deepEqual(Object.keys(serviceRoleFamilies).filter(key => serviceRoleFamilies[key](name)), expected, name);

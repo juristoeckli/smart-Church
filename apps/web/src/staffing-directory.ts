@@ -91,16 +91,22 @@ export function staffingAssignment(position: ServicePosition, directory: Readonl
 
 // Match complete role names or components of combined duties such as "Ton / Bild".
 // Keep the imported labels unchanged for exact filters and exports.
-function roleMatcher(pattern: RegExp) {
-  return (name: string) => name.normalize("NFC").split(/[/,&+;|()]+/u).some(part =>
-    pattern.test(part.trim().replace(/\s+/gu, " ").replace(/(?:\s*[-–:]?\s*#?\d+)$/u, "").trim()));
+function roleMatcher(...patterns: RegExp[]) {
+  return (name: string) => name.normalize("NFC").split(/[/,&+;|()]+/u).some(part => {
+    const label = part.trim().replace(/\s+/gu, " ").replace(/(?:\s*[-–:]?\s*#?\d+)$/u, "").trim();
+    return patterns.some(pattern => pattern.test(label));
+  });
 }
 
 export const serviceRoleFamilies = {
-  Audio: roleMatcher(/^(?:ton(?:technik|techniker(?:in)?|dienst)?|audio(?: tech(?:nician)?|technik| engineer)?|sound(?: tech(?:nician)?| engineer| desk)?|mischpult|foh|son(?:orisation)?|technicien(?:ne)? son|fonico|tecnico audio)$/iu),
-  Video: roleMatcher(/^(?:bild(?:technik|dienst)?|vid[eé]o(?:technik| tech(?:nician)?| operator)?|kamera|camera(?: operator)?|live[ -]?stream(?:ing)?|streaming|beamer|projektion|projection|proiezione|regia video|régie vidéo)$/iu),
-  Music: roleMatcher(/^(?:band(?:leitung|leader)?|music(?: team| director)?|musik(?:team|leitung)?|musique|musica|worship(?: team| leader)?|lobpreis(?:team|leitung)?|louange|lode|gesang|vocals?|sänger(?:in)?|chant|canto|chor|choir|chorale|coro|piano|klavier|keyboard|keys|guitar|gitarre|guitare|chitarra|bass|basse|basso|drums|schlagzeug|batterie|batteria)$/iu),
-  Moderation: roleMatcher(/^(?:mod[eé]ration|moderator(?:in)?|moderazione|moderator[ei]|moderatrice|gottesdienstleitung|service (?:leader|host)|worship service leader|animation|présidence|conduzione)$/iu),
+  Audio: roleMatcher(/^(?:ton(?:technik|techniker(?:in)?|dienst)?|audio(?: tech(?:nician)?|technik| engineer)?|sound(?: tech(?:nician)?| engineer| desk)?|mischpult|foh|son(?:orisation)?|technicien(?:ne)? son|fonico|tecnico audio)$/iu,
+    /^(?:foh[ -]?(?:technik|mischung|engineer)|monitor(?:mix|technik| sound| engineer)|ton-technik|tonregie|saalton|livestream[ -]?(?:ton|audio)|audio[ -]?(?:mixer|regie)|régie son|tecnico del suono)$/iu),
+  Video: roleMatcher(/^(?:bild(?:technik|dienst)?|vid[eé]o(?:technik| tech(?:nician)?| operator)?|kamera|camera(?: operator)?|live[ -]?stream(?:ing)?|streaming|beamer|projektion|projection|proiezione|regia video|régie vidéo)$/iu,
+    /^(?:bildregie|bildmischer(?:in)?|videoregie|kameramann|kamerafrau|kameratechnik|livestream[ -]?(?:regie|video)|video (?:director|switcher)|vision mixer|cadreur|cadreuse|operatore video)$/iu),
+  Music: roleMatcher(/^(?:band(?:leitung|leader)?|music(?: team| director)?|musik(?:team|leitung)?|musique|musica|worship(?: team| leader)?|lobpreis(?:team|leitung)?|louange|lode|gesang|vocals?|sänger(?:in)?|chant|canto|chor|choir|chorale|coro|piano|klavier|keyboard|keys|guitar|gitarre|guitare|chitarra|bass|basse|basso|drums|schlagzeug|batterie|batteria)$/iu,
+    /^(?:(?:e|akustik|western|lead|rhythmus)[ -]?gitarre|e[ -]?bass|(?:electric|acoustic|lead|rhythm|bass) guitar|(?:backing|lead) vocals?|backinggesang|percussion|caj[oó]n|violine|geige|violin|violon|violino|cello|flöte|flute|flûte|flauto|saxophone?|orgel|organ|orgue|organo|guitare (?:électrique|acoustique)|chitarra (?:elettrica|acustica))$/iu),
+  Moderation: roleMatcher(/^(?:mod[eé]ration|moderator(?:in)?|moderazione|moderator[ei]|moderatrice|gottesdienstleitung|service (?:leader|host)|worship service leader|animation|présidence|conduzione)$/iu,
+    /^(?:gottesdienst[ -]?(?:moderation|moderator(?:in)?|leiter(?:in)?)|gd[ -]?(?:leitung|moderation)|service moderator|culte[ -]animation|animation du culte|conduzione del culto)$/iu),
 };
 
 export function isPreachingRole(name: string) {
