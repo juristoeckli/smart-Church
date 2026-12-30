@@ -121,7 +121,7 @@ export function registerPersonalDutyCalendar(app: FastifyInstance, context: Cont
            CASE WHEN event.is_all_day THEN to_char(event.event_date,'YYYYMMDD')
              ELSE to_char((event.event_date+event.start_time) AT TIME ZONE tz.name AT TIME ZONE 'UTC','YYYYMMDD"T"HH24MISS"Z"') END AS starts,
            CASE WHEN event.is_all_day THEN to_char(event.event_date+1,'YYYYMMDD')
-             ELSE to_char((event.event_date+event.end_time) AT TIME ZONE tz.name AT TIME ZONE 'UTC','YYYYMMDD"T"HH24MISS"Z"') END AS ends
+             ELSE to_char((event.event_date + CASE WHEN event.end_time < event.start_time THEN 1 ELSE 0 END + event.end_time) AT TIME ZONE tz.name AT TIME ZONE 'UTC','YYYYMMDD"T"HH24MISS"Z"') END AS ends
          FROM service_events event
          JOIN LATERAL (
            SELECT jsonb_agg(jsonb_build_object('name',assignment.name,'status',assignment.status,'local',assignment.local_duty) ORDER BY assignment.ordinal) AS entries
@@ -139,7 +139,10 @@ export function registerPersonalDutyCalendar(app: FastifyInstance, context: Cont
            ) assignment WHERE assignment.status IN ('pending','accepted','assigned')
          ) roles ON roles.entries IS NOT NULL
          WHERE event.department_id=subscription.department_id AND event.cancelled_at IS NULL
-           AND event.event_date BETWEEN (now() AT TIME ZONE tz.name)::date AND (now() AT TIME ZONE tz.name)::date+366
+           AND event.event_date BETWEEN (now() AT TIME ZONE tz.name)::date-1 AND (now() AT TIME ZONE tz.name)::date+366
+           AND (event.event_date >= (now() AT TIME ZONE tz.name)::date OR
+             (NOT event.is_all_day AND event.end_time < event.start_time
+              AND (event.event_date + 1 + event.end_time) AT TIME ZONE tz.name > now()))
          ORDER BY event.event_date,event.start_time,event.id
          LIMIT 2000
        ) duty ON true

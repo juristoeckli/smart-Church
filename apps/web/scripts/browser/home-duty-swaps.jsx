@@ -67,7 +67,7 @@ async function test() {
   if (parse([1,3,5])?.dutyNumbers?.join() !== "1,3,5" || parse([2,2])?.dutyNumbers ||
       parse([0,2])?.dutyNumbers || !parse(undefined)?.openDuties) throw Error("Incorrect grouped duty link");
   window.fetch = async () => Response.json({events:[{
-    id:"upcoming", title:"Sunday", eventDate:"2099-01-01", startTime:"10:00", positions:[
+    id:"upcoming", title:"Sunday", eventDate:"2099-01-01", startTime:"23:00", endTime:"00:15", positions:[
       {name:"Video", responseStatus:"assigned"}, {name:"Audio", responseStatus:"pending"},
       {name:"Band", responseStatus:"accepted"}
     ]
@@ -77,6 +77,7 @@ async function test() {
     onOpenEvent={id=>{openedDuty=id;}} />);
   await waitFor(()=>document.querySelector(".community-upcoming-item")?.textContent.includes("Video · "));
   const duty = document.querySelector(".community-upcoming-item");
+  if (!duty.textContent.includes("23:00–02.01.2099 00:15")) throw Error("Wrong overnight duty " + duty.textContent);
   const roles = [...duty.querySelectorAll("small")].slice(1).map(row=>row.textContent);
   if (roles[0]!=="Video · Assigned" || roles[1]===roles[0] || !roles[1]?.startsWith("Audio · ") ||
       !roles[2]?.startsWith("Band · ") || new Set(roles.map(value=>value.split(" · ")[1])).size!==3)

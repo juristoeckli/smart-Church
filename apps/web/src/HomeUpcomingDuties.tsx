@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ArrowRight } from "lucide-react";
+import { staffingEndDate } from "./staffing-directory";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage, translate } from "./i18n";
 
@@ -55,7 +56,7 @@ export function HomeUpcomingDuties({ departmentId, revision, onOpenEvent, onOpen
         <span className="community-upcoming-date">{formatUserDate(event.eventDate)}</span>
         <div>
           <strong>{event.title}</strong>
-          <small>{event.isAllDay ? translate("overview.allDay") : event.startTime + (event.endTime ? "–" + event.endTime : "")}
+          <small>{event.isAllDay ? translate("overview.allDay") : event.startTime + (event.endTime ? "–" + (event.endTime < event.startTime ? formatUserDate(staffingEndDate(event)) + " " : "") + event.endTime : "")}
             {event.location && " · " + event.location}</small>
           {event.positions.map((position, index) => <small key={index}>{position.name} · {
             position.responseStatus === "assigned"

@@ -186,6 +186,19 @@ try {
     assert.match(feed.body,/Video/);
     assert.match(feed.body,/Band/);
     assert.doesNotMatch(feed.body,/Secret|Hidden|Unknown|Audio|Pastor/);
+    // Pick a local morning so the overnight fixture works at any UTC test time.
+    const { zone, day } = (await db.query(`SELECT name AS zone, (now() AT TIME ZONE name)::date::text AS day
+      FROM pg_timezone_names WHERE name LIKE 'Etc/GMT%' AND extract(hour FROM now() AT TIME ZONE name) BETWEEN 8 AND 12 LIMIT 1`)).rows[0];
+    await db.query("UPDATE departments SET time_zone=$2 WHERE id=$1",[dept,zone]);
+    await db.query("UPDATE service_events SET event_date=$2::date-1,start_time='23:30',end_time='14:00' WHERE id=$1",[event,day]);
+    assert.equal((await importedHome()).length,2);
+    const expectedEnd = (await db.query(`SELECT to_char(($1::date + time '14:00') AT TIME ZONE $2 AT TIME ZONE 'UTC','YYYYMMDD"T"HH24MISS"Z"') AS value`,[day,zone])).rows[0].value;
+    assert.ok((await readFeed()).includes("DTEND:"+expectedEnd));
+    await db.query("UPDATE service_events SET end_time='01:00' WHERE id=$1",[event]);
+    assert.deepEqual((await app.inject({url:"/api/events/my-upcoming-duties"})).json().events,[]);
+    assert.doesNotMatch(await readFeed(),/BEGIN:VEVENT/);
+    await db.query("UPDATE departments SET time_zone='Europe/Zurich' WHERE id=$1",[dept]);
+    await db.query("UPDATE service_events SET event_date=current_date+2,start_time='10:00',end_time=null WHERE id=$1",[event]);
     console.log("PASS Home, calendar titles and subscribed duties exclude concealed and unresolved assignments");
   } finally {await app.close();}
   await db.query("UPDATE service_events SET cancelled_at=now() WHERE id=$1",[event]);

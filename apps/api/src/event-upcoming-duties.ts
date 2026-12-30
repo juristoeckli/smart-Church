@@ -62,8 +62,10 @@ export function registerUpcomingDuties(app: FastifyInstance, context: Context) {
         WHERE assigned.name<>'' AND assigned.status IN ('pending','accepted','assigned')
       ) duties ON duties.positions IS NOT NULL
       WHERE event.department_id=$1 AND event.cancelled_at IS NULL
-        AND event.event_date>=member.local_now::date
-        AND (event.is_all_day OR event.event_date+COALESCE(event.end_time,event.start_time)>=member.local_now)
+        AND event.event_date>=member.local_now::date-1
+        AND CASE WHEN event.is_all_day THEN event.event_date>=member.local_now::date
+          ELSE event.event_date + CASE WHEN event.end_time < event.start_time THEN 1 ELSE 0 END
+            + COALESCE(event.end_time,event.start_time)>=member.local_now END
       ORDER BY event.event_date,event.is_all_day DESC,event.start_time,event.id
       LIMIT $3`, [departmentId, user.id, eventLimit + 1, ...staffingPrivacyLabels]);
 

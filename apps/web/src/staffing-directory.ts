@@ -205,7 +205,7 @@ function eventWindow(event: ScheduleDraft) {
   return [start, end < start ? end + 1440 : end === start ? start + 1 : end];
 }
 
-export function staffingEndDate(event: ScheduleDraft) {
+export function staffingEndDate(event: Pick<ScheduleDraft, "eventDate" | "isAllDay" | "startTime" | "endTime">) {
   if (event.isAllDay || !event.endTime) return "";
   if (event.endTime >= event.startTime) return event.eventDate;
   const next = new Date(event.eventDate + "T00:00:00Z");
