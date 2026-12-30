@@ -114,7 +114,8 @@ export async function absenceConflictReport(db: Pool | PoolClient, departmentId:
     return {
       ...(includeEventRef ? { eventRef: row.eventId } : {}),
       eventDate: row.eventDate, eventTitle: row.eventTitle,
-      time: row.isAllDay ? "All day" : [row.startTime, row.endTime].filter(Boolean).join(" - "),
+      time: row.isAllDay ? "All day" : [row.startTime, row.endTime].filter(Boolean).join(" - ")
+        + (row.startTime && row.endTime && row.endTime < row.startTime ? " (+1 day)" : ""),
       location: row.location, room: row.room, roleNumber: row.roleNumber, role: row.role, category: row.category, person: row.personName,
       response: row.responseStatus === "accepted" ? "confirmed" : row.responseStatus === "assigned" ? "assigned" : "requested",
       absenceStartsOn: periods.map(p => p.absenceStartsOn).join("\n"),

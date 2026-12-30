@@ -419,10 +419,11 @@ try {
     SELECT gen_random_uuid(),$1,'2027-01-31',$2::jsonb,false,start_at,end_at FROM
       (VALUES ('00:00'::time,'00:30'::time),('00:30','01:00'),('02:00','02:30')) AS services(start_at,end_at)`,
     [dept,JSON.stringify([{contactId:people[25],name:"Audio"}])]);
-  const overnightIds = await db.query(`INSERT INTO service_events (id,department_id,event_date,positions,is_all_day,start_time,end_time)
+  const insertOvernightServices = () => db.query(`INSERT INTO service_events (id,department_id,event_date,positions,is_all_day,start_time,end_time)
     SELECT gen_random_uuid(),$1,'2027-01-30',$2::jsonb,false,'23:45',end_at FROM
       (VALUES ('00:30'::time),('00:31'::time)) AS services(end_at) RETURNING id`,
     [dept,JSON.stringify([{contactId:people[25],name:"Audio"}])]);
+  const overnightIds = await insertOvernightServices();
   const overnightRows = await conflicts({calendar:"true",from:"2027-01-30",to:"2027-01-30"});
   const ids = overnightIds.rows.map(row=>row.id);
   assert.deepEqual(overnightRows.filter(row=>ids.includes(row.eventId)).map(row=>row.endTime),["00:31"]);
@@ -663,6 +664,20 @@ try {
     assert.match(staffingSheet,/Name hidden in ChurchTools/);
     assert.match(staffingSheet,/unfilled/);
     assert.doesNotMatch(staffingSheet,/Staff01|contactId|invalid/);
+    const reportServices = await insertOvernightServices();
+    for (const key of ["event-staffing", "event-absence-conflicts"]) {
+      const overnightUrl = url.replace("event-absence-conflicts",key).replaceAll("2027-01-31","2027-01-30")+"&dutyRole=Audio";
+      const readReport = async suffix => {
+        const res = await reports.inject({url:overnightUrl+suffix,headers:{manager:"yes"}});
+        assert.equal(res.statusCode,200);
+        return res;
+      };
+      const overnightTimes = (await readReport("")).json().rows.map(row=>row.time);
+      assert.ok(overnightTimes.includes("23:45 - 00:31 (+1 day)"));
+      assert.equal(overnightTimes.includes("23:45 - 00:30 (+1 day)"),key==="event-staffing");
+      assert.ok(worksheet((await readReport("&format=xlsx")).rawPayload).includes("23:45 - 00:31 (+1 day)"));
+    }
+    await db.query("DELETE FROM service_events WHERE id=ANY($1::uuid[])",[reportServices.rows.map(row=>row.id)]);
     const sheet=worksheet(workbook.rawPayload);
     assert.match(sheet,/Test Staff25/);
     assert.match(sheet,/00:30 - 01:00/);
