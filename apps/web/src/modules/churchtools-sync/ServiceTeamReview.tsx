@@ -44,7 +44,7 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
     fr: ["Imprimer le bilan des équipes", "Autorisez les fenêtres contextuelles pour imprimer le bilan des équipes."],
     it: ["Stampa il riepilogo delle squadre", "Consenti le finestre pop-up per stampare il riepilogo delle squadre."]
   }[getActiveLanguage()];
-  const [draftSelection, setDraftSelection] = useState<Set<string>>();
+  const [draftSelection, setDraftSelection] = useState<Map<string, string>>();
   const [teams, setTeams] = useState<ReviewTeam[]>([]);
   const [missingPrompt, resetTeams, noMatches] = {
     en: ["Show services missing every checked team", "Clear team filters", "No services match these team filters."],
@@ -145,7 +145,26 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
     positionLinks(event, missing).flatMap(({ index }) => linked(event, index) ? [{ event, index }] : [])) : [];
   const eligible = new Set(draftSlots.map(slot => slot.event.id));
   const markedDates = [...eligible].filter(id => marked.has(id));
-  const selectedDates = new Set([...eligible].filter(id => draftSelection ? draftSelection.has(id) : eligible.size <= 10));
+  // Remember the actual assignments behind a manually selected date.
+  const revisions = new Map<string, string[]>();
+  for (const { event, index } of draftSlots) {
+    const role = event.positions![index];
+    const parts = revisions.get(event.id) ?? [];
+    parts.push(JSON.stringify([event.eventDate, event.startTime, event.endTime, event.isAllDay, index,
+      role.contactId, role.name, role.category, role.staffingRoleId]));
+    revisions.set(event.id, parts);
+  }
+  const revision = (id: string) => JSON.stringify(revisions.get(id));
+  const selectDates = (ids: Iterable<string>) => setDraftSelection(new Map(Array.from(ids, id => [id, revision(id)])));
+  const changedDates = new Set([...eligible].filter(id => draftSelection?.has(id) && draftSelection.get(id) !== revision(id)));
+  const selectedDates = new Set([...eligible].filter(id => draftSelection
+    ? draftSelection.has(id) && !changedDates.has(id) : eligible.size <= 10));
+  const changedLabel = {
+    en: "Matching duties changed. Review this service before selecting it again.",
+    de: "Passende Dienste geändert. Prüfe diesen Gottesdienst vor der erneuten Auswahl.",
+    fr: "Les affectations ont changé. Vérifiez ce culte avant de le sélectionner à nouveau.",
+    it: "Gli incarichi sono cambiati. Verifica il culto prima di selezionarlo di nuovo."
+  }[getActiveLanguage()];
   const selectedSlots = draftSlots.filter(slot => selectedDates.has(slot.event.id));
   const [include, useMarked, clearDates, allDates] = {
     en: ["Include in draft", "Use marked services", "Clear dates", "Use all dates"],
@@ -196,19 +215,20 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
           onClick={() => onDraft(selectedSlots)}>{draftLabel} ({draftCount})</button>
         <span aria-live="polite">{selectedDates.size}/10</span>
         {markedDates.length > 0 && <button type="button" className="button button-quiet team-review-marked"
-          disabled={markedDates.length > 10} onClick={() => setDraftSelection(new Set(markedDates))}>{useMarked} ({markedDates.length})</button>}
+          disabled={markedDates.length > 10} onClick={() => selectDates(markedDates)}>{useMarked} ({markedDates.length})</button>}
         {eligible.size <= 10 && <button type="button" className="button button-quiet"
-          onClick={() => setDraftSelection(new Set(eligible))}>{allDates}</button>}
-        <button type="button" className="button button-quiet" onClick={() => setDraftSelection(new Set())}>{clearDates}</button>
+          onClick={() => selectDates(eligible)}>{allDates}</button>}
+        <button type="button" className="button button-quiet" onClick={() => selectDates([])}>{clearDates}</button>
       </div>}
       <ul>{rows.map(({ event, start, missing }) => <li key={event.id}>
+        {changedDates.has(event.id) && <p role="status" className="team-review-changed">{changedLabel}</p>}
         {eligible.has(event.id) && <label><input type="checkbox" className="team-review-date"
           aria-label={[include, formatUserDate(event.eventDate), start, event.title].filter(Boolean).join(" · ")}
           checked={selectedDates.has(event.id)} disabled={selectedDates.size >= 10 && !selectedDates.has(event.id)}
           onChange={e => {
             const next = new Set(selectedDates);
             if (e.target.checked) next.add(event.id); else next.delete(event.id);
-            setDraftSelection(next);
+            selectDates(next);
           }} />{include}</label>}
         <button type="button" className="button button-quiet" data-no-translate onClick={() => openEvent(event)}>
           {[formatUserDate(event.eventDate), start, event.title].filter(Boolean).join(" · ")}

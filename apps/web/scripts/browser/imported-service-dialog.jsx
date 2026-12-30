@@ -797,9 +797,10 @@ async function check() {
       {name:"Audio",contactId:"sam",sourceAssigneeName:"Sam",sourceResponseStatus:"pending"},
       {name:"Video",contactId:"former",sourceAssigneeName:"Former",sourceResponseStatus:"pending"}
     ]}));
-  root.render(<ServiceTeamReview events={dates} contacts={[{id:"sam"},{id:"former",archivedAt:"2026-01-01"}]}
+  const showDraftReview = services => root.render(<ServiceTeamReview events={services} contacts={[{id:"sam"},{id:"replacement"},{id:"former",archivedAt:"2026-01-01"}]}
     marked={new Set(["service-1","service-10","outside"])} directory={new Map()} pending="unconfirmed"
     onDraft={slots=>chosen=slots} />);
+  showDraftReview(dates);
   const chooseDates = await waitFor(()=>document.querySelector(".team-review-email"));
   chooseDates.closest("details").open=true;
   const boxes=[...document.querySelectorAll(".team-review-date")];
@@ -824,6 +825,22 @@ async function check() {
   excluded.click();
   await tick();
   if(document.querySelectorAll(".team-review-date:checked").length!==10)throw Error("Lost draft dates after reviewing exclusions");
+  const replacementDates = dates.map((item,i)=> i!==1 ? item : {...item,positions:[
+    {...item.positions[0],contactId:"replacement",sourceAssigneeName:"Replacement"},item.positions[1]
+  ]});
+  showDraftReview(replacementDates);
+  await waitFor(()=>document.querySelector(".team-review-changed"));
+  const changedBox = document.querySelector(".team-review-changed").closest("li").querySelector(".team-review-date");
+  if(changedBox.checked || document.querySelectorAll(".team-review-date:checked").length!==9)
+    throw Error("Changed assignment remained selected or unrelated dates lost");
+  const currentDraft = document.querySelector(".team-review-email");
+  currentDraft.click();
+  if(chosen.length!==9 || chosen.some(slot=>slot.event.id==="service-1"))throw Error("Stale draft included replacement");
+  changedBox.click();
+  await tick();
+  currentDraft.click();
+  if(chosen.length!==10 || !currentDraft.textContent.includes("(2)") || document.querySelector(".team-review-changed"))
+    throw Error("Reviewed replacement could not be selected");
   document.body.textContent = "PASS imported service dialog";
 }
 check().catch(error => { document.body.textContent = String(error); });
