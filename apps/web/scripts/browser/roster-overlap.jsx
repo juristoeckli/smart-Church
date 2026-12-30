@@ -140,7 +140,30 @@ async function check() {
   matrixButton("Print matrix").click();
   if (!compactHtml.includes("Declined 1 · Requested 1") || /Lee Example|Name hidden|Cancelled/.test(compactHtml))
     throw Error("Wrong compact print output");
+  const byRole = [...document.querySelectorAll("label")].find(label=>label.textContent.trim()==="One column per role").querySelector("input");
+  byRole.click();
+  await pause();
+  const headings = [...table.tHead.rows[0].cells].map(cell=>cell.textContent);
+  const videoColumn = headings.indexOf("Tech · Video");
+  const band = headings.indexOf("Tech · Band");
+  if (videoColumn<1 || band<1 || table.tBodies[0].rows[1].cells[videoColumn].querySelector("summary")?.textContent!=="Requested 1" ||
+      table.tBodies[0].rows[1].cells[band].querySelector("summary")?.textContent!=="Declined 1") throw Error("Role columns "+headings);
+  matrixButton("Export matrix").click();
+  const roleCsv = await csv.text();
+  matrixButton("Print matrix").click();
+  for (const report of [roleCsv, compactHtml]) {
+    if (!report.includes("Tech · Video") || !report.includes("Tech · Band") || /Lee Example|Name hidden|Cancelled/.test(report))
+      throw Error("Wrong role report");
+  }
   compact.click();
+  await pause();
+  opened = undefined;
+  table.tBodies[0].rows[1].cells[videoColumn].querySelector("button").click();
+  if (opened?.join()!=="b,1") throw Error("Detailed column opened wrong duty");
+  matrixButton("Export matrix").click();
+  const fullRoleCsv = await csv.text();
+  if (!fullRoleCsv.includes("Tech · Video") || !fullRoleCsv.includes("Lee Example")) throw Error("Detailed role CSV");
+  byRole.click();
   await pause();
   const totals = [...document.querySelectorAll("label")].find(label => label.textContent.trim() === "Coverage by event");
   const coveragePanel = totals.closest("details");

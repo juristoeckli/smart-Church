@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { RosterAbsences } from "./modules/event-absences/RosterAbsences";
 import { StaffingCoverage } from "./StaffingCoverage";
 import { staffingStatus, overlappingDuties, visibleDutySlots, eventPreachers, responsiblePeople, staffingAssignment, staffingDirectory } from "./staffing-directory";
@@ -52,6 +52,31 @@ export function buildStaffingMatrix(
   });
   return { reviewLabel, categories: [...categories].map(([key, name]) => ({ key, name })).sort((a, b) =>
     (settings.get(a.key)?.sortOrder ?? 0) - (settings.get(b.key)?.sortOrder ?? 0) || a.name.localeCompare(b.name)), rows };
+}
+
+function splitRosterColumns(matrix: StaffingMatrix, compact: boolean): StaffingMatrix {
+  const columns = new Map<string, Map<string, Category>>();
+  const rows = matrix.rows.map(row => {
+    const roles = new Map<string, Role[]>();
+    if (!compact || !row.event.cancelledAt) {
+      for (const [category, duties] of row.roles) {
+        if (!columns.has(category)) columns.set(category, new Map());
+        for (const duty of duties) {
+          const name = duty.name.trim();
+          const key = JSON.stringify([category, name]);
+          columns.get(category)!.set(key, { key, name });
+          if (!roles.has(key)) roles.set(key, []);
+          roles.get(key)!.push(duty);
+        }
+      }
+    }
+    return { ...row, roles };
+  });
+  const categories = matrix.categories.flatMap(category =>
+    Array.from(columns.get(category.key)?.values() ?? [], column => ({
+      key: column.key, name: [category.name, column.name].filter(Boolean).join(" · ")
+    })));
+  return { ...matrix, categories, rows };
 }
 
 const roleSummary = (role: Role) => [role.assignee, role.status].filter(Boolean).join(" · ");
@@ -206,6 +231,12 @@ export function StaffingRosterMatrix({ onOpenCue, onPendingDraft, departmentId, 
   onToggleMarked: (id: string) => void;
 }) {
   const [compact, setCompact] = useState(false);
+  const [byRole, setByRole] = useState(false);
+  const displayMatrix = useMemo(() => byRole ? splitRosterColumns(matrix, compact) : matrix, [matrix, byRole, compact]);
+  const roleColumnLabel = {
+    en: "One column per role", de: "Eine Spalte pro Dienst",
+    fr: "Une colonne par rôle", it: "Una colonna per ruolo"
+  }[getActiveLanguage()];
   const compactHelp = {
     en: "Expand a count to see the positions. Compact reports show counts without volunteer names. Cancelled events are excluded.",
     de: "Anzahl aufklappen, um Dienste zu sehen. Kompakte Berichte enthalten keine Mitarbeitendennamen. Abgesagte Anlässe sind ausgeschlossen.",
@@ -243,7 +274,7 @@ export function StaffingRosterMatrix({ onOpenCue, onPendingDraft, departmentId, 
     }
     popup.opener = null;
     popup.document.open();
-    popup.document.write(staffingMatrixPrintHtml(matrix, location, compact));
+    popup.document.write(staffingMatrixPrintHtml(displayMatrix, location, compact));
     popup.document.close();
     popup.document.getElementById("print-roster")?.addEventListener("click", () => popup.print());
   }
@@ -257,8 +288,10 @@ export function StaffingRosterMatrix({ onOpenCue, onPendingDraft, departmentId, 
       {showOverlaps && <label className="event-registration-toggle"><input type="checkbox" checked={confirmedOnly}
         onChange={event => setConfirmedOnly(event.currentTarget.checked)} />{bothConfirmed}</label>}
       {overlaps?.pairs.length === 0 && <span role="status">{none}</span>}
-      <button className="button button-secondary" type="button" onClick={() => download(staffingMatrixCsv(matrix, compact), compact ? "event-staffing-counts.csv" : "event-staffing-matrix.csv")}><Download size={15} />Export matrix</button>
+      <button className="button button-secondary" type="button" onClick={() => download(staffingMatrixCsv(displayMatrix, compact), compact ? "event-staffing-counts.csv" : "event-staffing-matrix.csv")}><Download size={15} />Export matrix</button>
       <button className="button button-secondary" type="button" onClick={print}><Printer size={15} />Print matrix</button>
+      <label className="event-registration-toggle"><input type="checkbox" checked={byRole}
+        onChange={event => setByRole(event.currentTarget.checked)} />{roleColumnLabel}</label>
       <label className="event-registration-toggle"><input type="checkbox" checked={compact}
         onChange={event => setCompact(event.currentTarget.checked)} />{compactLabels[getActiveLanguage()][0]}</label>
     </div>
@@ -279,8 +312,8 @@ export function StaffingRosterMatrix({ onOpenCue, onPendingDraft, departmentId, 
     </details>}
     <div className="table-scroll"><table className="people-table staffing-roster-table">
       <caption>Staffing roster by role category</caption>
-      <thead><tr><th scope="col">Event</th>{matrix.categories.map(({ key, name }) => <th scope="col" key={key}>{name}</th>)}</tr></thead>
-      <tbody>{matrix.rows.filter(row => !compact || !row.event.cancelledAt).map((row) => <tr key={row.event.id}>
+      <thead><tr><th scope="col">Event</th>{displayMatrix.categories.map(({ key, name }) => <th scope="col" key={key}>{name}</th>)}</tr></thead>
+      <tbody>{displayMatrix.rows.filter(row => !compact || !row.event.cancelledAt).map((row) => <tr key={row.event.id}>
         <th scope="row">
           <div className="event-actions">
             <button className="event-name-trigger" type="button" onClick={() => onOpenEvent(row.event)}>{row.event.title}</button>
@@ -299,7 +332,7 @@ export function StaffingRosterMatrix({ onOpenCue, onPendingDraft, departmentId, 
             review={({ id, title, eventDate }) => onReviewAbsences({ id, title, eventDate })} />}
           </>}
         </th>
-        {matrix.categories.map(({ key, name }) => {
+        {displayMatrix.categories.map(({ key, name }) => {
           const roles = row.roles.get(key);
           if (!roles) return <td key={key}>—</td>;
           const list = <ul>

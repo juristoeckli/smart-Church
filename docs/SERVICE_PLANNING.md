@@ -220,6 +220,8 @@ Bulk choices include the team and original position number to distinguish repeat
 
 An event manager can choose one location People record and assign that volunteer to multiple currently unfilled roles on a single event. The API checks event-management permission, locks the event, verifies each submitted role index and name still matches an unfilled role, checks that the volunteer belongs to the same location, and writes the position list and pending response rows in one transaction. If a role was filled or renamed after the page loaded, the entire request is rejected and the manager can refresh. Imported ChurchTools and Elvanto events remain read-only. Qualification matching for event positions is described in the next section.
 
+In the roster matrix, enable **One column per role** to compare individual duties across dates. Roles with the same name in different categories stay separate. Repeated slots for one role share a cell. **Export matrix** and **Print matrix** follow this layout. Combine it with **Compact roster** for counts without volunteer names.
+
 In the event list and roster matrix, managers can mark several events and assign one volunteer to a catalog role across them. The preview identifies unavailable events, occupied and repeated slots, and scheduling or qualification conflicts. Choose a slot for repeated roles, whether to skip or replace occupied slots, and whether to request or confirm the assignments. The server rechecks the preview before applying the batch. Replaced assignments preserve request history and cancel pending swaps for the replaced slots.
 
 ## Review several services in the roster
