@@ -63,18 +63,25 @@ function useTemplateRoleLinks(planItems: ServicePlanItem[], next: ServicePositio
   return { controls, mappedPlan, unresolved, resetLinks: () => setLinks(new Map()) };
 }
 
-function templateSlotLabel(slot: ServicePosition) {
-  const [requirements, locked] = {
-    en: ["Required qualifications", "Swaps disabled"],
-    de: ["Erforderliche Qualifikationen", "Tausch deaktiviert"],
-    fr: ["Qualifications requises", "Échanges désactivés"],
-    it: ["Qualifiche richieste", "Scambi disabilitati"],
+type TemplateQualifications = readonly { id: string; name: string; category: string; active: boolean }[];
+
+function templateSlotLabel(slot: ServicePosition, qualifications: TemplateQualifications) {
+  const [requirements, locked, unavailable] = {
+    en: ["Required qualifications", "Swaps disabled", "Unavailable"],
+    de: ["Erforderliche Qualifikationen", "Tausch deaktiviert", "Nicht verfügbar"],
+    fr: ["Qualifications requises", "Échanges désactivés", "Indisponible"],
+    it: ["Qualifiche richieste", "Scambi disabilitati", "Non disponibile"],
   }[getActiveLanguage()];
-  return [slot.category, slot.name, slot.qualificationIds?.length && requirements + " (" + slot.qualificationIds.length + ")",
+  const names = slot.qualificationIds?.map(id => {
+    const match = qualifications.find(entry => entry.id === id && entry.active);
+    return match ? [match.category, match.name].filter(Boolean).join(" / ") : unavailable;
+  });
+  return [slot.category, slot.name, names?.length && requirements + " (" + names.length + ") " + names.join(", "),
     slot.swapAllowed === false && locked].filter(Boolean).join(" · ");
 }
 
-export function PlanTemplatePicker({ allDay = false, templates, positions, editing, itemCount, locked, applied, onApply }: {
+export function PlanTemplatePicker({ qualifications = [], allDay = false, templates, positions, editing, itemCount, locked, applied, onApply }: {
+  qualifications?: TemplateQualifications;
   allDay?: boolean; templates: ServicePlanTemplate[]; positions: ServicePosition[]; editing: boolean; itemCount: number;
   locked: boolean; applied: string; onApply: (id: string, form: HTMLFormElement | null, choices?: TemplateChoices) => void;
 }) {
@@ -146,7 +153,7 @@ export function PlanTemplatePicker({ allDay = false, templates, positions, editi
         <strong>{roster} · {next.length} / 40</strong>
         {next.length > 40 && <p>{limit}</p>}
         {additions.length > 0 && <ul>{additions.map((slot, i) => <li key={i} data-no-translate>
-          + #{next.length - additions.length + i + 1} {templateSlotLabel(slot)}
+          + #{next.length - additions.length + i + 1} {templateSlotLabel(slot, qualifications)}
         </li>)}</ul>}
         <p>{usePlan && template.items.length ? plan + " · " + itemCount + " → " + template.items.length : unchanged}</p>
         {values && <><p>{defaults}</p>
@@ -397,7 +404,8 @@ export function CopyEventAgenda({ events, positions = [], destination, targetId,
   </div>;
 }
 
-export function InsertTemplateItems({ templates, draft, positions, onApply }: {
+export function InsertTemplateItems({ qualifications = [], templates, draft, positions, onApply }: {
+  qualifications?: TemplateQualifications;
   templates: ServicePlanTemplate[];
   draft: ServicePlanItem[];
   positions: ServicePosition[];
@@ -422,7 +430,7 @@ export function InsertTemplateItems({ templates, draft, positions, onApply }: {
     </select></label>
     {source && <AgendaSelection key={source.id + ":" + source.revision} draft={draft}
       items={source.items.filter(item => !item.songRestricted).map(({ agendaItemId, sourceOffsetMinutes, responsibleContactIds, ...item }) => item)}
-      template={{ source, positions, help, added }} onCopy={(next, slots) => {
+      template={{ source, positions, help, added, qualifications }} onCopy={(next, slots) => {
         if (!slots) return;
         setUndo({ plan: draft, roster: positions, next, slots });
         onApply(next, slots);
@@ -468,7 +476,7 @@ function AgendaSelection({ items: original, draft, onCopy, template, from, to }:
   from?: AgendaClock; to?: AgendaClock;
   draft: ServicePlanItem[]; items: ServicePlanItem[];
   onCopy: (plan: ServicePlanItem[], slots?: ServicePosition[]) => void;
-  template?: { source: ServicePlanTemplate; positions: ServicePosition[]; help: string; added: string };
+  template?: { qualifications: TemplateQualifications; source: ServicePlanTemplate; positions: ServicePosition[]; help: string; added: string };
 }) {
   const [position, setPosition] = useState("end");
   const [adjust, setAdjust] = useState(false);
@@ -583,7 +591,7 @@ function AgendaSelection({ items: original, draft, onCopy, template, from, to }:
     </label>}
     {roleReview.controls}
     {(!template || !keepRoster) && <small>{template?.help ?? help}</small>}
-    {template && added.length > 0 && <small>{template.added} ({added.length}) · {added.map(templateSlotLabel).join(", ")}</small>}
+    {template && added.length > 0 && <small>{template.added} ({added.length}) · {added.map(slot => templateSlotLabel(slot, template.qualifications)).join(", ")}</small>}
     {slots && slots.length > 40 && <small role="alert">{slots.length}/40</small>}
     {unavailable > 0 && <p role="status">{unavailableArrangementLabels[getActiveLanguage()]} ({unavailable})</p>}
     {draft.length > 0 && <>

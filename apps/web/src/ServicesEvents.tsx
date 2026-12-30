@@ -4068,7 +4068,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           !editingEvent.cancelledAt && canEmailAssignedStaff([editingEvent], contacts) &&
           <ServiceStaffEmail key={"mail:" + departmentId + ":" + editingEvent.id} event={editingEvent}
             events={[editingEvent]} contacts={contacts} departmentId={departmentId} csrfToken={csrfToken} fromEditor />}
-        <form key={editingEvent?.id ?? "new-event"} onSubmit={saveEvent}>{availablePlanTemplates.length > 0 && <PlanTemplatePicker allDay={isAllDay} templates={availablePlanTemplates} positions={positions} editing={Boolean(editingEvent)} itemCount={timePlan.length} locked={Boolean(editingEvent?.agendaStatus?.locked)} applied={selectedPlanTemplateId} onApply={applyServicePlanTemplate} />}
+        <form key={editingEvent?.id ?? "new-event"} onSubmit={saveEvent}>{availablePlanTemplates.length > 0 && <PlanTemplatePicker qualifications={volunteerQualifications} allDay={isAllDay} templates={availablePlanTemplates} positions={positions} editing={Boolean(editingEvent)} itemCount={timePlan.length} locked={Boolean(editingEvent?.agendaStatus?.locked)} applied={selectedPlanTemplateId} onApply={applyServicePlanTemplate} />}
         <label>{translate("events.titleField")}<input name="title" autoFocus required maxLength={160} defaultValue={editingEvent?.title ?? ""} placeholder={translate("events.titlePlaceholder")} /></label>
         <div className="form-row"><label>{translate("events.typeField")}<select name="kind" defaultValue={editingEvent?.kind ?? "service"}>{eventKinds.map((kind) => <option value={kind.value} key={kind.value}>{translate(kind.label)}</option>)}</select></label><label>{translate("events.locationBuilding")}<input name="location" required maxLength={160} value={draftLocation} onChange={event => setDraftLocation(event.target.value)} placeholder={translate("events.locationPlaceholder")} /></label><label>{translate("events.roomField")}<input maxLength={160} value={room} onChange={(event) => setRoom(event.target.value)} placeholder={translate("events.roomPlaceholder")} /></label></div>
         <ServiceResponsiblePeopleFields contacts={contacts} ids={localResponsibleContactIds} onChange={setLocalResponsibleContactIds}
@@ -4171,7 +4171,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             <Plus size={14} />{translate("events.addHeading")}
           </button></div>
           {canManage && eventsDepartmentId === departmentId && !editingEvent?.cancelledAt && !editingEvent?.importedFrom &&
-            <><InsertTemplateItems templates={availablePlanTemplates} draft={timePlan} positions={positions}
+            <><InsertTemplateItems qualifications={volunteerQualifications} templates={availablePlanTemplates} draft={timePlan} positions={positions}
               key={departmentId + ":" + (editingEvent?.id ?? "new")}
               onApply={(plan, slots) => { setTimePlanRaw(plan); setPositions(slots); }} />
             <CopyEventAgenda destination={isAllDay ? undefined : draftClock} positions={positions} draft={timePlan} templateId={selectedPlanTemplateId} key={`${departmentId}:${editingEvent?.id ?? "new"}:${draftEventDate}`} events={events}

@@ -17,9 +17,10 @@ async function check() {
   const template = { id: "t", name: "Sunday", active: true, positions: [{ name: "Audio" }, { name: "Band", category: "Music", swapAllowed: false, qualificationIds: ["keys"] }, { name: "Lights" }],
     items: [{ title: "Music", notes: "Piano", position: "Band", agendaItemId: "source", responsibleContactIds: ["other"] },
       { title: "Sound", position: "Audio" }, { title: "Lights", position: "Lights" }, { title: "Secret", songRestricted: true }] };
+  const qualifications = [{ id: "keys", name: "Keyboard", category: "Worship", active: true }];
   const applied = [];
   const showPicker = (positions, locked = false, source = template) => root.render(<form><PlanTemplatePicker
-    templates={[source]} positions={positions} editing itemCount={2} locked={locked} applied=""
+    qualifications={qualifications} templates={[source]} positions={positions} editing itemCount={2} locked={locked} applied=""
     onApply={(id, form) => applied.push([id, form])} /></form>);
   showPicker(roster);
   await waitFor(() => document.querySelector("select"));
@@ -32,10 +33,20 @@ async function check() {
   await waitFor(() => button("Apply template"));
   const preview = document.querySelector('[role="status"]').textContent;
   if (applied.length || !preview.includes("3 / 40") || !preview.includes("2 → 4") ||
-      !preview.includes("Music · Band · Required qualifications (1) · Swaps disabled") || preview.includes("Audio")) throw Error("Wrong template preview " + preview);
+      !preview.includes("Music · Band · Required qualifications (1) Worship / Keyboard · Swaps disabled") || preview.includes("Audio")) throw Error("Wrong template preview " + preview);
   button("Cancel").click();
   await waitFor(() => !button("Apply template"));
   if (applied.length) throw Error("Cancel applied template");
+  showPicker(roster, false, { ...template, name: "Missing qualification", positions: [{ name: "Band", qualificationIds: ["hidden-id"] }] });
+  await waitFor(() => document.querySelector("select").textContent.includes("Missing qualification"));
+  choose();
+  await waitFor(() => button("Apply template"));
+  const missing = document.querySelector('[role="status"]').textContent;
+  if (!missing.includes("Required qualifications (1) Unavailable") || missing.includes("hidden-id")) throw Error(missing);
+  button("Cancel").click();
+  await waitFor(() => !button("Apply template"));
+  showPicker(roster);
+  await waitFor(() => document.querySelector("select").textContent.includes("Sunday"));
   const revised = { ...template, revision:"v2", items:[
     {title:"Welcome", startTime:"09:55", durationMinutes:5, position:"Audio"},
     {title:"Private song", songRestricted:true}
@@ -132,7 +143,7 @@ async function check() {
   if (!applied[3][2].usePlan || applied[3][2].usePositions || applied[3][2].useDefaults) throw Error("Plan-only selection lost");
   let result;
   function insertView(draft, positions) {
-    root.render(<InsertTemplateItems templates={[template]} draft={draft} positions={positions}
+    root.render(<InsertTemplateItems qualifications={qualifications} templates={[template]} draft={draft} positions={positions}
       onApply={(plan, slots) => { result = [plan, slots]; insertView(plan, slots); }} />);
   }
   insertView(original, roster);
@@ -145,6 +156,7 @@ async function check() {
   if (document.body.textContent.includes("Secret")) throw Error("Restricted template song");
   document.querySelector("details details summary").click();
   document.querySelectorAll("li input")[2].click();
+  await waitFor(() => document.body.textContent.includes("Worship / Keyboard"));
   const after = document.querySelectorAll("select")[1];
   after.value = "1";
   after.dispatchEvent(new Event("change", { bubbles: true }));
