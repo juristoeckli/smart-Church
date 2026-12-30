@@ -30,6 +30,7 @@ async function test() {
   const decisions = [];
   let swapStatus = "pending", incoming = false, swapped = false;
   const calls = [];
+  let serviceMode = "";
   let combined = false, personal = false, directOnly = false, reassigned = false;
   window.fetch = async (url, options) => {
     if (url === "/api/event-position-swaps/offer" && options.method === "PUT") {
@@ -54,8 +55,8 @@ async function test() {
     calls.push(url);
     if (options.headers["x-department-id"] !== "site")
       return Response.json({}, { status: 404 });
-    if (combined) return Response.json([{ importedFrom:"churchtools", id:"linked", title:"Service", kind:"service", eventDate:"2099-01-01",
-      startTime:"00:05", endTime:"01:00", viewerAgendaContactId:"me",
+    if (combined) return Response.json([{ isAllDay:serviceMode==="allDay", cancelledAt:serviceMode==="cancelled"?"2098-12-01":undefined, importedFrom:"churchtools", id:"linked", title:"Service", kind:"service", eventDate:"2099-01-01",
+      startTime:"00:05", endTime:"01:00", location:"Chapel", room:"Gallery", viewerAgendaContactId:"me",
       positions:[{name:"Band", canRespond:true, responseStatus:"accepted"}, {name:"Band", canRespond:true},
         {name:"Video",canRespond:true,sourceResponseStatus:"declined"}, {name:"Host",canRespond:true},
         {name:"Band",contactId:"peer",sourceAssigneeName:"Peer Musician",responseStatus:"accepted"}],
@@ -66,7 +67,7 @@ async function test() {
         {title:"Direct",agendaItemId:"last",timing:"service",sourceOffsetMinutes:1445,position:"Video",responsibleContactIds:["me"]}
       ] }]);
     if (personal) return Response.json([{ id: "linked", title: "Service", kind: "service", eventDate: "2099-01-01",
-      startTime: "10:00", endTime: "11:00", location: "Hall", assetIds: [], positions: [
+      startTime: "23:00", endTime: "00:30", location: "Hall", assetIds: [], positions: [
       { name: "Guitar", staffingRoleId: "instrument", canClaim: true },
       { name: "Keys", staffingRoleId: "keys", canClaim: false },
       { name: "Imported", staffingRoleId: "import", canClaim: true, churchToolsManaged: true, canRespond: true },
@@ -142,7 +143,7 @@ async function test() {
   await waitFor(()=>!sharedCue.textContent.includes("Sam Example"));
   const rosterCsv = async () => (await exportCues(".calendar-duty-roster","CSV")).text();
   const anonymousRoster = await rosterCsv();
-  if (/Example|Private person|hidden in ChurchTools/.test(anonymousRoster) || !anonymousRoster.includes("Predigt") ||
+  if (/Example|Private person|hidden in ChurchTools/.test(anonymousRoster) || !anonymousRoster.includes("10:00–11:00") || !anonymousRoster.includes("Hall") || !anonymousRoster.includes("Predigt") ||
       anonymousRoster.split("Video").length!==3) throw Error("Incorrect anonymous duty roster");
   const rosterNames = document.querySelector(".calendar-duty-roster input");
   rosterNames.click();
@@ -301,7 +302,7 @@ async function test() {
   myDuties.click();
   await waitFor(()=>document.querySelector(".calendar-duty-roster summary")?.textContent.includes("(3 / 5)"));
   const myRoster = await rosterCsv();
-  if (myRoster.split("Band").length!==3 || !myRoster.includes("Host") || myRoster.includes("Video") ||
+  if (!myRoster.includes("Chapel · Gallery") || myRoster.split("Band").length!==3 || !myRoster.includes("Host") || myRoster.includes("Video") ||
       team().includes("Peer Musician")) throw Error("Imported personal duties mixed with peer or declined slots");
   const myStatus = document.querySelector(".calendar-team-status");
   myStatus.value="confirmed";
@@ -317,10 +318,24 @@ async function test() {
   ownCues[1].querySelector("button").click();
   if (cueNavigation.cueTarget.role || cueNavigation.cueTarget.agendaItemId!=="shared") throw Error("Shared cue lost direct link");
   const ownCsv = await (await exportCues(".calendar-direct-cues","CSV")).text();
-  if (ownCsv.split("2098-12-31").length !== 3 || ownCsv.split("23:55").length !== 3 || !ownCsv.includes("2099-01-02") || !ownCsv.includes("00:10") || ownCsv.split("Shared").length !== 2 || /Private|Skip|Video/.test(ownCsv))
+  if (!ownCsv.includes("00:05–01:00 · Chapel · Gallery") || ownCsv.split("2098-12-31").length !== 3 || ownCsv.split("23:55").length !== 3 || !ownCsv.includes("2099-01-02") || !ownCsv.includes("00:10") || ownCsv.split("Shared").length !== 2 || /Private|Skip|Video/.test(ownCsv))
     throw Error("Personal calendar cue export " + ownCsv);
   const ownPdf = await exportCues(".calendar-direct-cues","PDF");
   if ((await ownPdf.slice(0,5).text())!=="%PDF-") throw Error("Invalid calendar PDF");
+  for (serviceMode of ["allDay","cancelled"]) {
+    const old = document.querySelector("summary.church-calendar-signup-link");
+    root.render(<CalendarStaffing key={serviceMode} eventId="linked" headers={{"x-department-id":"site"}} csrfToken="" onSaved={()=>{}} />);
+    await waitFor(()=>!old.isConnected && document.querySelector("summary.church-calendar-signup-link"));
+    document.querySelector("summary.church-calendar-signup-link").click();
+    await waitFor(()=>team().includes("Peer Musician"));
+    if (serviceMode==="cancelled") {
+      if (document.querySelector(".calendar-duty-roster,.calendar-team-timeline,.calendar-direct-cues"))
+        throw Error("Cancelled service exports available");
+    } else {
+      const dayCsv = await rosterCsv();
+      if (!/all.day/i.test(dayCsv) || dayCsv.includes("00:05")) throw Error("Incorrect all-day export " + dayCsv);
+    }
+  }
   const previousSummary = document.querySelector("summary.church-calendar-signup-link");
   combined = false;
   personal = true;
@@ -333,7 +348,7 @@ async function test() {
   await waitFor(() => !team().includes("Keys"));
   if (!team().includes("Guitar") || team().includes("Imported")) throw Error("Wrong eligible duties");
   const noCueRoster = await rosterCsv();
-  if (!noCueRoster.includes("Guitar") || /Keys|Imported/.test(noCueRoster)) throw Error("Missing duty without cues");
+  if (!noCueRoster.includes("23:00–2099-01-02 00:30") || !noCueRoster.includes("Guitar") || /Keys|Imported/.test(noCueRoster)) throw Error("Missing duty without cues");
   URL.createObjectURL = originalUrl;
   HTMLAnchorElement.prototype.click = originalClick;
   const localMine = document.querySelector(".calendar-my-duties");

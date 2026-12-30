@@ -270,7 +270,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   }[getActiveLanguage()];
   type Cue = ReturnType<ReturnType<typeof scheduledRoleCues>>[number];
   type PersonalCue = Cue & { direct: boolean; roles: string[] };
-  const [service, setService] = useState<{ date: string; title: string }>();
+  const [service, setService] = useState<{ date: string; title: string; time: string; place: string }>();
   const printTeam = { en: "Print team run sheet", de: "Teamablauf drucken", fr: "Imprimer le déroulement d’équipe", it: "Stampa scaletta del team" }[getActiveLanguage()];
   const [personalCues, setPersonalCues] = useState<PersonalCue[]>([]);
   const personalTitle = {
@@ -325,7 +325,16 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
           }
         }
       }
-      setService(event && { date: event.eventDate, title: event.title });
+      if (event && !event.cancelledAt) {
+        const start = event.startTime?.slice(0, 5);
+        const end = event.endTime?.slice(0, 5);
+        const finish = start && end && end < start ? cueDate(event.eventDate, 1) + " " + end : end;
+        setService({
+          date: event.eventDate, title: event.title,
+          time: event.isAllDay ? translate("events.allDay") : [start, finish].filter(Boolean).join("–"),
+          place: [event.location, event.room].filter(Boolean).join(" · ")
+        });
+      } else setService(undefined);
       setPersonalCues([...mine.values()].sort((a, b) => a.index - b.index));
       setPositions(event ? (event.positions ?? []).map((position,slot) => ({
         cues: cues?.(position.name) ?? [],
@@ -416,8 +425,9 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
     const text = eventSearchTerms([cue.label, date, ...cue.slots].join(" ")).join(" ");
     return cueTerms.every(term => /^#\d+$/.test(term) ? term === "#" + (cue.index + 1) : text.includes(term));
   }).sort((a, b) => a.index - b.index);
+  const serviceDescription = service ? [service.title, service.time, service.place].filter(Boolean).join(" · ") : "";
   function exportCue(cue: Cue, roles: string[]) {
-    return { eventId, index: cue.index, date: cueDate(service!.date, cue.dayOffset), event: service!.title, time: cue.clock,
+    return { eventId, index: cue.index, date: cueDate(service!.date, cue.dayOffset), event: serviceDescription, time: cue.clock,
       duration: cue.duration, title: "#" + (cue.index + 1) + " · " + cue.title, roles: roles.join(" / ") };
   }
   return <details onToggle={event => {
@@ -443,7 +453,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
           onClick={() => onOpenEventCue(eventId, { label, agendaItemId, role: direct ? undefined : roles[0] })}>{label}</button> : label}
         {roles.length > 0 && <div>{[direct && labels.directCues, ...roles].filter(Boolean).join(" · ")}</div>}
       </li>)}</ul>
-      {service && <PersonalDutyExports title={personalTitle} context={service.date + " · " + service.title}
+      {service && <PersonalDutyExports title={personalTitle} context={service.date + " · " + serviceDescription}
         schedule={personalCues.map(cue => exportCue(cue, cue.direct ? [labels.directCues, ...cue.roles] : cue.roles))} />}
     </details>}
     {open && claimNotice && <div role="status">{claimNotice}</div>}
@@ -499,14 +509,14 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
             <summary>{rosterTitle} ({shown.length} / {positions.length})</summary>
             <label><input type="checkbox" checked={rosterNames}
               onChange={e => setRosterNames(e.target.checked)} />{includeNames}</label>
-            <PersonalDutyExports title={rosterTitle} context={service.date + " · " + service.title}
+            <PersonalDutyExports title={rosterTitle} context={service.date + " · " + serviceDescription}
               printAction={printRoster} roster={{
-                headings: ["#", translate("events.date"), translate("events.gathering"), categoryLabel, roleHeading, personHeading, responseHeading],
+                headings: ["#", translate("events.date"), translate("events.gathering"), translate("events.time"), translate("events.locationBuilding"), categoryLabel, roleHeading, personHeading, responseHeading],
                 rows: shown.map(position => {
                   const label = staffingLabel(position);
                   const response = position.responseStatus ?? position.sourceResponseStatus;
                   const assignment = label || position.contactId ? labels.assigned : labels.unassigned;
-                  return [String(position.slot + 1), service.date, service.title, position.category?.trim() || uncategorized,
+                  return [String(position.slot + 1), service.date, service.title, service.time, service.place, position.category?.trim() || uncategorized,
                     position.name, rosterNames && label ? staffingPlaceholder(label) || label : assignment,
                     response ? labels.status[response] : ""];
                 })
@@ -533,7 +543,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
                   onClick={() => onOpenEventCue(eventId, { label, agendaItemId, role })}>{label}</button> : label}
                 <div>{slots.join(" / ")}</div>
               </li>)}</ol>
-            {service && ordered.length > 0 && <PersonalDutyExports title={timelineLabel} context={service.date + " · " + service.title}
+            {service && ordered.length > 0 && <PersonalDutyExports title={timelineLabel} context={service.date + " · " + serviceDescription}
               printAction={printTeam} schedule={ordered.map(cue => exportCue(cue, cue.slots))} />}
           </details>}
           {!shown.length && <p role="status">{terms.length || teamFilter !== "attention" ? labels.teamNoResults : labels.done}</p>}

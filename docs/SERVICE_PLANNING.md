@@ -321,7 +321,7 @@ Use **Search my cues** to find assignments by service, date, exact cue number (s
 
 Select **My active duties** in the calendar service team to see your pending and confirmed assignments, including read-only ChurchTools positions. Declined duties and other people's slots are excluded, even when the same role appears more than once. Combine the selection with a category or response filter to narrow the team timeline and roster exports.
 
-Open **Duty roster** in the calendar's service team to print or export all shown positions to CSV or PDF, including unfilled duties and roles without a run-sheet item. Team search, category and status filters apply. The roster keeps the original slot numbers and includes response status. Choose **Include names in roster exports** to include visible assignee names separately from the run-sheet setting.
+Open **Duty roster** in the calendar's service team to print or export all shown positions to CSV or PDF, including unfilled duties and roles without a run-sheet item. Team search, category and status filters apply. The roster keeps the original slot numbers and includes response status, service time, location and room. Overnight services show the end date. Cancelled services have no duty roster export. Choose **Include names in roster exports** to include visible assignee names separately from the run-sheet setting.
 
 The team run sheet shows roles and slot numbers by default. Turn on **Include assignees and responses in run sheet and exports** to see visible names and response statuses next to each cue. ChurchTools placeholders remain in place for hidden names. Closing the service team resets this option.
 
