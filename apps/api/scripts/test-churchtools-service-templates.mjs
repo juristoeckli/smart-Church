@@ -8,7 +8,7 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
     throw error;
   }
 } });
-const { loadTemplateCatalog, readChurchToolsServiceTemplates, reviewChurchToolsServiceTemplates, applyChurchToolsServiceTemplates } = await import("../src/modules/churchtools-sync/service-templates.ts");
+const { loadTemplateRoles, loadTemplateCatalog, readChurchToolsServiceTemplates, reviewChurchToolsServiceTemplates, applyChurchToolsServiceTemplates } = await import("../src/modules/churchtools-sync/service-templates.ts");
 hooks.deregister();
 
 const list = (data) => ({ data, meta: { count: data.length } });
@@ -96,6 +96,20 @@ const db = { query: async (sql, args) => {
   if (sql.includes("INSERT INTO service_plan_templates")) stored = args;
   return { rows: sql.includes("FROM service_staffing_roles") ? [localRole] : [], rowCount: 1 };
 }};
+const byGroup = list([{ id: 1, title: "Sound", service_group_id: 9 },
+  { id: 2, name: "Sound", serviceGroup: { id: 8, title: "Hall" } }]);
+const grouped = await loadTemplateRoles(async path => {
+  if (path === "services") return byGroup;
+  assert.match(path, /^servicegroups(\?page=2)?$/);
+  return { data: [path.includes("?") ? { id: 9, title: "Stream" } : { id: 8, name: "Other" }],
+    meta: { count: 1, pagination: { total: 2, perPage: 1 } } };
+}, () => false);
+assert.deepEqual(readChurchToolsServiceTemplates("event", list([sourceEvent]), grouped)[0].positions.map(p => p.category),
+  ["Stream", "Stream", "Hall"]);
+const denied = new Error("group access denied");
+const restricted = async path => { if (path === "services") return byGroup; throw denied; };
+assert.deepEqual(await loadTemplateRoles(restricted, error => error === denied), byGroup);
+await assert.rejects(loadTemplateRoles(restricted, () => false), /access denied/);
 const teams = list([{ id: 1, name: "Audio", serviceGroup: { name: "Hall" } },
   { id: 2, name: "Audio", service_group_name: "Stream" }]);
 const teamEvent = services => readChurchToolsServiceTemplates("event", list([{ id: 14, templateName: "Teams", services }]), teams);

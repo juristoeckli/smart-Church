@@ -19,7 +19,7 @@ type CatalogPosition = { name: string; category?: string };
 function catalogPosition(row: Raw): CatalogPosition {
   const group = object(row.serviceGroup) ?? object(row.service_group);
   const category = [row.serviceGroupName, row.service_group_name, group?.name, group?.title].map(text).find(Boolean)?.slice(0, 80);
-  return { name: text(row.name), ...(category ? { category } : {}) };
+  return { name: text(row.name) || text(row.title), ...(category ? { category } : {}) };
 }
 
 type Template = { sourceId: string; name: string; description: string; positions: CatalogPosition[];
@@ -35,9 +35,9 @@ const nameKey = (value: string) => value.toLowerCase();
 const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
 // Preserve the original page size and require evidence of completeness before review.
-export async function loadTemplateCatalog(endpoint: "eventtemplates" | "agendatemplates" | "services",
+export async function loadTemplateCatalog(endpoint: "eventtemplates" | "agendatemplates" | "services" | "servicegroups",
   read: (path: string) => Promise<Raw>) {
-  const maximum = endpoint === "services" ? 1000 : 100;
+  const maximum = endpoint === "services" || endpoint === "servicegroups" ? 1000 : 100;
   const error = () => new Error("ChurchTools returned an incomplete or inconsistent " + endpoint + " catalog.");
   const data: unknown[] = [];
   let expected: number | undefined;
@@ -91,6 +91,26 @@ function readItems(payload: unknown, limit: number, label: string) {
     seen.add(id);
     return { id, row };
   });
+}
+
+export async function loadTemplateRoles(read: (path: string) => Promise<Raw>, optionalGroupError: (error: unknown) => boolean) {
+  const services = await loadTemplateCatalog("services", read);
+  const roles = readItems(services, 1000, "service roles").map(({ row }) => {
+    const group = object(row.serviceGroup) ?? object(row.service_group);
+    const id = churchToolsAgendaSourceId(row.serviceGroupId ?? row.service_group_id ?? group?.id);
+    return { row, missing: id && !catalogPosition(row).category ? id : null };
+  });
+  if (!roles.some(role => role.missing)) return services;
+  try {
+    const groups = await loadTemplateCatalog("servicegroups", read);
+    const names = new Map(readItems(groups, 1000, "service groups").map(({ id, row }) =>
+      [id, text(row.name) || text(row.title)]));
+    return { ...services, data: roles.map(({ row, missing }) =>
+      missing && names.get(missing) ? { ...row, serviceGroupName: names.get(missing) } : row) };
+  } catch (error) {
+    if (!optionalGroupError(error)) throw error;
+    return services;
+  }
 }
 
 function eventDefaults(row: Raw, roles: Map<string, CatalogPosition>, template: Template) {
