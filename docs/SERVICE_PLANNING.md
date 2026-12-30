@@ -303,6 +303,8 @@ The cancellation preview shows active registrations for each date in the chosen 
 
 In the list and month views, **Export staffing** and **Print staffing** include the position number from event details. Two Audio duties keep their original numbers even when filtering hides one of them. Event summaries without positions leave the number blank. Printed times use the department time zone. (+1) means the service ends the next day. The CSV includes the end date, end time and time zone. All-day services and services without a recorded finish leave both end fields blank.
 
+Personal run sheets show cue notes for your assigned items. Select **Include cue notes in exports** to add them to CSV, PDF and print. Changes to the displayed duties or notes reset this selection.
+
 In personal run sheets, use the chart or audio link beside a song to open the scheduled arrangement in a separate tab. These links stay out of printed and CSV duty lists.
 
 The **Only events with unfilled roles** filter also applies to **My songs** and personal run sheets. Clear it to include fully staffed services again.

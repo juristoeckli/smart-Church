@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { getActiveLanguage, translate } from "./i18n";
 import { downloadAgendaView, downloadAgendaViewPdf, printAgendaView } from "./print-agenda-view";
 
@@ -10,7 +10,7 @@ const labels = {
 };
 
 type DutyRow = { time: string; duration?: number | string; title: string; responsibility: string; notes: string; teamNotes: string[] };
-type ScheduleRow = { date: string; time: string; event: string; roles: string; title: string };
+type ScheduleRow = { eventId: string; index: number; notes?: string; date: string; time: string; event: string; roles: string; title: string };
 
 export function PersonalDutyExports({ title, context, team, rows = [], schedule }: {
   title: string;
@@ -23,6 +23,16 @@ export function PersonalDutyExports({ title, context, team, rows = [], schedule 
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const [item, notes, includeLabel, printLabel, blocked, failed] = labels[getActiveLanguage()];
+  const [includedSchedule, setIncludedSchedule] = useState<string>();
+  const scheduleKey = schedule?.some(row => row.notes)
+    ? JSON.stringify(schedule.map(({ eventId, index, date, time, title, roles, notes }) => [eventId, index, date, time, title, roles, notes]))
+    : undefined;
+  useEffect(() => setIncludedSchedule(undefined), [scheduleKey]);
+  const withCueNotes = Boolean(scheduleKey && includedSchedule === scheduleKey);
+  const cueLabel = {
+    en: "Include cue notes in exports", de: "Ablaufnotizen exportieren",
+    fr: "Inclure les notes du déroulement dans les exports", it: "Includi le note della scaletta nelle esportazioni"
+  }[getActiveLanguage()];
   const hasNotes = rows.some(row => row.teamNotes.length);
   const withTeam = include && hasNotes;
   const subtitle = [context, withTeam && team].filter(Boolean).join(" · ");
@@ -30,7 +40,7 @@ export function PersonalDutyExports({ title, context, team, rows = [], schedule 
     const output = document.createElement("table");
     const header = output.createTHead().insertRow();
     const roles = { en: "Roles", de: "Dienste", fr: "Rôles", it: "Ruoli" }[getActiveLanguage()];
-    const headings = schedule ? [translate("events.date"), translate("events.time"), translate("events.gathering"), roles, item]
+    const headings = schedule ? [translate("events.date"), translate("events.time"), translate("events.gathering"), roles, item, ...(withCueNotes ? [notes] : [])]
       : [translate("events.time"), translate("events.durationInMinutes"), item, translate("events.responsiblePeople"), notes];
     for (const label of headings) {
       const cell = document.createElement("th");
@@ -41,7 +51,7 @@ export function PersonalDutyExports({ title, context, team, rows = [], schedule 
     if (schedule) {
       for (const row of schedule) {
         const line = body.insertRow();
-        for (const value of [row.date, row.time, row.event, row.roles, row.title]) line.insertCell().textContent = value;
+        for (const value of [row.date, row.time, row.event, row.roles, row.title, ...(withCueNotes ? [row.notes ?? ""] : [])]) line.insertCell().textContent = value;
       }
       return output;
     }
@@ -61,6 +71,8 @@ export function PersonalDutyExports({ title, context, team, rows = [], schedule 
     finally { setWorking(false); }
   }
   return <div className="form-actions">
+    {scheduleKey && <label><input type="checkbox" className="include-cue-notes" checked={withCueNotes}
+      onChange={e => setIncludedSchedule(e.target.checked ? scheduleKey : undefined)} />{cueLabel}</label>}
     {hasNotes && <label><input type="checkbox" checked={include} onChange={e => setInclude(e.target.checked)} />{includeLabel}</label>}
     <button className="button button-secondary" type="button" onClick={() => setError(printAgendaView(table(), title, subtitle) ? "" : blocked)}>{printLabel}</button>
     <button className="button button-secondary" type="button" onClick={() => downloadAgendaView(table(), [title, subtitle].join("-"))}>CSV</button>

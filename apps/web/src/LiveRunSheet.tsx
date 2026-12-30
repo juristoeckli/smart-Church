@@ -145,7 +145,7 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone,
       const arrangement = planArrangement(song, version);
       const songDetails = song && servicePlanSongDetails(song, arrangement, version, getActiveLanguage());
       return {
-        song, songDetails, links: rehearsalLinks(song, arrangement), version: arrangement?.id ?? version,
+        notes: item.notes?.trim(), song, songDetails, links: rehearsalLinks(song, arrangement), version: arrangement?.id ?? version,
         index, date, event: name, time: slot ? scheduledLabel(slot) : untimed,
         title: [sections.get(item), item.title].filter(Boolean).join(" · "),
         roles: scope ? labels.get(scope)! : [...labels.values()].join(", "),
@@ -162,7 +162,7 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone,
         {[...options].map(([key, option]) => <option key={key} value={key} data-no-translate>{option.label} ({option.count})</option>)}
       </select>
     </label>}
-    {groups.length > 0 && <PersonalDutyExports title={title} context={timeZone} schedule={groups.flatMap(group => group.rows.map(row => ({ ...row, title: [row.title, row.songDetails].filter(Boolean).join("\n") })))} />}
+    {groups.length > 0 && <PersonalDutyExports title={title} context={timeZone} schedule={groups.flatMap(group => group.rows.map(row => ({ ...row, eventId: group.event.id, title: [row.title, row.songDetails].filter(Boolean).join("\n") })))} />}
     {groups.map(({ event, date, name, rows }) => {
       return <section key={event.id}>
         <button type="button" className="staffing-person-link" onClick={() => onOpen(event)}>
@@ -173,6 +173,7 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone,
           return <li key={row.index}>{onCue
             ? <button type="button" className="staffing-person-link" onClick={e => onCue(event, row.index, e.currentTarget)}>#{row.index + 1} · {label}</button>
             : label}
+            {row.notes && <div className="personal-cue-notes" data-no-translate style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{row.notes}</div>}
             {row.song && row.songDetails && <div className="event-song-links" data-no-translate>
               {openSong ? <button type="button" className="staffing-person-link"
                 onClick={e => openSong(event.id, row.song!.id, row.version, e.currentTarget)}>{row.songDetails}</button> : row.songDetails}

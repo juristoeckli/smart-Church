@@ -616,9 +616,9 @@ async function check() {
   if (!pendingCsv.includes("Audio") || /Band|Camera|Confirmed music|Other team|Read|Direct assignment/.test(pendingCsv))
     throw Error("Incorrect pending assignment CSV " + pendingCsv);
   const musicService = { ...assignment, timePlan: [
-    { ...assignment.timePlan[0], title: "Opening hymn", songId: song.id, arrangementId: "band" },
+    { ...assignment.timePlan[0], title: "Opening hymn", notes: "Wait for the conductor", songId: song.id, arrangementId: "band" },
     { ...assignment.timePlan[0], title: "Unresolved version", songId: song.id, arrangementUnavailable: true },
-    { ...assignment.timePlan[0], title: "Hidden music", songId: song.id, songRestricted: true },
+    { ...assignment.timePlan[0], title: "Hidden music", notes: "Hidden instruction", songId: song.id, songRestricted: true },
   ] };
   root.render(<PersonalRunSheets key="repeated" timeZone="UTC" formatDate={date => date}
     events={[musicService]} catalog={new Map([[song.id, {...timedSong, arrangements:[{
@@ -631,8 +631,26 @@ async function check() {
   scheduleButton("Print my duties").click();
   for (const output of [await blob.text(), new DOMParser().parseFromString(printed, "text/html").body.textContent]) {
     if (!["Band version", "Key: F", "119 BPM", "7/8", "Selected arrangement unavailable"].every(value => output.split(value).length === 2)
-      || output.includes("example.test") || output.includes("Hidden music")) throw Error("Wrong assignment arrangement " + output.slice(-300));
+      || /Wait for the conductor|Hidden instruction/.test(output) || output.includes("example.test") || output.includes("Hidden music")) throw Error("Wrong assignment arrangement " + output.slice(-300));
   }
+  const cueNotes = document.querySelector(".personal-run-sheets .include-cue-notes");
+  if(cueNotes.checked || !document.querySelector(".personal-cue-notes")?.textContent.includes("Wait for the conductor") ||
+      document.querySelector(".personal-run-sheets").textContent.includes("Hidden instruction")) throw Error("Incorrect personal cue notes");
+  cueNotes.click();
+  await waitFor(()=>cueNotes.checked);
+  scheduleButton("CSV").click();
+  scheduleButton("Print my duties").click();
+  for(const output of [await blob.text(),printed]){
+    if(!output.includes("Wait for the conductor") || output.includes("Hidden instruction"))throw Error("Wrong personal notes export");
+  }
+  const previousNotesFile=blob;
+  scheduleButton("PDF").click();
+  await waitFor(()=>blob!==previousNotesFile);
+  if((await blob.slice(0,5).text())!=="%PDF-")throw Error("Invalid schedule notes PDF");
+  root.render(<PersonalRunSheets key="repeated" timeZone="UTC" formatDate={date=>date}
+    events={[{...musicService,timePlan:[{...musicService.timePlan[0],notes:"Updated cue"}]}]} onOpen={()=>{}} />);
+  await waitFor(()=>document.querySelector(".personal-cue-notes")?.textContent==="Updated cue");
+  if(document.querySelector(".include-cue-notes").checked)throw Error("Changed schedule inherited export consent");
   const shortSong = { ...timedSong, arrangements: [{ ...timedSong.arrangements[0], durationSeconds: 121 }] };
   const missing = { ...cue, title: "Medley", durationMinutes: undefined };
   const shared = [cue, { title: "Part", isSectionHeading: true }, missing, cue,
