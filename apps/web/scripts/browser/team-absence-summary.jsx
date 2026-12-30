@@ -410,17 +410,26 @@ async function test(){
       !document.querySelector(".team-calendar caption").textContent.includes("outside this period · 1")) throw Error("Boundary inflated totals");
   action("Absences by team · CSV").click();
   if (!(await blob.text()).includes('"Tech","1","1"')) throw Error("Boundary inflated CSV");
-  let standalone, openedConflict;
-  window.fetch=async path=>{
+  let standalone, openedConflict, exportMode="ok", exportSignal;
+  window.fetch=async (path,options)=>{
     if(path.endsWith("/bootstrap"))return Response.json({canManage:true,absences:[]});
     if(path.includes("/role-conflicts?")) {
       standalone=new URL(path,location.href).searchParams;
       const duty={eventId:"night-id",eventDate:day,eventTitle:"Night service",role:"Monitor",category:"Audio",
         startTime:"23:45",endTime:"00:31",personName:"Alex",contactId:"private-id",responseStatus:"accepted",
         absenceStartsOn:"2027-02-02",absenceEndsOn:"2027-02-04",reason:"vacation",roleNumber:2,absenceId:"first-id"};
+      if(standalone.get("page")==="2"){
+        if(standalone.get("response")!=="accepted" || standalone.has("calendar"))throw Error("Wrong export scope");
+        if(exportMode==="fail")return Response.json([],{status:503});
+        if(exportMode==="wait"){
+          exportSignal=options.signal;
+          return new Promise((_,reject)=>options.signal.addEventListener("abort",()=>reject(Error())));
+        }
+        return Response.json([{...duty,absenceId:"third-id"},{...duty,roleNumber:7}],{headers:{"x-smart-church-has-more":"false"}});
+      }
       return Response.json(standalone.get("response")==="accepted" ? [
         duty,{...duty,absenceId:"second-id"},{...duty,roleNumber:5}
-      ] : []);
+      ] : [],{headers:{"x-smart-church-has-more":"true"}});
     }
     return Response.json({error:"Unavailable"},{status:503});
   };
@@ -453,6 +462,24 @@ async function test(){
   if(affected.split("\r\n").length!==3 || !affected.includes('"2","Monitor"') || !affected.includes('"5","Monitor"') ||
       !affected.includes("23:45–00:31 (+1)") || /vacation|2027-02-04|private-id|first-id|night-id/.test(affected))
     throw Error("Wrong absence duty export "+affected);
+  const allDuties=document.querySelector(".absence-all-duties");
+  const previousBlob=blob;
+  exportMode="fail";
+  allDuties.click();
+  await waitFor(()=>document.querySelector(".absence-export-error"));
+  if(blob!==previousBlob)throw Error("Downloaded incomplete report");
+  exportMode="wait";
+  allDuties.click();
+  await waitFor(()=>exportSignal && allDuties.textContent.includes("Cancel"));
+  allDuties.click();
+  await waitFor(()=>exportSignal.aborted && allDuties.textContent.includes("CSV"));
+  if(blob!==previousBlob)throw Error("Downloaded cancelled report");
+  exportMode="ok";
+  allDuties.click();
+  await waitFor(()=>blob!==previousBlob);
+  const combinedDuties=await blob.text();
+  if(combinedDuties.split("\r\n").length!==4 || !combinedDuties.includes('"7","Monitor"') ||
+      /vacation|private-id|third-id/.test(combinedDuties)) throw Error("Wrong combined duty export");
   root.unmount();
   document.body.textContent="PASS team absence summary";
 }

@@ -16,6 +16,72 @@ type ConflictPeriod = {
   absenceStartsAtUtc?: string | null; absenceEndsAtUtc?: string | null; reason: Reason | null;
 };
 
+function distinctDuties(rows: RoleConflict[]) {
+  return [...new Map(rows.map(row => [
+    JSON.stringify([row.eventId, row.roleNumber, row.category, row.role, row.contactId]), row
+  ])).values()];
+}
+
+function AllConflictDuties({ query, headers, save }: {
+  query: string; headers: HeadersInit; save: (rows: RoleConflict[]) => void;
+}) {
+  const active = useRef<AbortController | null>(null);
+  const [progress, setProgress] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [label, cancel, error] = {
+    en: ["All matching duties", "Cancel export", "Export incomplete. Refresh the conflicts and try again."],
+    de: ["Alle passenden Dienste", "Export abbrechen", "Export unvollständig. Konflikte aktualisieren und erneut versuchen."],
+    fr: ["Tous les services correspondants", "Annuler l’export", "Export incomplet. Actualisez les conflits et réessayez."],
+    it: ["Tutti gli incarichi corrispondenti", "Annulla esportazione", "Esportazione incompleta. Aggiorna i conflitti e riprova."]
+  }[getActiveLanguage()];
+  useEffect(() => () => active.current?.abort(), []);
+  async function download() {
+    if (active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setFailed(false);
+    const params = new URLSearchParams(query);
+    const rows: RoleConflict[] = [];
+    const seen = new Set<string>();
+    try {
+      for (let page = 1; ; page++) {
+        setProgress(page);
+        params.set("page", String(page));
+        const result = await fetch(`/api/modules/event-absences/role-conflicts?${params}`, {
+          headers, signal: controller.signal, cache: "no-store"
+        });
+        const more = result.headers.get("x-smart-church-has-more");
+        if (!result.ok || (more !== "true" && more !== "false")) throw Error();
+        const data: RoleConflict[] = await result.json();
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(data) || !data.length) throw Error();
+        for (const row of data) {
+          const key = JSON.stringify([row.eventId, row.roleNumber, row.contactId, row.absenceId]);
+          if (!row.eventId || !row.roleNumber || !row.contactId || !row.absenceId || seen.has(key)) throw Error();
+          seen.add(key);
+          rows.push(row);
+        }
+        if (more === "false") break;
+      }
+      save(distinctDuties(rows));
+    } catch {
+      if (!controller.signal.aborted) setFailed(true);
+    } finally {
+      if (active.current === controller) {
+        active.current = null;
+        if (!controller.signal.aborted) setProgress(0);
+      }
+    }
+  }
+  return <>
+    <button type="button" className="button button-secondary absence-all-duties" onClick={() => {
+      if (!progress) void download();
+      else { active.current?.abort(); active.current = null; setProgress(0); }
+    }}>{progress ? cancel + " (" + progress + ")" : label + " · CSV"}</button>
+    {failed && <p className="absence-export-error" role="alert">{error}</p>}
+  </>;
+}
+
 function conflictTime(row: RoleConflict) {
   return dutyTime(row.isAllDay ? null : row.startTime ?? null, row.endTime);
 }
@@ -93,6 +159,9 @@ function EventAbsencesPanel({ onOpenEventRole, absenceEvent, department, departm
     return () => controller.abort();
   }, [loadMine]);
 
+  const conflictQuery = new URLSearchParams({ from, to, page: String(page),
+      ...(eventId ? { eventId } : {}), ...(calendarResponse ? { response: calendarResponse } : {}), ...(calendarRole ? { role: calendarRole } : {}),
+      ...(calendarScope ? { calendar: "true", ...(dayKey ? { dayKey } : {}) } : {}), ...(appliedCategory ? { category: appliedCategory } : {}), ...(appliedSearch ? { q: appliedSearch } : {}) }).toString();
   useEffect(() => {
     if (!canManage || !from || !to || from > to) return;
     const controller = new AbortController();
@@ -100,9 +169,7 @@ function EventAbsencesPanel({ onOpenEventRole, absenceEvent, department, departm
     setHasMoreConflicts(false);
     setConflictsLoading(true);
     setConflictsError("");
-    const parameters = new URLSearchParams({ from, to, page: String(page),
-      ...(eventId ? { eventId } : {}), ...(calendarResponse ? { response: calendarResponse } : {}), ...(calendarRole ? { role: calendarRole } : {}),
-      ...(calendarScope ? { calendar: "true", ...(dayKey ? { dayKey } : {}) } : {}), ...(appliedCategory ? { category: appliedCategory } : {}), ...(appliedSearch ? { q: appliedSearch } : {}) });
+    const parameters = conflictQuery;
     void (async () => {
       try {
         const response = await fetch(`/api/modules/event-absences/role-conflicts?${parameters}`, {
@@ -188,17 +255,15 @@ function EventAbsencesPanel({ onOpenEventRole, absenceEvent, department, departm
   }
 
   const validConflictRange = Boolean(from && to && from <= to);
-  const pageDuties = [...new Map(conflicts.map(row => [
-    JSON.stringify([row.eventId, row.roleNumber, row.category, row.role, row.contactId]), row
-  ])).values()];
+  const pageDuties = distinctDuties(conflicts);
   const exportLabel = {
     en: "Affected duties on this page", de: "Betroffene Dienste auf dieser Seite",
     fr: "Services concernés sur cette page", it: "Incarichi interessati in questa pagina"
   }[getActiveLanguage()];
-  function exportPageDuties() {
-    downloadServiceCsv("absence-duties-" + from + "-to-" + to + "-page-" + page + ".csv", [
+  function exportDuties(duties: RoleConflict[], scope: string) {
+    downloadServiceCsv("absence-duties-" + from + "-to-" + to + "-" + scope + ".csv", [
       ["Date", "Time", "Time zone", "Event", "Location", "Room", "Position number", "Role", "Category", "Person", "Response"],
-      ...pageDuties.map(row => [row.eventDate, conflictTime(row), department.timeZone, row.eventTitle,
+      ...duties.map(row => [row.eventDate, conflictTime(row), department.timeZone, row.eventTitle,
         row.location ?? "", row.room ?? "", row.roleNumber ?? "", row.role, row.category ?? "", row.personName, row.responseStatus])
     ]);
   }
@@ -286,9 +351,11 @@ function EventAbsencesPanel({ onOpenEventRole, absenceEvent, department, departm
         <button className="button button-secondary" type="submit" disabled={conflictsLoading && validConflictRange}>Apply filters</button>
       </form></div>
       {validConflictRange && !conflictsLoading && !conflictsError && pageDuties.length > 0 &&
-        <button type="button" className="button button-secondary absence-duties-csv" onClick={exportPageDuties}>
+        <><button type="button" className="button button-secondary absence-duties-csv" onClick={() => exportDuties(pageDuties, "page-" + page)}>
           {exportLabel} · CSV ({pageDuties.length})
-        </button>}
+        </button>
+        {(page > 1 || hasMoreConflicts) && <AllConflictDuties key={conflictQuery + ":" + conflictRevision}
+          query={conflictQuery} headers={headers} save={rows => exportDuties(rows, "all")} />}</>}
       {validConflictRange && conflictsError && <p className="event-absences-message is-error" role="alert">{conflictsError}</p>}
       {validConflictRange && conflictsLoading && <p role="status">Loading staffing conflicts…</p>}
       {!validConflictRange ? <p className="event-absences-empty">Choose a valid date range.</p> : conflicts.length ? <div className="event-conflict-table-wrap"><table><thead><tr><th>Date</th><th>Event</th><th>Role</th><th>Category</th><th>Person</th><th>Response</th>{calendarScope ? <th>Unavailable · Reason</th> : <><th>Unavailable</th><th>Reason</th></>}</tr></thead><tbody>{conflicts.map((conflict) => <tr key={`${conflict.eventId}:${conflict.roleNumber ?? conflict.role}:${conflict.contactId}:${conflict.absenceId}`}><td>{formatUserDate(conflict.eventDate)}
