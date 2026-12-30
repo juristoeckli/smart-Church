@@ -813,6 +813,17 @@ async function check() {
   if(boxes.filter(b=>b.checked).length!==10 || !boxes.find(b=>!b.checked)?.disabled)throw Error("Draft limit bypassed");
   chooseDates.click();
   if(chosen.length!==10)throw Error("Wrong batch size");
+  const excluded=document.querySelector(".team-review-excluded");
+  excluded.click();
+  await tick();
+  const excludedRows=[...document.querySelectorAll(".team-review-position")];
+  if(excludedRows.length!==11 || !excludedRows.every(b=>b.textContent.includes("Video · #2 · Without a visible active contact")) ||
+      document.querySelector(".team-review-email"))throw Error("Incorrect excluded contact review");
+  button("Without a visible active contact (CSV)").click();
+  if(!csv.includes("Video · #2") || /Audio|Sam|Former|#1/.test(csv))throw Error("Excluded CSV leaked unrelated data "+csv.slice(0,200));
+  excluded.click();
+  await tick();
+  if(document.querySelectorAll(".team-review-date:checked").length!==10)throw Error("Lost draft dates after reviewing exclusions");
   document.body.textContent = "PASS imported service dialog";
 }
 check().catch(error => { document.body.textContent = String(error); });

@@ -68,7 +68,19 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
     en: "Teams with confirmed and pending replies", de: "Teams mit Zusagen und offenen Anfragen",
     fr: "Équipes avec confirmations et réponses en attente", it: "Squadre con conferme e risposte in sospeso"
   }[getActiveLanguage()];
-  const title = (pending === "mixed" ? mixed : partial ? partialTitle : pending ? waiting : missingTitle) + (focus ? " · " + labels[focus] : "");
+  const [showExcluded, setShowExcluded] = useState(false);
+  const reviewContacts = Boolean(pending && onDraft);
+  const excludedOnly = reviewContacts && showExcluded;
+  const excludedLabel = {
+    en: "Without a visible active contact", de: "Ohne sichtbaren aktiven Kontakt",
+    fr: "Sans contact actif visible", it: "Senza contatto attivo visibile"
+  }[getActiveLanguage()];
+  const activeContacts = new Set(reviewContacts ? contacts.filter(person => !person.archivedAt).map(person => person.id) : []);
+  function linked(event: ServiceEvent, index: number) {
+    const id = event.positions?.[index]?.contactId;
+    return Boolean(id && activeContacts.has(id));
+  }
+  const title = (pending === "mixed" ? mixed : partial ? partialTitle : pending ? waiting : missingTitle) + (focus ? " · " + labels[focus] : "") + (excludedOnly ? " · " + excludedLabel : "");
   const teamPrompt = partial ? partialPrompt : pending ? pendingPrompt : missingPrompt;
   const [reason, setReason] = useState<MissingTeamReason | "">("");
   const [all, markMatches, none] = {
@@ -93,7 +105,10 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
     return row.missing.filter(item => (!issue || item.issues.includes(issue)) && (!teams.length || teams.includes(item.team)));
   }
   const minimum = Math.max(1, teams.length);
-  const rows = entries.map(row => ({ ...row, missing: matches(row, reason) })).filter(row => row.missing.length >= minimum);
+  const matchingRows = entries.map(row => ({ ...row, missing: matches(row, reason) })).filter(row => row.missing.length >= minimum);
+  const rows = excludedOnly ? matchingRows.map(row => ({ ...row, missing: row.missing.map(item => ({
+    ...item, slots: item.slots.filter(slot => slot.index !== undefined && !linked(row.event, slot.index))
+  })).filter(item => item.slots.length) })).filter(row => row.missing.length >= minimum) : matchingRows;
   const positionColumn = { en: "Matching positions", de: "Passende Dienste", fr: "Postes correspondants", it: "Incarichi corrispondenti" }[getActiveLanguage()];
   function positionLinks(event: ServiceEvent, missing: typeof entries[number]["missing"]) {
     const indexes = new Set(missing.flatMap(item => item.slots.flatMap(slot =>
@@ -126,12 +141,8 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
     const context = [teams.map(team => labels[team]).join(", "), reason && reasons[reason]].filter(Boolean).join(" · ");
     setPrintBlocked(!printAgendaView(table, title + " (" + rows.length + ")", context));
   }
-  const activeContacts = new Set(pending && onDraft ? contacts.filter(person => !person.archivedAt).map(person => person.id) : []);
   const draftSlots = pending && onDraft ? rows.flatMap(({ event, missing }) =>
-    positionLinks(event, missing).flatMap(({ index }) => {
-      const id = event.positions?.[index]?.contactId;
-      return id && activeContacts.has(id) ? [{ event, index }] : [];
-    })) : [];
+    positionLinks(event, missing).flatMap(({ index }) => linked(event, index) ? [{ event, index }] : [])) : [];
   const eligible = new Set(draftSlots.map(slot => slot.event.id));
   const markedDates = [...eligible].filter(id => marked.has(id));
   const selectedDates = new Set([...eligible].filter(id => draftSelection ? draftSelection.has(id) : eligible.size <= 10));
@@ -151,6 +162,8 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
   return <details className="event-schedule-disclosure service-team-review">
     <summary>{title} ({rows.length})</summary>
     <div className="stack">
+      {reviewContacts && <label><input type="checkbox" className="team-review-excluded"
+        checked={excludedOnly} onChange={event => setShowExcluded(event.target.checked)} />{excludedLabel}</label>}
       {!pending && <label>{why}<select value={reason} onChange={e => setReason(e.currentTarget.value as typeof reason)}>
         <option value="">{all} ({entries.filter(row => matches(row, "").length >= minimum).length})</option>
         {(Object.keys(reasons) as MissingTeamReason[]).map(key => {
@@ -167,7 +180,7 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
         </label>)}
         {teams.length > 0 && <button type="button" className="button button-quiet" onClick={() => setTeams([])}>{resetTeams}</button>}
       </fieldset></div>}
-      {!rows.length && <p role="status">{teams.length ? noMatches : none}</p>}
+      {!rows.length && <p role="status">{teams.length || excludedOnly ? noMatches : none}</p>}
       <p>{checks.map(team => {
         const count = rows.filter(row => row.missing.some(item => item.team === team)).length;
         return count ? labels[team] + " (" + count + ")" : "";
@@ -203,7 +216,7 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
         <span>{missing.map(item => item.detail).join(" · ")}</span>
         {positionLinks(event, missing).map(({ index, label }) =>
           <button className="button button-quiet team-review-position" type="button" key={index}
-            data-no-translate onClick={() => openSlot(event, index)}>{label}</button>)}
+            data-no-translate onClick={() => openSlot(event, index)}>{label}{reviewContacts && !linked(event, index) && " · " + excludedLabel}</button>)}
       </li>)}</ul>
     </div>
   </details>;
