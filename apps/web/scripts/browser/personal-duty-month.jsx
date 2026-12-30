@@ -1,4 +1,5 @@
 import React from "react";
+import { PublicEventRegistration } from "../../src/PublicEventRegistration";
 import { createRoot } from "react-dom/client";
 import { ownDutyCalendar, buildOwnDutyRows, ownDutyCsv, ownDutyPrintHtml } from "../../src/OwnDutyExports";
 import { WorshipPlanning } from "../../src/WorshipPlanning";
@@ -1193,6 +1194,22 @@ async function test() {
   const pendingBadge = document.querySelector(".schedule-calendar-own-duty .is-requested").textContent;
   if (!assignedBadge.includes("Audio") || /Video|Host/.test(assignedBadge) || pendingBadge.includes("Audio") ||
       !pendingBadge.includes("Video") || !pendingBadge.includes("Host")) throw Error("Incorrect duty badges");
+  const originalHash = location.hash;
+  const registration = { title:"Vigil",eventDate:"2026-12-31",startTime:"23:00",endTime:"00:30",location:"Hall",
+    status:"registered",registrationOpen:true };
+  window.fetch = async url=>Response.json(url.endsWith("/receipt") ? {...registration,location:"Receipt hall"}
+    : url.endsWith("/vigil") ? registration : {});
+  for(const mode of ["signup","receipt"]) {
+    location.hash = mode==="receipt" ? "receipt="+"a".repeat(64) : "";
+    root.render(<PublicEventRegistration key={mode} token="vigil" />);
+    const details = await waitFor(()=>{
+      const panel = document.querySelector(".public-registration-details");
+      return panel?.textContent.includes(mode==="receipt"?"Receipt hall":"Hall") && panel;
+    });
+    if(!details.textContent.includes("2026") || !/23:00.*2027.*00:30/.test(details.textContent))
+      throw Error("Wrong public overnight dates "+details.textContent);
+  }
+  location.hash = originalHash;
   root.unmount();
   document.body.textContent = "PASS personal duty month";
 }

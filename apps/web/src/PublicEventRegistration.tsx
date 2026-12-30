@@ -4,6 +4,19 @@ import type { AuthStatus, PublicRegistrationEvent, PublicRegistrationReceiptStat
 import { publicErrorText, publicLanguage, publicText } from "./public-translations";
 import { RegistrationAnswers, readRegistrationAnswers } from "./EventRegistrationAnswers";
 
+function serviceHours(event: PublicRegistrationEvent | PublicRegistrationReceiptStatus, language: ReturnType<typeof publicLanguage>) {
+  if (event.isAllDay) return publicText(language, "allDay");
+  if (!event.endTime) return event.startTime;
+  if (event.endTime >= event.startTime) return event.startTime + " – " + event.endTime;
+  // These are venue-local clock values. Advance the calendar date independently of the browser zone.
+  const next = new Date(event.eventDate + "T12:00:00Z");
+  next.setUTCDate(next.getUTCDate() + 1);
+  const finish = new Intl.DateTimeFormat(language, {
+    day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
+  }).format(next);
+  return event.startTime + " – " + finish + " " + event.endTime;
+}
+
 function formatRegistrationTime(value: string | undefined, language: string, timeZone: string | undefined) {
   if (!value) return undefined;
   const time = new Date(value);
@@ -191,7 +204,7 @@ export function PublicEventRegistration({ token }: { token: string }) {
         <h2>{receipt.title}</h2>
         <div className="public-registration-details">
           <span><CalendarDays size={17} />{date}</span>
-          <span><Clock3 size={17} />{receipt.isAllDay ? publicText(language, "allDay") : `${receipt.startTime}${receipt.endTime ? ` – ${receipt.endTime}` : ""}`}</span>
+          <span><Clock3 size={17} />{serviceHours(receipt, language)}</span>
           {receipt.location && <span><MapPin size={17} />{receipt.location}</span>}
         </div>
         <p className="public-registration-message">{publicText(language, receipt.eventCancelled ? "receiptEventCancelled"
@@ -253,7 +266,7 @@ export function PublicEventRegistration({ token }: { token: string }) {
     <span className="eyebrow">{publicText(language, "eventEyebrow")}</span>
     {loading ? <p className="public-registration-message">{publicText(language, "eventLoading")}</p> : error && !event ? <><h1>{publicText(language, "eventUnavailable")}</h1><p className="public-registration-message">{error}</p></> : event && <>
       <h1>{event.title}</h1>
-      <div className="public-registration-details"><span><CalendarDays size={17} />{date}</span><span><Clock3 size={17} />{event.isAllDay ? publicText(language, "allDay") : `${event.startTime}${event.endTime ? ` – ${event.endTime}` : ""}`}</span><span><MapPin size={17} />{event.location}</span></div>
+      <div className="public-registration-details"><span><CalendarDays size={17} />{date}</span><span><Clock3 size={17} />{serviceHours(event, language)}</span><span><MapPin size={17} />{event.location}</span></div>
       {event.description && <p className="public-registration-description">{event.description}</p>}
       {submitted ? <div className="public-registration-success"><span className="public-registration-check"><Check size={20} /></span><div><h2>{publicText(language, attendees.length ? (submitted === "registered" ? "partyRegistered" : "partyWaitlisted") : (submitted === "registered" ? "registered" : "waitlisted"))}</h2><p>{publicText(language, attendees.length ? "partyLinksHelp" : (submitted === "registered" ? "registeredHelp" : "waitlistedHelp"))}</p></div></div>
         : registrationState !== "open" || !event.registrationOpen ? <p className="public-registration-message" role="status">
