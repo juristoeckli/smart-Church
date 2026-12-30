@@ -143,7 +143,7 @@ function volunteerSchedule(matrix: StaffingMatrix, query: string, selected: stri
   return matrix.rows.flatMap(({ event, time, location, roles }) =>
     [...roles.values()].flat().filter(role => matchesVolunteer(role, query, selected))
       .sort((a, b) => a.index - b.index)
-      .map(role => ({ key: volunteerKey(role), cells: [event.eventDate, time, event.title, location, event.cancelledAt ? "Cancelled" : "",
+      .map(role => ({ key: volunteerKey(role), event, index: role.index, status: role.status, cells: [event.eventDate, time, event.title, location, event.cancelledAt ? "Cancelled" : "",
         String(role.index + 1), event.positions?.[role.index]?.category ?? "", role.name, role.assignee, role.status] })));
 }
 
@@ -372,6 +372,15 @@ export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft
     })
   };
   const matchingDuties = personQuery && !compact ? volunteerSchedule(displayMatrix, personQuery, selectedVolunteer) : [];
+  const draftKey = selectedVolunteer || (volunteers.size === 1 ? volunteers.keys().next().value : undefined);
+  const draftDuties = onPendingDraft && draftKey?.startsWith("contact:")
+    ? matchingDuties.filter(duty => duty.key === draftKey && !duty.event.cancelledAt &&
+        (duty.status === "Requested" || duty.status === "Confirmed")) : [];
+  const draftLimit = new Set(draftDuties.map(duty => duty.event.id)).size > 10;
+  const reviewVolunteer = {
+    en: "Review email for requested and confirmed duties", de: "E-Mail für angefragte und bestätigte Dienste prüfen",
+    fr: "Vérifier le courriel pour les services demandés et confirmés", it: "Verifica email per i servizi richiesti e confermati"
+  }[getActiveLanguage()];
   const exportMatches = {
     en: "Export matching duties", de: "Passende Dienste exportieren",
     fr: "Exporter les services correspondants", it: "Esporta i servizi corrispondenti"
@@ -460,6 +469,15 @@ export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft
         onClick={() => print(schedulePrintHtml(matchingDuties, unlinked))}><Printer size={15} />
         {{ en: "Print matching duties", de: "Passende Dienste drucken", fr: "Imprimer les services correspondants",
           it: "Stampa i servizi corrispondenti" }[getActiveLanguage()]}</button>}
+      {draftDuties.length > 0 && <button type="button" className="button button-secondary" disabled={draftLimit}
+        onClick={() => onPendingDraft?.(draftDuties.map(({ event, index }) => ({ event, index })), "mixed")}>
+        {reviewVolunteer} ({draftDuties.length})</button>}
+      {draftLimit && <small role="status">{{
+        en: "Narrow the roster to at most 10 matching services to review email.",
+        de: "Zum Prüfen der E-Mail den Dienstplan auf höchstens 10 passende Anlässe eingrenzen.",
+        fr: "Limitez le planning à 10 événements correspondants pour vérifier le courriel.",
+        it: "Limita il piano a 10 eventi corrispondenti per verificare l’email."
+      }[getActiveLanguage()]}</small>}
       {personQuery && <span role="status">{matrix.rows.length} / {sourceMatrix.rows.length}</span>}
       <label className="event-registration-toggle"><input type="checkbox" checked={showOverlaps}
         onChange={event => setShowOverlaps(event.currentTarget.checked)} />{checkLabel}</label>

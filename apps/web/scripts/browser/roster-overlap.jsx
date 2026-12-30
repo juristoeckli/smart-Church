@@ -1013,9 +1013,12 @@ async function check() {
   const duplicate = { ...late, title:"Second <service>", positions:[
     {name:"Bass", contactId:"second"}, {name:"Piano", sourceAssigneeName:"Lee Example", churchToolsManaged:true}
   ] };
+  let volunteerDraft;
+  const reviewVolunteer = () => [...document.querySelectorAll(".staffing-roster-tools button")]
+    .find(b=>b.textContent.includes("Review email for requested and confirmed duties"));
   const sameNames = [early, importedService, duplicate];
   render(buildStaffingMatrix(sameNames, ["person","second"].map(id=>({id,firstName:"Lee",lastName:"Example"})),
-    () => true, d=>d, event=>event.startTime), sameNames);
+    () => true, d=>d, event=>event.startTime), sameNames, (...args)=>{volunteerDraft=args;});
   await pause();
   const picker = [...document.querySelectorAll(".staffing-roster-tools select")].find(el=>el.options[0].text==="All matches");
   if(picker?.options.length!==4) throw Error("Identical volunteer names merged");
@@ -1024,6 +1027,7 @@ async function check() {
     [...document.querySelectorAll(".staffing-roster-tools button")].find(b=>b.textContent.includes("Print matching duties")).click();
     return new DOMParser().parseFromString(reportHtml,"text/html").querySelectorAll("section");
   }
+  if(reviewVolunteer()) throw Error("Ambiguous volunteer mail");
   const schedules = printSchedules();
   if(schedules.length!==3 || schedules[0].querySelectorAll("tbody tr").length!==2 ||
     !schedules[2].textContent.includes("Unlinked name") || !reportHtml.includes("Second &lt;service&gt;") ||
@@ -1032,6 +1036,12 @@ async function check() {
     picker.value = [...picker.options].find(option=>option.text.includes(hint)).value;
     picker.dispatchEvent(new Event("change",{bubbles:true}));
     await pause();
+    if(hint==="Bass") {
+      reviewVolunteer().click();
+      const [slots,scope] = volunteerDraft;
+      if(scope!=="mixed" || slots.length!==1 || slots[0].event!==duplicate || slots[0].index!==0)
+        throw Error("Wrong selected contact draft");
+    } else if(reviewVolunteer()) throw Error("Unlinked volunteer mail");
     matchingExport().click();
     const selectedCsv = await csv.text();
     if(printSchedules().length!==1 || excluded.test(reportHtml) || !reportHtml.includes(included))
@@ -1045,6 +1055,22 @@ async function check() {
   await teamSearch("nobody");
   if(matchingExport()) throw Error("Stale matching duties");
   if (!search.isConnected || !(await teamSearch("")).includes("Other volunteer")) throw Error("Cannot reset volunteer search");
+  const reviewDates = Array.from({length:12},(_,i)=>({...early,id:"team-"+i,
+    cancelledAt:i===11?"2026-10-01":undefined, positions:[early.positions[1],{...role,responseStatus:i%2?"accepted":"pending"},
+      {...role,churchToolsManaged:true}]}));
+  function showDates(dates) {
+    render(buildStaffingMatrix(dates, [{id:"person",firstName:"Lee",lastName:"Example"}],
+      ()=>true,d=>d,event=>event.startTime),dates,(...args)=>{volunteerDraft=args;});
+  }
+  showDates(reviewDates);
+  await pause();
+  await teamSearch("Lee");
+  if(!reviewVolunteer().disabled) throw Error("Exceeded ten date limit");
+  showDates(reviewDates.slice(1));
+  await pause();
+  reviewVolunteer().click();
+  if(volunteerDraft[0].length!==10 || volunteerDraft[0].some(slot=>slot.event.cancelledAt || slot.index!==1))
+    throw Error("Excluded volunteer duties reached email review");
   document.body.textContent = "PASS roster overlaps";
 }
 check().catch(error => { document.body.textContent = String(error); });
