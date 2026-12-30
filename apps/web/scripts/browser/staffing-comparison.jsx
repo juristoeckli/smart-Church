@@ -491,14 +491,26 @@ async function check() {
   document.querySelector("summary").click();
   await tick();
   if (!document.querySelector("li").textContent.includes("Kids · Audio × 2")) throw Error("Missing review team");
+  const unresolvedDates = document.querySelectorAll("form input[type=date]");
+  const enterReviewDate = async (input,value) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,value);
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+    await tick();
+  };
+  await enterReviewDate(unresolvedDates[0],"2026-11-01");
+  await enterReviewDate(unresolvedDates[1],"2026-11-30");
+  document.querySelector("form button[type=submit]").click();
+  await tick();
   requireButton("Kids · Audio × 2");
   await tick();
-  if (requested.get("reviewTeam") !== "Kids" || requested.get("reviewRole") !== "Audio" ||
+  if (requested.get("reviewThrough") !== "2026-11-30" || requested.get("reviewTeam") !== "Kids" || requested.get("reviewRole") !== "Audio" ||
       requested.get("reviewExactRole") !== "true") throw Error("Incorrect team shortcut");
   requireButton("Audio × 1");
   await tick();
   if (requested.get("reviewTeam") !== "" || !document.querySelector("input[maxlength='80']").disabled)
     throw Error("Uncategorized shortcut included other teams");
+  await enterReviewDate(unresolvedDates[0],"");
+  if (unresolvedDates[1].value || !unresolvedDates[1].disabled) throw Error("End date remained active after clearing");
   let unresolvedCsv;
   URL.createObjectURL = blob => { unresolvedCsv = blob.content; return "blob:unresolved"; };
   HTMLAnchorElement.prototype.click = () => {};
@@ -516,6 +528,11 @@ async function check() {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,value);
     input.dispatchEvent(new Event("input",{bubbles:true}));
   };
+  const [from, through] = document.querySelectorAll("form input[type=date]");
+  if (!through.disabled) throw Error("End date active without start");
+  await enterReviewDate(from,"2026-11-01");
+  if (through.disabled || through.min !== "2026-11-01") throw Error("Invalid date limits");
+  await enterReviewDate(through,"2026-11-30");
   setSearch(80," Kids ");
   setSearch(160,"Audio");
   await tick();
@@ -538,7 +555,8 @@ async function check() {
   await tick();
   requireButton("Export matching events (CSV)");
   await tick();
-  if (requested.get("reviewPage") !== "2" || requested.get("reviewTeam") !== "Kids" || requested.get("reviewRole") !== "Audio" ||
+  if (requested.get("reviewDate") !== "2026-11-01" || requested.get("reviewThrough") !== "2026-11-30" ||
+      requested.get("reviewPage") !== "2" || requested.get("reviewTeam") !== "Kids" || requested.get("reviewRole") !== "Audio" ||
       exported?.split("\r\n").length !== 103 || !exported.includes("'=Event 50") || exported.includes("Private Volunteer") ||
       !exported.includes('"Kids","Audio","1"')) throw Error("Multi-page staffing export");
   exported = undefined;

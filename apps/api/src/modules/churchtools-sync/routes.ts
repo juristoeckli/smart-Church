@@ -4309,12 +4309,16 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       const booking = JSON.parse(decrypt(result.rows[0].encrypted_snapshot)) as ChurchToolsBookingHistory;
       return reply.header("Cache-Control", "private, no-store").send({ booking });
     });
-    routes.get<{ Querystring: { unresolved?: boolean; reviewTeam?: string; reviewExactRole?: boolean; reviewRole?: string; reviewPage?: number; reviewTitle?: string; reviewDate?: string } }>("/api/modules/sync/churchtools", {
+    routes.get<{ Querystring: { unresolved?: boolean; reviewTeam?: string; reviewExactRole?: boolean; reviewRole?: string; reviewPage?: number; reviewTitle?: string; reviewDate?: string; reviewThrough?: string } }>("/api/modules/sync/churchtools", {
       schema: { querystring: { type: "object", properties: { unresolved: { type: "boolean" }, reviewTeam: { type: "string", maxLength: 80 }, reviewExactRole: { type: "boolean" }, reviewRole: { type: "string", maxLength: 160 }, reviewPage: { type: "integer", minimum: 1, maximum: 400 },
-        reviewTitle: { type: "string", maxLength: 200 }, reviewDate: { type: "string", format: "date" } } } },
+        reviewTitle: { type: "string", maxLength: 200 }, reviewDate: { type: "string", format: "date" }, reviewThrough: { type: "string", format: "date" } } } },
     }, async (request, reply) => {
       reply.header("Cache-Control", "private, no-store");
       const dept = await department(request, reply, true); if (!dept) return reply;
+      const { reviewDate, reviewThrough } = request.query;
+      if (reviewThrough && (!reviewDate || reviewThrough < reviewDate)) {
+        return reply.code(400).send({ error: "Choose a start date on or before the end date." });
+      }
       const result = await pool!.query("SELECT s.instance_url,s.enabled,s.sync_interval_minutes,s.last_sync_at,s.last_staffing_summary,s.last_sync_error,(SELECT count(*)::int FROM contacts c WHERE c.department_id=s.department_id AND c.source_system='churchtools') AS people_count,(SELECT count(*)::int FROM church_groups g WHERE g.department_id=s.department_id AND g.source_system='churchtools') AS group_count,(SELECT count(*)::int FROM service_events e WHERE e.department_id=s.department_id AND e.source_system='churchtools') AS service_count,(SELECT count(*)::int FROM bookable_resources r WHERE r.department_id=s.department_id AND r.source_system='churchtools') AS resource_count FROM churchtools_sync_settings s WHERE s.department_id=$1", [dept]);
       const row = result.rows[0];
       const migrationResult = await pool!.query<{ page: number; total: number; created_count: number; updated_count: number; skipped_count: number; failed_count: number; failed_records: Array<{ area: string; sourceId: string }>; complete: boolean; preview_at: Date | string; start_date: string; end_date: string; include_person_statuses: boolean; include_person_locations: boolean }>("SELECT include_person_statuses,include_person_locations,page,total,created_count,updated_count,skipped_count,failed_count,failed_records,complete,preview_at,start_date::text,end_date::text FROM churchtools_migration_snapshots WHERE department_id=$1", [dept]);
@@ -4336,7 +4340,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             AND slot->'churchToolsStaffingConcealed' IS DISTINCT FROM 'true'::jsonb
             AND COALESCE(slot->>'contactId',slot->>'sourceAssigneeName',slot->>'sourcePastorName','')=''
             AND ($3::text='' OR strpos(lower(e.title),lower($3))>0)
-            AND ($4::text IS NULL OR e.event_date::text=$4)
+            AND ($4::date IS NULL OR e.event_date BETWEEN $4 AND $9::date)
             AND ($6::text='' OR CASE WHEN $7::boolean THEN lower(trim(slot->>'name'))=lower($6)
               ELSE strpos(lower(slot->>'name'),lower($6))>0 END)
             AND ($8::text IS NULL OR lower(trim(coalesce(slot->>'category','')))=lower($8))
@@ -4357,7 +4361,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           COALESCE(jsonb_agg(selected ORDER BY date,time,id),'[]'::jsonb) AS events FROM selected`,
           [dept,row.instance_url,request.query.reviewTitle?.trim() ?? "",request.query.reviewDate ?? null,
             ((request.query.reviewPage ?? 1)-1)*50,request.query.reviewRole?.trim() ?? "",request.query.reviewExactRole === true,
-            request.query.reviewTeam?.trim() ?? null]);
+            request.query.reviewTeam?.trim() ?? null, reviewThrough ?? reviewDate ?? null]);
         return { lastSyncAt: row.last_sync_at, staffing: { reviewEvents: page.events, reviewTotal: page.total, reviewSlots: page.slots, reviewRoles: page.roles } };
       }
       if (staffing?.appendedRefs) {
@@ -4406,7 +4410,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             AND p.instance_url=$3
           WHERE e.cancelled_at IS NULL
             AND ($5::text = '' OR strpos(lower(e.title), lower($5)) > 0)
-            AND ($6::text IS NULL OR e.event_date::text = $6)
+            AND ($6::date IS NULL OR e.event_date BETWEEN $6 AND $10::date)
             AND (($7::text = '' AND $9::text IS NULL) OR EXISTS (
               SELECT 1 FROM jsonb_array_elements(item.roles) AS role
               WHERE ($9::text IS NULL OR lower(trim(coalesce(role->>'category','')))=lower($9))
@@ -4420,7 +4424,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           COALESCE(jsonb_agg(selected ORDER BY date,time,id),'[]'::jsonb) AS events FROM selected`,
           [dept, JSON.stringify(staffing.reviewEvents), row.instance_url, ((request.query.reviewPage ?? 1) - 1) * 50,
             request.query.reviewTitle?.trim() ?? "", request.query.reviewDate ?? null,
-            request.query.reviewRole?.trim() ?? "", request.query.reviewExactRole === true, request.query.reviewTeam?.trim() ?? null]);
+            request.query.reviewRole?.trim() ?? "", request.query.reviewExactRole === true, request.query.reviewTeam?.trim() ?? null, reviewThrough ?? reviewDate ?? null]);
         staffing.reviewEvents = page.events;
         staffing.reviewTotal = page.total;
       }

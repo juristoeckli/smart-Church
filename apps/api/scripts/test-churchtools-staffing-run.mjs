@@ -347,6 +347,13 @@ try {
   assert.equal((await reviewPage("1&reviewTitle=%25")).json().staffing.reviewTotal, 0);
   assert.equal((await reviewPage("1&reviewTitle=Review")).json().staffing.reviewTotal, 53);
   assert.equal((await reviewPage("1&reviewDate=invalid")).statusCode, 400);
+  const dates = [...new Set((await reviewPage(1)).json().staffing.reviewEvents.map(entry => entry.date))];
+  const range = "&reviewDate=" + dates[1] + "&reviewThrough=" + dates[2];
+  const between = (await reviewPage("1" + range)).json().staffing;
+  assert.equal(between.reviewTotal,visible.filter(item => item.date === 1 || item.date === 2).length);
+  assert.deepEqual([...new Set(between.reviewEvents.map(entry => entry.date))], dates.slice(1,3));
+  assert.equal((await reviewPage("1&reviewThrough=" + dates[1])).statusCode,400);
+  assert.equal((await reviewPage("1&reviewDate=" + dates[2] + "&reviewThrough=" + dates[1])).statusCode,400);
   const unresolvedSlot = { name:"Audio",churchToolsUnresolvedAssignee:true };
   await query("UPDATE service_events SET positions=$1 WHERE title LIKE 'Review %' OR id=$2",[JSON.stringify([
     unresolvedSlot,{...unresolvedSlot,churchToolsStaffingConcealed:true},{...unresolvedSlot,contactId:randomUUID()}
@@ -357,6 +364,7 @@ try {
     return result.json().staffing;
   };
   assert.equal((await unresolvedPage(1)).reviewTotal,53);
+  assert.equal((await unresolvedPage(1,range)).reviewSlots,between.reviewTotal);
   const secondReviewPage = await unresolvedPage(2);
   assert.equal(secondReviewPage.reviewEvents.length,3);
   assert.equal(secondReviewPage.reviewSlots,53);

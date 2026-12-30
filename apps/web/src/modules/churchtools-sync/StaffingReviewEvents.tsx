@@ -51,6 +51,7 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
   }[getActiveLanguage()];
   const roleText = (item: RoleCount) => [item.category, item.name].filter(Boolean).join(" · ");
   const [date, setDate] = useState("");
+  const [through, setThrough] = useState("");
   const [applied, setApplied] = useState("");
   const [outcomes, setOutcomes] = useState<Map<string, string[]>>(new Map());
   const [repairing,setRepairing] = useState(false);
@@ -155,6 +156,7 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
       if (team === null || team.trim()) params.set("reviewTeam", team?.trim() ?? "");
       if (exact && role.trim()) params.set("reviewExactRole", "true");
       if (date) params.set("reviewDate", date);
+      if (date && through) params.set("reviewThrough", through);
       void move(1, params.size ? "&" + params.toString() : "");
     }}>
       <label>{t.title}<input type="search" maxLength={200} value={title} onChange={event => setTitle(event.target.value)} /></label>
@@ -164,10 +166,16 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
       <label><input type="checkbox" checked={team === null} onChange={event => setTeam(event.target.checked ? null : "")} />{noTeam}</label>
       <label><input type="checkbox" checked={exact} onChange={event => setExact(event.target.checked)} />{review.exact}</label>
       {!unresolved && <small>{{ en: "Role search covers verified service names from the last sync.", de: "Die Suche berücksichtigt bestätigte Dienstnamen der letzten Synchronisierung.", fr: "La recherche porte sur les noms de services vérifiés lors de la dernière synchronisation.", it: "La ricerca include i nomi dei servizi verificati durante l’ultima sincronizzazione." }[getActiveLanguage()]}</small>}
-      <label>{t.date}<input type="date" value={date} onChange={event => setDate(event.target.value)} /></label>
+      <label>{t.date}<input type="date" value={date} onChange={event => {
+        setDate(event.target.value);
+        if (!event.target.value) setThrough("");
+      }} /></label>
+      <label>{({ en: "Through (optional)", de: "Bis (optional)", fr: "Jusqu’au (facultatif)", it: "Fino al (facoltativo)" })[getActiveLanguage()]}
+        <input type="date" disabled={!date} min={date || undefined} value={through} onChange={event => setThrough(event.target.value)} />
+      </label>
       <button type="submit" className="button button-secondary" disabled={loading || repairing}>{t.search}</button>
       <button type="button" className="button button-secondary" disabled={loading || repairing} onClick={() => {
-        setTitle(""); setRole(""); setTeam(""); setExact(false); setDate(""); setApplied(""); setCurrent(undefined); setFailed(false); setExportFailed(false);
+        setTitle(""); setRole(""); setTeam(""); setExact(false); setDate(""); setThrough(""); setApplied(""); setCurrent(undefined); setFailed(false); setExportFailed(false);
         if (unresolved) void move(1,"");
       }}>{t.clear}</button>
     </form>
@@ -184,6 +192,7 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
           params.set("reviewExactRole", "true");
           setTitle(params.get("reviewTitle") ?? "");
           setDate(params.get("reviewDate") ?? "");
+          setThrough(params.get("reviewThrough") ?? "");
           setRole(item.name);
           setExact(true);
           void move(1, "&" + params.toString());
