@@ -53,7 +53,7 @@ async function test() {
       { name: "Lighting", contactId: "excluded", assigneeName: "Excluded", canSwap: false },
       { name: "Sound", canRespond: true, contactId: "me", responseStatus: "accepted" },
     ] }]);
-    if (directOnly) return Response.json([{ id: "linked", title: "Service", kind: "service", eventDate: "2027-01-01",
+    if (directOnly) return Response.json([{ pastorNames: [" Sam Pastor ", "Sam Pastor", "Name hidden in ChurchTools"], id: "linked", title: "Service", kind: "service", eventDate: "2027-01-01",
       startTime: "10:00", endTime: "11:00", location: "Hall", assetIds: [], positions: [], viewerAgendaContactId: "me",
       timePlan: [
         { title: "Private song", songRestricted: true, responsibleContactIds: ["me"] },
@@ -93,6 +93,8 @@ async function test() {
   links[0].click();
   if (profile?.join("/") !== "person/pastor") throw Error("Wrong pastor profile");
   const search = document.querySelector('input[type="search"]');
+  if (!document.querySelector(".calendar-event-speakers")?.textContent.includes("Preaching · Alex Example"))
+    throw Error("Missing preaching summary");
   const find = value => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(search, value);
     search.dispatchEvent(new Event("input", { bubbles: true }));
@@ -134,6 +136,13 @@ async function test() {
   document.querySelector('button[aria-label$="Video #5"]').click();
   if (navigation.id !== "linked" || navigation.roleTarget.roleNumber !== 5 || navigation.roleTarget.staffingRoleId !== "camera")
     throw Error("Wrong calendar target");
+  find("Video");
+  await waitFor(() => !document.querySelector(".calendar-event-speakers"));
+  directOnly = true;
+  window.dispatchEvent(new Event("focus"));
+  await waitFor(() => document.querySelector(".calendar-event-speakers")?.textContent === "Pastor · Sam Pastor");
+  if (document.querySelector('input[type="search"]') || team().includes("Alex Example")) throw Error("Stale team after linked service refresh");
+  directOnly = false;
   const showRoster = (requestId, target) => root.render(<ServicesEvents key={requestId} departmentId="site"
     departmentLocation="Hall" departmentTimeZone="UTC" canManage contacts={[]} csrfToken="" onNotice={() => {}}
     linkedEventNavigation={{ id: navigation.id, roleTarget: target, requestId }} />);
@@ -163,6 +172,8 @@ async function test() {
   await waitFor(() => document.querySelector(".calendar-direct-cues summary"));
   if (!team().includes("#3 · 10:35 · Reading") || team().includes("Private song") || team().includes("Other person"))
     throw Error("Wrong direct cue scope");
+  if (document.querySelector(".calendar-event-speakers")?.textContent !== "Pastor · Sam Pastor" || team().includes(dutyLabels.en.none))
+    throw Error("Calendar lost event-level pastor or displayed a hidden name");
   document.querySelector(".calendar-direct-cues summary").click();
   document.querySelector(".calendar-direct-cues button").click();
   jump(6, cueNavigation.cueTarget);

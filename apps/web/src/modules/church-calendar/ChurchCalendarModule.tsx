@@ -44,11 +44,11 @@ import { applyAppointmentTemplate, signupDraftFromTemplate, signupSettingsFromDr
 import { appointmentRecurrenceFromDraft, captureAppointmentTemplateTiming, matchesMonthlyTemplateStart, reviewAppointmentSeriesAdjustments, seriesAdjustmentsFromAppointmentTemplate, timingFromAppointmentTemplate,
   type AppointmentRecurrence, type AppointmentTimingDraft } from "./appointment-template-timing";
 import { StaffingRoleSlotCounts } from "../../StaffingRoleSlotCounts";
-import { applyServiceRoleSlotCounts, eventDescriptionPlainText, type CalendarTemplateCreationSettings, type EventDescriptionReference, type PublicRegistrationEvent, type ServiceEvent, type ServicePosition, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
+import { isPastorServiceRole, applyServiceRoleSlotCounts, eventDescriptionPlainText, type CalendarTemplateCreationSettings, type EventDescriptionReference, type PublicRegistrationEvent, type ServiceEvent, type ServicePosition, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
 import { restrictedStaffingRoleIds, useStaffingRoleCandidates } from "../../staffing-role-candidates";
 import { getActiveLanguage, translate, translateFor } from "../../i18n";
 import { scheduledRoleCues } from "../../RunSheetStaffing";
-import { eventSearchTerms, matchesTeamStaffing, staffingLabel } from "../../staffing-directory";
+import { eventPreachers, withVisiblePastors, eventSearchTerms, matchesTeamStaffing, staffingLabel } from "../../staffing-directory";
 import { staffingPlaceholder } from "../../StaffingPerson";
 import { canClaimServiceDuty, claimServiceDuty } from "../../service-duty-claim";
 import { publicText } from "../../public-translations";
@@ -252,6 +252,10 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   }
   const [open, setOpen] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [speakers, setSpeakers] = useState<{ pastors: string[]; preachers: string[] }>();
+  const [pastorLabel, preachingLabel] = {
+    en: ["Pastor", "Preaching"], de: ["Pastor", "Predigt"], fr: ["Pasteur", "Prédication"], it: ["Pastore", "Predicazione"],
+  }[getActiveLanguage()];
   const [directCues, setDirectCues] = useState<{ label: string; agendaItemId?: string }[]>([]);
   const [positions, setPositions] = useState<(ServicePosition & { slot: number; cues: { label: string; agendaItemId?: string }[] })[] | null>();
   useEffect(() => {
@@ -284,6 +288,11 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
       if (controller.signal.aborted) return;
       const event = events.find(row => row.id === eventId);
       const cues = event && !event.cancelledAt && event.timePlan?.length ? scheduledRoleCues(event) : undefined;
+      const directory = new Map<string, string>();
+      setSpeakers(event && !event.cancelledAt ? {
+        pastors: withVisiblePastors(event, directory, isPastorServiceRole).pastorNames ?? [],
+        preachers: eventPreachers(event, directory),
+      } : undefined);
       setDirectCues(cues?.() ?? []);
       setPositions(event ? (event.positions ?? []).map((position,slot) => ({
         cues: cues?.(position.name) ?? [],
@@ -313,6 +322,12 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
     if (!event.currentTarget.open) setPositions(undefined);
   }}>
     <summary className="church-calendar-signup-link">{labels.team}</summary>
+    {open && positions && speakers && (!positions.length || (!terms.length && teamFilter === "all")) &&
+      (speakers.pastors.length > 0 || speakers.preachers.length > 0) &&
+      <div className="calendar-event-speakers">
+        {speakers.pastors.length > 0 && <div>{pastorLabel} · <strong data-no-translate>{speakers.pastors.join(", ")}</strong></div>}
+        {speakers.preachers.length > 0 && <div>{preachingLabel} · <strong data-no-translate>{speakers.preachers.join(", ")}</strong></div>}
+      </div>}
     {open && positions && directCues.length > 0 && <details className="calendar-direct-cues">
       <summary>{labels.directCues} ({directCues.length})</summary>
       <ul>{directCues.map(({ label, agendaItemId }) => <li key={label} data-no-translate>
@@ -323,7 +338,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
     {open && claimNotice && <div role="status">{claimNotice}</div>}
     {open && (positions === null ? <div role="status">{labels.unavailable} <button type="button" onClick={() => setRetry(retry+1)}>{labels.retry}</button></div>
       : !positions ? <div role="status">{labels.loading}</div>
-      : !positions.length ? <div>{labels.none}</div>
+      : !positions.length ? (speakers?.pastors.length ? null : <div>{labels.none}</div>)
       : <>
         <div>
           <input type="search" aria-label={labels.teamSearch} placeholder={labels.teamSearch}
