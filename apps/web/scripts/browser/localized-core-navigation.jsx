@@ -156,6 +156,7 @@ try {
     throw Error("Restricted or all-day timing");
   const cue = duty.replace("/duties/1", "/cue/" + cueId);
   const restricted = cue.replace(cueId, privateId);
+  const removed = cue.replace(cueId, "bf361bea-bf06-4fcb-b8cf-53239edd35df");
   const attachments = duty.replace("/duties/1", "/attachments");
   for (const [hash, target, key, denied, hidden] of [
     [duty, duty, "nav.events"],
@@ -168,6 +169,7 @@ try {
     [memberLink, memberLink, "nav.events", true, true],
     [cue, cue, "nav.events"],
     [restricted, restricted, "nav.events"],
+    [removed, removed, "nav.events"],
     [attachments, attachments, "nav.events"],
     [attachments, attachments, "nav.events", true],
     ["#services-events", "#services-events", "nav.events"],
@@ -262,7 +264,7 @@ try {
       await waitFor(() => document.activeElement?.getAttribute("data-cue-index") === "1");
       copied = original;
     }
-    if (hash === restricted) {
+    if (hash === restricted || hash === removed) {
       await waitFor(() => document.body.textContent.includes("linked run-sheet item is unavailable"));
       if (document.querySelector('tr[data-cue-index="2"] button[aria-label^="Copy cue link"]')) throw Error("Restricted link exposed");
     }

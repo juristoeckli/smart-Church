@@ -12,7 +12,7 @@ import "./reports.css";
 type ReportKey = "people-directory" | "people-consent-history" | "people-status-changes" | "people-first-contact-trend" | "people-membership-growth" | "upcoming-birthdays" | "upcoming-anniversaries" | "group-summary" | "group-roster" | "group-growth" | "group-type-development" | "group-meeting-attendance" | "group-attendance-by-role" | "group-meeting-feedback" | "group-lifecycle" | "event-attendance" | "event-recorded-facts-monthly" | "event-staffing" | "event-absence-conflicts" | "event-service-plan" | "event-registration-summary" | "event-registration-details" | "check-in-trend" | "visitor-follow-up" | "worship-song-usage" | "worship-ccli-usage" | "resource-bookings" | "resource-utilization" | "finance-account-summary" | "finance-budget-vs-actual" | "finance-donor-giving";
 type ReportDefinition = { key: ReportKey; title: string; description: string; permission: string };
 type ReportColumn = { key: string; label: string };
-type ReportResult = { eventLinks?: string[]; songLinks?: (string | null)[]; reportKey: ReportKey; title: string; generatedAt: string; columns: ReportColumn[]; rows: Array<Record<string, string | number | boolean | null>> };
+type ReportResult = { cueLinks?: (string | null)[]; eventLinks?: string[]; songLinks?: (string | null)[]; reportKey: ReportKey; title: string; generatedAt: string; columns: ReportColumn[]; rows: Array<Record<string, string | number | boolean | null>> };
 type GroupOption = { id: string; name: string };
 type Filters = { dutyState?: string; dutyRole?: string; dutyCategory?: string; dutyPerson?: string; from?: string; to?: string; groupId?: string; groupType?: string; status?: string; followUpStatus?: string; accountingYear?: string; period?: string; milestones?: string; songBreakdown?: string; includeUnusedSongs?: string; songSearch?: string; missingCcli?: string; songCategoryId?: string; songCalendarId?: string };
 type ScheduleStatus = "ready" | "unavailable" | "failed" | "too_large";
@@ -112,7 +112,7 @@ function CcliEventList({ songId, filters, request, onNavigateEntity, reviewedOnl
   </>;
 }
 
-export function ReportsModule({ department, departmentId, csrfToken, canManageSite, onNavigateEntity, onOpenEventRole, state, onStateChange }: ModuleContext) {
+export function ReportsModule({ department, departmentId, csrfToken, canManageSite, onNavigateEntity, onOpenEventRole, onOpenRunSheetItem, state, onStateChange }: ModuleContext) {
   const [definitions, setDefinitions] = useState<ReportDefinition[]>([]);
   const [groups, setGroups] = useState<GroupOption[]>([]);
   const [historicalGroupTypes, setHistoricalGroupTypes] = useState<string[]>([]);
@@ -662,6 +662,7 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
           onChange={event => setSelectedRows(new Set(event.target.checked ? result.rows.keys() : []))} /> #</th>}
         {result.columns.map((column) => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>{result.rows.map((row, index) => {
         const eventId = result.eventLinks?.[index];
+        const cueId = result.cueLinks?.[index];
         const roleTarget = (result.reportKey === "event-staffing" || result.reportKey === "event-absence-conflicts")
           && !row.cancelled && typeof row.roleNumber === "number" && row.roleNumber > 0 && typeof row.role === "string"
           && typeof row.eventDate === "string" && typeof row.response === "string" ? {
@@ -683,6 +684,10 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
             ? <button type="button" className="button button-quiet" aria-expanded={usageSong?.id === songId && usageSong.column === column.key}
                 aria-label={[row.songTitle, column.label, row[column.key]].join(" · ")}
                 onClick={() => setUsageSong(usageSong?.id === songId && usageSong.column === column.key ? undefined : { id: songId, column: column.key })}>{row[column.key]}</button>
+            : column.key === "itemTitle" && eventId && cueId && onOpenRunSheetItem
+            ? <button type="button" className="button button-quiet" data-no-translate
+                aria-label={[row.eventTitle, row.eventDate, row.startTime, row.itemTitle].filter(Boolean).join(" · ")}
+                onClick={() => onOpenRunSheetItem(eventId, cueId)}>{row.itemTitle}</button>
             : column.key === "role" && eventId && roleTarget && onOpenEventRole
             ? <button type="button" className="button button-quiet" data-no-translate
                 aria-label={[row.eventTitle, row.eventDate, roleTarget.category, roleTarget.role, "#" + roleTarget.roleNumber].filter(Boolean).join(" · ")}

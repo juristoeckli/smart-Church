@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 
 export async function checkServicePlanReport(db, reports, dept, eventId, worksheet, people, reportMember) {
+  const welcomeId = randomUUID(), songCueId = randomUUID();
   const song = randomUUID(), arrangement = randomUUID(), foreign = randomUUID();
   const roster = new Map([eventId, foreign].map(id => [id, {
     title: "Same service", eventDate: "01.03.2027", startTime: id === eventId ? "00:05" : null, hasAgenda: id === eventId, staffIds: new Set([song]),
@@ -65,8 +66,8 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   await db.query(`INSERT INTO worship_song_arrangements VALUES
     ($1,$2,'Acoustic','G',105,''),($3,gen_random_uuid(),'Other song','C',99,'3/4')`,[arrangement,song,foreign]);
   await db.query("UPDATE service_events SET time_plan=$1 WHERE id=$2",[JSON.stringify([
-    {title:"Welcome",responsibilityText:"[pastor]? opens with [Audio] and [Host]. [Other] follows.",position:" Pastor ",responsiblePositions:["pastor","Audio","Band","Host","Keys"],responsibleContactIds:[people[0],people[2],people[28]]},
-    {title:"Opening song",songId:song,arrangementId:arrangement,notes:"Guitar intro",responsibilityText:"Song cue"},
+    {agendaItemId:welcomeId,title:"Welcome",responsibilityText:"[pastor]? opens with [Audio] and [Host]. [Other] follows.",position:" Pastor ",responsiblePositions:["pastor","Audio","Band","Host","Keys"],responsibleContactIds:[people[0],people[2],people[28]]},
+    {agendaItemId:songCueId,title:"Opening song",songId:song,arrangementId:arrangement,notes:"Guitar intro",responsibilityText:"Song cue"},
     {title:"Reprise",songId:song,arrangementId:foreign}
   ]),eventId]);
   const run = async (suffix="") => {
@@ -184,6 +185,9 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   const result=(await run()).json();
   assert.deepEqual(result.eventLinks,[eventId,eventId,eventId]);
   assert.deepEqual(result.songLinks,[null,song,song]);
+  assert.deepEqual(result.cueLinks,[welcomeId,songCueId,null]);
+  assert.ok(!JSON.stringify(result.rows).includes(welcomeId));
+  assert.ok(!worksheet((await run("&format=xlsx")).rawPayload).includes(songCueId));
   assert.ok(!JSON.stringify(result.rows).includes(song));
   assert.equal(result.rows[0].songTitle,"");
   assert.deepEqual(result.rows.slice(1).map(r=>[r.songTitle,r.arrangement,r.musicalKey,r.bpm,r.meter]),
@@ -428,7 +432,7 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   await db.query("UPDATE service_events SET event_date='2027-03-01' WHERE id=$1",[eventId]);
   await db.query("INSERT INTO worship_song_category_settings VALUES ($1,true)",[dept]);
   for(const text of [(await run()).body,await excel()]){
-    assert.ok(!text.includes(song) && !text.includes("songLinks"));
+    assert.ok(!text.includes(song) && !text.includes("songLinks") && !text.includes(songCueId));
     assert.match(text,/Restricted song/);
     assert.doesNotMatch(text,/Hymn|Acoustic|Opening song|Guitar intro|Song cue|Reprise|6\/8/);
   }

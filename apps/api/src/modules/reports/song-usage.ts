@@ -160,6 +160,8 @@ export const servicePlanReportSql = `WITH policy AS (
     CASE WHEN NOT scope.restricted THEN plan.value->>'section' END AS section,
     COALESCE(plan.value->>'startTime','') AS "startTime",
     CASE WHEN plan.value->>'durationMinutes' ~ '^[0-9]{1,4}$' THEN (plan.value->>'durationMinutes')::int END AS "durationMinutes",
+    CASE WHEN NOT scope.restricted AND plan.value->>'isSectionHeading' IS DISTINCT FROM 'true'
+      THEN NULLIF(plan.value->>'agendaItemId','') END AS "cueRef",
     CASE WHEN scope.restricted THEN 'Restricted song' ELSE plan.value->>'title' END AS "itemTitle",
     CASE WHEN scope.restricted OR NULLIF(plan.value->>'songId','') IS NULL THEN ''
       ELSE COALESCE(song.title,plan.value->>'title') END AS "songTitle",

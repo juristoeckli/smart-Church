@@ -2048,6 +2048,11 @@ function WorkspaceApp() {
   const moduleContext = {
     staffProfileIds: page === calendarPage && canSearchPeople
       ? new Set(contacts.filter(person => !person.archivedAt).map(person => person.id)) : undefined,
+    onOpenRunSheetItem: page === modulePage("reports") && canManageEvents ? (id: string, itemId: string) => {
+      setPendingDirectorySearch(null);
+      setPendingEventNavigation({ id, requestId: ++entityNavigationRequestId.current, linkedCueId: itemId.toLowerCase() });
+      setPage("Services & events");
+    } : undefined,
     onOpenEventCue: page === calendarPage ? (id: string, cueTarget: import("./module-registry").EventCueTarget) => {
       setPendingDirectorySearch(null);
       setPendingEventNavigation({ id, requestId: ++entityNavigationRequestId.current, cueTarget });

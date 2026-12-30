@@ -669,9 +669,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       ? rows.map(row => row.eventRef as string) : undefined;
     const songLinks = rows.some(row => typeof row.songRef === "string")
       ? rows.map(row => typeof row.songRef === "string" ? row.songRef : null) : undefined;
-    if (eventLinks || songLinks) rows = rows.map(({ eventRef: _event, songRef: _song, ...cells }) => cells);
+    const cueLinks = reportKey === "event-service-plan" && rows.some(row => typeof row.cueRef === "string")
+      ? rows.map(row => typeof row.cueRef === "string" ? row.cueRef : null) : undefined;
+    if (eventLinks || songLinks) rows = rows.map(({ eventRef: _event, songRef: _song, cueRef: _cue, ...cells }) => cells);
     return { reportKey, title: catalog.find((item) => item.key === reportKey)!.title,
-      generatedAt: new Date().toISOString(), columns, rows, ...(eventLinks ? { eventLinks } : {}), ...(songLinks ? { songLinks } : {}) };
+      generatedAt: new Date().toISOString(), columns, rows, ...(eventLinks ? { eventLinks } : {}), ...(songLinks ? { songLinks } : {}), ...(cueLinks ? { cueLinks } : {}) };
   }
 
   app.get("/api/modules/reports/catalog", async (request, reply) => {

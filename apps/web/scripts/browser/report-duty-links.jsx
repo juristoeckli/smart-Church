@@ -6,7 +6,7 @@ import { matchesEventRoleTarget } from "../../src/staffing-directory";
 const root = createRoot(document.getElementById("root"));
 const day = "2027-04-11";
 const row = { eventDate: day, eventTitle: "Sunday", category: "Tech", role: "Audio", response: "confirmed", person: "Alex", roleNumber: 7 };
-const definitions = ["event-staffing","event-absence-conflicts"].map(key=>({key,title:key,description:""}));
+const definitions = ["event-staffing","event-absence-conflicts","event-service-plan"].map(key=>({key,title:key,description:""}));
 let target, eventLink, lastQuery;
 window.fetch = async url => {
   if (url === "/api/modules/reports/catalog") return Response.json(definitions);
@@ -14,6 +14,9 @@ window.fetch = async url => {
   const params = new URL(url,location.href).searchParams;
   lastQuery = params;
   const reportKey = params.get("reportKey");
+  if(reportKey==="event-service-plan") return Response.json({reportKey,title:reportKey,generatedAt:new Date().toISOString(),
+    rows:[{eventTitle:"Sunday",itemTitle:"Welcome"},{eventTitle:"Sunday",itemTitle:"Restricted song"}],
+    eventLinks:["service","service"],cueLinks:["cue",null],columns:[{key:"itemTitle",label:"Plan item"}]});
   const rows = reportKey === "event-absence-conflicts" || params.get("dutyState")==="confirmed" ? [row] :
     [{...row,person:"Sam",roleNumber:2,response:"requested"},row,{...row,cancelled:true}];
   return Response.json({reportKey,title:reportKey,generatedAt:new Date().toISOString(),rows,
@@ -33,7 +36,7 @@ function set(control,value) {
 }
 async function test() {
   root.render(<ReportsModule department={{timeZone:"UTC"}} departmentId="dept" csrfToken=""
-    onNavigateEntity={(...args)=>eventLink=args} onOpenEventRole={(...args)=>target=args}/>);
+    onOpenRunSheetItem={(...args)=>target=args} onNavigateEntity={(...args)=>eventLink=args} onOpenEventRole={(...args)=>target=args}/>);
   const run=()=>[...document.querySelectorAll("button")].find(b=>b.textContent==="Run report" && !b.disabled);
   const roles=()=>[...document.querySelectorAll("td button")].filter(b=>b.textContent==="Audio");
   await wait(run);
@@ -69,6 +72,13 @@ async function test() {
   roles()[0].click();
   if(target?.[1]?.roleNumber!==7 || !matchesEventRoleTarget(event,target[1]))throw Error("Conflict link");
   if(lastQuery.get("dutyState")!=="requested")throw Error("Missing conflict status");
+  set(document.querySelector('option[value="event-service-plan"]').parentElement,"event-service-plan");
+  await wait(()=>!roles().length && run());
+  run().click();
+  const cue=()=>[...document.querySelectorAll("td button")].find(b=>b.textContent==="Welcome");
+  await wait(cue);
+  cue().click();
+  if(target.join()!=="service,cue" || document.querySelectorAll("td button").length!==1)throw Error("Wrong run-sheet link");
   root.unmount();
   document.body.textContent="PASS report duty links";
 }

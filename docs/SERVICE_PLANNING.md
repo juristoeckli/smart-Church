@@ -541,3 +541,7 @@ Enter the service date and start time as usual. An earlier finish means the next
 ChurchTools sync accepts an explicit next-day finish earlier on the clock than the start. A same-day end before the start or an interval of 24 hours or more cannot be represented. Imported template durations must be whole minutes and shorter than 24 hours.
 
 Calendar appointments can generate overnight services individually or as part of a series. The preview marks next-day finishes with (+1). Timed appointments must fit within less than 24 hours on the location clock after time zone conversion.
+
+### Opening a run-sheet item from a report
+
+In the service plan report, event managers can select a linked plan item to open its current position in Services & Events. Section headings, restricted songs and older items without a saved identifier remain plain text. If an item has been removed or is no longer accessible, the event opens with an unavailable message. The Excel export omits internal item identifiers.
