@@ -8,6 +8,7 @@ import { visiblePlanTitle, personalPlanMatcher, personalRoleKeys, roleKey, effec
 import { PersonalDutyExports } from "./PersonalDutyExports";
 import { LiveRunSheetSession } from "./LiveRunSheetSession";
 import { nextTeamCue, scheduledTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } from "./live-run-sheet-schedule";
+import { serviceLabels } from "./service-labels";
 import { useLiveTeamNotes } from "./use-live-team-notes";
 import { AgendaTeamPicker, AgendaTeamPreference, unavailableTeam } from "./AgendaTeamPreference";
 import { missingNoteTeams, viewLabels, type NoteView } from "./agenda-note-view";
@@ -105,6 +106,7 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone,
     fr: ["Mes interventions au programme", "Sans heure fixe"],
     it: ["I miei incarichi in scaletta", "Senza orario fisso"],
   }[getActiveLanguage()];
+  const [serviceId, setServiceId] = useState("");
   const [scope, setScope] = useState("");
   const [all, direct, empty] = {
     en: ["All my assignments", "Direct assignment", "No matching assignments"],
@@ -125,7 +127,7 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone,
   }).sort((a, b) => a.event.eventDate.localeCompare(b.event.eventDate) ||
     (a.event.startTime ?? "").localeCompare(b.event.startTime ?? ""));
   if (!matches.length) return null;
-  const groups = expanded ? matches.flatMap(({ event, items, positions, viewer }) => {
+  const available = expanded ? matches.flatMap(({ event, items, positions, viewer }) => {
     const plan = event.timePlan ?? [];
     const times = slotMap(timedRunSheet(event), scheduledSongGroups(plan));
     const sections = runSheetSections(plan);
@@ -158,6 +160,9 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone,
     });
     return rows.length ? [{ event, date, name, rows }] : [];
   }) : [];
+  const labelService = serviceLabels(matches.map(match => match.event));
+  const groups = serviceId ? available.filter(group => group.event.id === serviceId) : available;
+  const allServices = { en: "All services", de: "Alle Gottesdienste", fr: "Tous les cultes", it: "Tutti i culti" }[getActiveLanguage()];
   return <details className="personal-run-sheets directory-card" onToggle={e => setExpanded(e.currentTarget.open)}>
     <summary>{title} ({matches.reduce((total, group) => total + group.items.length, 0)}) · {timeZone}</summary>
     {expanded && (options.size > 1 || scope) && <label>{translate("events.responsiblePeople")}
@@ -167,7 +172,17 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone,
         {[...options].map(([key, option]) => <option key={key} value={key} data-no-translate>{option.label} ({option.count})</option>)}
       </select>
     </label>}
-    {groups.length > 0 && <PersonalDutyExports title={title} context={timeZone} schedule={groups.flatMap(group => group.rows.map(row => ({ ...row, eventId: group.event.id, title: [row.title, row.songDetails].filter(Boolean).join("\n") })))} />}
+    {expanded && (available.length > 1 || serviceId) && <label>{translate("events.gathering")}
+      <select className="personal-service-filter" value={serviceId} onChange={e => setServiceId(e.target.value)}>
+        <option value="">{allServices}</option>
+        {serviceId && !groups.length && <option value={serviceId} disabled>{empty}</option>}
+        {available.map(group => <option key={group.event.id} value={group.event.id} data-no-translate>
+          {labelService(group.event)} ({group.rows.length})
+        </option>)}
+      </select>
+    </label>}
+    {expanded && !groups.length && <p role="status">{empty}</p>}
+    {groups.length > 0 && <PersonalDutyExports title={title} context={timeZone} schedule={groups.flatMap(group => group.rows.map(row => ({ ...row, event: serviceId ? labelService(group.event) : row.event, eventId: group.event.id, title: [row.title, row.songDetails].filter(Boolean).join("\n") })))} />}
     {groups.map(({ event, date, name, rows }) => {
       return <section key={event.id}>
         <button type="button" className="staffing-person-link" onClick={() => onOpen(event)}>

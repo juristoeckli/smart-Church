@@ -54,7 +54,7 @@ async function waitFor(condition) {
     if (result) return result;
     await new Promise(resolve => setTimeout(resolve, 20));
   }
-  throw new Error("Timed out waiting for the selected agenda");
+  throw new Error("Timed out waiting for the selected agenda: " + condition);
 }
 async function check() {
   const song = { id: "hymn", title: "Hymn", defaultKey: "F", bpm: 119, timeSignature: "7/8",
@@ -588,12 +588,36 @@ async function check() {
           (filter === "direct" ? /Intro|band/i : /Read|Direct assignment/).test(output)) throw Error("Incorrect filtered schedule " + output.slice(-280));
     }
   }
+  const sameDay = [1,2].map(n=>({...assignment,id:"same-"+n,title:"Sunday",startTime:"11:00",room:"Hall",
+    timePlan:[{...assignment.timePlan[0],title:"Cue "+n}]}));
+  const showServices = events=>root.render(<PersonalRunSheets key="same-day" timeZone="UTC" formatDate={date=>date}
+    events={events} onOpen={()=>{}} />);
+  showServices(sameDay);
+  await waitFor(()=>!assignmentScope.isConnected);
+  document.querySelector(".personal-run-sheets summary").click();
+  await waitFor(()=>document.querySelector(".personal-service-filter"));
+  const servicePicker=document.querySelector(".personal-service-filter");
+  if(!servicePicker.options[2].textContent.includes("Hall · #2"))throw Error("Missing duplicate service label");
+  servicePicker.value="same-2";
+  servicePicker.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>document.querySelectorAll(".personal-run-sheets li").length===1);
+  scheduleButton("CSV").click();
+  scheduleButton("Print my duties").click();
+  for(const report of [await blob.text(),printed]){
+    if(!report.includes("Cue 2") || report.includes("Cue 1") || !report.includes("Hall · #2"))throw Error("Wrong service export");
+  }
+  showServices([sameDay[0]]);
+  await waitFor(()=>!scheduleButton("CSV"));
+  if(!servicePicker.selectedOptions[0].disabled)throw Error("Missing service silently broadened scope");
+  servicePicker.value="";
+  servicePicker.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>document.querySelector(".personal-run-sheets li")?.textContent.includes("Cue 1"));
   let chosenIndex;
   const repeated = { ...assignment, id: "repeated", timePlan: [assignment.timePlan[0],
     { ...assignment.timePlan[0], songRestricted: true }, assignment.timePlan[0]] };
   root.render(<PersonalRunSheets key="repeated" timeZone="UTC" formatDate={date => date} events={[repeated]}
     onOpen={() => {}} onCue={(_, index) => { chosenIndex = index; }} />);
-  await waitFor(() => !groups[0].isConnected);
+  await waitFor(() => !document.querySelector(".personal-run-sheets")?.open);
   await waitFor(() => document.querySelector(".personal-run-sheets summary"));
   document.querySelector(".personal-run-sheets summary").click();
   await waitFor(() => document.querySelectorAll(".personal-run-sheets li button").length === 2);
