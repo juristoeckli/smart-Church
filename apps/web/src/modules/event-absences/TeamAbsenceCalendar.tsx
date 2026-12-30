@@ -477,15 +477,31 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
     const query = new URLSearchParams({ from: day, to: day, calendar: "true", dayKey: key, role, response, page: "1",
       ...(eventId ? { eventId } : {}), ...(category ? { category } : {}) });
     try {
-      const result = await fetch(`/api/modules/event-absences/role-conflicts?${query}`, {
-        headers: { "x-department-id": departmentId }, cache: "no-store", signal: controller.signal,
-      });
-      if (result.ok && result.headers.get("x-smart-church-has-more") === "false") {
-        const rows = await result.json();
+      const rows = [];
+      const seen = new Set<string>();
+      // Only offer a direct jump once the day’s lookup is complete. Fall back to
+      // the paged review on repeated rows, an incomplete response or a large day.
+      for (let page = 1; page <= 20; page++) {
+        query.set("page", String(page));
+        const result = await fetch(`/api/modules/event-absences/role-conflicts?${query}`, {
+          headers: { "x-department-id": departmentId }, cache: "no-store", signal: controller.signal,
+        });
+        const more = result.headers.get("x-smart-church-has-more");
+        if (!result.ok || (more !== "true" && more !== "false")) break;
+        const batch = await result.json();
         if (controller.signal.aborted) return;
-        const matches = Array.isArray(rows) ? rows.filter(row => row.role === role && (row.category?.trim() ?? "") === category
+        if (!Array.isArray(batch) || !batch.length) break;
+        for (const row of batch) {
+          if (!row?.eventId || !Number.isInteger(row.roleNumber) || row.roleNumber < 1) throw new Error("Invalid conflict position");
+          const identity = JSON.stringify([row.eventId, row.roleNumber]);
+          if (seen.has(identity)) throw new Error("Repeated conflict position");
+          seen.add(identity);
+          rows.push(row);
+        }
+        if (more === "true") continue;
+        const matches = rows.filter(row => row.role === role && (row.category?.trim() ?? "") === category
           && (row.startTime ?? null) === start && row.responseStatus === response
-          && (!eventId || eventId === row.eventId)) : [];
+          && (!eventId || eventId === row.eventId));
         if (matches.length > 1 && matches.every(row => row.eventId && row.eventTitle && row.eventDate &&
             row.contactId && Number.isInteger(row.roleNumber) && row.roleNumber > 0)) {
           const options = matches.map(row => ({
@@ -502,6 +518,7 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
             conflict: { category, response, eventDate: match.eventDate, start } });
           return;
         }
+        break;
       }
     } catch {
       // The conflict panel handles errors and retries using the same filters.

@@ -12,6 +12,12 @@ window.fetch=async (path, options)=>{
     const query=new URL(path,location.href).searchParams;
     if(query.get("dayKey")!=="second" || query.get("role")!=="Video" || query.get("response")!=="pending")throw Error("Wrong query");
     const row={eventId:"service",eventDate:day,role:"Video",category:"tech",startTime:"10:15",roleNumber:4,contactId:"alex",responseStatus:"pending"};
+    if (mode==="later" || mode==="split") {
+      const first = query.get("page")==="1";
+      const full = {...row,eventTitle:"Worship"};
+      return Response.json([first ? {...full,startTime:mode==="later"?"08:00":"10:15"} :
+        {...full,eventId:"evening",eventTitle:"Evening",roleNumber:7}],{headers:{"x-smart-church-has-more":String(first)}});
+    }
     if (mode==="choose" || mode==="same") {
       const full={...row,eventTitle:"Worship",eventDate:day,room:"Hall",reason:"Private reason"};
       return Response.json([full,{...full,eventId:"other",...(mode==="choose"?{room:"Chapel",roleNumber:6}:{})}],
@@ -134,6 +140,19 @@ async function test(){
   for(const change of [{cancelledAt:day},{eventDate:"2027-02-02"},{startTime:"11:00"},{isAllDay:true}]){
     if(matchesEventRoleTarget({...service,...change},opened[1]))throw Error("Stale event followed");
   }
+  mode="later";
+  opened=target=null;
+  jump.click();
+  await waitFor(()=>opened);
+  if (opened[0]!=="evening" || opened[1].roleNumber!==7) throw Error("Missed second conflict page");
+  mode="split";
+  opened=target=null;
+  jump.click();
+  await waitFor(()=>picker());
+  if (opened || target || picker().querySelectorAll("button").length!==2) throw Error("Missing paged choices");
+  picker().querySelectorAll("button")[1].click();
+  await waitFor(()=>opened && !picker());
+  if (opened[0]!=="evening") throw Error("Wrong paged choice");
   for(mode of ["ambiguous","paged","same"]){
   opened=target=null;
   jump.click();
