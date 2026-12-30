@@ -259,6 +259,21 @@ try {
   tick();
   await new Promise(resolve => setTimeout(resolve, 50));
   assert.equal(pages.length, priorPageCount + 2, "not due yet");
+  const repeatRoleSync = () => app.inject({ method: "POST", url: "/api/modules/sync/churchtools/run", headers: { admin: "yes", csrf: "yes" } });
+  events[1].eventServices.unshift({id: 46, service_id: 3, service_name: "Video", service_group_id: 27,
+    name: "Second camera", is_valid: true, is_accepted: true});
+  const expandedSync = await repeatRoleSync();
+  assert.equal(expandedSync.statusCode,200,expandedSync.body);
+  const expandedRoster = await roster(second);
+  assert.deepEqual(expandedRoster.slice(0,3), scheduledRoster);
+  assert.equal(expandedRoster.length,4);
+  assert.equal(expandedRoster[3].sourceAssigneeName,"Second camera");
+  assert.equal(expandedRoster[3].sourceResponseStatus,"accepted");
+  assert.equal((await settings()).unmatchedPositions,1);
+  assert.equal((await repeatRoleSync()).statusCode,200);
+  assert.deepEqual(await roster(second),expandedRoster);
+  events[1].eventServices.shift();
+  await query("UPDATE service_events SET positions=$2 WHERE id=$1",[second,JSON.stringify(scheduledRoster)]);
   const beforeFailure = await settings();
   const savedRoster = await roster(second);
   events[1].id = events[0].id;

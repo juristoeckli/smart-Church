@@ -372,12 +372,29 @@ export function reviewManagedChurchToolsStaffing(
   if (appendNewRoles && unmatched) {
     const existing = [...current, ...positions];
     const refs = new Set([...savedRefs, ...existing.map(row => row.churchToolsStaffingRef)]);
-    const services = new Set(existing.map(row => row.churchToolsStaffingServiceRef));
-    const names = new Set(existing.map(row => label(row.name)));
+    // A further seat in the same service is safe only when every colliding
+    // slot has a distinct source assignment that was refreshed in place.
+    function canAppend(candidate: StoredChurchToolsStaffingPosition) {
+      const name = label(candidate.name);
+      const service = candidate.churchToolsStaffingServiceRef;
+      const collides = (slot: StoredChurchToolsStaffingPosition) =>
+        slot.churchToolsStaffingServiceRef === service || label(slot.name) === name;
+      const equivalent = (slot: StoredChurchToolsStaffingPosition) =>
+        slot.churchToolsManaged && !slot.churchToolsStaffingConcealed && !slot.churchToolsUnresolvedAssignee
+        && slot.churchToolsStaffingServiceRef === service && label(slot.name) === name
+        && label(slot.category) === label(candidate.category);
+      return current.every((before, index) => {
+        const after = positions[index];
+        if (!collides(before) && !collides(after)) return true;
+        const ref = savedRefs[index];
+        return ref && currentRefs.has(ref) && replacements.get(ref) === after && equivalent(before) && equivalent(after);
+      });
+    }
+
     const additions = source.filter(row => row.churchToolsManaged && !row.churchToolsStaffingConcealed
       && !row.churchToolsUnresolvedAssignee && row.churchToolsStaffingRef && sourceRefs.has(row.churchToolsStaffingRef)
       && !refs.has(row.churchToolsStaffingRef) && row.churchToolsStaffingServiceRef
-      && !services.has(row.churchToolsStaffingServiceRef) && label(row.name) && !names.has(label(row.name)));
+      && label(row.name) && canAppend(row));
     if (positions.length + additions.length <= 40) {
       positions.push(...additions);
       unmatched -= additions.length;
