@@ -186,12 +186,18 @@ async function check() {
   const missingCsv = await csv.text();
   matrixButton("Print matrix").click();
   if (table.tBodies[0].rows.length !== 1 || [missingCsv,compactHtml].some(report =>
-      !report.includes("Missing role slot") || !report.includes("Early") || report.includes("=Late")))
+      !report.includes("Missing role slot") || !report.includes("No slot") || !report.includes("Early") || report.includes("=Late")))
     throw Error("Missing video role report");
   const filtered = [{...early, positions:[...early.positions, {...role,name:"Video",hiddenByFilter:true}]},coverageEvents[1]];
   render(buildStaffingMatrix(filtered, [], slot=>!slot.hiddenByFilter, d=>d, e=>e.startTime),filtered);
   await pause();
   if (table.tBodies[0].rows.length || !matrixButton("Print matrix").disabled) throw Error("Filtered video treated as missing");
+  await setStatus("");
+  matrixButton("Export matrix").click();
+  const filteredCsv = await csv.text();
+  matrixButton("Print matrix").click();
+  for (const output of [table.textContent, filteredCsv, compactHtml])
+    if (!output.includes("Filtered out") || output.includes("No slot")) throw Error("Hidden position misclassified");
   render(buildStaffingMatrix(coverageEvents, [{id:"person",firstName:"Lee",lastName:"Example"}],()=>true,d=>d,e=>e.startTime),coverageEvents);
   await pause();
   await setStatus("Requested");

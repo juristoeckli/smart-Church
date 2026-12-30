@@ -15,7 +15,7 @@ import { DutyReminderTime } from "./DutyReminderTime";
 type Category = { key: string; name: string };
 type Role = { contactId?: string; index: number; name: string; assignee: string; status: string; description?: string;
   confirmedReminderAt?: string; unansweredReminderAt?: string; };
-type MatrixRow = { event: ServiceEvent; date: string; time: string; location: string; preaching: string; responsible: string; people: ReturnType<typeof responsiblePeople>; roles: Map<string, Role[]> };
+type MatrixRow = { slotKeys?: Set<string>; event: ServiceEvent; date: string; time: string; location: string; preaching: string; responsible: string; people: ReturnType<typeof responsiblePeople>; roles: Map<string, Role[]> };
 export type StaffingMatrix = { reviewLabel?: string; categories: Category[]; rows: MatrixRow[] };
 
 export function buildStaffingMatrix(
@@ -70,13 +70,24 @@ function splitRosterColumns(matrix: StaffingMatrix, compact: boolean): StaffingM
         }
       }
     }
-    return { ...row, roles };
+    const slotKeys = new Set((row.event.positions ?? []).map(slot =>
+      JSON.stringify([slot.category?.trim().toLowerCase() ?? "", slot.name.trim()])));
+    return { ...row, roles, slotKeys };
   });
   const categories = matrix.categories.flatMap(category =>
     Array.from(columns.get(category.key)?.values() ?? [], column => ({
       key: column.key, name: [category.name, column.name].filter(Boolean).join(" · ")
     })));
   return { ...matrix, categories, rows };
+}
+
+function emptyRoleCell(keys: Set<string> | undefined, key: string) {
+  if (!keys) return "";
+  const [filtered, absent] = {
+    en: ["Filtered out", "No slot"], de: ["Ausgefiltert", "Kein Dienst"],
+    fr: ["Filtré", "Aucun poste"], it: ["Filtrato", "Nessun posto"]
+  }[getActiveLanguage()];
+  return keys.has(key) ? filtered : absent;
 }
 
 function coverageForSelection(matrix: StaffingMatrix, visible: StaffingMatrix, status: string): StaffingMatrix {
@@ -123,16 +134,16 @@ export function staffingMatrixCsv(matrix: StaffingMatrix, compact = false) {
       ["Date", "Event", "Time", "Location", ...(matrix.reviewLabel ? ["Staffing review"] : []), ...matrix.categories.map(category => category.name)],
       ...matrix.rows.filter(row => !row.event.cancelledAt).map(row => [
         row.event.eventDate, row.event.title, row.time, row.location, ...(matrix.reviewLabel ? [matrix.reviewLabel] : []),
-        ...matrix.categories.map(category => compactStatus(row.roles.get(category.key))),
+        ...matrix.categories.map(category => compactStatus(row.roles.get(category.key)) || emptyRoleCell(row.slotKeys, category.key)),
       ]),
     ];
     return "\uFEFF" + summary.map(row => row.map(csvCell).join(",")).join("\r\n");
   }
   const rows = [
     ["Date", "Event", "Time", "Location", "Responsible person", "Event status", "Pastor", ...(matrix.reviewLabel ? ["Staffing review"] : []), ...matrix.categories.map(({ name }) => `Role category · ${name}`), "Preaching" ],
-    ...matrix.rows.map(({ event, time, location, responsible, preaching, roles }) => [
+    ...matrix.rows.map(({ event, time, location, responsible, preaching, roles, slotKeys }) => [
       event.eventDate, event.title, time, location, responsible, event.cancelledAt ? "Cancelled" : "", event.pastorNames?.join(", ") ?? "",
-      ...(matrix.reviewLabel ? [matrix.reviewLabel] : []), ...matrix.categories.map(({ key }) => (roles.get(key) ?? []).map((role) => `${role.name}: ${roleSummary(role)}${role.description ? "\n  " + role.description : ""}`).join("\n")),
+      ...(matrix.reviewLabel ? [matrix.reviewLabel] : []), ...matrix.categories.map(({ key }) => (roles.get(key) ?? []).map((role) => `${role.name}: ${roleSummary(role)}${role.description ? "\n  " + role.description : ""}`).join("\n") || emptyRoleCell(slotKeys, key)),
       preaching,
     ]),
   ];
@@ -147,12 +158,12 @@ export function staffingMatrixPrintHtml(matrix: StaffingMatrix, location: string
     const headings = categories.map(({ name }) => `<th scope="col">${printHtml(name)}</th>`).join("");
     const rows = matrix.rows.filter(row => !compact || !row.event.cancelledAt).map((row) => {
       if (compact) {
-        const cells = categories.map(({key}) => "<td>" + printHtml(compactStatus(row.roles.get(key)) || "—") + "</td>").join("");
+        const cells = categories.map(({key}) => "<td>" + printHtml(compactStatus(row.roles.get(key)) || emptyRoleCell(row.slotKeys, key) || "—") + "</td>").join("");
         const context = [row.date, row.time, row.location].filter(Boolean).join(" · ");
         return `<tr><th scope="row">${printHtml(row.event.title)}<p>${printHtml(context)}</p></th>${cells}</tr>`;
       }
       const context = [row.date, row.time, row.location, row.event.pastorNames?.length ? `Pastor: ${row.event.pastorNames.join(", ")}` : "", row.preaching && `Preaching: ${row.preaching}`, row.responsible && `Responsible: ${row.responsible}`, row.event.cancelledAt && "Cancelled"].filter(Boolean).join(" · ");
-      const cells = categories.map(({ key }) => `<td>${(row.roles.get(key) ?? []).map((role) => `<p><strong>${printHtml(role.name)}</strong><br>${printHtml(roleSummary(role))}${role.description ? `<br><small>${printHtml(role.description)}</small>` : ""}</p>`).join("") || "—"}</td>`).join("");
+      const cells = categories.map(({ key }) => `<td>${(row.roles.get(key) ?? []).map((role) => `<p><strong>${printHtml(role.name)}</strong><br>${printHtml(roleSummary(role))}${role.description ? `<br><small>${printHtml(role.description)}</small>` : ""}</p>`).join("") || printHtml(emptyRoleCell(row.slotKeys, key) || "—")}</td>`).join("");
       return `<tr><th scope="row">${printHtml(row.event.title)}<p>${printHtml(context)}</p></th>${cells}</tr>`;
     }).join("");
     tables.push(`<section><table><caption>Event staffing roster</caption><thead><tr><th scope="col">Event</th>${headings}</tr></thead><tbody>${rows}</tbody></table></section>`);
@@ -281,9 +292,7 @@ export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft
       if (row.event.cancelledAt) return false;
       if (roleStatus === "Missing") {
         // Other roster filters can hide an existing assignment from the displayed cells.
-        const slots = new Set((row.event.positions ?? []).map(slot =>
-          JSON.stringify([slot.category?.trim().toLowerCase() ?? "", slot.name.trim()])));
-        return scopedMatrix.categories.some(column => !slots.has(column.key));
+        return scopedMatrix.categories.some(column => !row.slotKeys?.has(column.key));
       }
       return [...row.roles.values()].some(duties => duties.some(duty => duty.status === roleStatus));
     })
@@ -430,7 +439,7 @@ export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft
         </th>
         {displayMatrix.categories.map(({ key, name }) => {
           const roles = row.roles.get(key);
-          if (!roles) return <td key={key}>—</td>;
+          if (!roles) return <td key={key}>{emptyRoleCell(row.slotKeys, key) || "—"}</td>;
           const list = <ul>
           {roles.map((role) => <li key={role.index}><strong title={role.description}><button
             type="button" className="staffing-person-link" data-no-translate
