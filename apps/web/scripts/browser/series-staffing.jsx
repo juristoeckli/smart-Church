@@ -1,4 +1,5 @@
 import React from "react";
+import { useServiceTemplateReview } from "../../src/modules/church-calendar/useServiceTemplateReview";
 import { createRoot } from "react-dom/client";
 import { ServicesEvents } from "../../src/ServicesEvents";
 import baseStyles from "../../src/styles.css?inline";
@@ -201,5 +202,27 @@ renderLocation("second", false);
 await tick();
 if (document.querySelector(".qualification-manager-modal") || qualificationCalls.join() !== "first,slow,second,second")
   throw Error("Unexpected qualification access after permission change");
+let review;
+function Probe({form, calendar, template}) {
+  review = useServiceTemplateReview(form, calendar, true, template);
+  return <button onClick={review.reset}>Review</button>;
+}
+const form = {};
+async function verifyReview(template, expected, calendar="hall", current=form) {
+  root.render(<Probe form={current} calendar={calendar} template={template}/>);
+  await tick();
+  if (review.changed !== expected) throw Error("Unexpected template review state " + JSON.stringify(template));
+}
+await verifyReview({id:"s",revision:"original"},false);
+await verifyReview({id:"s",revision:"original"},false);
+await verifyReview({id:"s",revision:"new"},true);
+await verifyReview({id:"s",revision:"new"},true);
+document.querySelector("#root button").click();
+await tick();
+await verifyReview({id:"s",revision:"new"},false);
+await verifyReview(undefined,true);
+await verifyReview({id:"other",revision:"new"},true);
+await verifyReview({id:"other",revision:"new"},false,"chapel");
+await verifyReview({id:"next",revision:"new"},false,"chapel",{});
 root.unmount();
 document.body.textContent = "PASS series staffing";

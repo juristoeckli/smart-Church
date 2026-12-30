@@ -1,3 +1,4 @@
+import { useServiceTemplateReview } from "./useServiceTemplateReview";
 import { flushSync } from "react-dom";
 import { CalendarEventChatSettings } from "./CalendarEventChatSettings";
 import { CalendarSignupSchedule } from "./CalendarSignupSchedule";
@@ -1040,7 +1041,15 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const seriesTemplates = serviceTemplatesForCalendar(choices.servicePlanTemplates, editing?.calendarId);
   const selectedServiceTemplate = seriesTemplates.find(template => template.id === eventTemplateId);
   const staffingRoles = (choices.staffingRoles ?? []).map(role => ({ ...role, category: role.category ?? undefined }));
-  const seriesPositions = selectedServiceTemplate
+  const [reviewTemplate, resetCounts, resetVolunteers, noTemplate] = {
+    en: ["Review current template", "The service template changed. Reviewing it clears previous staffing counts.", "Volunteer selections will also be cleared.", "No template is selected. The appointment will be saved without a service."],
+    de: ["Aktuelle Vorlage prüfen", "Die Dienstvorlage hat sich geändert. Beim Prüfen werden die bisherigen Stellenzahlen zurückgesetzt.", "Auch die Auswahl der Mitarbeitenden wird gelöscht.", "Keine Vorlage ausgewählt. Der Termin wird ohne Veranstaltung gespeichert."],
+    fr: ["Vérifier le modèle actuel", "Le modèle a changé. La vérification réinitialise le nombre de postes.", "La sélection des bénévoles sera également effacée.", "Aucun modèle sélectionné. Le rendez-vous sera enregistré sans événement."],
+    it: ["Verifica il modello attuale", "Il modello è cambiato. La verifica azzera i conteggi dei posti.", "Anche la selezione dei volontari verrà cancellata.", "Nessun modello selezionato. L’appuntamento verrà salvato senza evento."],
+  }[language];
+  const seriesReview = useServiceTemplateReview(appointmentForm.current, editing?.calendarId,
+    showForm && Boolean(editing?.recurrence && eventTemplateId), selectedServiceTemplate);
+  const seriesPositions = selectedServiceTemplate && !seriesReview.changed
     ? applyServiceRoleSlotCounts(selectedServiceTemplate.positions, staffingRoles, seriesRoleSlotCounts) : null;
   const seriesKeys = calendarSlotKeys(seriesPositions ?? []);
   const seriesGroupCandidates = useStaffingRoleCandidates(departmentId, editing?.recurrence && choices.canSelectPeople
@@ -1055,6 +1064,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     if (contactId && !eventStaffOptions.some((person) => person.id === contactId)) eventStaffOptions.push({ id: contactId, name: eventStaffLabels[contactId] ?? "Selected person" });
   }
   function selectEventTemplate(templateId: string) {
+    seriesReview.reset();
     setEventTemplateId(templateId);
     setSeriesRoleSlotCounts([]);
     setEventStaffAssignments({});
@@ -1110,9 +1120,12 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     draftTemplates.some(template => template.id === requestedEventTemplateId)
     ? requestedEventTemplateId ?? "" : "";
   const appointmentEventTemplate = draftTemplates.find(template => template.id === createEventTemplateId);
-  const appointmentPositions = appointmentEventTemplate
+  const draftReview = useServiceTemplateReview(appointmentForm.current, draft.calendarId,
+    showForm && !editing && !draft.repeat && !draft.internalOnly && !draft.linkedEventId, appointmentEventTemplate);
+  const appointmentPositions = appointmentEventTemplate && !draftReview.changed
     ? applyServiceRoleSlotCounts(appointmentEventTemplate.positions, staffingRoles, appointmentRoleSlotCounts) : null;
   function selectAppointmentEventTemplate(templateId?: string) {
+    draftReview.reset();
     setEventTemplateOverride(templateId);
     setAppointmentRoleSlotCounts([]);
   }
@@ -1210,6 +1223,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       const eventTemplate = draftTemplates.find(({ id }) => id === event.templateId);
       if (eventTemplate) {
         const counts = event.roleSlotCounts ?? [];
+        draftReview.reset();
         setEventTemplateOverride(eventTemplate.id);
         setAppointmentRoleSlotCounts(applyServiceRoleSlotCounts(eventTemplate.positions, staffingRoles, counts) ? counts : []);
       }
@@ -1321,6 +1335,10 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
 
   async function saveAppointment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (busy || signupDraftUnavailable || imageBlocked || seriesAdjustmentsNeedReview) return;
+    if (draftReview.changed) {
+      setAppointmentSection("Events");
+      return;
+    }
     if (createEventTemplateId && !appointmentPositions) {
       setAppointmentSaveIssue({ form: appointmentForm.current, message: "The staffing roles changed. Select the service-plan template again and review the staffing counts." });
       return;
@@ -2367,7 +2385,10 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
             onClick={() => onNavigateEntity("event", service.eventId)}>{labels.openEvent}</button>}
           {pairedLink("group", service.original)}
         </li>)}</ul>
-      </details>}<div><label>Service-plan template<select value={eventTemplateId} onChange={(event) => selectEventTemplate(event.target.value)}><option value="">Choose a template…</option>{seriesTemplates.map(template => <option key={template.id} value={template.id}>{serviceTemplateLabel(template)}</option>)}</select></label>{seriesPositions && <StaffingRoleSlotCounts roles={staffingRoles} positions={seriesPositionsWithStaff}
+      </details>}<div><label>Service-plan template<select value={eventTemplateId} onChange={(event) => selectEventTemplate(event.target.value)}><option value="">Choose a template…</option>{seriesTemplates.map(template => <option key={template.id} value={template.id}>{serviceTemplateLabel(template)}</option>)}</select></label>{seriesReview.changed && <div role="alert">
+        {resetCounts} {resetVolunteers}
+        <button type="button" disabled={busy} onClick={() => selectEventTemplate(selectedServiceTemplate?.id ?? "")}>{reviewTemplate}</button>
+      </div>}{seriesPositions && <StaffingRoleSlotCounts roles={staffingRoles} positions={seriesPositionsWithStaff}
         onApply={changeSeriesRoleCount} disabled={busy} />}{choices.canSelectPeople && seriesPositions && seriesPositions.length > 0 && <div className="church-calendar-staff-picker"><label className="wide">Search People to assign<input type="search" minLength={2} maxLength={80} value={eventStaffSearch} onChange={(event) => setEventStaffSearch(event.target.value)} placeholder="Enter at least two letters" /></label>{seriesGroupCandidates.incomplete && <p className="wide" role="status">{translateFor(language, seriesGroupCandidates.loading ? "events.strictGroupsLoading" : "events.strictGroupsUnavailable")} {!seriesGroupCandidates.loading && <button type="button" onClick={seriesGroupCandidates.retry}>{translateFor(language, "events.strictGroupsRetry")}</button>}</p>}<div className="church-calendar-staff-roles">{seriesPositions.map((position, index) => {
           const selectedId = eventStaffAssignments[seriesKeys[index]];
           const eligible = eventStaffOptions.filter(person => canAssignSeriesRole(position, person.id)
@@ -2432,6 +2453,13 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         void load();
       }}
     />}
+    {draftReview.changed && <div className="church-calendar-message church-calendar-error" role="alert">
+      {resetCounts} {!createEventTemplateId && noTemplate}
+      <button type="button" disabled={busy} onClick={() => {
+        setAppointmentSection("Events");
+        selectAppointmentEventTemplate(createEventTemplateId);
+      }}>{reviewTemplate}</button>
+    </div>}
     {saveIssue && ("conflicts" in saveIssue
       ? <CalendarResourceConflicts conflicts={saveIssue.conflicts} language={language} timeZone={saveIssue.timeZone} allDay={saveIssue.allDay} />
       : <p className="church-calendar-message church-calendar-error" role="alert">{saveIssue.message}</p>)}

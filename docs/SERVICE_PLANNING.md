@@ -269,7 +269,7 @@ Managers can give each event or reusable service-plan role an optional category,
 
 ### Calendar links and files
 
-When creating a linked service from a new appointment or a recurring date, the calendar checks the selected service template again before saving. If another planner changed it, reload the calendar and review the current duties and run sheet before trying again. A template conflict leaves the appointment and service unchanged.
+When creating a linked service from a new appointment or a recurring date, the calendar checks the selected service template again before saving. If another planner changed it, choose **Review current template** after the calendar refreshes. This clears the previous slot counts and, for recurring services, volunteer selections. Check the duties and run sheet before trying again. If a template is no longer available, select a replacement to create a service. A template conflict leaves the appointment and service unchanged.
 
 Use **Attach to same-day events** to share a file across active local services of the same type on the saved date. Services that already have the file are marked **Already attached**. Other matching services start checked. The confirmation counts new attachments separately from files added by another manager during review. Uncheck any you want to skip, including the current service if appropriate. **Attach to these events** adds the file only to checked services. Unchecking a service leaves existing attachments intact. If the matching events change, reopen the review before submitting.
 
