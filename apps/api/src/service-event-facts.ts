@@ -297,6 +297,22 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
     } finally { client.release(); }
   });
 
+  app.get<{ Querystring: { eventIds: string } }>("/api/events/recorded-facts-review", {
+    schema: { querystring: { type: "object", additionalProperties: false, required: ["eventIds"], properties: {
+      eventIds: { type: "string", maxLength: 3699, pattern: `^${calendarIdPattern}(?:,${calendarIdPattern}){0,99}$` },
+    } } },
+  }, async (request, reply) => {
+    const departmentId = await scope(request, reply);
+    if (!departmentId) return reply;
+    const result = await pool!.query(
+      `SELECT id, recorded_facts->'visitors' AS visitors,
+         CASE WHEN attendance_recorded_at IS NOT NULL THEN attendance_adults + attendance_children END AS attendance
+       FROM service_events
+       WHERE department_id=$1 AND cancelled_at IS NULL AND id=ANY($2::uuid[])
+       ORDER BY event_date,id`, [departmentId, request.query.eventIds.split(",")]);
+    return reply.header("Cache-Control", "no-store").send({ events: result.rows });
+  });
+
   app.get<{ Querystring: { from: string; to: string; calendarId?: string; calendarIds?: string; eventIds?: string; includeEmpty?: boolean; includeAttendance?: boolean } }>("/api/events/recorded-facts-export", {
     schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
       from: { type: "string", format: "date" }, to: { type: "string", format: "date" },

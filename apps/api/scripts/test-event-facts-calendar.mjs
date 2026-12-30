@@ -79,9 +79,11 @@ try {
   assert.deepEqual(await counts(own), ["3", null]);
   assert.deepEqual(await counts(calendar + "," + privateId), ["1", "2"]);
   assert.deepEqual(await counts(calendar + "," + own), ["4", "2"]);
+  const reviewUrl = "/api/events/recorded-facts-review?eventIds=";
   const markedUrl = "/api/events/recorded-facts-export?from=2023-02-01&to=2024-02-29&eventIds=";
   for (const invalid of ["", "invalid", Array(101).fill(ids[0]).join(",")]) {
     assert.equal((await app.inject(markedUrl + invalid)).statusCode, 400);
+    assert.equal((await app.inject(reviewUrl + invalid)).statusCode, 400);
   }
   await db.query("UPDATE service_events SET recorded_facts=$1 WHERE id=$2", [
     { visitors: 3, firstTimeVisitors: 1, collection: { amount: "123.45", currency: "CHF" } }, ids[2],
@@ -102,6 +104,13 @@ try {
   const attendanceUrl = markedUrl + encodeURIComponent(boundary.join(",")) + "&includeEmpty=true&includeAttendance=true";
   for (const adults of [23, 0]) {
     await db.query("UPDATE service_events SET attendance_recorded_at=now(), attendance_adults=$1, attendance_children=$2 WHERE id=$3", [adults, adults ? 7 : 0, ids[2]]);
+    const review = await app.inject(reviewUrl + [ids[2], outside, empty, ids[2], randomUUID()].join(","));
+    assert.equal(review.statusCode, 200);
+    assert.equal(review.headers["cache-control"], "no-store");
+    assert.deepEqual(review.json().events.sort((a,b) => a.id.localeCompare(b.id)), [
+      { id: ids[2], visitors: 3, attendance: adults ? adults + 7 : 0 },
+      { id: empty, visitors: null, attendance: null },
+    ].sort((a,b) => a.id.localeCompare(b.id)));
     const result = await app.inject(attendanceUrl);
     assert.equal(result.statusCode, 200, result.body);
     const [header, ...lines] = result.body.trim().split(/\r?\n/);

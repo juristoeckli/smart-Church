@@ -80,6 +80,12 @@ Use **Export visible roles (CSV)** for the filtered rows of one comparison. For 
 
 When an event’s availability check cannot verify an assignment, select its team, role and slot number under the warning to inspect the position. The links require a matching roster revision. Vacant and declined positions are excluded. In the marked-event scan, choose **Missing linked contact** to isolate these events. Filter by team and role, then choose **Recheck matching events** to update only the matching services while retaining the other scan results. The CSV lists each affected slot with blank absence and overlap fields because availability is unknown. When the server supplies only an event warning, the report leaves the position blank.
 
+## Compare visitor counts with attendance
+
+Mark up to 100 active events and open **Review marked attendance**. The table compares recorded visitors with the sum of adults and children. A dash means a count is missing. A recorded zero remains zero. **Different counts** shows only events with both figures recorded, with the difference calculated as visitors minus attendance. A difference may reflect different counting practices.
+
+Select an event to check the underlying figures. Returning from event details refreshes the comparison. **Counts unavailable** identifies services that are no longer returned for your selection. Reviewing the figures does not change them.
+
 ## Review marked availability conflicts
 
 **Check all marked events** is available even when the selection fits on one page. Changing departments, selected events or roster revisions clears the prior scan. After checking, use **All conflict roles** to narrow the results by team and role. Each option counts conflicting duties across the scan. Combine it with the absence or simultaneous duty filter to inspect a specific position. Opening incomplete checks clears the role filter so events without usable staffing data remain visible. **Export results CSV** follows the filters and counts visible events. The file lists one row per conflicting position with 1 for a reported conflict and 0 otherwise. Incomplete checks without a matching duty have blank position and conflict fields and include the reason. Choose **Not checked** to list or export the events still awaiting a check after stopping a scan. **No conflicts reported** only includes completed checks with no issues or conflicts. Resume checks only the outstanding events.

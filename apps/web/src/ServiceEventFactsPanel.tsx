@@ -216,8 +216,73 @@ async function downloadEventFacts(departmentId: string, from: string, to: string
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function MarkedFactsDownload({ departmentId, events }: {
-  departmentId: string; events: { id: string; eventDate: string; cancelledAt?: string | null }[];
+type ReviewEvent = import("@smart-church/contracts").ServiceEvent;
+type ReviewCounts = { id: string; visitors: number | null; attendance: number | null };
+
+function MarkedCountReview({ events, departmentId, openEvent, editing }: {
+  events: ReviewEvent[]; departmentId: string; openEvent: (event: ReviewEvent) => void; editing: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [filter, setFilter] = useState("all");
+  const [counts, setCounts] = useState<Map<string, ReviewCounts> | null>();
+  const ids = events.map(event => event.id).join(",");
+  const [title, attendance, difference, missing, different, all, refresh, unavailable, loading] = {
+    en: ["Review marked attendance", "Attendance", "Visitors − attendance", "Missing counts", "Different counts", "All", "Refresh", "Counts unavailable", "Loading…"],
+    de: ["Markierte Anwesenheiten prüfen", "Anwesenheit", "Besucher − Anwesenheit", "Fehlende Zahlen", "Abweichende Zahlen", "Alle", "Aktualisieren", "Zahlen nicht verfügbar", "Laden…"],
+    fr: ["Vérifier les présences sélectionnées", "Présences", "Visiteurs − présences", "Données manquantes", "Écarts", "Tout", "Actualiser", "Données indisponibles", "Chargement…"],
+    it: ["Verifica presenze selezionate", "Presenze", "Visitatori − presenze", "Dati mancanti", "Differenze", "Tutti", "Aggiorna", "Dati non disponibili", "Caricamento…"],
+  }[getActiveLanguage()];
+  useEffect(() => {
+    setCounts(undefined);
+    if (!open || editing) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await fetch("/api/events/recorded-facts-review?" + new URLSearchParams({ eventIds: ids }),
+          { headers: { "x-department-id": departmentId }, signal: controller.signal });
+        if (!response.ok) throw Error();
+        const result = await response.json() as { events: ReviewCounts[] };
+        const valid = (n: number | null) => n === null || (Number.isSafeInteger(n) && n >= 0);
+        if (!Array.isArray(result.events) || !result.events.every(row => typeof row.id === "string" &&
+          valid(row.visitors) && valid(row.attendance))) throw Error();
+        if (!controller.signal.aborted) setCounts(new Map(result.events.map(row => [row.id, row])));
+      } catch { if (!controller.signal.aborted) setCounts(null); }
+    })();
+    return () => controller.abort();
+  }, [departmentId, ids, open, editing, attempt]);
+  const rows = events.map(event => {
+    const row = counts?.get(event.id);
+    const delta = row?.visitors != null && row.attendance != null ? row.visitors - row.attendance : null;
+    return { event, row, delta, state: !row ? "unavailable" : delta === null ? "missing" : delta ? "different" : "equal" };
+  });
+  const shown = rows.filter(row => filter === "all" || row.state === filter);
+  return <details className="marked-count-review" onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary>{title} ({events.length})</summary>
+    {open && !editing && <>
+      <button type="button" className="button button-secondary" disabled={counts === undefined}
+        onClick={() => setAttempt(value => value + 1)}>{refresh}</button>
+      {!counts ? <p role="status">{counts === null ? unavailable : loading}</p> : <>
+        <label>{title}<select value={filter} onChange={e => setFilter(e.currentTarget.value)}>
+          {Object.entries({ all, missing, different, unavailable }).map(([key, label]) =>
+            <option key={key} value={key}>{label} ({key === "all" ? rows.length : rows.filter(r => r.state === key).length})</option>)}
+        </select></label>
+        <div className="table-scroll"><table className="people-table">
+          <thead><tr><th>{title}</th><th>{builtInEventFactLabel("visitors")}</th><th>{attendance}</th><th>{difference}</th></tr></thead>
+          <tbody>{shown.map(({ event, row, delta }) => <tr key={event.id}>
+            <th scope="row"><button type="button" className="staffing-person-link" disabled={!row} data-no-translate
+              onClick={() => openEvent(event)}>{[event.eventDate, event.startTime, event.title].filter(Boolean).join(" · ")}</button></th>
+            {row ? <><td>{row.visitors ?? "—"}</td><td>{row.attendance ?? "—"}</td><td>{delta ?? "—"}</td></>
+              : <td colSpan={3}>{unavailable}</td>}
+          </tr>)}</tbody>
+        </table></div>
+      </>}
+    </>}
+  </details>;
+}
+
+export function MarkedFactsDownload({ departmentId, events, openEvent, editing }: {
+  departmentId: string; events: ReviewEvent[]; openEvent: (event: ReviewEvent) => void; editing: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -251,7 +316,8 @@ export function MarkedFactsDownload({ departmentId, events }: {
     <button className="button button-secondary marked-facts-export" type="button" disabled={busy || selected.length > 100} onClick={download}>
       {busy ? "…" : label} · CSV ({selected.length})
     </button>
-    {selected.length > 100 && <small>{limit}</small>}
+    {selected.length > 100 ? <small>{limit}</small> :
+      <MarkedCountReview key={selected.map(e => e.id).join(",")} events={selected} departmentId={departmentId} openEvent={openEvent} editing={editing} />}
     {error && <span role="alert">{error}</span>}
   </>;
 }

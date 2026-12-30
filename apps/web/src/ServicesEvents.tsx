@@ -3463,7 +3463,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                     {markedAttendanceLabel}
                   </button>}
                 {canManage && !isLoading && !loadError && markedScheduleEvents.length > 0 &&
-                  <MarkedFactsDownload key={departmentId + markedStaffingEventIds.join(",")} departmentId={departmentId} events={markedScheduleEvents} />}
+                  <MarkedFactsDownload openEvent={openScheduleEvent} editing={Boolean(detailsEvent)} key={departmentId + markedStaffingEventIds.join(",")} departmentId={departmentId} events={markedScheduleEvents} />}
                 {markedRunSheets.length > 0 && <>
                   <MarkedServiceSongs noteView={noteView} contacts={contacts} openPerson={onOpenStaffProfile} departmentId={departmentId} localFiles={Boolean(worshipFileAccess)} importedFiles={canViewChurchToolsArrangementFiles}
                     events={markedRunSheets} onPendingDraft={canEmailStaff ? preparePendingDraft : undefined} openSlot={openRosterSlot} catalog={searchSongs} openEvent={openScheduleEvent} openCue={openSongCue}

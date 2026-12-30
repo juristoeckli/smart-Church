@@ -20,6 +20,14 @@ let calendarReads = 0, openedAppointment, factsParams;
 const originalStartAt = "2026-01-01T10:00:00";
 window.fetch = async (url, options) => {
   if (options?.method && options.method !== "GET") throw Error("Unexpected write");
+  if (url.startsWith("/api/events/recorded-facts-review?")) {
+    if (new URL(url, location.href).searchParams.get("eventIds") !== "current,other") throw Error("Wrong review selection");
+    if (++countReads === 1) return Response.json({ events: [null] });
+    if (countReads === 3) return Response.json({ events: [{id:"current", visitors:7, attendance:7}] });
+    return Response.json({ events: [
+      {id:"other", visitors:null, attendance:0}, {id:"current", visitors:0, attendance:7},
+    ] });
+  }
   if (url.startsWith("/api/events/recorded-facts-export?")) {
     factsParams = new URL(url, location.href.startsWith("http") ? location.href : "https://example.org").searchParams;
     return new Response("Visitors", { headers: { "X-Event-Selection": "marked" } });
@@ -60,6 +68,7 @@ window.fetch = async (url, options) => {
   if (url.includes("agenda-group-notes")) return Response.json({ ownerId: event.id, columns: [], columnOptions: [], notes: [], importedNotes: [] });
   return Response.json([]);
 };
+let countReads = 0;
 import "./text-download.mjs";
 let blob, filename;
 URL.createObjectURL = value => { blob = value; return "blob:test"; };
@@ -524,6 +533,29 @@ async function test() {
   document.querySelector(".marked-facts-export").click();
   await waitFor(() => filename.startsWith("marked-event-facts-"));
   if (factsParams.get("includeAttendance") !== "true" || factsParams.has("includeEmpty") || factsParams.get("eventIds") !== "current,other") throw Error("Empty facts filter lost selection");
+  const countsPanel = document.querySelector(".marked-count-review");
+  if (countReads) throw Error("Fetched counts before opening");
+  countsPanel.open = true;
+  await waitFor(() => countsPanel.textContent.includes("Counts unavailable"));
+  countsPanel.querySelector("button").click();
+  await waitFor(() => countsPanel.querySelectorAll("tbody tr").length === 2);
+  const countFilter = countsPanel.querySelector("select");
+  for (const [key, expected] of [["different","0|7|-7"],["missing","—|0|—"]]) {
+    countFilter.value = key;
+    countFilter.dispatchEvent(new Event("change", { bubbles:true }));
+    await waitFor(() => [...countsPanel.querySelectorAll("tbody td")].map(cell => cell.textContent).join("|") === expected);
+  }
+  if (countReads !== 2 || !countsPanel.querySelector("tbody").textContent.includes("Next gathering")) throw Error("Wrong counts for date");
+  countsPanel.querySelector("tbody button").click();
+  await waitFor(() => document.querySelector(".event-details-modal")?.textContent.includes("Next gathering"));
+  window.dispatchEvent(new KeyboardEvent("keydown", { key:"Escape" }));
+  await waitFor(() => countReads === 3 && countsPanel.querySelector("select"));
+  const unavailableFilter = countsPanel.querySelector("select");
+  unavailableFilter.value = "unavailable";
+  unavailableFilter.dispatchEvent(new Event("change", { bubbles:true }));
+  await waitFor(() => countsPanel.querySelector("tbody button")?.disabled);
+  if (!countsPanel.querySelector("tbody").textContent.includes("Next gathering")) throw Error("Unavailable service lost");
+  countsPanel.open = false;
   const [exportMarked, printMarked] = document.querySelectorAll(".marked-roster-report button");
   exportMarked.click();
   if (filename !== "event-staffing-marked.csv" || !blob.content.includes("Next gathering") ||
