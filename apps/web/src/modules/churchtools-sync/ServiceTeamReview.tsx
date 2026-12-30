@@ -46,7 +46,7 @@ export function ServiceTeamReview({ pending, focus, events, directory, openEvent
     fr: ["Équipes avec demandes en attente sans confirmation visible", "Exiger une demande en attente pour chaque équipe cochée", "En attente de confirmation"],
     it: ["Squadre con richieste in sospeso senza conferma visibile", "Richiedi una domanda in sospeso per ogni squadra selezionata", "In attesa di conferma"]
   }[getActiveLanguage()];
-  const title = pending ? waiting : focus ? missingTitle + " · " + labels[focus] : missingTitle;
+  const title = (pending ? waiting : missingTitle) + (focus ? " · " + labels[focus] : "");
   const teamPrompt = pending ? pendingPrompt : missingPrompt;
   const [reason, setReason] = useState<MissingTeamReason | "">("");
   const [all, markMatches, none] = {
@@ -58,7 +58,7 @@ export function ServiceTeamReview({ pending, focus, events, directory, openEvent
   const entries = events.map(event => ({
     event, start: event.isAllDay ? "" : event.startTime,
     missing: checks.flatMap(team => {
-      const slots: { index?: number; reason?: MissingTeamReason }[] = pending && team !== "missingPastor" && team !== "missingPreacher"
+      const slots: { index?: number; reason?: MissingTeamReason }[] = pending
         ? pendingTeamPositions(event, team, directory, isPastorServiceRole).map(index => ({ index }))
         : churchToolsTeamIssues(event, team, directory, isPastorServiceRole);
       const issues = [...new Set(slots.flatMap(slot => slot.reason ? [slot.reason] : []))];

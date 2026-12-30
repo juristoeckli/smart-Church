@@ -425,6 +425,16 @@ async function check() {
   if (pendingSummary.querySelectorAll("li").length !== 1 || !csv.includes("Covered roster") ||
       !csv.includes("Pastor or preacher, Audio") || csv.includes("Example") || csv.includes("Music") ||
       !csv.includes("Predigt · #1") || !csv.includes("Audio · #2") || !csv.includes("Awaiting confirmation")) throw Error("Wrong pending team review " + csv);
+  filter.value = "pendingPreacher";
+  filter.dispatchEvent(new Event("change", { bubbles:true }));
+  await tick();
+  const preachingReview = document.querySelector(".service-team-review");
+  preachingReview.open = true;
+  if (!preachingReview.querySelector("summary").textContent.includes("Preacher") ||
+      preachingReview.querySelectorAll(".team-review-position").length !== 1) throw Error("Incorrect pending preacher review");
+  preachingReview.querySelector("button").click();
+  if (!csv.includes("Predigt · #1") || !csv.includes("Awaiting confirmation") || /Audio|Example/.test(csv))
+    throw Error("Incorrect pending preacher CSV " + csv);
   filter.value = "missingAnyTeam";
   filter.dispatchEvent(new Event("change", { bubbles: true }));
   await tick();
