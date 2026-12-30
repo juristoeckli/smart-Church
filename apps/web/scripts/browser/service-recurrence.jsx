@@ -65,7 +65,15 @@ function replace(value) {
 }
 replace("2030-03-24");
 if (form.checkValidity() || !form.querySelector('[role="alert"]')) throw Error("Duplicate move allowed");
+const exportDraft = () => form.querySelector(".series-date-export");
+if (exportDraft()) throw Error("Invalid date changes allowed an export");
+let draftBlob;
+URL.createObjectURL = blob => { draftBlob = blob; return "blob:draft"; };
+HTMLAnchorElement.prototype.click = () => {};
 replace("2030-02-20");
+exportDraft().click();
+const movedCsv = await draftBlob.text();
+if (!movedCsv.includes('"2030-02-24","2030-02-20","10:00","2030-02-20","11:00"') || movedCsv.includes("Lee")) throw Error("Wrong moved dates " + movedCsv);
 if (!clashes().includes("Overnight") || clashes().includes("Morning")) throw Error("Move not reflected in conflicts");
 if (!form.checkValidity() || !form.querySelector('[role="status"]') ||
   new FormData(form).get("recurrenceMove:2030-02-24") !== "2030-02-20") throw Error("Move missing");
@@ -137,5 +145,18 @@ await waitForAbsence("could not be checked");
 if (!absence().textContent.includes("could not be checked") || absence().textContent.includes("No recorded")) throw Error("Incomplete check");
 choose("");
 if (form.elements.recurrenceEndDate || dates()) throw Error("Stale recurrence");
+draft.startTime="23:30";
+draft.endTime="01:00";
+render("2030-02-01");
+choose("weekly");
+if (end() !== "2030-03-24") throw Error("Valid explicit end date lost");
+render("2030-12-31");
+choose("weekly");
+if (end() !== "2031-03-31" || !form.textContent.includes("Review the suggested end date")) throw Error("Stale series end");
+flushSync(()=>checkboxes()[0].click());
+exportDraft().click();
+const nightCsv = await draftBlob.text();
+if (!nightCsv.includes('"2030-12-31","23:30","2031-01-01","01:00"') || nightCsv.includes("2031-01-07") ||
+    form.querySelectorAll(".series-overnight").length !== checkboxes().length) throw Error("Overnight series export " + nightCsv);
 root.unmount();
 document.body.textContent = "PASS service recurrence";

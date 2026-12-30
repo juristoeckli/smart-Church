@@ -1,4 +1,5 @@
-import { restoreConflicts, visibleDutySlots, type ScheduleDraft } from "./staffing-directory";
+import { downloadServiceCsv } from "./service-exports";
+import { staffingEndDate, restoreConflicts, visibleDutySlots, type ScheduleDraft } from "./staffing-directory";
 import type { ServiceEvent } from "@smart-church/contracts";
 import { useState } from "react";
 import { seriesDutyRosters, serviceRecurrenceDates, type EventRecurrence } from "@smart-church/contracts";
@@ -15,7 +16,7 @@ export function ServiceRecurrence({ start, interval, onInterval, review }: {
   review?: ScheduleReview;
   start: string; interval: RepeatInterval; onInterval: (value: RepeatInterval) => void;
 }) {
-  const [until, setUntil] = useState<string>();
+  const [until, setUntil] = useState<{ anchor: string; date: string }>();
   const [requested, setRequested] = useState<string>();
   const language = getActiveLanguage();
   const [monthly, last, preview, mismatch, skipped] = {
@@ -31,7 +32,8 @@ export function ServiceRecurrence({ start, interval, onInterval, review }: {
   const ordinal = Math.ceil(anchor.getUTCDate() / 7);
   const lastInMonth = valid && offset(7).slice(0, 7) !== start.slice(0, 7);
   const invalidLast = interval === "monthly_last" && !lastInMonth;
-  const end = until ?? offset(90);
+  const resetEnd = valid && until && until.anchor !== start && (until.date < offset(1) || until.date > offset(366));
+  const end = resetEnd ? offset(90) : until?.date ?? offset(90);
 
   return <section className="event-recurrence-controls">
     <label>{translate("events.repeat")}<select name="recurrence" value={interval}
@@ -44,8 +46,14 @@ export function ServiceRecurrence({ start, interval, onInterval, review }: {
       <option value="monthly_weekday">{monthly}{valid && " · " + weekday + " #" + ordinal}</option>
       <option value="monthly_last">{last}{valid && " · " + weekday}</option>
     </select></label>
+    {interval && resetEnd && requested === undefined && <p role="status">{{
+      en: "The previous end date is outside the new range. Review the suggested end date before saving.",
+      de: "Das bisherige Enddatum liegt ausserhalb des neuen Zeitraums. Bitte vor dem Speichern den Vorschlag prüfen.",
+      fr: "La date de fin précédente est hors de la nouvelle période. Vérifiez la date proposée avant d’enregistrer.",
+      it: "La data finale precedente è fuori dal nuovo intervallo. Verifica la data proposta prima di salvare."
+    }[language]}</p>}
     {interval && <SeriesDates key={start + interval} start={start} interval={interval} preview={preview}
-      review={review} requested={requested} setRequested={setRequested} end={end} min={offset(1)} max={offset(366)} onEnd={setUntil} />}
+      review={review} requested={requested} setRequested={setRequested} end={end} min={offset(1)} max={offset(366)} onEnd={date => setUntil({ anchor: start, date })} />}
     <p>{translate("events.recurrenceHelp")}</p>
     {invalidLast && <p role="alert">{mismatch}</p>}
     {interval === "monthly_weekday" && ordinal === 5 && <p>{skipped}</p>}
@@ -89,6 +97,24 @@ function SeriesDates({ start, interval, preview, end, min, max, onEnd, requested
   const finalDates = activeMoves.length ? serviceRecurrenceDates(start, last ?? (byCount ? max : end), interval,
     dates.filter(date => excluded.includes(date)), activeMoves) : [];
   const invalidMove = activeMoves.length > 0 && finalDates.length === 0;
+  const scheduledDates = activeMoves.length ? finalDates : included.slice(0, count);
+  const draft = review?.draft;
+  const validSchedule = !invalidMove && (!byCount || Boolean(last)) && scheduledDates.length >= 2;
+  const [exportLabel, ...headings] = {
+    en: ["Export draft dates", "Original date", "Start date", "Start", "End date", "End", "Location", "Room"],
+    de: ["Terminentwurf exportieren", "Ursprünglicher Termin", "Startdatum", "Beginn", "Enddatum", "Ende", "Ort", "Raum"],
+    fr: ["Exporter les dates prévues", "Date initiale", "Date de début", "Début", "Date de fin", "Fin", "Lieu", "Salle"],
+    it: ["Esporta date previste", "Data iniziale", "Data di inizio", "Inizio", "Data di fine", "Fine", "Luogo", "Sala"],
+  }[getActiveLanguage()];
+  function exportDates() {
+    if (!draft || !validSchedule) return;
+    const originals = new Map(activeMoves.map(move => [move.to, move.from]));
+    downloadServiceCsv("service-draft-" + start + ".csv", [headings, ...scheduledDates.map(eventDate => [
+      originals.get(eventDate) ?? eventDate, eventDate, draft.isAllDay ? translate("events.allDay") : draft.startTime,
+      draft.isAllDay ? eventDate : staffingEndDate({ ...draft, eventDate }), draft.isAllDay ? "" : draft.endTime ?? "",
+      draft.location, draft.room ?? ""
+    ])]);
+  }
   function resetMove(date: string) {
     setMoves(current => {
       const next = { ...current };
@@ -124,6 +150,8 @@ function SeriesDates({ start, interval, preview, end, min, max, onEnd, requested
     <ul>{dates.map((date, index) => {
       const time = <time dateTime={date}>{formatUserDate(date)}</time>;
       const omitted = excluded.includes(date);
+      const actualDate = moves[date] ?? date;
+      const overnight = !omitted && !invalidMove && draft && !draft.isAllDay && draft.startTime && draft.endTime && draft.endTime < draft.startTime;
       return <li key={date}>{index === 0 ? <>{first} · {time}</> : <label>
         <input type="checkbox" name="recurrenceExcludedDate" value={date} checked={omitted}
           onChange={() => setExcluded(current => current.includes(date) ? current.filter(item => item !== date) : [...current, date])} />
@@ -139,12 +167,15 @@ function SeriesDates({ start, interval, preview, end, min, max, onEnd, requested
           </label>
           <button className="button button-quiet" type="button" onClick={() => resetMove(date)}>{undo}</button>
         </>)}
+      {overnight && <small className="series-overnight"> · {draft.startTime} – {formatUserDate(staffingEndDate({ ...draft, eventDate: actualDate }))} {draft.endTime}</small>}
       </li>;
     })}</ul>
     {finalDates.length > 0 && <p role="status">{actual} · {finalDates.map(date => formatUserDate(date)).join(", ")}</p>}
+    {draft && validSchedule && (draft.isAllDay || (draft.startTime && draft.startTime !== draft.endTime)) &&
+      <button type="button" className="button button-secondary series-date-export" onClick={exportDates}>{exportLabel}</button>}
   </details>}
   {review && !invalidMove && (!byCount || last) && <SeriesConflicts review={review}
-    dates={activeMoves.length ? finalDates : included.slice(0, count)} />}
+    dates={scheduledDates} />}
   </>;
 }
 
