@@ -20,7 +20,7 @@ With staff email access, check the pending local positions you want to follow up
 
 ## Find missing teams in imported services
 
-In **Date range**, choose **Upcoming Sunday** (including today if it is Sunday), **Next week** (Monday through Sunday) or **Next 28 days** (including today). In **Saved staffing filters**, select the same option under **Save dates as** to recalculate the dates each time you apply the filter. **Fixed dates** keeps the original dates.
+In **Date range**, choose **Upcoming Sunday** (including today if it is Sunday), **Next week** (Monday through Sunday) or **Next 28 days** (including today). In **Saved staffing filters**, select the same option under **Save dates as** to recalculate the dates each time you apply the filter. **Fixed dates** keeps the original dates. **Previous range** and **Next range** move by the selected number of days without changing staffing filters. For a single date, **One week earlier** and **One week later** move to the same weekday.
 
 Choose **ChurchTools pastor awaiting confirmation** or **ChurchTools preacher awaiting confirmation** to follow up on one duty independently. A confirmed preacher does not clear a pending pastor request, and vice versa. Each filter requires a visible pending request and no visible confirmation for that duty. The combined team review still treats either confirmation as coverage.
 

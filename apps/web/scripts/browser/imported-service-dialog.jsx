@@ -436,6 +436,23 @@ async function check() {
   preachingReview.querySelector("button").click();
   if (!csv.includes("Predigt · #1") || !csv.includes("Awaiting confirmation") || /Audio|Example/.test(csv))
     throw Error("Incorrect pending preacher CSV " + csv);
+  const originalTab = document.querySelector(".filter-tab-active");
+  [...document.querySelectorAll(".filter-tab")].find(el=>el.textContent==="Date range").click();
+  const rangeGroup = await waitFor(()=>document.querySelector('[role="group"][aria-label="Date range"]'));
+  const move = async label => {
+    [...rangeGroup.querySelectorAll("button")].find(el=>el.textContent===label).click();
+    await tick();
+    if (filter.value!=="pendingPreacher") throw Error("Date navigation cleared staffing filter");
+    return [...rangeGroup.querySelectorAll('input[type="date"]')].map(input=>input.valueAsNumber);
+  };
+  const sunday = await move("Upcoming Sunday");
+  const later = await move("One week later");
+  if (sunday[0]!==sunday[1] || later[0]-sunday[0]!==7*86400000 || later[1]!==later[0]) throw Error("Wrong Sunday navigation");
+  const cycle = await move("Next 28 days");
+  const previous = await move("Previous range");
+  if (cycle[0]-previous[1]!==86400000 || cycle[0]-previous[0]!==28*86400000) throw Error("Non-adjacent periods");
+  originalTab.click();
+  await tick();
   filter.value = "missingAnyTeam";
   filter.dispatchEvent(new Event("change", { bubbles: true }));
   await tick();

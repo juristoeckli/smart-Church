@@ -17,6 +17,21 @@ export function schedulePeriod(today: string, period: "week" | "nextWeek" | "sun
   return { from: start.toISOString().slice(0, 10), to: end.toISOString().slice(0, 10) };
 }
 
+export function shiftScheduleRange(range: EventDateRange, direction: -1 | 1, week = false): EventDateRange | null {
+  const parse = (value: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000")) return NaN;
+    const time = Date.parse(value + "T00:00:00Z");
+    return Number.isFinite(time) && new Date(time).toISOString().startsWith(value) ? time : NaN;
+  };
+  const from = parse(range.from);
+  const to = parse(range.to);
+  if (!(from <= to)) return null;
+  const day = 86400000;
+  const offset = direction * (week ? 7 * day : to - from + day);
+  if (from + offset < Date.parse("0001-01-01") || to + offset > Date.parse("9999-12-31")) return null;
+  return { from: new Date(from + offset).toISOString().slice(0, 10), to: new Date(to + offset).toISOString().slice(0, 10) };
+}
+
 export function withinScheduleRange(day: string, range: EventDateRange) {
   return (!range.from || day >= range.from) && (!range.to || day <= range.to);
 }
