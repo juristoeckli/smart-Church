@@ -329,5 +329,34 @@ const breakdown = [...new DOMParser().parseFromString(report, "text/html").query
 if (breakdown.join() !== "1:00/0:00,0:30/1:00") throw Error("Weekly confirmation hours " + breakdown);
 click("Export workload");
 if (!(await blob.text()).includes("Additional unconfirmed (h:mm)")) throw Error("Missing confirmation hours export");
+
+const limitInput = label("Maximum hours in the busiest week").querySelector("input");
+await weeklyLimit("1",limitInput);
+const mode = label("Weekly limit review").querySelector("select");
+async function chooseMode(value) {
+  mode.value = value;
+  mode.dispatchEvent(new Event("change",{bubbles:true}));
+  await tick();
+}
+await chooseMode("crossing");
+const flagged = document.querySelector('button[aria-label="Lee Example · Weeks over limit · 1"]');
+if (!flagged || listed("Pat")) throw Error("Weekly limit boundary");
+flagged.click();
+await tick();
+if (document.querySelectorAll(".workload-week").length !== 1 || !document.querySelector(".workload-week").textContent.includes("Event 1"))
+  throw Error("Missing weekly review duties");
+click("Export weekly workload");
+const crossingCsv = await blob.text();
+if (!crossingCsv.includes("2027-01-04") || crossingCsv.includes("2026-12-28")) throw Error("Weekly risk CSV");
+await chooseMode("exceeded");
+if (listed("Lee")) throw Error("Exact confirmed limit counted as exceeded");
+await weeklyLimit("0.75",limitInput);
+click("Print weekly workload");
+const exceededReport = new DOMParser().parseFromString(report,"text/html");
+if (!report.includes("Confirmed duties exceed limit") || exceededReport.querySelectorAll("tbody tr").length !== 1 ||
+    exceededReport.querySelector("tbody tr").cells[7].textContent !== "1:00") throw Error("Confirmed overload report");
+click("Reset filters");
+await tick();
+if (label("Weekly limit review") || !listed("Pat")) throw Error("Limit review reset");
 root.unmount();
 document.body.textContent = "PASS workload peak";

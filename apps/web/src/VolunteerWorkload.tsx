@@ -140,6 +140,20 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
     it: "Ore minime pianificate in una singola settimana",
   }[getActiveLanguage()];
   const weeklyMinimum = Math.max(0, Number(minWeekly));
+  const [limitMode, setLimitMode] = useState("within");
+  const reviewLimit = maxWeekly !== "" && limitMode !== "within";
+  const [limitLabel, within, crossing, exceeded, flaggedWeeks] = {
+    en: ["Weekly limit review", "Within limit", "Unconfirmed duties would exceed limit", "Confirmed duties exceed limit", "Weeks over limit"],
+    de: ["Wochenlimit prüfen", "Innerhalb des Limits", "Unbestätigte Dienste würden das Limit überschreiten", "Bestätigte Dienste überschreiten das Limit", "Wochen über dem Limit"],
+    fr: ["Limite hebdomadaire", "Dans la limite", "Dépassement si les services sont confirmés", "Services confirmés au-delà de la limite", "Semaines au-delà de la limite"],
+    it: ["Limite settimanale", "Entro il limite", "Oltre il limite se i turni vengono confermati", "Turni confermati oltre il limite", "Settimane oltre il limite"],
+  }[getActiveLanguage()];
+  function matchesWeek(person: ReturnType<typeof buildWorkload>[number], week: { monday: string; minutes: number }) {
+    if (week.minutes / 60 < weeklyMinimum) return false;
+    if (!reviewLimit) return true;
+    const confirmed = (person.confirmedByWeek.get(week.monday) ?? 0) / 60;
+    return week.minutes / 60 > weeklyMaximum && (limitMode === "crossing" ? confirmed <= weeklyMaximum : confirmed > weeklyMaximum);
+  }
   const lower = Math.max(0, Number(minHours));
   const upper = maxHours === "" ? Infinity : Math.max(0, Number(maxHours));
   const [minimumDaily, setMinimumDaily] = useState("");
@@ -160,7 +174,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
     .filter(person => !summary || (person.stretch.count >= Number(minimumWeeks) && person.peak >= Number(minimumDaily)
       && person.time.minutes / 60 >= lower && person.time.minutes / 60 <= upper
       && person.time.peakMinutes / 60 >= weeklyMinimum
-      && person.time.peakMinutes / 60 <= weeklyMaximum
+      && (reviewLimit ? person.time.weeks.some(week => matchesWeek(person, week)) : person.time.peakMinutes / 60 <= weeklyMaximum)
       && (!unknownOnly || person.time.unknown.size > 0)));
   const [showConflicts, setShowConflicts] = useState(false);
   const [conflictTitle, conflictHelp, noConflicts] = {
@@ -232,12 +246,13 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
     fr: ["Confirmé (h:mm)", "En attente hors temps confirmé (h:mm)", "Les heures non confirmées excluent le temps déjà confirmé."],
     it: ["Confermato (h:mm)", "Ore aggiuntive non confermate (h:mm)", "Le ore non confermate escludono il tempo già confermato."],
   }[getActiveLanguage()];
-  const columns = summary ? [t.columns[0], dateLabel, eventLabel, peakLabel, weeksLabel, hoursLabel, unknownLabel, shareLabel + " (n=" + eventCount + ")", t.Confirmed, t.Requested, t.Assigned, t.Declined, peakWeekLabel, linkTitle, confirmedHours, extraHours] : [...t.columns, linkTitle];
+  const columns = summary ? [t.columns[0], dateLabel, eventLabel, peakLabel, weeksLabel, hoursLabel, unknownLabel, shareLabel + " (n=" + eventCount + ")", t.Confirmed, t.Requested, t.Assigned, t.Declined, peakWeekLabel, linkTitle, confirmedHours, extraHours, ...(reviewLimit ? [flaggedWeeks] : [])] : [...t.columns, linkTitle];
   type Person = typeof people[number];
   function summaryValues(person: Person) {
     return [person.name, person.dutyDates, person.dutyEvents, person.peak, person.stretch.count,
       person.time.minutes, person.time.unknown.size, person.dutyEvents, person.confirmed,
-      person.requested, person.assigned, person.declined, person.time.peakMinutes, links[person.link], person.confirmedMinutes, person.time.minutes - person.confirmedMinutes];
+      person.requested, person.assigned, person.declined, person.time.peakMinutes, links[person.link], person.confirmedMinutes, person.time.minutes - person.confirmedMinutes,
+      ...(reviewLimit ? [person.time.weeks.filter(week => matchesWeek(person, week)).length] : [])];
   }
   const ranked = summary ? people.map(person => ({ person, values: summaryValues(person) })).sort((a, b) => {
     const left = a.values[sort.column], right = b.values[sort.column];
@@ -245,10 +260,11 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
       ? left - right : String(left).localeCompare(String(right), getActiveLanguage(), { numeric: true });
     return sort.descending ? -difference : difference;
   }).map(row => row.person) : [];
-  const metricLabels = { ...t, confirmedHours, extraHours, peak: peakLabel, peakWeek: peakWeekLabel, share: shareLabel, weeks: weeksLabel, hours: hoursLabel, untimed: unknownLabel };
-  type Metric = "confirmedHours" | "extraHours" | "peakWeek" | "peak" | "share" | "weeks" | "hours" | "untimed" | typeof statuses[number];
+  const metricLabels = { ...t, flaggedWeeks, confirmedHours, extraHours, peak: peakLabel, peakWeek: peakWeekLabel, share: shareLabel, weeks: weeksLabel, hours: hoursLabel, untimed: unknownLabel };
+  type Metric = "flaggedWeeks" | "confirmedHours" | "extraHours" | "peakWeek" | "peak" | "share" | "weeks" | "hours" | "untimed" | typeof statuses[number];
   const [expanded, setExpanded] = useState<{ id: string; metric: Metric }>();
   function matchesMetric(person: Person, row: Person["rows"][number], metric: Metric) {
+    if (metric === "flaggedWeeks") return reviewLimit && row.status !== "Declined" && person.time.weeks.some(week => matchesWeek(person, week) && week.events.has(row.event.id));
     if (metric === "confirmedHours") return row.status === "Confirmed" && person.time.known.has(row.event.id);
     if (metric === "extraHours") return (row.status === "Requested" || row.status === "Assigned") && person.additionalEvents.has(row.event.id);
     if (metric === "peakWeek") return row.status !== "Declined" && person.time.peakWeeks.some(week => week.events.has(row.event.id));
@@ -309,7 +325,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
   const hasWeeks = ranked.some(person => person.time.known.size || person.time.unknown.size);
   function weeklyRows(print: boolean) {
     const date = (value: string) => print ? formatUserDate(value) : value;
-    return ranked.flatMap(person => person.time.allWeeks.filter(week => week.minutes / 60 >= weeklyMinimum).map(week => [
+    return ranked.flatMap(person => person.time.allWeeks.filter(week => matchesWeek(person, week)).map(week => [
       person.name, date(week.monday), date(week.sunday), hours(week.minutes),
       String(week.events.size), String(week.untimed.size), links[person.link],
       hours(person.confirmedByWeek.get(week.monday) ?? 0),
@@ -345,7 +361,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
       th,td{text-align:left;vertical-align:top;padding:6px;border-bottom:1px solid #ccc;overflow-wrap:anywhere}
       tr{break-inside:avoid}th{border-bottom:2px solid #333}
       </style></head><body><h1>${printHtml(title)}</h1>${weekly ? "" : "<p>" + printHtml(t.count) + " · " + total + "</p>"}
-      ${weekly ? "<p>" + printHtml(hoursHelp + (weeklyMinimum ? " · " + weeklyMinimumLabel + " " + weeklyMinimum : "") + (maxWeekly !== "" ? " · " + weeklyMaximumLabel + " " + weeklyMaximum : "")) + "</p>" : summary ? "<p>" + printHtml([explanation, shareHelp, peakHelp, weeksHelp, hoursHelp].join(" ")) + "</p>" : ""}
+      ${weekly ? "<p>" + printHtml(hoursHelp + (reviewLimit ? " · " + (limitMode === "crossing" ? crossing : exceeded) : "") + (weeklyMinimum ? " · " + weeklyMinimumLabel + " " + weeklyMinimum : "") + (maxWeekly !== "" ? " · " + weeklyMaximumLabel + " " + weeklyMaximum : "")) + "</p>" : summary ? "<p>" + printHtml([explanation, shareHelp, peakHelp, weeksHelp, hoursHelp].join(" ")) + "</p>" : ""}
       <table><thead><tr>${headings.map(label => "<th>" + printHtml(label) + "</th>").join("")}</tr></thead>
       <tbody>${rows.map(row => "<tr>" + row.map(value => "<td>" + printHtml(value) + "</td>").join("") + "</tr>").join("")}</tbody></table>
       </body></html>`);
@@ -390,18 +406,28 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
       <label>{minLabel}<input type="number" min={0} step="any" value={minHours}
         onChange={e => { setMinHours(e.target.value); setExpanded(undefined); }} /></label>
       <label>{weeklyMaximumLabel}<input type="number" min={0} step="any" value={maxWeekly}
-        onChange={e => { setMaxWeekly(e.target.value); setExpanded(undefined); }} /></label>
+        onChange={e => { setMaxWeekly(e.target.value); setExpanded(undefined);
+          if (!e.target.value) { setLimitMode("within"); if (sort.column === 16) setSort({column: 2, descending: true}); }
+        }} /></label>
+      {maxWeekly !== "" && <label>{limitLabel}<select value={limitMode} onChange={e => {
+        setLimitMode(e.target.value); setExpanded(undefined);
+        if (sort.column === 16) setSort({column: 2, descending: true});
+      }}>
+        <option value="within">{within}</option>
+        <option value="crossing">{crossing}</option>
+        <option value="exceeded">{exceeded}</option>
+      </select></label>}
       <label>{weeklyMinimumLabel}<input type="number" min={0} step="any" value={minWeekly}
         onChange={e => { setMinWeekly(e.target.value); setExpanded(undefined); }} /></label>
       <label>{maxLabel}<input type="number" min={0} step="any" value={maxHours}
         onChange={e => { setMaxHours(e.target.value); setExpanded(undefined); }} /></label>
-      {(lower > upper || weeklyMinimum > weeklyMaximum) && <p role="alert">{invalidHours}</p>}
+      {(lower > upper || (!reviewLimit && weeklyMinimum > weeklyMaximum)) && <p role="alert">{invalidHours}</p>}
       <label><input type="checkbox" checked={unknownOnly}
         onChange={e => { setUnknownOnly(e.target.checked); setExpanded(undefined); }} /> {unknownOnlyLabel}</label>
       <p>{explanation} {shareHelp} {peakHelp} {weeksHelp} {hoursHelp} {splitHelp}</p>
     </>}
     <div className="form-actions">
-      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setMinimumDaily(""); setMinHours(""); setMinWeekly(""); setMaxWeekly(""); setMaxHours(""); setUnknownOnly(false); setMinimumDays(""); setHideOverlaps(false); setHideAbsences(false); setQualifiedOnly(false); setRoleBasis(false); setSort({ column: 2, descending: true }); setExpanded(undefined); }}>{t.reset}</button>
+      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setMinimumDaily(""); setMinHours(""); setMinWeekly(""); setMaxWeekly(""); setLimitMode("within"); setMaxHours(""); setUnknownOnly(false); setMinimumDays(""); setHideOverlaps(false); setHideAbsences(false); setQualifiedOnly(false); setRoleBasis(false); setSort({ column: 2, descending: true }); setExpanded(undefined); }}>{t.reset}</button>
       <button className="button button-secondary" type="button" onClick={exportWorkload} disabled={!total}><Download size={15} />{t.export}</button>
       <button className="button button-secondary" type="button" onClick={() => printWorkload()} disabled={!total}><Printer size={15} />{t.print}</button>
       {summary && <>
@@ -509,11 +535,13 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
           <td>{links[person.link]}</td>
           {metricCell(person, "confirmedHours", person.confirmedMinutes)}
           {metricCell(person, "extraHours", person.time.minutes - person.confirmedMinutes)}
+          {reviewLimit && metricCell(person, "flaggedWeeks", person.time.weeks.filter(week => matchesWeek(person, week)).length)}
         </tr>
         {expanded?.id === person.id && person.rows.some(row => matchesMetric(person, row, expanded.metric))
           && <tr><td colSpan={columns.length}>
             <strong><span data-no-translate>{person.name}</span> · {metricLabels[expanded.metric]}</strong>
-            {expanded.metric === "hours" || expanded.metric === "peakWeek" ? (expanded.metric === "peakWeek" ? person.time.peakWeeks : person.time.weeks).map((week, _, weeks) =>
+            {expanded.metric === "hours" || expanded.metric === "peakWeek" || expanded.metric === "flaggedWeeks" ? (expanded.metric === "peakWeek"
+              ? person.time.peakWeeks : expanded.metric === "flaggedWeeks" ? person.time.weeks.filter(week => matchesWeek(person, week)) : person.time.weeks).map((week, _, weeks) =>
               <details key={week.monday} className="workload-week" open={weeks.length === 1}>
                 <summary>{formatUserDate(week.monday)} – {formatUserDate(week.sunday)} · {hours(week.minutes)} · {eventLabel} ({week.events.size})
                   {" · "}{confirmedHours} {hours(person.confirmedByWeek.get(week.monday) ?? 0)}
