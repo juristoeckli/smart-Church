@@ -388,6 +388,12 @@ async function test() {
   await waitFor(() => document.activeElement?.matches('tr[data-cue-index="2"]'));
   document.activeElement.closest(".modal-backdrop").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
   await waitFor(() => document.activeElement === shortcut);
+  for (const query of ["acoustic", "Jo Lee"]) {
+    searchAgenda(query + " next gathering");
+    await waitFor(() => [...document.querySelectorAll(".event-search-cues button")].map(el => el.textContent).join("|") === "#1 · Line check|#3 · Reprise");
+    searchAgenda("Hidden");
+    await waitFor(() => !document.querySelector(".event-clickable-row"));
+  }
   searchAgenda("Kim Moderation acoustic next gathering");
   await waitFor(() => document.querySelectorAll(".event-clickable-row").length === 1 &&
     document.querySelector(".event-clickable-row").textContent.includes("Next gathering"));

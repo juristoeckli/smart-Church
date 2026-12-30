@@ -1901,6 +1901,14 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const searchSongs = useMemo(() => new Map(
     (worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : []).map(song => [song.id, song])),
     [worshipSongsDepartment, departmentId, eventsDepartmentId, worshipSongs]);
+  const searchLanguage = getActiveLanguage();
+  const scheduleSongLabel = useMemo(() => (item: ServicePlanItem) => {
+    if (item.songRestricted || item.isSectionHeading || !item.songId) return "";
+    const song = searchSongs.get(item.songId);
+    if (!song) return "";
+    const version = item.arrangementUnavailable ? null : item.arrangementId;
+    return servicePlanSongDetails(song, planArrangement(song, version), version, searchLanguage);
+  }, [searchSongs, searchLanguage]);
   const filteredEvents = useMemo(() => {
     const terms = eventSearchTerms(query);
     const filtered = events.filter((event) => {
@@ -1909,19 +1917,13 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       const matchesFilter = scheduleView === "attendance" || filter === "all" || (filter === "range" ? withinScheduleRange(event.eventDate, range) : filter === "upcoming" ? event.eventDate >= today : event.eventDate < today);
       const matchesQuery = !terms.length || matchesEventSearch(event, staffNames, terms, eventKindLabel(event.kind), formatEventDate(event.eventDate), [
         ...(linkedCalendarLabels.get(event.id) ?? []),
-        ...(event.timePlan ?? []).flatMap(item => {
-          if (item.songRestricted) return [];
-          const song = item.songId && searchSongs.get(item.songId);
-          if (!song || item.isSectionHeading) return [];
-          const version = item.arrangementUnavailable ? null : item.arrangementId;
-          return [servicePlanSongDetails(song, planArrangement(song, version), version, getActiveLanguage())];
-        }),
+        ...(event.timePlan ?? []).map(scheduleSongLabel),
       ]);
       return matchesFilter && matchesQuery && (!scheduleIssue || !!issueMatches.get(scheduleIssue)?.has(event.id)) && eventMatchesCalendar(calendarIndex, calendarFilter, event.id)
         && eventMatchesAppointmentTags(calendarIndex, calendarFilter, appointmentTags, event.id, requireAllTags);
     });
     return scheduleView !== "attendance" && filter === "past" ? filtered.reverse() : filtered;
-  }, [activeStatus, reviewIds, events, staffNames, filter, range, query, scheduleView, today, calendarIndex, calendarFilter, appointmentTags, requireAllTags, linkedCalendarLabels, searchSongs, scheduleIssue, issueMatches]);
+  }, [activeStatus, reviewIds, events, staffNames, filter, range, query, scheduleView, today, calendarIndex, calendarFilter, appointmentTags, requireAllTags, linkedCalendarLabels, scheduleSongLabel, scheduleIssue, issueMatches]);
   const staffingCategories = new Map(staffingCategoryDirectory.categories.map(category => [category.key, category]));
   const assignedCategoryNames = useMemo(() => {
     const names = new Map<string, string>();
@@ -3653,7 +3655,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           {calendarEventCount === 0 && <p className="empty-state schedule-calendar-empty">{translate("events.emptyMonth")}</p>}
         </div> : <div className="table-scroll"><table className="people-table event-table event-schedule-list"><thead><tr><th>{translate("events.date")}</th><th>{translate("events.gathering")}</th><th>{translate("events.time")}</th><th>{translate("events.location")}</th><th>{translate("events.type")}</th><th><span className="sr-only">{translate("events.actions")}</span></th></tr></thead><tbody>
           {dutyRosterEvents.map((event) => {
-            const matchingCues = matchingScheduleCues(event, staffNames, eventSearchTerms(query));
+            const matchingCues = matchingScheduleCues(event, staffNames, eventSearchTerms(query), scheduleSongLabel);
             const previewSchedule = event.isAllDay ? null : scheduleServicePlan(event.timePlan ?? [], event.startTime);
             const date = formatShortDate(event.eventDate);
             const responsible = responsiblePeople(event, staffNames, unavailableLabel);

@@ -194,6 +194,13 @@ assert.deepEqual(cueMatches("Élodie welcome Zurich"), [0]);
 assert.deepEqual(cueMatches("Secret Announcements Hidden-person hidden-token"), []);
 assert.deepEqual(cueMatches("lectern", { ...agendaSearch, cancelledAt: "yesterday" }), []);
 assert.deepEqual(cueMatches(" "), []);
+const importedCues = { timePlan: [{title:"Reading",position:"Pre\u0301dication"}, {title:"Closing",responsiblePositions:["Audio"]}],
+  positions: [{name:"PRÉDICATION",sourcePastorName:"Anita"}, {name:"Audio",sourceAssigneeName:"Noel"},
+    {name:"Audio",sourceResponseStatus:"declined",sourceAssigneeName:"Declined"},
+    {name:"Audio",contactId:"1",sourceAssigneeName:"Name hidden in ChurchTools"}] };
+assert.deepEqual(cueMatches("anita", importedCues), [0]);
+assert.deepEqual(cueMatches("noel", importedCues), [1]);
+assert.deepEqual(cueMatches("Declined Pat hidden", importedCues), []);
 for (const term of ["hidden-token", "Private-note", "Hidden-person", "Unused-note"]) assert.ok(!search(term, agendaSearch), term);
 for (const term of ["Secret", "Choir", "Pat Example", "missing-id", "Stage"]) assert.ok(!search(term, agendaSearch), term);
 const incomplete = { pastorNames: [], positions: [

@@ -146,11 +146,26 @@ function cueSearchFields(item: ServicePlanItem, directory: ReadonlyMap<string, s
   return fields;
 }
 
-export function matchingScheduleCues(event: ServiceEvent, directory: ReadonlyMap<string, string>, terms: readonly string[]) {
-  if (!terms.length || event.cancelledAt) return [];
+export function matchingScheduleCues(event: ServiceEvent, directory: ReadonlyMap<string, string>, terms: readonly string[],
+  songDetails?: (item: ServicePlanItem) => string | undefined) {
+  if (!terms.length || event.cancelledAt || !event.timePlan?.length) return [];
+  const key = (name: string) => name.trim().normalize("NFC").toLowerCase();
+  const team = new Map<string, string[]>();
+  for (const slot of event.positions ?? []) {
+    if ((slot.responseStatus ?? slot.sourceResponseStatus) === "declined") continue;
+    const { assignee } = staffingAssignment(slot, directory);
+    if (!assignee || isStaffingPlaceholder(assignee) || assignee === "Assigned person unavailable") continue;
+    const role = key(slot.name);
+    team.set(role, [...(team.get(role) ?? []), assignee]);
+  }
   return (event.timePlan ?? []).flatMap((item, index) => {
     if (item.songRestricted || item.isSectionHeading) return [];
-    const text = searchText(cueSearchFields(item, directory).filter(Boolean).join(" "));
+    const fields = cueSearchFields(item, directory);
+    for (const role of [item.position, ...(item.responsiblePositions ?? [])]) {
+      if (role) fields.push(...(team.get(key(role)) ?? []));
+    }
+    if (item.songId) fields.push(songDetails?.(item));
+    const text = searchText(fields.filter(Boolean).join(" "));
     return terms.some(term => text.includes(term)) ? [{ item, index }] : [];
   });
 }
