@@ -16,6 +16,15 @@ const render = async item => {
   await new Promise(resolve => setTimeout(resolve, 70));
 };
 async function check() {
+  const versions = { ...song, timeSignature: "6/8", arrangements: [...song.arrangements,
+    { id: "short", active: true, name: "Short", durationSeconds: 119, key: "D", bpm: 110, timeSignature: "4/4" }] };
+  root.render(<PlanArrangementPicker item={{ durationMinutes: 5, arrangementId: "short" }} song={versions}
+    onChange={() => { throw Error("Preview changed the plan"); }} />);
+  await new Promise(resolve => setTimeout(resolve, 70));
+  const labels = [...document.querySelector("select").options].map(option => option.textContent);
+  if (labels.length !== 3 || !labels.slice(0, 2).every(label =>
+      ["Band", "C", "90 BPM", "6/8", "3:01", "5 → 4 min"].every(value => label.includes(value))) ||
+      !labels[2].includes("Short · D · 110 BPM · 4/4") || labels[2].includes("→")) throw Error("Arrangement comparison " + labels);
   for (const item of [{ arrangementId: "missing" }, { arrangementId: "old" }, { arrangementUnavailable: true }]) {
     await render(item);
     const select = document.querySelector("select");
@@ -35,6 +44,7 @@ async function check() {
   if (saved.durationMinutes !== 4 || saved.arrangementId != null) throw Error("Wrong default timing");
   await render({ arrangementUnavailable: true, durationMinutes: 0 });
   const medley = document.querySelector("select");
+  if (medley.textContent.includes("→")) throw Error("Reprise duration would change");
   medley.value = "";
   medley.dispatchEvent(new Event("change", { bubbles: true }));
   await new Promise(resolve => setTimeout(resolve, 70));

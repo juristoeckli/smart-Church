@@ -294,15 +294,25 @@ export function PlanArrangementPicker({ item, song, onChange }: {
   const archived = arrangement && !arrangement.active;
   const links = rehearsalLinks(song, arrangement);
   const metadata = unavailable ? unavailableArrangementLabels[language] : arrangementMetadata(song, arrangement, true);
+  function optionLabel(source: WorshipSong, candidate?: WorshipSongArrangement) {
+    const id = candidate?.id;
+    const resolved = candidate ?? planArrangement(source);
+    const next = unavailable || item.arrangementId !== id
+      ? servicePlanArrangementPatch(item, source, id).durationMinutes : undefined;
+    const timing = next === undefined ? "" : item.durationMinutes == null
+      ? next + " min" : item.durationMinutes + " → " + next + " min";
+    return [!candidate && defaultArrangementLabels[language], arrangementMetadata(source, resolved, true), timing]
+      .filter(Boolean).join(" · ");
+  }
   return <div className="template-arrangement">
     <label>{translate("events.arrangement")}
       <select aria-label={translate("events.arrangement")} value={unavailable ? "unavailable" : item.arrangementId ?? ""}
         onChange={event => onChange(servicePlanArrangementPatch(item, song, event.currentTarget.value || undefined))}>
         {unavailable && <option disabled value="unavailable">{unavailableArrangementLabels[language]}</option>}
         {archived && <option disabled value={arrangement.id}>{arrangement.name} · {translate("events.songArchivedStatus")}</option>}
-        <option value="">{defaultArrangementLabels[language]}</option>
-        {song.arrangements.filter(candidate => candidate.active).map(candidate => <option key={candidate.id} value={candidate.id}>
-          {candidate.name}{candidate.key ? " · " + candidate.key : ""}
+        <option value="" data-no-translate>{optionLabel(song)}</option>
+        {song.arrangements.filter(candidate => candidate.active).map(candidate => <option key={candidate.id} value={candidate.id} data-no-translate>
+          {optionLabel(song, candidate)}
         </option>)}
       </select>
     </label>
