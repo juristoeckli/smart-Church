@@ -54,7 +54,7 @@ export function rankStaffingCandidate(signals: Signals) {
   return { contactId: signals.contactId, score: reasons.reduce((total, reason) => total + reason.points, 0), reasons, workload };
 }
 
-function eventAvailability(event: Event) {
+function eventAvailability(event: Pick<Event, "date" | "allDay" | "start" | "end" | "zone" | "reasonedAbsencesEnabled">) {
   const zone = canonicalTimeZone(event.zone);
   return { window: zone ? volunteerEventWindow(event.date, event.allDay, event.start, event.end, zone) : undefined,
     reasoned: event.reasonedAbsencesEnabled && isServerModuleEnabled("event-absences") };
@@ -71,6 +71,46 @@ async function loadRankingEvent(client: PoolClient, departmentId: string, eventI
   return event;
 }
 
+function dutyOverlapSql(eventId: "$2" | "bounds.id", hidden: "$4" | "$10", unresolved: "$5" | "$11") {
+  return `EXISTS (
+        SELECT 1 FROM service_events duty
+        CROSS JOIN LATERAL jsonb_array_elements(duty.positions) WITH ORDINALITY slot(item,ordinal)
+        LEFT JOIN event_position_responses response ON response.event_id=duty.id AND response.position_index=slot.ordinal-1
+          AND response.contact_id=person.id
+        WHERE duty.department_id=$1 AND duty.id<>${eventId} AND duty.cancelled_at IS NULL
+          AND LOWER(slot.item->>'contactId')=person.id::text
+          AND COALESCE(response.status,slot.item->>'sourceResponseStatus','pending')<>'declined'
+          AND ${identifiableAssignmentSql("slot.item", hidden, unresolved)}
+          AND ${overlappingDuty}
+      )`;
+}
+
+// Only return ids. Never include the reason or the conflicting service in a public roster.
+export async function availableClaimEvents(pool: Pool, departmentId: string, contactId: string, ids: string[]) {
+  if (!ids.length) return new Set<string>();
+  const { rows } = await pool.query<Pick<Event, "date" | "allDay" | "start" | "end" | "zone" | "reasonedAbsencesEnabled"> & {id:string}>(`
+    SELECT event.id,event.event_date::text AS date,event.is_all_day AS "allDay",
+      to_char(event.start_time,'HH24:MI:SS') AS start,to_char(event.end_time,'HH24:MI:SS') AS end,site.time_zone AS zone,
+      'event-absences'=ANY(site.enabled_modules) AND to_regclass('public.event_person_absences') IS NOT NULL AS "reasonedAbsencesEnabled"
+    FROM service_events event JOIN departments site ON site.id=event.department_id
+    WHERE event.department_id=$1 AND event.id=ANY($2::uuid[]) AND event.cancelled_at IS NULL AND event.source_system IS NULL`,
+    [departmentId, ids]);
+  if (!rows.length) return new Set<string>();
+  const windows = rows.map(row => {
+    const { window } = eventAvailability(row);
+    return { id:row.id, event_date:row.date, all_day:row.allDay, event_start:row.start, event_end:row.end,
+      starts:window?.startsAtUtc, ends:window?.endsAtUtc };
+  });
+  const available = await pool.query<{id:string}>(`
+    SELECT bounds.id FROM jsonb_to_recordset($3::jsonb)
+      AS bounds(id uuid,event_date date,event_start time,event_end time,all_day boolean,starts timestamptz,ends timestamptz)
+    CROSS JOIN contacts person
+    WHERE person.id=$2 AND person.department_id=$1 AND person.archived_at IS NULL
+      AND NOT ${unavailableSql("person.id", "bounds.starts", "bounds.ends", eventAvailability(rows[0]!).reasoned)}
+      AND NOT ${dutyOverlapSql("bounds.id", "$4", "$5")}`, [departmentId, contactId, JSON.stringify(windows), concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel]);
+  return new Set(available.rows.map(row=>row.id));
+}
+
 async function candidateAvailability(client: PoolClient, departmentId: string, eventId: string, event: Event,
   contactIds: readonly string[],
 ) {
@@ -80,17 +120,7 @@ async function candidateAvailability(client: PoolClient, departmentId: string, e
       SELECT $3::date AS event_date,$5::boolean AS all_day,$6::time AS event_start,$7::time AS event_end
     )
     SELECT ${unavailableSql("person.id", "$8", "$9", reasoned)} AS absent,
-      EXISTS (
-         SELECT 1 FROM service_events duty
-           CROSS JOIN LATERAL jsonb_array_elements(duty.positions) WITH ORDINALITY slot(item,ordinal)
-           LEFT JOIN event_position_responses response ON response.event_id=duty.id AND response.position_index=slot.ordinal-1
-             AND response.contact_id=person.id
-          WHERE duty.department_id=$1 AND duty.id<>$2
-            AND duty.cancelled_at IS NULL AND LOWER(slot.item->>'contactId')=person.id::text
-            AND COALESCE(response.status,slot.item->>'sourceResponseStatus','pending')<>'declined'
-            AND ${identifiableAssignmentSql("slot.item", "$10", "$11")}
-            AND ${overlappingDuty}
-      ) AS overlap
+      ${dutyOverlapSql("$2", "$10", "$11")} AS overlap
       FROM contacts person CROSS JOIN bounds
      WHERE person.department_id=$1 AND person.id=ANY($4::uuid[]) AND person.archived_at IS NULL`,
     [departmentId, eventId, event.date, contactIds, event.allDay, event.start, event.end,

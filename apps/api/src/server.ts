@@ -59,7 +59,7 @@ import { registerEventStaffingSubscriptions } from "./event-staffing-subscriptio
 import { readStaffingRoleDescriptions } from "./event-staffing-role-details.js";
 import { isClaimableDutyVacancy, registerDutyClaimRoutes, upcomingDutyClaimSql } from "./event-duty-claim.js";
 import { readDutyResponseUndo, registerDutyResponseUndo } from "./event-duty-undo.js";
-import { registerStaffingSuggestions, staffingLineupHasUnavailableCandidates } from "./event-staffing-suggestions.js";
+import { availableClaimEvents, registerStaffingSuggestions, staffingLineupHasUnavailableCandidates } from "./event-staffing-suggestions.js";
 import { cancelReplacedPositionSwaps, isSourceManagedServicePosition, registerMultiEventStaffing, type StoredServicePosition } from "./event-multi-event-staffing.js";
 import { registerStaffingCandidateTagRoutes } from "./event-staffing-candidate-tags.js";
 import { registerEventStaffingRoleRoutes, serviceStaffingRolesBelongToDepartment } from "./event-staffing-roles.js";
@@ -4177,12 +4177,19 @@ app.get<{ Querystring: { eventId?: string; openDuties?: boolean } }>("/api/event
     && !request.authenticatedUser.isServiceUser && !request.headers.authorization
     ? await readSelfClaimStaffingRoles(pool, selectedDepartmentId, currentContactId) : new Map<string, string>();
   const songAccess = await readWorshipAgendaSongAccess(pool, selectedDepartmentId, request.authenticatedUser!.id, result.rows.map(row => row.time_plan ?? []));
+  const availableClaims = currentContactId && claimRoles.size
+    ? await availableClaimEvents(pool, selectedDepartmentId, currentContactId, result.rows.filter(row =>
+        row.duty_claim_future && !row.source_system && !row.cancelled_at &&
+        !row.positions?.some(slot => slot.contactId?.toLowerCase() === currentContactId) &&
+        row.positions?.some((slot,index) => index < 40 && isClaimableDutyVacancy(slot) && claimRoles.has(slot.staffingRoleId.toLowerCase()))
+      ).map(row=>row.id))
+    : new Set<string>();
   const visibleEvents = result.rows.map((row) => {
     const event = mapServiceEvent({ ...row, time_plan: sanitizeWorshipAgendaSongs(row.time_plan ?? [], songAccess, row.id),
       asset_ids: (row.asset_ids ?? []).filter((id) => visibleAssets.has(id)) });
     const visibleEvent = canManageRegistrations ? event : serviceEventMemberView(event);
     const openLocalEvent = !row.source_system && !row.cancelled_at;
-    const canClaimEventDuty = openLocalEvent && row.duty_claim_future && claimRoles.size > 0
+    const canClaimEventDuty = openLocalEvent && availableClaims.has(row.id)
       && !row.positions?.some(position => position.contactId?.toLowerCase() === currentContactId);
     const canFillEventRoles = openLocalEvent && row.delegate_staffing && currentContactId && linkedContact.rows[0]?.active_contact
       && !request.headers.authorization && !request.authenticatedUser?.isServiceUser

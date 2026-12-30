@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import Fastify from "fastify";
 import pg from "pg";
+import { availableClaimEvents } from "../src/event-staffing-suggestions.ts";
 import { registerDutyClaimRoutes } from "../src/event-duty-claim.ts";
 
 const url = new URL(process.env.DUTY_TEST_DATABASE_URL);
@@ -74,8 +75,25 @@ try {
     const results = await Promise.all(members.map(claim));
     assert.deepEqual(results.map(r=>r.statusCode).sort(),[201,409],results.map(r=>r.body).join(" "));
     const winner = members[results.findIndex(r=>r.statusCode===201)];
+    const other = members.find(id=>id!==winner);
+    const [overlap, adjacent, away] = [randomUUID(),randomUUID(),randomUUID()];
+    await pool.query(`INSERT INTO service_events(id,department_id,title,event_date,start_time,end_time,location,kind,positions)
+      VALUES ($1,$4,'Overlap',current_date+10,'10:59','11:30','Hall','service',$5),
+        ($2,$4,'Adjacent',current_date+10,'11:00','12:00','Hall','service',$5),
+        ($3,$4,'Away',current_date+12,'09:00','10:00','Hall','service',$5)`,
+      [overlap,adjacent,away,dept,JSON.stringify(slots)]);
+    await pool.query(`INSERT INTO event_volunteer_absences(id,department_id,contact_id,starts_on,ends_on)
+      VALUES($1,$2,$3,current_date+12,current_date+12)`,[randomUUID(),dept,winner]);
+    const candidates = [overlap,adjacent,away];
+    assert.deepEqual(await availableClaimEvents(pool,dept,winner,candidates),new Set([adjacent]));
+    assert.deepEqual(await availableClaimEvents(pool,dept,other,candidates),new Set(candidates));
     assert.deepEqual((await pool.query("SELECT positions FROM service_events WHERE id=$1",[event])).rows[0].positions,
       [slots[0],{...slots[1],contactId:winner}]);
+    await pool.query(`INSERT INTO event_volunteer_absences(id,department_id,contact_id,starts_on,ends_on,starts_at,ends_at)
+      SELECT $1,$2,$3,current_date+10,current_date+10,
+        (current_date+10+time '11:30') AT TIME ZONE time_zone,
+        (current_date+10+time '11:45') AT TIME ZONE time_zone FROM departments WHERE id=$2`,[randomUUID(),dept,other]);
+    assert.deepEqual(await availableClaimEvents(pool,dept,other,candidates),new Set([overlap,away]));
     for (const table of ["event_position_responses","event_staffing_request_history"]) {
       const rows = await pool.query("SELECT position_index,contact_id,status FROM "+table+" WHERE event_id=$1",[event]);
       assert.deepEqual(rows.rows,[{position_index:1,contact_id:winner,status:"accepted"}]);
