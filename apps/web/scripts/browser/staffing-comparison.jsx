@@ -266,6 +266,13 @@ async function check() {
   if (missing.length !== 1 || !missing[0].includes("Missing role details (2)") ||
       document.body.innerText.includes("returned no visible staffing positions"))
     throw Error("Unclassified roster treated as empty");
+  window.fetch = async () => Response.json({ revision: "e".repeat(64), roles: [], sourcePositions: 2,
+    savedPositions: 5, managedBefore: 4, proposedPositions: 5, reviewRequired: 0, catalog: "complete" });
+  render("short");
+  await tick();
+  requireButton("Compare ChurchTools staffing");
+  await tick();
+  if (!document.body.innerText.includes("Previously imported positions: 4")) throw Error("Missing managed roster warning");
   document.body.textContent = "PASS staffing comparison";
 }
 check().catch(error => { document.body.textContent = String(error); });

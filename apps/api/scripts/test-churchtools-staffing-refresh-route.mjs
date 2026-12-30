@@ -219,6 +219,17 @@ try {
   }
   await refresh();
   assert.deepEqual(await roster(), complete);
+  assert.equal((await refresh()).managedBefore, undefined, "local slot does not trigger shortage");
+  const removedSlot = eventServices.pop();
+  const shortPreview = await app.inject({method:"GET",url:"/api/modules/sync/churchtools/events/"+event+"/staffing/comparison",headers:{admin:"yes"}});
+  assert.equal(shortPreview.statusCode, 200, shortPreview.body);
+  assert.equal(shortPreview.json().managedBefore, team.length);
+  assert.equal(shortPreview.json().sourcePositions, team.length - 1);
+  const shortRefresh = await refresh();
+  assert.equal(shortRefresh.managedBefore, team.length);
+  assert.equal(shortRefresh.status, "review_required");
+  assert.deepEqual(await roster(), complete);
+  eventServices.push(removedSlot);
   console.log("PASS nested ChurchTools names for pastor, band, audio, video and moderation survive repeated refresh");
   const guests = ["Guest speaker", "Guest vocals", "Sound desk", "Camera operator", "Guest host"];
   for (const [index, label] of guests.entries()) {

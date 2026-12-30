@@ -4380,6 +4380,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               ...churchToolsStaffingIdentity(config.instance_url, { sourceServiceId, sourceConcealed }, ref) } };
         });
         const previous = current.positions ?? [];
+        const managedBefore = previous.filter(slot => current.source_system === "churchtools" || slot.churchToolsManaged === true).length;
+        const shortRoster = candidates.length < managedBefore ? { managedBefore } : {};
         const issues = new Map<ChurchToolsStaffingCandidate, string>();
         const responseChanges = compare ? new Set<number>() : undefined;
         const result = reconcileChurchToolsStaffing(previous, incoming, current.source_system === "churchtools",
@@ -4408,7 +4410,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             uncategorized[reason] = (uncategorized[reason] ?? 0) + 1;
           }
           await db.query("ROLLBACK");
-          return { revision, roles, uncategorized, positionsChanged, reopened: result.reopened, sourcePositions: candidates.length, savedPositions: previous.length,
+          return { ...shortRoster, revision, roles, uncategorized, positionsChanged, reopened: result.reopened, sourcePositions: candidates.length, savedPositions: previous.length,
             proposedPositions: result.positions.length, catalog, imported, filled, reviewRequired,
             redacted: result.redacted, contactsLinked: result.contactsLinked, responsesUpdated: result.responsesUpdated };
         }
@@ -4432,8 +4434,10 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           });
         }
         await db.query("COMMIT");
-        const status = imported || filled || redacted || result.contactsLinked || result.reopened || result.responsesUpdated ? "updated" : reviewRequired ? "review_required" : candidates.length ? "current" : "no_visible_staffing";
-        return { sourcePositions: candidates.length, savedPositions: result.positions.length,
+        const status = imported || filled || redacted || result.contactsLinked || result.reopened || result.responsesUpdated ? "updated"
+          : reviewRequired || (candidates.length > 0 && candidates.length < managedBefore) ? "review_required"
+          : candidates.length ? "current" : "no_visible_staffing";
+        return { ...shortRoster, sourcePositions: candidates.length, savedPositions: result.positions.length,
           imported, filled, redacted, ...(result.contactsLinked ? { contactsLinked: result.contactsLinked } : {}), ...(result.reopened ? { reopened: result.reopened } : {}), ...(result.responsesUpdated ? { responsesUpdated: result.responsesUpdated } : {}), reviewRequired, ...(reviewRequired ? { reviewReasons: result.reviewReasons } : {}), catalog, status };
       } catch (error) {
         await db.query("ROLLBACK");

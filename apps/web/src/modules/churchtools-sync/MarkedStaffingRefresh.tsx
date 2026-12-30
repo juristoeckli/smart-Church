@@ -142,7 +142,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
             if (!result.revision) throw new Error();
             comparison = result;
             noVisibleStaffing = result.sourcePositions === 0;
-            needsReview = noVisibleStaffing || result.reviewRequired > 0 || result.catalog === "limited";
+            needsReview = noVisibleStaffing || (result.managedBefore ?? 0) > result.sourcePositions || result.reviewRequired > 0 || result.catalog === "limited";
           } else {
             const revision = reports[event.id]?.comparison?.revision;
             if (reviewed && !revision) continue;

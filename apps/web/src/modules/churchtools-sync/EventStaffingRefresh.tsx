@@ -4,6 +4,7 @@ import { staffingPositionCounts, staffingReviewReasons, staffingReasonKeys, staf
 import { useState, useEffect } from "react";
 
 type StaffingRefreshResult = {
+  managedBefore?: number;
   sourcePositions?: number;
   savedPositions?: number;
   imported?: number;
@@ -19,6 +20,16 @@ type StaffingRefreshResult = {
   error?: string;
   code?: string;
 };
+
+function shorterRoster({ managedBefore, sourcePositions }: Pick<StaffingRefreshResult, "managedBefore" | "sourcePositions">) {
+  if (!managedBefore || !sourcePositions || sourcePositions >= managedBefore) return "";
+  return ({
+    en: `ChurchTools returned ${sourcePositions} active positions. Previously imported positions: ${managedBefore}. Check for removed duties or changes in access.`,
+    de: `ChurchTools liefert ${sourcePositions} aktive Dienste. Zuvor importierte Dienste: ${managedBefore}. Prüfe entfernte Dienste und Zugriffsrechte.`,
+    fr: `ChurchTools renvoie ${sourcePositions} postes actifs. Postes importés auparavant : ${managedBefore}. Vérifiez les postes supprimés et les droits d’accès.`,
+    it: `ChurchTools restituisce ${sourcePositions} incarichi attivi. Incarichi importati in precedenza: ${managedBefore}. Verifica gli incarichi rimossi e i permessi.`,
+  })[getActiveLanguage()];
+}
 
 export async function refreshEventStaffing(eventId: string, departmentId: string, csrfToken: string, t: (key: string) => string, revision?: string) {
   const response = await fetch("/api/modules/sync/churchtools/events/" + encodeURIComponent(eventId) + (revision ? "/staffing/reviewed" : "/staffing"), {
@@ -43,7 +54,8 @@ export async function refreshEventStaffing(eventId: string, departmentId: string
   const filled = result.filled ?? 0;
   const redacted = result.redacted ?? 0;
   const review = result.reviewRequired ?? 0;
-  const updates: string[] = [];
+  const warning = shorterRoster(result);
+  const updates: string[] = warning ? [warning] : [];
   if (added) updates.push(t("Added {count} ChurchTools staffing positions.").replace("{count}", String(added)));
   if (filled) updates.push(t("Filled {count} existing ChurchTools staffing positions.").replace("{count}", String(filled)));
   if (result.contactsLinked) updates.push(t("Linked {count} ChurchTools assignments to local contacts.").replace("{count}", String(result.contactsLinked)));
@@ -64,7 +76,7 @@ export async function refreshEventStaffing(eventId: string, departmentId: string
   }
   return {
     messages: updates, noVisibleStaffing,
-    needsReview: review > 0 || result.catalog === "limited" || result.status === "review_required"
+    needsReview: Boolean(warning) || review > 0 || result.catalog === "limited" || result.status === "review_required"
       || noVisibleStaffing,
   };
 }
@@ -106,6 +118,7 @@ export type Comparison = {
   roles: { responseChanges?: number; role: string; category: string; source: number; saved: number; proposed: number;
     reviewReasons?: Record<string, number>;
     coverage?: Record<"source" | "saved" | "proposed", Coverage> }[];
+  managedBefore?: number;
   sourcePositions: number; savedPositions: number; proposedPositions: number; catalog: string;
   filled: number; imported: number; reviewRequired: number; contactsLinked: number; responsesUpdated: number; redacted: number;
 };
@@ -306,6 +319,7 @@ export function StaffingComparison({ comparison, t, eventLabel, positions, onPos
   });
   return <section>
     <p role="status">{t("Staffing preview. No changes saved.")}</p>
+    {shorterRoster(comparison) && <p role="alert">{shorterRoster(comparison)}</p>}
     {comparison.sourcePositions === 0 && <p role="alert">{t("ChurchTools returned no visible staffing positions for this event.")} {({
       en: "Check the event’s duty roster and the integration account’s access in ChurchTools.",
       de: "Prüfe den Dienstplan des Anlasses und die Zugriffsrechte des Integrationskontos in ChurchTools.",
