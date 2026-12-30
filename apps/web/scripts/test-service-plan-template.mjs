@@ -41,6 +41,19 @@ const overlapping = [leads[0], { name: "Lead", category: "Music", staffingRoleId
 assert.deepEqual(templateRoster(overlapping, [
   { name: "Lead", category: "Music" }, { name: "Lead", staffingRoleId: "music" },
 ], true), overlapping);
+const restricted = { name: "Audio", category: "Hall", qualificationIds: ["mixer"], swapAllowed: false };
+const assigned = { name: "Audio", category: "Hall", contactId: "one" };
+for (const existing of [{ ...assigned, swapAllowed: false }, { ...assigned, qualificationIds: ["mixer"] }]) {
+  const result = templateRoster([existing], [restricted], true);
+  assert.equal(result[0], existing);
+  assert.equal(result.length, 2);
+  assert.equal(result[1].contactId, undefined);
+  assert.equal(result[1].swapAllowed, false);
+  assert.deepEqual(result[1].qualificationIds, ["mixer"]);
+  assert.deepEqual(templateRoster(result, [restricted], true), result);
+}
+const qualified = { ...assigned, qualificationIds: ["lights", "mixer"], swapAllowed: false };
+assert.deepEqual(templateRoster([qualified, assigned], [{ name: "Audio" }, restricted], true), [qualified, assigned]);
 const expanded = templateRoster(leads, leadSlots, true);
 assert.deepEqual(expanded.slice(0, 2), leads);
 assert.deepEqual(expanded.slice(2).map(slot => slot.category), ["Production", "Kids"]);

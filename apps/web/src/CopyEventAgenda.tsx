@@ -63,6 +63,17 @@ function useTemplateRoleLinks(planItems: ServicePlanItem[], next: ServicePositio
   return { controls, mappedPlan, unresolved, resetLinks: () => setLinks(new Map()) };
 }
 
+function templateSlotLabel(slot: ServicePosition) {
+  const [requirements, locked] = {
+    en: ["Required qualifications", "Swaps disabled"],
+    de: ["Erforderliche Qualifikationen", "Tausch deaktiviert"],
+    fr: ["Qualifications requises", "Échanges désactivés"],
+    it: ["Qualifiche richieste", "Scambi disabilitati"],
+  }[getActiveLanguage()];
+  return [slot.category, slot.name, slot.qualificationIds?.length && requirements + " (" + slot.qualificationIds.length + ")",
+    slot.swapAllowed === false && locked].filter(Boolean).join(" · ");
+}
+
 export function PlanTemplatePicker({ allDay = false, templates, positions, editing, itemCount, locked, applied, onApply }: {
   allDay?: boolean; templates: ServicePlanTemplate[]; positions: ServicePosition[]; editing: boolean; itemCount: number;
   locked: boolean; applied: string; onApply: (id: string, form: HTMLFormElement | null, choices?: TemplateChoices) => void;
@@ -135,7 +146,7 @@ export function PlanTemplatePicker({ allDay = false, templates, positions, editi
         <strong>{roster} · {next.length} / 40</strong>
         {next.length > 40 && <p>{limit}</p>}
         {additions.length > 0 && <ul>{additions.map((slot, i) => <li key={i} data-no-translate>
-          + #{next.length - additions.length + i + 1} {[slot.category, slot.name].filter(Boolean).join(" · ")}
+          + #{next.length - additions.length + i + 1} {templateSlotLabel(slot)}
         </li>)}</ul>}
         <p>{usePlan && template.items.length ? plan + " · " + itemCount + " → " + template.items.length : unchanged}</p>
         {values && <><p>{defaults}</p>
@@ -572,7 +583,7 @@ function AgendaSelection({ items: original, draft, onCopy, template, from, to }:
     </label>}
     {roleReview.controls}
     {(!template || !keepRoster) && <small>{template?.help ?? help}</small>}
-    {template && added.length > 0 && <small>{template.added} ({added.length}) · {added.map(slot => slot.name).join(", ")}</small>}
+    {template && added.length > 0 && <small>{template.added} ({added.length}) · {added.map(templateSlotLabel).join(", ")}</small>}
     {slots && slots.length > 40 && <small role="alert">{slots.length}/40</small>}
     {unavailable > 0 && <p role="status">{unavailableArrangementLabels[getActiveLanguage()]} ({unavailable})</p>}
     {draft.length > 0 && <>

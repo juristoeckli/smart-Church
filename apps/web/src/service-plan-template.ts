@@ -37,6 +37,8 @@ export function templateRoster(current: ServicePosition[], slots: ServicePlanTem
     return current.some((row, i) => {
       if (visited.has(i) || key(row.name) !== key(slot.name) ||
           (slot.staffingRoleId && row.staffingRoleId !== slot.staffingRoleId) ||
+          (slot.swapAllowed === false && row.swapAllowed !== false) ||
+          slot.qualificationIds?.some(id => !row.qualificationIds?.includes(id)) ||
           (category && key(row.category ?? "") !== category)) return false;
       visited.add(i);
       const previous = matched.get(i);
@@ -46,7 +48,8 @@ export function templateRoster(current: ServicePosition[], slots: ServicePlanTem
     });
   }
   if (preserve) {
-    const specificity = (slot: typeof slots[number]) => Number(Boolean(slot.staffingRoleId)) + Number(Boolean(slot.category?.trim()));
+    const specificity = (slot: typeof slots[number]) => Number(Boolean(slot.staffingRoleId)) + Number(Boolean(slot.category?.trim())) +
+      Number(slot.swapAllowed === false) + (slot.qualificationIds?.length ?? 0);
     const order = slots.map((_, index) => index).sort((a, b) => specificity(slots[b]) - specificity(slots[a]));
     for (const index of order) match(index, new Set());
   }

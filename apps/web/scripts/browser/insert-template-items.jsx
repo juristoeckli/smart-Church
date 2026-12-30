@@ -14,7 +14,7 @@ async function check() {
   const root = createRoot(document.getElementById("root"));
   const original = [{ title: "Intro", timing: "before-service", agendaItemId: "original" }, { title: "Talk", timing: "service" }];
   const roster = [{ name: "Audio", contactId: "one" }];
-  const template = { id: "t", name: "Sunday", active: true, positions: [{ name: "Audio" }, { name: "Band" }, { name: "Lights" }],
+  const template = { id: "t", name: "Sunday", active: true, positions: [{ name: "Audio" }, { name: "Band", category: "Music", swapAllowed: false, qualificationIds: ["keys"] }, { name: "Lights" }],
     items: [{ title: "Music", notes: "Piano", position: "Band", agendaItemId: "source", responsibleContactIds: ["other"] },
       { title: "Sound", position: "Audio" }, { title: "Lights", position: "Lights" }, { title: "Secret", songRestricted: true }] };
   const applied = [];
@@ -32,7 +32,7 @@ async function check() {
   await waitFor(() => button("Apply template"));
   const preview = document.querySelector('[role="status"]').textContent;
   if (applied.length || !preview.includes("3 / 40") || !preview.includes("2 → 4") ||
-      !preview.includes("Band") || preview.includes("Audio")) throw Error("Wrong template preview " + preview);
+      !preview.includes("Music · Band · Required qualifications (1) · Swaps disabled") || preview.includes("Audio")) throw Error("Wrong template preview " + preview);
   button("Cancel").click();
   await waitFor(() => !button("Apply template"));
   if (applied.length) throw Error("Cancel applied template");
@@ -160,7 +160,7 @@ async function check() {
   const [plan, slots] = result;
   if (plan.map(i => i.title).join() !== "Intro,Music,Sound,Talk" || plan[1].timing !== "before-service" || plan[2].timing !== "service" ||
       plan[1].agendaItemId || plan[1].responsibleContactIds || plan[1].notes !== "Piano" || plan[0].agendaItemId !== "original" ||
-      slots.length !== 2 || slots[0] !== roster[0] || slots[1].name !== "Band") throw Error("Invalid template merge");
+      slots.length !== 2 || slots[0] !== roster[0] || slots[1].name !== "Band" || slots[1].swapAllowed !== false || slots[1].qualificationIds?.[0] !== "keys") throw Error("Invalid template merge");
   button("Undo insertion").click();
   await waitFor(() => result[0] === original && result[1] === roster);
   const fullRoster = [...roster, ...Array.from({length:39}, (_,i) => ({name:"Volunteer " + i}))];
