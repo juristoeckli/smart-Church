@@ -186,6 +186,25 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   assert.deepEqual(result.eventLinks,[eventId,eventId,eventId]);
   assert.deepEqual(result.songLinks,[null,song,song]);
   assert.deepEqual(result.arrangementLinks,[null,{id:arrangement},{id:null}]);
+  assert.deepEqual(result.rows.map(row=>row.songReview),["","Complete metadata","Arrangement unavailable"]);
+  for (const [mode, indexes] of [["songs",[1,2]],["ready",[1]],["incomplete",[2]],["unavailable",[2]],["key",[]]]) {
+    const filtered = (await run("&planSong="+mode)).json();
+    assert.deepEqual(filtered.rows,indexes.map(index=>result.rows[index]));
+    assert.deepEqual(filtered.arrangementLinks ?? [],indexes.map(index=>result.arrangementLinks[index]));
+  }
+  assert.equal((await reports.inject({url:"/api/modules/reports/run?reportKey=event-service-plan&planSong=invalid",headers:{manager:"yes"}})).statusCode,400);
+  const musicSheet=worksheet((await run("&planSong=unavailable&format=xlsx")).rawPayload);
+  assert.match(musicSheet,/Arrangement unavailable/);
+  assert.doesNotMatch(musicSheet,/Acoustic|Welcome/);
+  await db.query("BEGIN");
+  try {
+    await db.query("UPDATE worship_songs SET default_key='',bpm=NULL,time_signature='' WHERE id=$1",[song]);
+    await db.query("UPDATE worship_song_arrangements SET musical_key='',bpm=NULL WHERE id=$1",[arrangement]);
+    for(const field of ["key","tempo","meter"]) {
+      const missing=(await run("&planSong="+field)).json();
+      assert.deepEqual(missing.rows.map(row=>row.songReview),["Missing key, tempo, meter"]);
+    }
+  } finally { await db.query("ROLLBACK"); }
   assert.ok(result.rows.every(row=>!("arrangementRef" in row) && !("missingArrangement" in row)));
   assert.ok(!JSON.stringify(result).includes(foreign));
   assert.deepEqual(result.cueLinks,[welcomeId,songCueId,null]);
@@ -231,6 +250,7 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   const planned=linkedPlan.rows;
   assert.deepEqual(linkedPlan.arrangementLinks,[{id:arrangement},null]);
   assert.deepEqual(linkedPlan.songLinks,[song,null]);
+  assert.deepEqual((await run("&planSong=songs")).json().rows,[planned[0]]);
   assert.equal(planned[0].arrangement,"Acoustic");
   assert.equal(planned[0].musicalKey,"G");
   assert.equal(planned[1].itemTitle,"Restricted song");

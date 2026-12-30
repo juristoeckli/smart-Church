@@ -14,7 +14,7 @@ type ReportDefinition = { key: ReportKey; title: string; description: string; pe
 type ReportColumn = { key: string; label: string };
 type ReportResult = { arrangementLinks?: ({ id: string | null } | null)[]; cueLinks?: (string | null)[]; eventLinks?: string[]; songLinks?: (string | null)[]; reportKey: ReportKey; title: string; generatedAt: string; columns: ReportColumn[]; rows: Array<Record<string, string | number | boolean | null>> };
 type GroupOption = { id: string; name: string };
-type Filters = { dutyState?: string; dutyRole?: string; dutyCategory?: string; dutyPerson?: string; from?: string; to?: string; groupId?: string; groupType?: string; status?: string; followUpStatus?: string; accountingYear?: string; period?: string; milestones?: string; songBreakdown?: string; includeUnusedSongs?: string; songSearch?: string; missingCcli?: string; songCategoryId?: string; songCalendarId?: string };
+type Filters = { planSong?: string; dutyState?: string; dutyRole?: string; dutyCategory?: string; dutyPerson?: string; from?: string; to?: string; groupId?: string; groupType?: string; status?: string; followUpStatus?: string; accountingYear?: string; period?: string; milestones?: string; songBreakdown?: string; includeUnusedSongs?: string; songSearch?: string; missingCcli?: string; songCategoryId?: string; songCalendarId?: string };
 type ScheduleStatus = "ready" | "unavailable" | "failed" | "too_large";
 const scheduleStatusLabels: Record<ScheduleStatus, string> = { ready: "Ready", unavailable: "Report unavailable", failed: "Failed", too_large: "Result too large" };
 type ScheduleFields = { notifyWhenReady?: boolean | null; scheduleDays?: 1 | 7 | null; nextRunAt?: string | null; lastRunAt?: string | null; lastRunStatus?: ScheduleStatus | null; runHistory?: { ranAt: string; status: ScheduleStatus }[] | null };
@@ -535,7 +535,7 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
     </> : definitions.length === 0 ? <p className="reports-empty">No reports are available for your permissions. Ask an administrator for Reports access and the relevant People, Groups, Events or Finance permissions.</p> : <div className="reports-layout">
       <section className="reports-panel">
         <h2>Choose a report</h2>
-        <label>Report<select value={reportKey} onChange={(event) => { setReportKey(event.target.value as ReportKey); setFilter("includeUnusedSongs", ""); setFilter("songSearch", ""); setFilter("missingCcli", ""); setFilter("songCategoryId", ""); setFilter("songCalendarId", ""); setFilter("milestones", ""); setFilter("dutyRole", ""); setFilter("dutyCategory", ""); setFilter("dutyPerson", ""); setFilter("dutyState", ""); }}><option value="">Select a report</option>{definitions.map((item) => <option key={item.key} value={item.key}>{item.title}</option>)}</select></label>
+        <label>Report<select value={reportKey} onChange={(event) => { setReportKey(event.target.value as ReportKey); setFilter("includeUnusedSongs", ""); setFilter("songSearch", ""); setFilter("missingCcli", ""); setFilter("songCategoryId", ""); setFilter("songCalendarId", ""); setFilter("milestones", ""); setFilter("dutyRole", ""); setFilter("dutyCategory", ""); setFilter("dutyPerson", ""); setFilter("dutyState", ""); setFilter("planSong", ""); }}><option value="">Select a report</option>{definitions.map((item) => <option key={item.key} value={item.key}>{item.title}</option>)}</select></label>
         {selected && <p className="reports-description">{selected.description}</p>}
         {reportKey === "worship-ccli-usage" && <>
           {categoryError && <p role="alert">{{ en: "Could not load song categories.", de: "Liedkategorien konnten nicht geladen werden.", fr: "Impossible de charger les catégories de chants.", it: "Impossibile caricare le categorie dei brani." }[getActiveLanguage()]}</p>}
@@ -622,6 +622,17 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
           <p>Based on audited changes for existing groups. Reversed changes within a period cancel out. The first and last periods can be partial.</p>
         </>}
         {(reportKey === "event-absence-conflicts" || reportKey === "event-staffing" || reportKey === "event-service-plan") && <div className="reports-filters">
+          {reportKey === "event-service-plan" && <label>Song review<select value={filters.planSong ?? ""}
+            onChange={event => setFilter("planSong", event.currentTarget.value)}>
+            <option value="">All plan items</option>
+            <option value="songs">All linked songs</option>
+            <option value="incomplete">Missing details or unavailable arrangement</option>
+            <option value="unavailable">Unavailable arrangement</option>
+            <option value="key">Missing key</option>
+            <option value="tempo">Missing BPM</option>
+            <option value="meter">Missing time signature</option>
+            <option value="ready">Complete metadata</option>
+          </select></label>}
           {reportKey === "event-service-plan" && <label>Role coverage<select value={filters.dutyState ?? ""}
             onChange={event => {
               const dutyState = event.currentTarget.value || undefined;

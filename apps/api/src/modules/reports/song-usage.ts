@@ -93,6 +93,11 @@ export const overallSongUsageSql = `WITH entries AS (${songEntries()})
   FROM entries GROUP BY song_id,title ORDER BY uses DESC,title,song_id LIMIT 2000`;
 
 interface PlanRow {
+  songRef: string | null;
+  missingArrangement: boolean | null;
+  musicalKey: string | null;
+  bpm: number | null;
+  meter: string | null;
   matchesTeam: boolean;
   uncoveredRoles: string;
   eventRef: string;
@@ -109,7 +114,9 @@ interface PlanRow {
   roleNames: [string, string][] | null;
 }
 
-export function scheduledReportRows(rows: PlanRow[]) {
+export const planSongFilters = ["songs", "incomplete", "unavailable", "key", "tempo", "meter", "ready"] as const;
+
+export function scheduledReportRows(rows: PlanRow[], songFilter?: string) {
   const events = new Map<string, PlanRow[]>();
   for (const row of rows) {
     const id = String(row.eventRef);
@@ -136,11 +143,22 @@ export function scheduledReportRows(rows: PlanRow[]) {
         const matches = (roleNames ?? []).filter(([name]) => name.toLowerCase() === role.trim().toLowerCase());
         return [...new Set(matches.map(([, person]) => person))].join(", ") || token;
       });
+      const linkedSong = !heading && Boolean(row.songRef);
+      const gaps = linkedSong && !row.missingArrangement ? [
+        !row.musicalKey?.trim() && "key", !row.bpm && "tempo", !row.meter?.trim() && "meter"
+      ].filter(Boolean) : [];
+      const songReview = !linkedSong ? "" : row.missingArrangement ? "Arrangement unavailable"
+        : gaps.length ? "Missing " + gaps.join(", ") : "Complete metadata";
+      const matchesSong = !songFilter || (linkedSong && (songFilter === "songs"
+        || (songFilter === "incomplete" && (row.missingArrangement || gaps.length > 0))
+        || (songFilter === "ready" && !row.missingArrangement && !gaps.length)
+        || (songFilter === "unavailable" && row.missingArrangement)
+        || gaps.includes(songFilter)));
       const time = times?.[i];
       const prefix = time?.dayOffset ? (time.dayOffset > 0 ? "+" : "") + time.dayOffset + "d " : "";
       const seconds = totals.get(i) ?? 0;
       return {
-        ...row, instructions, itemNumber: heading ? null : ++number,
+        ...row, instructions, songReview, matchesSong, itemNumber: heading ? null : ++number,
         section: String(row.section || section),
         phase: phase === "before-service" ? "Before service" : phase === "service" ? "Service" : "",
         startTime: heading ? "" : time ? prefix + time.startTime : String(row.startTime ?? ""),
