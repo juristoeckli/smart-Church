@@ -79,6 +79,27 @@ function splitRosterColumns(matrix: StaffingMatrix, compact: boolean): StaffingM
   return { ...matrix, categories, rows };
 }
 
+function coverageForSelection(matrix: StaffingMatrix, visible: StaffingMatrix, status: string): StaffingMatrix {
+  // Preserve original category keys and position indexes for planners and email drafts.
+  const dates = new Set(visible.rows.map(row => row.event.id));
+  const columns = new Set(visible.categories.map(column => column.key));
+  const used = new Set<string>();
+  const rows = matrix.rows.flatMap(row => {
+    if (row.event.cancelledAt || !dates.has(row.event.id)) return [];
+    const roles = new Map<string, Role[]>();
+    for (const [category, duties] of row.roles) {
+      const selected = duties.filter(duty => (!status || status === duty.status) &&
+        columns.has(JSON.stringify([category, duty.name.trim()])));
+      if (selected.length) {
+        roles.set(category, selected);
+        used.add(category);
+      }
+    }
+    return roles.size ? [{ ...row, roles }] : [];
+  });
+  return { ...matrix, categories: matrix.categories.filter(column => used.has(column.key)), rows };
+}
+
 const roleSummary = (role: Role) => [role.assignee, role.status].filter(Boolean).join(" · ");
 
 const compactLabels = {
@@ -266,6 +287,8 @@ export function StaffingRosterMatrix({ onOpenCue, onPendingDraft, departmentId, 
       return [...row.roles.values()].some(duties => duties.some(duty => duty.status === roleStatus));
     })
   };
+  const coverageMatrix = byRole && (selectedColumns || roleStatus)
+    ? coverageForSelection(matrix, displayMatrix, roleStatus) : matrix;
   const noColumns = byRole && selectedColumns !== null && !displayMatrix.categories.length;
   const [columnPrompt, showAll, clearColumns, pickColumn] = {
     en: ["Role columns", "Show all roles", "Clear role columns", "Choose a role column to print or export."],
@@ -420,6 +443,6 @@ export function StaffingRosterMatrix({ onOpenCue, onPendingDraft, departmentId, 
         })}
       </tr>)}</tbody>
     </table></div>
-    <StaffingCoverage departmentId={departmentId} onOpenCue={onOpenCue} onPendingDraft={onPendingDraft} activeRoleIds={activeRoleIds} renderPlanner={renderPlanner} matrix={matrix} onOpenSlot={onOpenSlot} onNotice={onNotice} />
+    <StaffingCoverage departmentId={departmentId} onOpenCue={onOpenCue} onPendingDraft={onPendingDraft} activeRoleIds={activeRoleIds} renderPlanner={renderPlanner} matrix={coverageMatrix} onOpenSlot={onOpenSlot} onNotice={onNotice} />
   </section>;
 }

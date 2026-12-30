@@ -178,7 +178,10 @@ async function check() {
   chooseColumn("Tech · Video");
   await pause();
   if (table.tBodies[0].rows.length || !matrixButton("Export matrix").disabled) throw Error("Absent slot treated as unfilled");
+  const coverageControl = () => [...document.querySelectorAll("label")].find(label=>label.textContent.trim()==="Coverage by event");
+  if (coverageControl()) throw Error("Unrelated coverage on empty roster");
   await setStatus("Missing");
+  if (coverageControl()) throw Error("Missing slot offered unrelated assignments");
   matrixButton("Export matrix").click();
   const missingCsv = await csv.text();
   matrixButton("Print matrix").click();
@@ -193,6 +196,14 @@ async function check() {
   await pause();
   await setStatus("Requested");
   if (table.tBodies[0].rows.length !== 1 || !table.textContent.includes("=Late")) throw Error("Video request scope");
+  const videoCoverage = coverageControl().closest("details");
+  videoCoverage.open = true;
+  const visibleDuties = videoCoverage.querySelectorAll("tbody tr");
+  if (visibleDuties.length !== 1 || visibleDuties[0].cells[0].textContent!=="Tech" ||
+      visibleDuties[0].cells[1].textContent!=="Video") throw Error("Coverage ignored selected role or category");
+  [...videoCoverage.querySelectorAll("button")].find(b=>b.textContent==="Export coverage").click();
+  const filteredCoverage = await csv.text();
+  if (!filteredCoverage.includes("Video") || /Band|Audio|Open/.test(filteredCoverage)) throw Error("Coverage export escaped role scope");
   await setStatus("");
   allRoles.click();
   await pause();
