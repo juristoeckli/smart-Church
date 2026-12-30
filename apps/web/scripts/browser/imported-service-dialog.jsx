@@ -872,6 +872,20 @@ async function check() {
   await tick();
   document.querySelector(".team-review-email").click();
   if(chosen.length!==4 || document.querySelector(".team-review-changed"))throw Error("Could not accept updated roster");
+  const duties = [...document.querySelectorAll(".team-review-duty")];
+  if (duties.length !== 2 || !duties[1].getAttribute("aria-label").includes("Audio · #3"))
+    throw Error("Missing individual duty choices");
+  duties[1].click();
+  await tick();
+  button("Use all dates").click();
+  await tick();
+  document.querySelector(".team-review-email").click();
+  if (chosen.length !== 3 || chosen.some(slot => slot.index !== 0)) throw Error("Excluded duty returned to draft");
+  duties[0].click();
+  await tick();
+  document.querySelector(".team-review-email").click();
+  if (chosen.length !== 2 || chosen.some(slot => slot.event.id === "service-0") ||
+      document.querySelectorAll(".team-review-date:checked").length !== 2) throw Error("Empty date retained");
   const audio = dates[0].positions[0];
   const video = {...audio, name:"Video", contactId:"replacement", sourceAssigneeName:"Replacement"};
   showDraftReview([[audio], [video], [{...audio, name:"Ton / Bild"}], [{...audio, name:"Band"}]]

@@ -161,8 +161,14 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
   const revision = (id: string) => JSON.stringify(revisions.get(id));
   const snapshot = (ids: Iterable<string>) => new Map(Array.from(ids, id => [id, revision(id)] as const));
   const [draftSelection, setDraftSelection] = useState(() => snapshot(eligible.size <= 10 ? eligible : []));
+  const [omitted, setOmitted] = useState(new Map<string, Set<number>>());
   if (!entries.length) return null;
-  const selectDates = (ids: Iterable<string>) => setDraftSelection(snapshot(ids));
+  function selectDates(ids: Iterable<string>) {
+    const next = snapshot(ids);
+    setDraftSelection(next);
+    setOmitted(current => new Map([...current].filter(([id]) =>
+      next.has(id) && next.get(id) === draftSelection.get(id))));
+  }
   function changeTeamScope(next: ReviewTeam[], any: boolean) {
     setTeams(next);
     setMatchAny(next.length > 1 && any);
@@ -177,7 +183,20 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
     fr: "Les affectations ont changé. Vérifiez ce culte avant de le sélectionner à nouveau.",
     it: "Gli incarichi sono cambiati. Verifica il culto prima di selezionarlo di nuovo."
   }[getActiveLanguage()];
-  const selectedSlots = draftSlots.filter(slot => selectedDates.has(slot.event.id));
+  const selectedSlots = draftSlots.filter(slot => selectedDates.has(slot.event.id) && !omitted.get(slot.event.id)?.has(slot.index));
+  function toggleDuty(id: string, index: number) {
+    const skipped = new Set(omitted.get(id));
+    if (skipped.has(index)) skipped.delete(index); else skipped.add(index);
+    if (skipped.size === revisions.get(id)?.length) {
+      selectDates([...selectedDates].filter(date => date !== id));
+    } else {
+      setOmitted(new Map(omitted).set(id, skipped));
+    }
+  }
+  const dutyLabel = {
+    en: "Include duty in draft", de: "Dienst in Entwurf aufnehmen",
+    fr: "Inclure le service dans le brouillon", it: "Includi incarico nella bozza"
+  }[getActiveLanguage()];
   const [include, useMarked, clearDates, allDates] = {
     en: ["Include in draft", "Use marked services", "Clear dates", "Use all dates"],
     de: ["In Entwurf aufnehmen", "Markierte Gottesdienste verwenden", "Auswahl löschen", "Alle Termine verwenden"],
@@ -251,8 +270,14 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
         </button>
         <span>{missing.map(item => item.detail).join(" · ")}</span>
         {positionLinks(event, missing).map(({ index, label }) =>
-          <button className="button button-quiet team-review-position" type="button" key={index}
-            data-no-translate onClick={() => openSlot(event, index)}>{label}{reviewContacts && !linked(event, index) && " · " + excludedLabel}</button>)}
+          <span key={index}>
+          {selectedDates.has(event.id) && (revisions.get(event.id)?.length ?? 0) > 1 && linked(event, index) &&
+            <label><input className="team-review-duty" type="checkbox"
+              aria-label={[dutyLabel, formatUserDate(event.eventDate), start, event.title, label].filter(Boolean).join(" · ")}
+              checked={!omitted.get(event.id)?.has(index)} onChange={() => toggleDuty(event.id, index)} />
+              {dutyLabel}</label>}
+          <button className="button button-quiet team-review-position" type="button"
+            data-no-translate onClick={() => openSlot(event, index)}>{label}{reviewContacts && !linked(event, index) && " · " + excludedLabel}</button></span>)}
       </li>)}</ul>
     </div>
   </details>;
