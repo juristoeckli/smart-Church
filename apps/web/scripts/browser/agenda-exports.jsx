@@ -611,7 +611,11 @@ async function check() {
   }
   let running = false;
   window.fetch = async (url, options) => {
-    if (!url.endsWith("/live-run-sheet")) return Response.json({ columns:[], notes:[] });
+    if (!url.endsWith("/live-run-sheet")) return Response.json({
+      columns:[{key:"audio",label:"Audio"}],
+      notes:["closing","again"].map(itemId=>({itemId,category:"Audio",categoryKey:"audio",note:"Local mix"})),
+      importedNotes:[{itemId:"again",category:"Audio",note:"Imported mix"}]
+    });
     if (options?.method === "PUT") running = JSON.parse(options.body).action === "start";
     return Response.json({canControl:true,revision:1,active:running ? {
       mode:"running",index:1,title:"Reading",remainingMs:null,nextIndex:2,nextTitle:"Closing song",
@@ -622,10 +626,10 @@ async function check() {
     positions:[],timePlan:[
       { title:"Welcome",startTime:"10:00",durationMinutes:5 },
       { title:"Reading",startTime:"10:05",durationMinutes:5 },
-      { title:"Closing song",responsibleContactIds:["self"],startTime:"10:10",durationMinutes:3,songId:song.id },
-      { ...cue,title:"Closing reprise" },
+      { title:"Closing song",agendaItemId:"closing",responsibleContactIds:["self"],startTime:"10:10",durationMinutes:3,songId:song.id },
+      { ...cue,title:"Closing reprise",agendaItemId:"again" },
       { ...cue,title:"Withdrawn version",startTime:"10:15",durationMinutes:3,arrangementUnavailable:true },
-      { title:"Incomplete", songId:"incomplete", startTime:"10:18", durationMinutes:4 },
+      { title:"Incomplete", agendaItemId:"blank", songId:"incomplete", startTime:"10:18", durationMinutes:4 },
       { title:"No key", songId:"nokey", startTime:"10:22", durationMinutes:4 }
     ]}} noteView={{focus:""}} songs={[timedSong,
       {...timedSong,id:"incomplete", bpm:undefined, timeSignature:undefined},
@@ -650,6 +654,26 @@ async function check() {
       const output = await blob.text();
       if (!["Missing key","Missing tempo","Missing time signature"].every(value=>output.includes(value)) ||
           output.includes("Withdrawn version")) throw Error("Incomplete song CSV");
+    }
+  }
+  await waitFor(()=>versionSelect.querySelector("option[value=notesPartial]"));
+  for (const [key,title] of [["notesNone","Incomplete"],["notesPartial","Closing song"],["notesAll","Closing reprise"]]) {
+    versionSelect.value = key;
+    versionSelect.dispatchEvent(new Event("change",{bubbles:true}));
+    await waitFor(()=>versions.querySelector("ol > li strong")?.textContent===title);
+    if (versions.querySelectorAll("ol > li").length!==1) throw Error("Wrong note coverage count");
+    [...versions.querySelectorAll("button")].find(el=>el.textContent==="CSV").click();
+    const copy = await blob.text();
+    if (/Local mix|Imported mix/.test(copy) || !copy.includes(title) ||
+        (key==="notesPartial" && !copy.includes("Missing notes for · Audio · ChurchTools")))
+      throw Error("Wrong team note export " + copy);
+    if (key==="notesPartial") {
+      versions.querySelector("input[type=checkbox]").click();
+      await waitFor(()=>versions.querySelector("input[type=checkbox]").checked);
+      [...versions.querySelectorAll("button")].find(el=>el.textContent==="CSV").click();
+      const annotated = await blob.text();
+      if (!annotated.includes("Local mix") || annotated.includes("Imported mix"))
+        throw Error("Wrong opt-in notes for the filtered song");
     }
   }
   versionSelect.value = "overrun";

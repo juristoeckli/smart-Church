@@ -417,6 +417,14 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
     fr: "Informations musicales incomplètes", it: "Dati musicali incompleti"
   }[getActiveLanguage()];
   const songChecks: Record<string, string> = { metadata: metadataLabel, key: keyLabel, tempo: tempoLabel, meter: meterLabel, overrun: overrunLabel, unscheduled: missingSlotLabels[getActiveLanguage()], version: missingVersion, chart: noChart, audio: noAudio, duration: missingDurationLabels[getActiveLanguage()] };
+  const [noneWritten, partlyWritten, fullyWritten, missingFor] = {
+    en: ["No team notes", "Notes for some teams", "Notes for every team", "Missing notes for"],
+    de: ["Keine Teamnotizen", "Notizen für einige Teams", "Notizen für alle Teams", "Fehlende Notizen für"],
+    fr: ["Aucune note d’équipe", "Notes pour certaines équipes", "Notes pour toutes les équipes", "Notes manquantes pour"],
+    it: ["Nessuna nota del team", "Note per alcuni team", "Note per tutti i team", "Note mancanti per"]
+  }[getActiveLanguage()];
+  const checkNotes = teamNotes.loaded && !teamNotes.missing && teamNotes.choices.length > 0;
+  if (checkNotes) Object.assign(songChecks, { notesNone: noneWritten, notesPartial: partlyWritten, notesAll: fullyWritten });
   const indexedSongs = showSongs ? event.timePlan.flatMap((item, index) => {
     if (!item.songId || item.songRestricted || item.isSectionHeading) return [];
     const song = songs.find(candidate => candidate.id === item.songId);
@@ -460,9 +468,15 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
   const songRows = scopedSongs.map(row => {
     const over = excess.get(row.index);
     const unscheduled = missingMinutes.has(row.index);
-    const timing = [formatArrangementDuration(row.seconds), ...row.missing.map(key => songChecks[key]),
+    const notes = teamNotes.forItem(row.item.agendaItemId);
+    const absentTeams = checkNotes && row.item.agendaItemId
+      ? missingNoteTeams(teamNotes.choices, teamNotes.active, notes) : undefined;
+    const noteState = absentTeams && (!notes.length ? "notesNone" : absentTeams.length ? "notesPartial" : "notesAll");
+    const noteWarning = songReview.startsWith("notes") && absentTeams?.length
+      ? missingFor + " · " + absentTeams.map(team => team.label).join(", ") : "";
+    const timing = [noteWarning, formatArrangementDuration(row.seconds), ...row.missing.map(key => songChecks[key]),
       over && overrunLabel + " +" + formatArrangementDuration(over), unscheduled && songChecks.unscheduled].filter(Boolean).join(" · ");
-    return { ...row, timing, gaps: [...row.gaps, over && "overrun", unscheduled && "unscheduled"] };
+    return { ...row, timing, gaps: [...row.gaps, noteState, over && "overrun", unscheduled && "unscheduled"] };
   });
   const reviewedSongs = songReview ? songRows.filter(row => row.gaps.includes(songReview)) : songRows;
   const playingTime = rehearsalTiming(reviewedSongs.map(row => row.seconds));
@@ -575,6 +589,7 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
         <label>{reviewSongs}
           <select value={songReview} onChange={e => setSongReview(e.target.value)}>
             <option value="">{allSongs} ({songRows.length})</option>
+            {songReview.startsWith("notes") && !checkNotes && <option disabled value={songReview}>{unavailableTeam()}</option>}
             {Object.entries(songChecks).map(([key, label]) =>
               <option key={key} value={key}>{label} ({songRows.filter(row => row.gaps.includes(key)).length})</option>)}
           </select>
