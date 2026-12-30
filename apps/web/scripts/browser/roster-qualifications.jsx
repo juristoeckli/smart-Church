@@ -223,6 +223,15 @@ async function test() {
   if (!chooser || chooser.options.length !== 3 || !chooser.textContent.includes("#2 · Stream · Lee Example") ||
       !chooser.textContent.includes("#3 · Hall · Unassigned") || !document.querySelector('select[aria-label="Choose position · Video"]'))
     throw Error("Wrong run-sheet positions " + chooser?.textContent);
+  for (const [category, index] of [["Stream", 1], ["Hall", 2]]) {
+    const team = document.querySelector('#event-detail-agenda button[aria-label="Show staffing · Audio · ' + category + ' (1)"]');
+    if (!team) throw Error("Missing team link " + category);
+    await go(team, "event-role-row-" + index);
+    if (action("Next position") || action("Previous position")) throw Error("Team navigation crossed categories");
+    action("Back to run sheet").click();
+    await tick();
+    if (document.activeElement !== team || personal.value !== "mine") throw Error("Lost selected team or agenda filter");
+  }
   chooser.value = "1";
   chooser.dispatchEvent(new Event("change", { bubbles: true }));
   await tick();

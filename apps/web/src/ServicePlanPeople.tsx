@@ -17,7 +17,7 @@ function cueRoleGroups(item: ServicePlanItem, positions: ServicePosition[], cont
     }
     if (!groups.size) groups.set("", { category: "", slots: [] });
     return { role, teams: [...groups.values()].map(({ category, slots }) => ({
-      category: groups.size > 1 ? category || "—" : "",
+      rawCategory: category, category: groups.size > 1 ? category || "—" : "",
       people: servicePlanPeople(item, slots, contacts, role),
     })) };
   });
@@ -37,7 +37,7 @@ export function cueTeamLines(item: ServicePlanItem, positions: ServicePosition[]
 export function CueRoleAssignments({ item, positions, contacts, linkRoles, openPerson, selectedRole }: {
   item: ServicePlanItem; positions: ServicePosition[]; contacts: Contact[];
   selectedRole?: string;
-  linkRoles?: (roles: string[]) => ReactNode; openPerson?: (id: string) => void;
+  linkRoles?: (roles: string[], category?: string) => ReactNode; openPerson?: (id: string) => void;
 }) {
   const direct = selectedRole ? [] : additionalCueContacts(item, positions, contacts);
   return <>
@@ -45,8 +45,8 @@ export function CueRoleAssignments({ item, positions, contacts, linkRoles, openP
 
       return <span style={{display:"block"}} className="cue-role-assignment" key={role}>
         {item.songRestricted || !linkRoles ? <span data-no-translate>{role}</span> : linkRoles([role])}
-        {teams.map(({ category, people }, index) => <span key={index} style={category ? {display:"block"} : undefined}>
-          {category && <bdi data-no-translate>{category}</bdi>}
+        {teams.map(({ category, rawCategory, people }, index) => <span key={index} style={category ? {display:"block"} : undefined}>
+          {category && (linkRoles && !item.songRestricted ? linkRoles([role], rawCategory) : <bdi data-no-translate>{category}</bdi>)}
           {people.length ? <> · <ServicePlanPeople people={people} openPerson={openPerson} /></> : " —"}
         </span>)}
       </span>;

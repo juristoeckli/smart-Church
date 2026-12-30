@@ -128,16 +128,21 @@ export function useRunSheetStaffing(event: ServiceEvent | null, timeAt: (item: S
     en: ["Choose position", "Unassigned"], de: ["Position wählen", "Unbesetzt"],
     fr: ["Choisir un poste", "Non attribué"], it: ["Scegli posizione", "Non assegnato"],
   }[getActiveLanguage()];
-  function links(roles: string[]) {
+  function links(roles: string[], category?: string) {
     return roles.map((name, index) => {
       const key = roleKey(name);
-      const slots = slotsByRole.get(key);
+      const matching = slotsByRole.get(key);
+      const slots = category === undefined ? matching : matching?.filter(slot =>
+        roleKey(event?.positions?.[slot]?.category ?? "") === roleKey(category));
+      const label = category === undefined ? name : category || "—";
+      const scope = category === undefined ? name : name + " · " + label;
+      if (!slots?.length) return <Fragment key={index}>{index > 0 && ", "}{label}</Fragment>;
       return <Fragment key={index}>{index > 0 && ", "}{event && slots
         ? <button type="button" className="staffing-person-link" data-no-translate
-            aria-label={show + " · " + name + " (" + slots.length + ")"}
-            onClick={e => setVisit({ event, slots, current: 0, trigger: e.currentTarget })}>{name}</button>
+            aria-label={show + " · " + scope + " (" + slots.length + ")"}
+            onClick={e => setVisit({ event, slots, current: 0, trigger: e.currentTarget })}>{label}</button>
         : name}
-        {event && slots && slots.length > 1 && <select value="" aria-label={chooseSlot + " · " + name}
+        {event && slots && slots.length > 1 && <select value="" aria-label={chooseSlot + " · " + scope}
           style={{ width: "auto", maxWidth: "100%" }} onChange={e => {
             const trigger = e.currentTarget;
             if (!trigger.value) return;
