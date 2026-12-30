@@ -80,7 +80,7 @@ for (const filter of ["allFilled", "allConfirmed"]) {
 for (const [name, expected] of [
   ["Ton / Bild", ["Audio", "Video"]], ["Audio & Livestream", ["Audio", "Video"]],
   ["Sound engineer", ["Audio"]], ["Technicienne son", ["Audio"]], ["Fonico", ["Audio"]],
-  ["Kamera 2", ["Video"]], ["Re\u0301gie vide\u0301o", ["Video"]], ["Proiezione", ["Video"]],
+  ["Kamera 2", ["Video"]], ["Kamera # 2", ["Video"]], ["Ton# 3", ["Audio"]], ["Re\u0301gie vide\u0301o", ["Video"]], ["Proiezione", ["Video"]],
   ["Band (Gitarre)", ["Music"]], ["Musik", ["Music"]], ["Vocals #3", ["Music"]], ["Chitarra", ["Music"]],
   ["Moderation", ["Moderation"]], ["Service host", ["Moderation"]], ["Présidence", ["Moderation"]],
   ["FOH-Technik", ["Audio"]], ["Livestream Ton", ["Audio"]], ["Bildregie", ["Video"]],
@@ -336,7 +336,7 @@ for (const [filter, name] of [["missingAudio","Ton / Bild"], ["missingVideo","To
   assert.ok(!missing([], {importedFrom:undefined}));
 }
 assert.ok(!isChurchToolsRosterFilter("constructor"));
-for (const [filter, role, other] of [["missingPastor","Pfarrer","Predigt"], ["missingPreacher","Prediger/in | Preacher #2","Pastor"]]) {
+for (const [filter, role, other] of [["missingPastor","Pfarrer","Predigt"], ["missingPreacher","Prediger/in | Preacher #2","Pastor"], ["missingPreacher","Predigt#2","Pastor"], ["missingPreacher","Preacher(3)","Pastor"]]) {
   const missing = (positions, extra = {}) => matchesChurchToolsRoster(
     {kind:"service", importedFrom:"churchtools", positions, ...extra}, filter, new Map([["p","Person"]]), isPastorServiceRole);
   assert.ok(isChurchToolsRosterFilter(filter));

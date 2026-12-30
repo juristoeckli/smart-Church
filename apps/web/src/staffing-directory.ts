@@ -94,7 +94,7 @@ export function staffingAssignment(position: ServicePosition, directory: Readonl
 // Keep the imported labels unchanged for exact filters and exports.
 function roleMatcher(...patterns: RegExp[]) {
   return (name: string) => name.normalize("NFC").split(/[/,&+;|()]+/u).some(part => {
-    const label = part.trim().replace(/\s+/gu, " ").replace(/(?:\s*[-–:]?\s*#?\d+)$/u, "").trim();
+    const label = part.trim().replace(/\s+/gu, " ").replace(/(?:\s*[-–:]?\s*(?:#\s*)?\d+)$/u, "").trim();
     return patterns.some(pattern => pattern.test(label));
   });
 }
@@ -111,7 +111,7 @@ export const serviceRoleFamilies = {
 };
 
 export function isPreachingRole(name: string) {
-  const role = name.normalize("NFC").trim().replace(/\s+/gu, " ").replace(/ (?:#?[1-9]\d?|\([1-9]\d?\))$/u, "");
+  const role = name.normalize("NFC").trim().replace(/\s+/gu, " ").replace(/ ?(?:# ?[1-9]\d?|\([1-9]\d?\)|[1-9]\d?)$/u, "");
   const title = /^(?:predigt|(?:gast[ -]?)?prediger(?:[/:*]?in|\(in\))?|(?:guest )?preacher|sermon|prédication|prédicateur|prédicatrice|predicazione|predicatore|predicatrice)$/iu;
   if (title.test(role)) return true;
   if (role.split(/[\/|]/u, 5).length === 5) return false;
