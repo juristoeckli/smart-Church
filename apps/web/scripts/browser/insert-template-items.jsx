@@ -163,6 +163,29 @@ async function check() {
       slots.length !== 2 || slots[0] !== roster[0] || slots[1].name !== "Band") throw Error("Invalid template merge");
   button("Undo insertion").click();
   await waitFor(() => result[0] === original && result[1] === roster);
+  const fullRoster = [...roster, ...Array.from({length:39}, (_,i) => ({name:"Volunteer " + i}))];
+  insertView(original, fullRoster);
+  await waitFor(() => picker.value === "");
+  picker.value = "t";
+  picker.dispatchEvent(new Event("change", {bubbles:true}));
+  await waitFor(() => button("Insert selected")?.disabled && document.body.textContent.includes("42/40"));
+  document.querySelector(".template-existing-roster").click();
+  await waitFor(() => document.querySelectorAll(".template-role-links select").length === 2);
+  const bandLink = document.querySelector(".template-role-links select");
+  bandLink.value = ":Audio";
+  bandLink.dispatchEvent(new Event("change", {bubbles:true}));
+  await waitFor(() => bandLink.value === ":Audio");
+  if (!button("Insert selected").disabled) throw Error("Unresolved Lights role");
+  button("Leave remaining roles unassigned").click();
+  await waitFor(() => !button("Insert selected").disabled);
+  button("Insert selected").click();
+  await waitFor(() => button("Undo insertion"));
+  const [remapped, preserved] = result;
+  if (preserved !== fullRoster || remapped.length !== 5 || remapped[2].position !== "Audio" ||
+      remapped[2].notes !== "Piano" || remapped[2].responsibleContactIds || remapped[3].position !== "Audio" ||
+      remapped[4].position || remapped[4].responsiblePositions) throw Error("Invalid mapped insertion");
+  button("Undo insertion").click();
+  await waitFor(() => result[0] === original && result[1] === fullRoster);
   const anchor = { title: "Opening", durationMinutes: 5 };
   const song = { title: "Reprise", durationMinutes: 0, songId: "s" };
   const block = [anchor, song];
