@@ -513,3 +513,9 @@ Use **Use attendance total as visitors** only when your church counts visitors t
 In Reports, choose Event staffing or Event absence conflicts. Role and category match complete names regardless of capitalization, so Audio excludes Audio assistant. Person matches part of a name. Combine these filters with duty status and date range, save the report for reuse, or export the filtered rows to Excel.
 
 For absence conflicts, choose Awaiting response, Confirmed, or Assigned without a request. An imported assignment without a recorded request is separate from a pending reply. Open a duty from the report using its original slot number, even when the filters hide earlier slots.
+
+### Finding a volunteer in the roster
+
+Use Show services with this volunteer to search assigned names, including names imported from ChurchTools. A partial name can match several people. Matching events retain teammates and open roles in the matrix. Mark visible events uses the filtered dates. Existing marks stay selected until you remove them, including marks outside the view.
+
+Export matching duties downloads one CSV row per matching assignment in the displayed columns and dates, with the original slot number and separate event and duty statuses. Check the volunteer column when names overlap. Export matrix still includes teammates. Compact counts mode hides the individual export.

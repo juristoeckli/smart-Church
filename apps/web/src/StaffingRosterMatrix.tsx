@@ -128,6 +128,19 @@ function compactStatus(roles: Role[] = []) {
   }).join(" · ");
 }
 
+function matchesVolunteer({ assignee }: Role, query: string) {
+  return Boolean(assignee && assignee !== "Assigned person unavailable" && !isStaffingPlaceholder(assignee)
+    && assignee.normalize("NFC").toLowerCase().includes(query));
+}
+
+function volunteerSchedule(matrix: StaffingMatrix, query: string) {
+  return matrix.rows.flatMap(({ event, time, location, roles }) =>
+    [...roles.values()].flat().filter(role => matchesVolunteer(role, query))
+      .sort((a, b) => a.index - b.index)
+      .map(role => [event.eventDate, time, event.title, location, event.cancelledAt ? "Cancelled" : "",
+        String(role.index + 1), event.positions?.[role.index]?.category ?? "", role.name, role.assignee, role.status]));
+}
+
 export function staffingMatrixCsv(matrix: StaffingMatrix, compact = false) {
   if (compact) {
     const summary = [
@@ -269,8 +282,7 @@ export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft
     if (!personQuery) return sourceMatrix;
     // Select complete services so planners can still see teammates and vacancies.
     const rows = sourceMatrix.rows.filter(row => [...row.roles.values()].some(duties =>
-      duties.some(({ assignee }) => assignee && assignee !== "Assigned person unavailable"
-        && !isStaffingPlaceholder(assignee) && assignee.normalize("NFC").toLowerCase().includes(personQuery))));
+      duties.some(role => matchesVolunteer(role, personQuery))));
     return { ...sourceMatrix, rows };
   }, [sourceMatrix, personQuery]);
   const personLabel = {
@@ -311,6 +323,11 @@ export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft
       return [...row.roles.values()].some(duties => duties.some(duty => duty.status === roleStatus));
     })
   };
+  const matchingDuties = personQuery && !compact ? volunteerSchedule(displayMatrix, personQuery) : [];
+  const exportMatches = {
+    en: "Export matching duties", de: "Passende Dienste exportieren",
+    fr: "Exporter les services correspondants", it: "Esporta i servizi corrispondenti"
+  }[getActiveLanguage()];
   const coverageMatrix = byRole && (selectedColumns || roleStatus)
     ? coverageForSelection(matrix, displayMatrix, roleStatus) : matrix;
   const noColumns = byRole && selectedColumns !== null && !displayMatrix.categories.length;
@@ -380,6 +397,10 @@ export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft
     <div className="staffing-roster-tools">
       <label>{personLabel}<input type="search" maxLength={160} value={personSearch}
         onChange={event => setPersonSearch(event.currentTarget.value)} /></label>
+      {matchingDuties.length > 0 && <button type="button" className="button button-secondary" onClick={() => {
+        const header = ["Date", "Time", "Event", "Location", "Event status", "Slot", "Category", "Role", "Volunteer", "Duty status"];
+        download("\uFEFF" + [header, ...matchingDuties].map(row => row.map(csvCell).join(",")).join("\r\n"), "matching-duties.csv");
+      }}><Download size={15} />{exportMatches} ({matchingDuties.length})</button>}
       {personQuery && <span role="status">{matrix.rows.length} / {sourceMatrix.rows.length}</span>}
       <label className="event-registration-toggle"><input type="checkbox" checked={showOverlaps}
         onChange={event => setShowOverlaps(event.currentTarget.checked)} />{checkLabel}</label>

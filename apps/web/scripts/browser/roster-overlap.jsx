@@ -998,9 +998,20 @@ async function check() {
   }
   const guestTeam = await teamSearch("  RENÉE  ");
   if (!guestTeam.includes("Other volunteer") || guestTeam.includes("Lee Example")) throw Error("Imported team filter: "+guestTeam);
+  const matchingExport = () => [...document.querySelectorAll(".staffing-roster-tools button")]
+    .find(button=>button.textContent.includes("Export matching duties"));
+  matchingExport().click();
+  const guestCsv = await csv.text();
+  if(filename!=="matching-duties.csv" || !guestCsv.includes("Renée Guest") || !guestCsv.includes("Host") ||
+    /Other volunteer|Lee Example|Keys/.test(guestCsv)) throw Error("Wrong guest schedule "+guestCsv);
   const localTeam = await teamSearch("exam");
+  matchingExport().click();
+  const linkedCsv = await csv.text();
+  if(linkedCsv.split("\r\n").length!==3 || !linkedCsv.includes("Declined") || linkedCsv.includes("Guest"))
+    throw Error("Wrong linked duties "+linkedCsv);
   if (!localTeam.includes("Lee Example") || localTeam.includes("Other volunteer")) throw Error("Linked team filter");
   await teamSearch("nobody");
+  if(matchingExport()) throw Error("Stale matching duties");
   if (!search.isConnected || !(await teamSearch("")).includes("Other volunteer")) throw Error("Cannot reset volunteer search");
   document.body.textContent = "PASS roster overlaps";
 }
