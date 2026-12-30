@@ -130,6 +130,10 @@ async function check() {
   await tick();
   if (calls.length !== 2 || calls.some(([, method]) => method !== "GET") || reloads || rows().length !== 2)
     throw Error("Batch comparison must read only eligible events");
+  const overview = exportRows("Export event results");
+  if (overview.length !== 2 || !overview.some(row => row.includes("Compared")) ||
+      !overview.some(row => /failed/i.test(row)) || calls.length !== 2)
+    throw Error("Missing event comparison or failure " + overview);
   button("Apply compared rosters (1)").click();
   await tick();
   if (reloads !== 1 || calls.length !== 3 || !calls[2][0].endsWith("/a/staffing/reviewed") ||
@@ -258,6 +262,9 @@ async function check() {
   requireButton("Refresh staffing");
   await tick();
   if (!document.body.innerText.includes("integration account")) throw Error("No guidance after empty refresh");
+  const zeroReport = exportRows("Export event results");
+  if (!zeroReport.some(row => row.includes("no_visible_staffing") && row.includes('"0","1"') &&
+      row.includes("No visible ChurchTools positions"))) throw Error("Missing zero staffing result " + zeroReport);
   const batchFetch = window.fetch;
   window.fetch = async () => Response.json({ imported: 0 });
   const unknown = await refreshEventStaffing("a","site","demo",s=>s);
@@ -315,10 +322,17 @@ async function check() {
   await tick();
   if (!button("Apply compared rosters (1)") || exportRows("Export matching roles").length !== 2)
     throw Error("Deferral changed comparison scope");
+  const deferredReport = exportRows("Export event results");
+  if (deferredReport.filter(row => row.includes("Left out of this refresh")).length !== 1 ||
+      deferredReport.filter(row => row.includes("Include in refresh")).length !== 1)
+    throw Error("Export did not distinguish deferred events");
   requireButton("Apply compared rosters (1)");
   await tick();
   if (appliedIds.join() !== "b" || button("Apply compared rosters") || includeBoxes().length !== 1 || includeBoxes()[0].checked)
     throw Error("Did not retain excluded roster");
+  const afterApply = exportRows("Export event results");
+  if (!afterApply.some(row => row.includes("Refreshed") && row.includes('"1","1"') && row.includes("current")) || !afterApply.some(row => row.includes("Compared")))
+    throw Error("Lost refreshed or deferred event " + afterApply);
   includeBoxes()[0].click();
   await tick();
   requireButton("Apply compared rosters (1)");
@@ -333,6 +347,9 @@ async function check() {
   await tick();
   if (!document.body.innerText.includes("Excluded from bulk updates") || exportRows("Export matching roles").length !== 2)
     throw Error("Date conflict was hidden from review");
+  const dateSummary = exportRows("Export event results");
+  if (!dateSummary[0].includes("2026-11-30") || !dateSummary[0].includes("Left out of this refresh") ||
+      !dateSummary[1].includes("Include in refresh")) throw Error("Incorrect date conflict inclusion in event summary");
   const printedDates = printComparison();
   if (!printedDates.rows[0].cells[0].textContent.includes("2026-11-30") ||
       printedDates.rows[1].cells[0].textContent.includes("Conflicting")) throw Error("Printed date mismatch");

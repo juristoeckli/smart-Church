@@ -115,6 +115,8 @@ export async function refreshEventStaffing(eventId: string, departmentId: string
   }
   return {
     messages: updates, noVisibleStaffing,
+    outcome: { status: result.status, sourcePositions: result.sourcePositions,
+      savedPositions: result.savedPositions, catalog: result.catalog },
     needsReview: Boolean(warning || result.roleShortages?.length) || review > 0 || result.catalog === "limited" || result.status === "review_required"
       || noVisibleStaffing || unknown,
   };

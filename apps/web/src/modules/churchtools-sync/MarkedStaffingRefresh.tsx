@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ServiceEvent } from "@smart-church/contracts";
 import { getActiveLanguage } from "../../i18n";
+import { downloadServiceCsv } from "../../service-exports";
 import { formatUserDate } from "../../date-format";
 import { staffingReasonLabels } from "./staffing-review";
 import { staffingRoleMatcher, responseChangeLabels, staffingGapCount, staffingGapKinds, compareStaffing, comparisonError, StaffingCsv, StaffingComparison, type Comparison, refreshEventStaffing, type StaffingRefreshReport } from "./EventStaffingRefresh";
@@ -36,7 +37,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   const [reviewed, setReviewed] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number }>();
   const [filter, setFilter] = useState<"all" | "review" | "failed" | "pending" | "checked" | "empty" | "changed" | "unchanged" | "moved">("all");
-  const [reports, setReports] = useState<Record<string, { comparison?: Comparison; noVisibleStaffing?: boolean; messages: string[]; failed: boolean; needsReview: boolean }>>({});
+  const [reports, setReports] = useState<Record<string, { comparison?: Comparison; outcome?: StaffingRefreshReport["outcome"]; noVisibleStaffing?: boolean; messages: string[]; failed: boolean; needsReview: boolean }>>({});
   const running = useRef<AbortController | null>(null);
   const stop = useRef(false);
   useEffect(() => () => running.current?.abort(), []);
@@ -150,6 +151,32 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   }[getActiveLanguage()];
   const applyLabel = { en: "Apply compared rosters", de: "Verglichene Dienstpläne übernehmen",
     fr: "Appliquer les plannings comparés", it: "Applica i turni confrontati" }[getActiveLanguage()];
+  const [overviewLabel, refreshedLabel, comparedLabel] = {
+    en: ["Export event results", "Refreshed", "Compared"],
+    de: ["Veranstaltungsergebnisse exportieren", "Aktualisiert", "Verglichen"],
+    fr: ["Exporter les résultats par événement", "Actualisé", "Comparé"],
+    it: ["Esporta risultati per evento", "Aggiornato", "Confrontato"],
+  }[getActiveLanguage()];
+  function exportOverview() {
+    const selectedIds = new Set(included.map(item => item.id));
+    downloadServiceCsv("churchtools-staffing-events.csv", [
+      ["Date", "Start", "Event", "Status", "Review", "Refresh selection", "ChurchTools date (if different)",
+        "Positions in ChurchTools", "Saved positions", "Proposed positions", "Roster change", "Catalog", "Refresh outcome"],
+      ...visible.map(event => {
+        const result = reports[event.id];
+        const preview = result?.comparison;
+        const outcome = result?.outcome;
+        const status = !result ? pending : result.failed ? failedLabel : preview ? comparedLabel : refreshedLabel;
+        const warnings = [result?.needsReview && review, result?.noVisibleStaffing && empty, preview?.dateMismatch && moved];
+        const selection = !preview?.revision ? "" : selectedIds.has(event.id) ? includeLabel : heldLabel;
+        return [event.eventDate, event.startTime ?? "", event.title, status, warnings.filter(Boolean).join(" · "), selection,
+          preview?.dateMismatch?.sourceDate ?? "", preview?.sourcePositions ?? outcome?.sourcePositions ?? "", preview?.savedPositions ?? outcome?.savedPositions ?? "",
+          preview?.proposedPositions ?? "", preview?.positionsChanged === undefined ? "" : preview.positionsChanged ? changed : unchanged,
+          preview?.catalog ?? outcome?.catalog ?? "", outcome?.status ?? ""];
+      }),
+    ]);
+  }
+
   async function run(batch: T[], restart = false, compare = reviewed) {
     if (running.current || disabled || !csrfToken) return;
     onBusy?.(true);
@@ -169,6 +196,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
         let needsReview = false;
         let noVisibleStaffing = false;
         let comparison: Comparison | undefined;
+        let outcome: StaffingRefreshReport["outcome"] | undefined;
         let messages: string[] = [];
         try {
           if (compare) {
@@ -181,7 +209,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
           } else {
             const revision = reports[event.id]?.comparison?.revision;
             if (reviewed && !revision) continue;
-            ({ messages, needsReview, noVisibleStaffing } = await refreshEventStaffing(event.id, departmentId, csrfToken, t, revision));
+            ({ messages, needsReview, noVisibleStaffing, outcome } = await refreshEventStaffing(event.id, departmentId, csrfToken, t, revision));
           }
         } catch (error) {
           failed = true;
@@ -189,7 +217,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
         }
         if (controller.signal.aborted) return;
         if (selected.current.has(event.id)) {
-          setReports(previous => ({ ...previous, [event.id]: { messages, failed, needsReview, noVisibleStaffing, comparison } }));
+          setReports(previous => ({ ...previous, [event.id]: { messages, failed, needsReview, noVisibleStaffing, comparison, outcome } }));
         }
       }
       if (!compare && !controller.signal.aborted) await onRefreshed?.(controller.signal);
@@ -201,6 +229,10 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   }
   return <details className="stack">
     <summary>{title} ({targets.length})</summary>
+    {!progress && visible.length > 0 && remaining.length < targets.length && !searching && !gap &&
+      <button type="button" className="button button-secondary staffing-event-results" onClick={exportOverview}>
+        {overviewLabel} · CSV ({visible.length})
+      </button>}
     {!progress && <StaffingCsv batch t={t} entries={ready.map(item => ({
       event: eventLabel(item), dateMismatch: reports[item.id].comparison!.dateMismatch,
       uncategorized: gap || searching ? undefined : reports[item.id].comparison!.uncategorized,

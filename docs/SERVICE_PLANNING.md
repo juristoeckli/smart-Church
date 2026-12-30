@@ -72,6 +72,8 @@ In a staffing comparison, **Find role or category** matches every word in any or
 
 For marked services, **Find services by role or category** narrows the compared events and the batch CSV. Each event still shows its complete roster for review. Choose a staffing gap after entering the search to narrow the results further. Changing the search clears the gap. Applying a comparison updates the entire roster of each matching event.
 
+Use **Export event results · CSV** in the marked ChurchTools staffing review to download one row per visible service, including failed checks and events with no visible positions. Clear the role search and staffing gap filter first. The results filter still applies. Before applying updates, check the refresh selection and any date mismatches. After refreshing, check the returned source and saved position counts and refresh outcome. Blank counts mean unavailable, while zero is a reported count. The report omits volunteer names and raw error messages.
+
 Use **Export visible roles (CSV)** for the filtered rows of one comparison. For marked events, **Export matching roles across events (CSV)** uses the group and staffing gap selected above the event list. It skips failed comparisons and ignores filters inside individual previews. Each row identifies the event and role and compares total, assigned, vacant and unverified slots before and after the proposed refresh. When no specific gap is selected, assignments without usable role details appear in a separate row per event with a blank role, source count and review reasons. A blank count means the source did not supply it. The download contains no volunteer names and does not apply changes.
 
 ## Review assignments without a linked contact
