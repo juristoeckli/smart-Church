@@ -311,9 +311,18 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (!window?.startsAtUtc) return reply.code(409).send({ error: "Service time is unavailable." });
     }
 
+    // Include only confirmed overlaps for services that extend beyond the last
+    // calendar day. Never expose the next day's absence periods in this query.
+    const boundary = request.query.conflicts && !awayOn && !request.query.overlaps
+      ? await readDutyConflicts(pool!, departmentId, to, to, {
+          category, q, role: request.query.role, response: request.query.response, eventId: request.query.eventId,
+          calendar: true, overnightOnly: true, limit: 5001, offset: 0,
+        }) : [];
+    const boundaryIds = boundary.length > 5000 ? [] : [...new Set(boundary.map(row => row.contactId))];
+
     // UNION collapses duplicate all-day records across the two absence sources.
     // Timed absences use a half-open window in the location's time zone.
-    const { rows: [result] } = await pool!.query<{ people: { dayKeys: Record<string, string>; priorDays: Record<string, string> | null }[]; roles: string[]; categories: string[]; daily: Record<string, number>; total: number }>(`
+    const { rows: [result] } = await pool!.query<{ people: { dayKeys: Record<string, string>; priorDays: Record<string, string> | null }[]; absentTotal: number; roles: string[]; categories: string[]; daily: Record<string, number>; total: number }>(`
       WITH periods AS (
         SELECT contact_id, starts_on, ends_on, NULL::timestamptz AS starts_at, NULL::timestamptz AS ends_at
           FROM event_person_absences
@@ -353,7 +362,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         SELECT person.id, person.first_name, person.last_name
           FROM contacts person
          WHERE person.department_id=$1 AND person.archived_at IS NULL
-           AND EXISTS (SELECT 1 FROM ranges WHERE contact_id=person.id)
+           AND (person.id=ANY($18::uuid[]) OR EXISTS (SELECT 1 FROM ranges WHERE contact_id=person.id))
            AND ($9::uuid IS NULL OR EXISTS (SELECT 1 FROM assignments WHERE id=person.id))
            AND (($4::text IS NULL AND $14::text IS NULL AND $15::text IS NULL) OR EXISTS (
              SELECT 1 FROM duties WHERE id=person.id AND ($4::text IS NULL OR key=lower($4))
@@ -372,19 +381,21 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          GROUP BY day_offset
       )
       SELECT (SELECT count(*)::int FROM matching) AS total,
+        (SELECT count(*)::int FROM matching m WHERE EXISTS (SELECT 1 FROM ranges r WHERE r.contact_id=m.id)) AS "absentTotal",
         COALESCE((SELECT json_object_agg(day,away) FROM daily),'{}'::json) AS daily,
         ARRAY(SELECT min(role) FROM duties WHERE role <> '' AND ($4::text IS NULL OR key=lower($4))
           GROUP BY lower(role) ORDER BY lower(role)) AS roles,
         ARRAY(SELECT min(label) FROM assignments WHERE key <> '' GROUP BY key ORDER BY key) AS categories,
         ARRAY(SELECT json_build_object(
           'displayName',concat_ws(' ',person.first_name,person.last_name),
-          'dayKeys',(SELECT json_object_agg(day::text,encode(sha256(convert_to($1::uuid::text || ':' || person.id::text || ':' || day::text,'UTF8')),'hex'))
+          'dayKeys',COALESCE((SELECT json_object_agg(day::text,encode(sha256(convert_to($1::uuid::text || ':' || person.id::text || ':' || day::text,'UTF8')),'hex'))
             FROM (SELECT $2::date + n AS day FROM generate_series(0,$3::date-$2::date) n) days
-            WHERE EXISTS (SELECT 1 FROM ranges r WHERE r.contact_id=person.id AND day BETWEEN r.display_start AND r.ends_on)),
+            WHERE EXISTS (SELECT 1 FROM ranges r WHERE r.contact_id=person.id AND day BETWEEN r.display_start AND r.ends_on)),'{}'::json),
           'priorDays',CASE WHEN $17::boolean THEN (
             SELECT json_object_agg(day::text,encode(sha256(convert_to($1::uuid::text || ':' || person.id::text || ':' || day::text,'UTF8')),'hex'))
             FROM (SELECT DISTINCT starts_on - 1 AS day FROM ranges
-              WHERE contact_id=person.id AND starts_on > $2::date AND starts_on <= $3::date) prior
+              WHERE contact_id=person.id AND starts_on > $2::date AND starts_on <= $3::date
+              UNION SELECT $3::date WHERE person.id=ANY($18::uuid[])) prior
           ) END,
           'duties',ARRAY(SELECT json_build_object('role',role,'category',label,'accepted',status='accepted')
             FROM duties WHERE $9::uuid IS NOT NULL AND id=person.id AND role <> ''
@@ -402,13 +413,15 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             ORDER BY starts_on,ends_on,starts_at,ends_at)
         ) FROM selected person ORDER BY person.last_name,person.first_name,person.id) AS people`,
       [departmentId, from, to, category?.trim() || null, q?.trim() || null, calendarPageSize + 1, (page - 1) * calendarPageSize, awayOn ?? null,
-        request.query.eventId ?? null, ...staffingPrivacyLabels, window?.startsAtUtc ?? null, window?.endsAtUtc ?? null, request.query.role?.trim() || null, request.query.response ?? null, through, Boolean(request.query.conflicts)]);
+        request.query.eventId ?? null, ...staffingPrivacyLabels, window?.startsAtUtc ?? null, window?.endsAtUtc ?? null, request.query.role?.trim() || null, request.query.response ?? null, through, Boolean(request.query.conflicts), boundaryIds]);
     const pageRows = result.people.slice(0, calendarPageSize);
     // The day before an absence can contain an overnight service. Keep these
     // candidate keys private and separate from actual absence dates and totals.
     const people = pageRows.map(({ priorDays: _priorDays, ...person }) => person);
-    const calendar = { ...(through !== to ? { overnightDate: through } : {}), daily: result.daily, total: result.total, roles: result.roles, categories: result.categories,
+    const calendar = { ...(through !== to ? { overnightDate: through } : {}), daily: result.daily, total: result.total,
+      ...(result.absentTotal !== result.total ? { absentTotal: result.absentTotal } : {}), roles: result.roles, categories: result.categories,
       people, hasMore: result.people.length > calendarPageSize };
+    if (boundary.length > 5000) return { ...calendar, conflictsTruncated: true };
     if (!request.query.conflicts || !people.length) return calendar;
     const calendarKeys = pageRows.flatMap(person => Object.values({ ...person.priorDays, ...person.dayKeys }));
     const rows = await readDutyConflicts(pool!, departmentId, from, to, {

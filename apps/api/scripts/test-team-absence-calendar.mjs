@@ -423,6 +423,16 @@ try {
   assert.ok(overnightPerson.dayKeys["2027-01-31"]);
   assert.equal(weekly.conflicts[dutyKey][0].end,"00:31");
   assert.equal(weekly.people.some(person => "priorDays" in person),false);
+  const boundary = await read({from:"2027-01-24",to:"2027-01-30",eventId:overnightId,conflicts:"true"});
+  assert.equal(boundary.people[0]?.conflictDayKeys?.["2027-01-30"], dutyKey);
+  assert.deepEqual(boundary.daily,{});
+  assert.equal(boundary.absentTotal,0);
+  assert.deepEqual(boundary.people[0].absences,[]);
+  assert.equal(boundary.conflicts[dutyKey][0].end,"00:31");
+  for (const variant of [{conflicts:"false"},{role:"Video"},{awayOn:"2027-01-30"},{eventId:ids.find(id=>id!==overnightId)}]) {
+    const filtered = await read({from:"2027-01-24",to:"2027-01-30",eventId:overnightId,conflicts:"true",...variant});
+    assert.equal(filtered.people.length,0);
+  }
   const overnightTarget = await conflicts({calendar:"true",from:"2027-01-30",to:"2027-01-30",dayKey:dutyKey,role:"Audio",page:"1"});
   assert.deepEqual(overnightTarget.map(row => [row.eventId,row.roleNumber,row.endTime]),[[overnightId,1,"00:31"]]);
   await db.query("DELETE FROM service_events WHERE id=ANY($1::uuid[])",[ids]);

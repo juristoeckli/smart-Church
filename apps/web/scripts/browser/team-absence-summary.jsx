@@ -29,6 +29,12 @@ window.fetch=async (path, options)=>{
     }
     return Response.json(mode==="ambiguous"?[row,{...row,eventId:"other"}]:[row],{headers:{"x-smart-church-has-more":String(mode==="paged")}});
   }
+  if (mode==="boundary") return Response.json({
+    total:2,absentTotal:1,categories:["Tech"],hasMore:false,daily:{[day]:1},
+    people:[{displayName:"Late duty",categories:["Tech"],dayKeys:{},conflictDayKeys:{[day]:"late"},absences:[]},
+      {displayName:"Away",categories:["Tech"],dayKeys:{[day]:"away"},absences:[{startsOn:day,endsOn:day}]}],
+    conflicts:{late:[{role:"Audio",category:"Tech",accepted:true,start:"23:30",end:"00:45"}]}
+  });
   const page2=path.includes("page=2");
   if(page2 && mode==="waiting") return new Promise((_,reject)=>{
     options.signal.addEventListener("abort",()=>reject(new Error("Cancelled")),{once:true});
@@ -391,6 +397,18 @@ async function test(){
   otherTeam.value = "team:tech";
   otherTeam.dispatchEvent(new Event("change",{bubbles:true}));
   await waitFor(()=>panel().querySelector(".conflict-csv").disabled && panel().querySelector(".conflict-print").disabled);
+  mode="boundary";
+  root.render(<TeamAbsenceCalendar key="late" initialDate={day} departmentId="demo" timeZone="UTC" revision={1}
+    onConflicts={(...args)=>{target=args;}}/>);
+  await waitFor(()=>document.querySelector(".team-calendar caption")?.textContent.includes("period · 1."));
+  document.querySelector(".team-calendar input[type=checkbox]").click();
+  await waitFor(()=>panel()?.textContent.includes("23:30–00:45 (+1)"));
+  teamCounts().querySelector("summary").click();
+  await waitFor(()=>teamCounts()?.querySelector("tbody tr"));
+  if (teamCounts().querySelector("tbody tr").cells[1].textContent!=="1" ||
+      !document.querySelector(".team-calendar caption").textContent.includes("outside this period · 1")) throw Error("Boundary inflated totals");
+  action("Absences by team · CSV").click();
+  if (!(await blob.text()).includes('"Tech","1","1"')) throw Error("Boundary inflated CSV");
   root.unmount();
   document.body.textContent="PASS team absence summary";
 }

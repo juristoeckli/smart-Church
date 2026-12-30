@@ -7,13 +7,13 @@ import { volunteerEventWindow } from "./volunteer-absence-time.js";
 
 type Period = { absenceStartsOn: string; absenceEndsOn: string; absenceStartsAtUtc: string | null; absenceEndsAtUtc: string | null; reason: string | null };
 type DutyConflict = {
-  calendarKey?: string; eventId: string; eventDate: string; eventTitle: string; isAllDay: boolean; startTime: string | null; endTime: string | null;
+  calendarKey?: string; contactId: string; eventId: string; eventDate: string; eventTitle: string; isAllDay: boolean; startTime: string | null; endTime: string | null;
   location: string | null; room: string | null; role: string; category: string | null; personName: string;
   responseStatus: string; periods: Period[] | null;
 };
 
 export async function readDutyConflicts(db: Pool | PoolClient, departmentId: string, from: string, to: string,
-  { eventId, dayKey, calendarKeys, role, response, category, q, calendar, limit, offset }: { calendarKeys?: string[]; response?: "pending" | "accepted"; role?: string; eventId?: string; dayKey?: string; category?: string; q?: string; calendar: boolean; limit: number; offset: number }) {
+  { eventId, dayKey, calendarKeys, role, response, category, q, calendar, limit, offset, overnightOnly = false }: { overnightOnly?: boolean; calendarKeys?: string[]; response?: "pending" | "accepted"; role?: string; eventId?: string; dayKey?: string; category?: string; q?: string; calendar: boolean; limit: number; offset: number }) {
   const { rows: timedEvents } = await db.query<{ id: string; date: string; allDay: boolean; from: string | null; to: string | null; zone: string }>(`
     SELECT event.id,event.event_date::text AS date,event.is_all_day AS "allDay",
            to_char(event.start_time,'HH24:MI:SS') AS "from",to_char(event.end_time,'HH24:MI:SS') AS "to",location.time_zone AS zone
@@ -21,6 +21,7 @@ export async function readDutyConflicts(db: Pool | PoolClient, departmentId: str
       JOIN departments location ON location.id=event.department_id
      WHERE event.department_id=$1 AND event.cancelled_at IS NULL AND event.event_date BETWEEN $2::date AND $3::date
        AND ($4::uuid IS NULL OR event.id=$4)
+       ${overnightOnly ? `AND ${lastDutyDate("event")} > event.event_date` : ""}
        AND EXISTS (SELECT 1 FROM event_volunteer_absences absence WHERE absence.department_id=$1
          AND absence.starts_at IS NOT NULL
          AND absence.starts_at < ((${lastDutyDate("event")} + 1)::timestamp AT TIME ZONE location.time_zone)
@@ -84,6 +85,7 @@ export async function readDutyConflicts(db: Pool | PoolClient, departmentId: str
        ) absence ON true
       WHERE event.department_id=$1 AND event.cancelled_at IS NULL AND event.event_date BETWEEN $2::date AND $3::date
         AND ($12::uuid IS NULL OR event.id=$12)
+        ${overnightOnly ? `AND ${lastDutyDate("event")} > event.event_date AND absence.starts_on > event.event_date` : ""}
         AND ($4::text IS NULL OR lower(trim(role_item.value->>'category'))=lower($4))
         AND (NOT $9::boolean OR COALESCE(response.status,role_item.value->>'sourceResponseStatus','pending') <> 'declined')
         AND ($15::text IS NULL OR COALESCE(response.status,role_item.value->>'sourceResponseStatus','pending')=$15)

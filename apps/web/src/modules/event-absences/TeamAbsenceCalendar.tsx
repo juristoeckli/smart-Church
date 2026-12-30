@@ -13,6 +13,7 @@ type Calendar = {
   roles?: string[]; categories: string[]; hasMore: boolean;
   conflicts?: Record<string, { role: string; category: string | null; start: string | null; end?: string; accepted: boolean }[]>;
   conflictsTruncated?: boolean;
+  absentTotal?: number;
   daily?: Record<string, number>; total?: number;
 };
 type OpenRole = NonNullable<import("../../module-registry").ModuleContext["onOpenEventRole"]>;
@@ -399,6 +400,7 @@ function AbsenceTeamCounts({ people, dates, complete, onBlocked, conflicts, onRe
   const showNames = { en: "Show names", de: "Namen anzeigen", fr: "Afficher les noms", it: "Mostra nomi" }[getActiveLanguage()];
   const groups = new Map<string, { name: string; members: Calendar["people"]; counts: number[] }>();
   if (open) for (const person of people) {
+    if (!Object.keys(person.dayKeys ?? {}).length) continue;
     const teams = new Map<string, string>();
     if (byRole) {
       for (const duty of person.matchingRoles ?? []) {
@@ -659,7 +661,8 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
       : <button type="button" className="button button-secondary" onClick={() => active.current?.abort()}>{reviewing ? stopReview : cancel} ({progress}/{expected})</button>}
     {error && <span role="alert">{reviewing && showConflicts ? reviewFailed : failed}</span>}
   </div>
-    {(combined ?? current).people.every(person => person.dayKeys) && <AbsenceTeamCounts {...positionPicker}
+    {(combined ?? current).people.every(person => person.dayKeys) &&
+      (combined ?? current).people.some(person => Object.keys(person.dayKeys ?? {}).length > 0) && <AbsenceTeamCounts {...positionPicker}
       conflicts={showConflicts ? (combined ?? current).conflicts : undefined} onReview={onReview}
       people={(combined ?? current).people} dates={dates} complete={Boolean(combined) || current.people.length === expected} onBlocked={setBlocked} />}
     {showConflicts && <ConflictSummary key={combined ? "all" : "page"} data={combined ?? current} dates={dates}
@@ -811,14 +814,21 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
       dates={dates} time={time} expected={(awayOn ? data.daily?.[awayOn] : data.total) ?? 0} showConflicts={showConflicts} current={data}
       onReview={onConflicts && ((day, person, key, group, duty, response) =>
         onConflicts(day, day, group || category, person, eventOnly, key, duty, response))} />}
-    {showConflicts && data?.people.length && (data.conflictsTruncated || !data.conflicts)
+    {showConflicts && data && (data.conflictsTruncated || (data.people.length > 0 && !data.conflicts))
       ? <p role="alert">{unavailable}</p> : null}
     {!ready ? <p role="status">{t.loading}</p> : !data ? <p role="alert">{t.failed} <button type="button" className="button button-secondary"
       onClick={() => setRetry(value => value + 1)}>{t.retry}</button></p> :
       !data.people.length ? <p role="status">{t.empty}</p> :
         <div className="event-conflict-table-wrap" tabIndex={0} role="region" aria-label={t.title}>
           <table>
-            {data.total !== undefined && <caption>{summary[0]} · {data.total}. {summary[1]}</caption>}
+            {data.total !== undefined && <caption>{summary[0]} · {data.absentTotal ?? data.total}. {summary[1]}
+              {data.absentTotal !== undefined && <> {({
+                en: "Additional people with overnight conflicts outside this period",
+                de: "Weitere Personen mit nächtlichen Dienstkonflikten nach diesem Zeitraum",
+                fr: "Personnes supplémentaires avec des conflits de nuit après cette période",
+                it: "Altre persone con conflitti notturni dopo questo periodo",
+              })[language]} · {data.total - data.absentTotal}</>}
+            </caption>}
             <thead><tr><th scope="col">{t.person}</th>{dates.map(day =>
             <th key={day} scope="col" aria-current={day === today ? "date" : undefined}>{weekday.format(new Date(day))}<br/>{formatUserDate(day)}
               {data.daily && <small><button type="button" className="button button-secondary"
