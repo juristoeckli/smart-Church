@@ -7,7 +7,7 @@ import { missingNoteTeams, teamIds, type NoteView } from "./agenda-note-view";
 import { useLiveTeamNotes } from "./use-live-team-notes";
 import { useState } from "react";
 import { csvCell, printHtml } from "./service-exports";
-import { ServicePlanPeople } from "./ServicePlanPeople";
+import { CueRoleAssignments } from "./ServicePlanPeople";
 import { effectiveServicePlanRoles, personalPlanMatcher, roleKey, servicePlanPeople } from "./service-plan-responsibility-ui";
 import { RehearsalMaterials } from "./EventSongSequence";
 import { scheduleServicePlan, type Contact, type ServiceEvent, type WorshipSong } from "@smart-church/contracts";
@@ -445,8 +445,8 @@ export function MarkedServiceSongs({ noteView, events, catalog, eventLabel, open
             </button>
             {cue.unscheduled && <strong> · {missingSlotLabels[language]}</strong>}
             {cue.overrun && <strong> · {overrun} {cue.overrun}</strong>}
-            <small><bdi data-no-translate>{cue.roles}</bdi>{cue.roles && cue.assigned.length > 0 && " · "}
-              <ServicePlanPeople people={cue.assigned} openPerson={openPerson} />
+            <small>{event.timePlan?.[cue.index] && <CueRoleAssignments item={event.timePlan[cue.index]}
+              positions={event.positions ?? []} contacts={contacts} openPerson={openPerson} selectedRole={cueRole} />}
             </small>
             {cue.issues.map(({ role, index, kind }) => index === undefined
               ? <small key={role} className="song-role-missing">{labels[kind]} · <bdi data-no-translate>{role}</bdi></small>

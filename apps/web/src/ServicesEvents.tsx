@@ -42,7 +42,7 @@ import { RunSheetRoleReview } from "./RunSheetRoleReview";
 import { MissingRunSheetRoles } from "./MissingRunSheetRoles";
 import { scheduledRoleCues, useRunSheetStaffing } from "./RunSheetStaffing";
 import { CueRoleAssignments, ServicePlanPeople } from "./ServicePlanPeople";
-import { visiblePlanTitle, effectiveServicePlanRoles, personalPlanMatcher, servicePlanContactNames, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
+import { visiblePlanTitle, effectiveServicePlanRoles, personalPlanMatcher, additionalCueContacts, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { planArrangement, rehearsalLinks, returningSongIndex } from "./service-plan-song-details";
 import { EventSongSequence } from "./EventSongSequence";
 import { FillCueTimes, RunSheetTimingReview } from "./RunSheetTimingReview";
@@ -3063,7 +3063,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       context,
       cancelled: Boolean(event.cancelledAt),
       responsible: responsibleName(event),
-      responsiblesForItem: (item: ServicePlanItem) => servicePlanContactNames(item, contacts),
+      responsiblesForItem: (item: ServicePlanItem) => additionalCueContacts(item, event.positions ?? [], contacts).map(person => person.name),
       assigneesForRole: (role: string) => servicePlanRoleAssignees({ title: event.title, position: role }, event.positions ?? [], contacts)
         .map(name => staffingPlaceholder(name) ?? name),
     };

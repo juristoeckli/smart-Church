@@ -3,8 +3,8 @@ import { WorshipFiles } from "./WorshipFiles";
 import { ChurchToolsArrangementFiles } from "./modules/churchtools-sync/ChurchToolsArrangementFiles";
 import { formatArrangementDuration, rehearsalTiming } from "./WorshipArrangementDuration";
 import { useState } from "react";
-import { effectiveServicePlanRoles, personalPlanMatcher, roleKey, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
-import { ServicePlanPeople } from "./ServicePlanPeople";
+import { effectiveServicePlanRoles, personalPlanMatcher, roleKey, servicePlanPeople, cueAssignmentLines, additionalCueContacts, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
+import { CueRoleAssignments } from "./ServicePlanPeople";
 import { staffingPlaceholder } from "./StaffingPerson";
 import type { Contact, ServicePlanItem, ServicePosition, WorshipSong } from "@smart-church/contracts";
 import { downloadAgendaView, printAgendaView } from "./print-agenda-view";
@@ -120,12 +120,13 @@ export function EventSongSequence({ reviewMissing, onShowCue, plan, viewerContac
     const arrangement = planArrangement(song, item.arrangementUnavailable ? null : item.arrangementId);
 
     const assignees = servicePlanPeople(item, positions, contacts);
-    const duties = effectiveServicePlanRoles(item).join(", ");
+    const duties = cueAssignmentLines(effectiveServicePlanRoles(item), additionalCueContacts(item, positions, contacts).map(person => person.name), role =>
+      servicePlanRoleAssignees({ title: item.title, position: role }, positions, contacts).map(name => staffingPlaceholder(name) ?? name));
     const description = servicePlanResponsibilityText(item, role =>
       servicePlanRoleAssignees({ title: item.title, position: role }, positions, contacts).map(name => staffingPlaceholder(name) ?? name));
-    const people = [duties, assignees.map(person => staffingPlaceholder(person.name) ?? person.name).join(", "), description].filter(Boolean).join(" · ");
+    const people = [...duties, description].filter(Boolean).join(" · ");
     const fields = planSongFields(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId);
-    return [{ item, index, song, arrangement, fields, people, assignees, duties, description, length: formatArrangementDuration(rehearsalSeconds(arrangement)) }];
+    return [{ item, index, song, arrangement, fields, people, assignees, description, length: formatArrangementDuration(rehearsalSeconds(arrangement)) }];
   });
   const missing = reviewMissing ? plan.flatMap((item, index) =>
     item.songId && !item.songRestricted && !item.isSectionHeading && !catalog.has(item.songId) ? [index] : []) : [];
@@ -302,7 +303,7 @@ export function EventSongSequence({ reviewMissing, onShowCue, plan, viewerContac
       {pdfState === "failed" && <p role="alert">{failure}</p>}
       {blocked && <p role="alert">{warning}</p>}
     </div>}
-    {expanded && <ol>{entries.map(({ item, index, song, arrangement, warnings, overrun, people, assignees, duties, description, length, order }) => {
+    {expanded && <ol>{entries.map(({ item, index, song, arrangement, warnings, overrun, people, description, length, order }) => {
       const context = [timeAt(item, index), item.durationMinutes != null && item.durationMinutes + " " + translate("events.minuteSuffix"),
         sections.get(item), item.title !== song.title && item.title].filter(Boolean);
       return <li value={order + 1} key={item.agendaItemId ?? index}>
@@ -313,9 +314,9 @@ export function EventSongSequence({ reviewMissing, onShowCue, plan, viewerContac
         {warnings.length > 0 && <div><strong>{warnings.join(" · ")}</strong></div>}
         {overrun && <div><strong>{overrunLabel} {overrun}</strong></div>}
         {people && <div data-no-translate>
-          {duties}{duties && assignees.length > 0 && " · "}
-          <ServicePlanPeople people={assignees} openPerson={openPerson} />
-          {description && (duties || assignees.length > 0) && " · "}{description}
+          <CueRoleAssignments item={item} positions={positions} contacts={contacts} openPerson={openPerson} />
+
+          {description}
         </div>}
         {onShowCue && <button className="button button-quiet" type="button"
           onClick={event => onShowCue(index, event.currentTarget)}>

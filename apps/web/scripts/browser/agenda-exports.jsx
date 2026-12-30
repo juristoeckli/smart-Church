@@ -142,6 +142,12 @@ async function check() {
   roleLines[2].querySelectorAll("button")[1].click();
   document.querySelector(".cue-direct-assignment button").click();
   if (visits.join() !== "Pastor,v,d") throw Error("Incorrect cue navigation");
+  root.render(<CueRoleAssignments selectedRole="video"
+    item={{title:"Welcome",position:"Audio",responsiblePositions:["Video"],responsibleContactIds:["d"]}}
+    positions={[{name:"Audio",sourceAssigneeName:"Private"}, {name:"Video",contactId:"v"}]}
+    contacts={[{id:"v",firstName:"Taylor"},{id:"d",firstName:"Direct"}]} />);
+  await waitFor(() => !document.querySelector(".cue-direct-assignment"));
+  if (document.querySelector("#root").textContent.trim() !== "Video · Taylor") throw Error("Role filter leaked unrelated names");
   const savedNotesFetch = window.fetch;
   let wrongOwner = true;
   window.fetch = async (url, options) => {
@@ -223,7 +229,7 @@ async function check() {
   window.fetch = savedNotesFetch;
   root.render(<EventSongSequence plan={[{ ...cue, title: "Opening", position: "Audio", durationMinutes: 5 },
     { ...cue, arrangementId:"alternate", responsiblePositions: ["Band", "band", "Video"] }, { ...cue, position: "Private", songRestricted: true }]}
-    positions={[{ name: "  BAND ", canRespond: true, responseStatus: "pending" },
+    positions={[{ name: "  BAND ", canRespond: true, responseStatus: "pending", sourceAssigneeName:"Taylor" },
       { name: "Audio", canRespond: true, sourceResponseStatus: "declined" },
       { name: "Audio", canRespond: false, responseStatus: "accepted" }]}
     songs={[timedSong]} title="Sunday" context="Church" departmentId="demo"
@@ -233,6 +239,9 @@ async function check() {
   await waitFor(() => button("Export songs"));
   button("Export songs").click();
   const medleyCsv = await blob.text();
+  if (!medleyCsv.includes("Band · Taylor") || !medleyCsv.includes("Video —") ||
+      ![...document.querySelectorAll(".cue-role-assignment")].some(row => row.textContent === "Band · Taylor"))
+    throw Error("Song sequence mixed role assignments");
   const songTiming = () => document.querySelector("#event-detail-songs .rehearsal-timing")?.textContent;
   if (songTiming() !== "Song cues (2) · Known playing time 5:30") throw Error("Wrong medley total " + songTiming());
   if (!document.body.innerText.includes("Over scheduled time by 0:30") ||
@@ -461,7 +470,7 @@ async function check() {
   }
   window.fetch = async url => url.includes("agenda-group-notes") ? liveNotes(url) : Response.json({ active: { mode: "running", title: "Opening block", index: 0, remainingMs: null } });
   root.render(<LiveRunSheet expanded event={{ id: "test", title: "Sunday", eventDate: "2099-01-01", startTime: "10:00",
-    viewerAgendaContactId: "self", positions: [{ name: "Band", canRespond: true }, { name: "Audio", canRespond: true, responseStatus: "declined" }],
+    viewerAgendaContactId: "self", positions: [{ name: "Band", canRespond: true, sourceAssigneeName:"Jo" }, { name: "Audio", canRespond: true, responseStatus: "declined" }],
     timePlan: [
       { title: "Opening block", agendaItemId: "start", startTime: "10:00", durationMinutes: 5 },
       { ...cue, position: "Band" },
@@ -472,6 +481,7 @@ async function check() {
   await waitFor(() => document.querySelector(".personal-run-sheet"));
   await waitFor(() => document.querySelector('section[aria-label="Next for me"]'));
   await waitFor(() => document.querySelector(".live-note-gaps summary"));
+  if (!document.body.textContent.includes("Band · Jo")) throw Error("Missing live cue assignee");
   const initialReads = reads;
   notifyNotes("/api/events/other/agenda-group-notes/item1");
   await new Promise(resolve => setTimeout(resolve, 20));

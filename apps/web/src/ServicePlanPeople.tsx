@@ -1,25 +1,26 @@
 import type { Contact, ServicePlanItem, ServicePosition } from "@smart-church/contracts";
 import type { ReactNode } from "react";
-import { effectiveServicePlanRoles, servicePlanPeople } from "./service-plan-responsibility-ui";
+import { additionalCueContacts, effectiveServicePlanRoles, roleKey, servicePlanPeople } from "./service-plan-responsibility-ui";
 import { staffingPlaceholder } from "./StaffingPerson";
 import "./staffing-person.css";
 
-export function CueRoleAssignments({ item, positions, contacts, linkRoles, openPerson }: {
+export function CueRoleAssignments({ item, positions, contacts, linkRoles, openPerson, selectedRole }: {
   item: ServicePlanItem; positions: ServicePosition[]; contacts: Contact[];
-  linkRoles: (roles: string[]) => ReactNode; openPerson?: (id: string) => void;
+  selectedRole?: string;
+  linkRoles?: (roles: string[]) => ReactNode; openPerson?: (id: string) => void;
 }) {
-  const direct = servicePlanPeople(item, [], contacts);
+  const direct = selectedRole ? [] : additionalCueContacts(item, positions, contacts);
   return <>
-    {effectiveServicePlanRoles(item).map(role => {
+    {effectiveServicePlanRoles(item).filter(role => !selectedRole || roleKey(role) === selectedRole).map(role => {
       const people = servicePlanPeople(item, positions, contacts, role);
-      return <div className="cue-role-assignment" key={role}>
-        {item.songRestricted ? role : linkRoles([role])}
+      return <span style={{display:"block"}} className="cue-role-assignment" key={role}>
+        {item.songRestricted || !linkRoles ? <span data-no-translate>{role}</span> : linkRoles([role])}
         {people.length ? <> · <ServicePlanPeople people={people} openPerson={openPerson} /></> : " —"}
-      </div>;
+      </span>;
     })}
-    {direct.length > 0 && <div className="cue-direct-assignment">
+    {direct.length > 0 && <span style={{display:"block"}} className="cue-direct-assignment">
       <ServicePlanPeople people={direct} openPerson={openPerson} />
-    </div>}
+    </span>}
   </>;
 }
 

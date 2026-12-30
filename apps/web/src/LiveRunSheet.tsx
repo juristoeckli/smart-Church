@@ -3,8 +3,8 @@ import { Clock3, X } from "lucide-react";
 import { planArrangement, rehearsalLinks, servicePlanSongDetails } from "./service-plan-song-details";
 import type { Contact, ServiceEvent, ServicePosition, WorshipSong } from "@smart-church/contracts";
 import { staffingPlaceholder } from "./StaffingPerson";
-import { ServicePlanPeople } from "./ServicePlanPeople";
-import { visiblePlanTitle, personalPlanMatcher, personalRoleKeys, roleKey, effectiveServicePlanRoles, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
+import { CueRoleAssignments } from "./ServicePlanPeople";
+import { visiblePlanTitle, personalPlanMatcher, personalRoleKeys, roleKey, effectiveServicePlanRoles, servicePlanPeople, cueAssignmentLines, additionalCueContacts, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { PersonalDutyExports } from "./PersonalDutyExports";
 import { LiveRunSheetSession } from "./LiveRunSheetSession";
 import { nextTeamCue, scheduledTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } from "./live-run-sheet-schedule";
@@ -30,8 +30,8 @@ function servicePlanDetails(item: NonNullable<ServiceEvent["timePlan"]>[number],
       {chart && <> · <a href={chart} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}
       {audio && <> · <a href={audio} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}
     </span>}
-    {roles.length > 0 && <> · Roles: {roles.join(", ")}</>}
-    {people.length > 0 && <> · People: <ServicePlanPeople people={people} openPerson={openPerson} /></>}
+    <CueRoleAssignments item={item} positions={event.positions ?? []} contacts={contacts} openPerson={openPerson} />
+
     {text && <> · {text}</>}
     {item.notes?.trim() && <span data-no-translate style={{ display: "block", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{item.notes}</span>}
     {notes.map((note, index) => <span key={index} data-no-translate style={{ display: "block", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
@@ -342,8 +342,8 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
               ? { en: "Shared slot", de: "Gemeinsamer Zeitblock", fr: "Créneau partagé", it: "Tempo condiviso" }[getActiveLanguage()]
               : item.durationMinutes,
             title: [sections.get(item), item.title, song && servicePlanSongDetails(song, planArrangement(song, version), version, getActiveLanguage())].filter(Boolean).join("\n"),
-            responsibility: [...effectiveServicePlanRoles(item), ...servicePlanPeople(item, event.positions ?? [], contacts)
-              .map(person => staffingPlaceholder(person.name) ?? person.name), servicePlanResponsibilityText(item, roleNames)].filter(Boolean).join(" · "),
+            responsibility: [...cueAssignmentLines(effectiveServicePlanRoles(item), additionalCueContacts(item, event.positions ?? [], contacts).map(person => person.name), roleNames),
+              servicePlanResponsibilityText(item, roleNames)].filter(Boolean).join(" · "),
             notes: item.notes ?? "",
             teamNotes: teamNotes.forItem(item.agendaItemId).map(note => note.category + " · " + note.note),
           };

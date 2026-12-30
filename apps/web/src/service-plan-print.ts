@@ -1,7 +1,7 @@
 import { songSegmentOverruns } from "./live-run-sheet-schedule";
 import { planArrangement, planSongFields, rehearsalSeconds, servicePlanSongDetails } from "./service-plan-song-details";
 import { scheduleServicePlan, servicePlanHeadingDurations, type ServicePlanItem, type WorshipSong } from "@smart-church/contracts";
-import { effectiveServicePlanRoles, servicePlanResponsibilityText } from "./service-plan-responsibility-ui";
+import { cueAssignmentLines, effectiveServicePlanRoles, servicePlanResponsibilityText } from "./service-plan-responsibility-ui";
 import { printHtml } from "./service-exports";
 
 interface ServicePlanPrintOptions {
@@ -74,11 +74,7 @@ function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, r
     const staff = new Map(roles.map(role => [role, [...new Set(assigneesForRole?.(role) ?? [])]]));
     const direct = [...new Set(responsiblesForItem?.(item) ?? [])];
     const assignedNames = [...new Set([...staff.values()].flat().concat(direct))];
-    const lines = roles.map(role => {
-      const names = staff.get(role)!;
-      return names.length ? role + " · " + names.join(", ") : assigneesForRole ? role + " —" : role;
-    });
-    if (direct.length) lines.push("Responsible · " + direct.join(", "));
+    const lines = cueAssignmentLines(roles, direct, assigneesForRole ? role => staff.get(role)! : undefined);
     const responsibilityText = servicePlanResponsibilityText(item, assigneesForRole);
     const scheduled = timing?.[index];
     const start = scheduled ? `${scheduled.dayOffset ? `${scheduled.dayOffset > 0 ? "+" : ""}${scheduled.dayOffset}d ` : ""}${scheduled.startTime}`

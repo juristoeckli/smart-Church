@@ -81,6 +81,20 @@ export function servicePlanPeople(item: ServicePlanItem, positions: ServicePosit
   return [...unique.values()];
 }
 
+export function additionalCueContacts(item: ServicePlanItem, positions: ServicePosition[], contacts: Contact[]) {
+  const assigned = new Set(rolePeople(item, positions, contacts).map(person => person.id).filter(Boolean));
+  return servicePlanPeople(item, [], contacts).filter(person => !assigned.has(person.id));
+}
+
+export function cueAssignmentLines(roles: readonly string[], direct: string[], resolve?: (role: string) => string[]) {
+  const lines = roles.map(role => {
+    const names = [...new Set(resolve?.(role) ?? [])];
+    return names.length ? role + " · " + names.join(", ") : resolve ? role + " —" : role;
+  });
+  if (direct.length) lines.push("Responsible · " + direct.join(", "));
+  return lines;
+}
+
 export function servicePlanResponsibilityText(item: ServicePlanItem, assigneesForRole?: (role: string) => string[]) {
   const roles = effectiveServicePlanRoles(item);
   return item.responsibilityText?.replace(/\[([^\[\]]+)\]\??/g, (token, name: string) => {
