@@ -121,6 +121,22 @@ async function check() {
   const removed = document.querySelector(".arrangement-impact")?.innerText ?? "";
   if (!removed.includes("Band · C · 90 BPM · 3:01 → G · 80 BPM") || !removed.includes("Removed arrangement") ||
       !removed.includes("Explicit") || !removed.includes("Uses default")) throw Error("Last arrangement removal " + removed);
+  const other = {id:"other",active:true,defaultArrangementId:"piano",arrangements:[
+    {id:"piano",active:true,name:"Piano",durationSeconds:120}]};
+  const shared = {...sample("Medley",{}),timePlan:[
+    {title:"Intro",songId:"other",durationMinutes:5},
+    {...cue,title:"Verse",durationMinutes:0},
+    {...cue,title:"Reprise",durationMinutes:4,arrangementId:"band"},
+    {...cue,title:"Hidden",durationMinutes:0,songRestricted:true},
+    {title:"Unrelated",songId:"other",durationMinutes:1}]};
+  root.render(<ArrangementImpact today="2027-01-01" catalog={[other,song]} song={song} events={[shared]}
+    plans={[]} draft={{arrangements:[{...song.arrangements[0],isDefault:true,durationText:"3:15"}]}} />);
+  await new Promise(resolve=>setTimeout(resolve,60));
+  const sharedText = document.querySelector(".arrangement-impact")?.innerText ?? "";
+  if (!sharedText.includes("#2 · Verse") || !sharedText.includes("#3 · Reprise") ||
+      !sharedText.includes("#1 · Over scheduled time by at least 0:15") ||
+      (sharedText.match(/Over scheduled time/g) ?? []).length !== 1 || /Hidden|Unrelated/.test(sharedText))
+    throw Error("Incorrect shared slot impact " + sharedText);
   document.body.textContent = "PASS template arrangement";
 }
 check().catch(error => { document.body.textContent = String(error); });

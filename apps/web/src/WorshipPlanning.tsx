@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowDown, ArrowUp, Bookmark, Music2, Plus, Search, Trash2, X } from "lucide-react";
-import { scheduleServicePlan, type Contact, type ServiceEvent, type ServicePlanItem, type ServicePlanTemplate, type WorshipSong, type WorshipSongArrangement } from "@smart-church/contracts";
+import { songTimingWarnings } from "./live-run-sheet-schedule";
+import { liveSegments, scheduleServicePlan, type Contact, type ServiceEvent, type ServicePlanItem, type ServicePlanTemplate, type WorshipSong, type WorshipSongArrangement } from "@smart-church/contracts";
 import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEditor";
 import { WorshipProjectionFiles } from "./WorshipProjectionFiles";
 import { defaultArrangementLabels, planArrangement, rehearsalLinks, unavailableArrangementLabels } from "./service-plan-song-details";
@@ -127,7 +128,8 @@ function arrangementSummary(...args: Parameters<typeof arrangementFields>) {
   return arrangementFields(...args).filter(Boolean).join(" · ") || "—";
 }
 
-export function ArrangementImpact({ song, draft, events, today, plans }: {
+export function ArrangementImpact({ song, draft, events, today, plans, catalog = [] }: {
+  catalog?: readonly WorshipSong[];
   plans: readonly ServicePlanTemplate[];
   song?: WorshipSong; draft: SongDraft; events?: readonly ServiceEvent[]; today: string;
 }) {
@@ -179,18 +181,45 @@ export function ArrangementImpact({ song, draft, events, today, plans }: {
     en: "Affected service templates", de: "Betroffene Ablaufvorlagen",
     fr: "Modèles de culte concernés", it: "Modelli di culto interessati",
   }[getActiveLanguage()];
+  const byId = new Map(catalog.map(entry => [entry.id, entry]));
+  const schedules = new Map(events?.map(entry => [entry.id, entry.timePlan ?? []]));
+  const excessLabel = { en: "Over scheduled time by at least", de: "Zeitüberschreitung mindestens",
+    fr: "Dépassement minimal", it: "Sforamento minimo" }[getActiveLanguage()];
   const impacts = usage.flatMap(({ event, usesDefault }) => {
     const implicit = defaultAffected && usesDefault;
     const impacted = affected.filter(item => event.arrangements.includes(item.id));
-    return implicit || impacted.length ? [{ event, implicit, impacted }] : [];
+    if (!implicit && !impacted.length) return [];
+    const plan = schedules.get(event.id) ?? [];
+    const cues = event.cues.filter(cue => {
+      const item = plan[cue.index];
+      return item && !item.arrangementUnavailable && (item.arrangementId
+        ? impacted.some(version => version.id === item.arrangementId) : implicit);
+    });
+    const seconds = new Map<number, number>();
+    plan.forEach((item, index) => {
+      if (!item.songId || item.songRestricted || item.arrangementUnavailable || item.isSectionHeading) return;
+      const arrangement: ArrangementDraft | undefined = item.songId === song.id
+        ? item.arrangementId ? draft.arrangements.find(version => version.id === item.arrangementId) : after
+        : planArrangement(byId.get(item.songId), item.arrangementId);
+      const duration = arrangement?.durationText == null ? arrangement?.durationSeconds : parseArrangementDuration(arrangement.durationText);
+      if (duration) seconds.set(index, duration);
+    });
+    const touched = new Set(liveSegments(plan).filter(segment => cues.some(cue =>
+      cue.index >= segment.start && cue.index < segment.end)).map(segment => segment.anchor));
+    const warnings = songTimingWarnings(plan, seconds).filter(row => touched.has(row.anchor));
+    return [{ event, cues, warnings }];
   });
   return <aside className="arrangement-impact directory-card">
     <strong>{heading} · {events ? impacts.length : unavailable}</strong>
     {defaultAffected && <p>{inheritedLabel} · <span data-no-translate>{arrangementSummary(before, song)} → {arrangementSummary(after, draft)}</span></p>}
-    <ul>{impacts.map(({ event, implicit, impacted }) => <li key={event.id}>
+    <ul>{impacts.map(({ event, cues, warnings }) => <li key={event.id}>
       {formatUserDate(event.eventDate)} {event.startTime} · <span data-no-translate>{event.title}</span>
-      {implicit && <small> · {inheritedLabel}</small>}
-      {impacted.map(item => <small key={item.id}> · {changeLabel(item.id)} · <span data-no-translate>{label(item)}</span></small>)}
+      <ul>{cues.map(cue => <li key={cue.index}>
+        <span data-no-translate>#{cue.index + 1} · {cue.title}</span> · {cue.arrangementId
+          ? <>{changeLabel(cue.arrangementId)} · <span data-no-translate>{label(affected.find(item => item.id === cue.arrangementId))}</span></>
+          : inheritedLabel}
+      </li>)}</ul>
+      {warnings.map(row => <p key={row.anchor}>#{row.anchor + 1} · {excessLabel} {formatArrangementDuration(row.excess)}</p>)}
     </li>)}</ul>
     {templates.length > 0 && <details open>
       <summary>{templateLabel} · {templates.length}</summary>
@@ -1103,7 +1132,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
               return { ...current, arrangements: [...current.arrangements, { ...item, active: true, managedSourceId: managedSource?.id }] };
             })} />}
           <ArrangementUndo draft={songDraft} undo={choice => setSongDraft(current => undoArrangementRemoval(current, choice))} />
-          {songDraft.id && <ArrangementImpact plans={plans} song={songs.find(song => song.id === songDraft.id)} draft={songDraft} events={usageEvents} today={today} />}
+          {songDraft.id && <ArrangementImpact catalog={songs} plans={plans} song={songs.find(song => song.id === songDraft.id)} draft={songDraft} events={usageEvents} today={today} />}
           <p className="worship-license-notice">{translate("events.linkLicenseNotice")}</p><div className="form-actions">{songDraft.id && <button className="button button-danger" type="button" disabled={busy || markSaving} onClick={() => { const current = songs.find((song) => song.id === songDraft.id); if (current) void archiveSong(current); }}><Trash2 size={14} />{translate("events.archiveSong")}</button>}<button className="button button-secondary" type="button" onClick={() => setSongDraft(null)}>{translate("events.cancel")}</button><button className="button button-primary" type="submit" disabled={busy}>{translate("events.saveSong")}</button></div>
         </form> : usageRangeInvalid ? null : <div className="worship-list">{filteredSongs.slice(firstSongIndex, lastSongIndex).map((song) => {
           const history = usage?.get(song.id) ?? [];
