@@ -1,6 +1,7 @@
 import "./text-download.mjs";
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { CueRoleAssignments } from "../../src/ServicePlanPeople";
 import { MissingRunSheetRoles } from "../../src/MissingRunSheetRoles";
 import { buildOwnDutyRows, ownDutyCsv, ownDutyPrintHtml } from "../../src/OwnDutyExports";
 import { EventAgendaGroupNotes, TeamRunSheetCsv } from "../../src/EventAgendaGroupNotes";
@@ -71,6 +72,13 @@ async function check() {
       !sheetRows[2][5].includes("Music") || sheetRows[2][10] !== "Line one\nLine two" ||
       /Private|Hymn|Band version|119/.test(sheetRows[3].join("|")) ||
       sheetRows[4].slice(16,19).some(Boolean)) throw Error("Run sheet CSV lost metadata or exposed restricted music");
+  const paired = { title:"Sunday", eventDate:"2026-11-29", songs:[],
+    plan:[{title:"Welcome", position:"Audio", responsiblePositions:["Video","Band","Pastor"]}],
+    assigneesForRole: role => ({ Audio:[], Video:["Taylor"], Band:["Jo","Kim"], Pastor:["Name hidden in ChurchTools"] })[role],
+    responsiblesForItem: () => ["Sam"] };
+  const pairedText = "Audio —\nVideo · Taylor\nBand · Jo, Kim\nPastor · Name hidden in ChurchTools\nResponsible · Sam";
+  if (servicePlanCsvRows([paired])[1][21] !== pairedText || servicePlanPdfTable(paired).rows[0].cells[4] !== pairedText ||
+      !servicePlanPrintHtml(paired).includes(pairedText)) throw Error("Run sheets must pair each team with its own staff");
   const defaults = printSong({});
   if (!["Band version", "Key: F", "119 BPM", "7/8"].every(value => defaults.includes(value)))
     throw Error("Missing default arrangement details");
@@ -121,6 +129,19 @@ async function check() {
       servicePlanArrangementPatch({ title: "New" }, timedSong, "band").durationMinutes !== 3)
     throw Error("Arrangement edits must preserve shared time slots");
   const root = createRoot(document.getElementById("root"));
+  const visits = [];
+  root.render(<CueRoleAssignments item={{title:"Welcome",position:"Audio",responsiblePositions:["Pastor","Video"],responsibleContactIds:["d"]}}
+    positions={[{name:"Pastor",sourcePastorName:"Pat"}, {name:"Audio",responseStatus:"declined",guestAssigneeName:"Former"},
+      {name:"Video",contactId:"v"}]} contacts={[{id:"v",firstName:"Taylor"},{id:"d",firstName:"Sam"}]}
+    openPerson={id => visits.push(id)} linkRoles={([role]) => <button onClick={() => visits.push(role)}>{role}</button>} />);
+  await waitFor(() => document.querySelector(".cue-direct-assignment"));
+  const roleLines = [...document.querySelectorAll(".cue-role-assignment")];
+  if (roleLines.map(line => line.textContent.trim()).join("|") !== "Audio —|Pastor · Pat|Video · Taylor")
+    throw Error("Incorrect cue role links " + roleLines.map(line => line.textContent));
+  roleLines[1].querySelector("button").click();
+  roleLines[2].querySelectorAll("button")[1].click();
+  document.querySelector(".cue-direct-assignment button").click();
+  if (visits.join() !== "Pastor,v,d") throw Error("Incorrect cue navigation");
   const savedNotesFetch = window.fetch;
   let wrongOwner = true;
   window.fetch = async (url, options) => {

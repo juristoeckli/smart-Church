@@ -40,6 +40,8 @@ When the ChurchTools event list omits staffing and the event detail returns an e
 
 In marked service comparisons, filter by role, category or staffing gap and use **Recheck matching services** after correcting ChurchTools. This reads only the matching services and keeps other comparisons. If the last match disappears, clear the filters to see all results again. Applying a comparison still updates the entire event roster.
 
+Each run-sheet cue lists the responsible roles with their visible assignees. A dash means no current assignee name is available for that role. Declined assignments are excluded. Select a role to inspect its slots or a linked name to open the profile. The run-sheet CSV keeps the standalone role and name fields and adds **Assignments by role** after song details.
+
 ### Export team notes across marked services
 
 Managers can choose **Marked run sheets with visible team notes CSV / PDF** for internal coordination. Choose the team columns to include. Each count shows the number of marked services with notes in that column. All boxes start unchecked. Both formats include general notes, responsibilities and assigned names. The landscape PDF shows at most two team columns side by side. Each additional pair starts on a new page with the full schedule. Services without matching team notes retain their standard run sheet. Permissions and column counts are checked again at download. Local and imported columns stay separate. The export reads notes for each service, skips restricted songs and stops without downloading if a request fails or a shared run sheet changes owner. The ordinary marked CSV excludes team notes.

@@ -41,7 +41,7 @@ import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEdit
 import { RunSheetRoleReview } from "./RunSheetRoleReview";
 import { MissingRunSheetRoles } from "./MissingRunSheetRoles";
 import { scheduledRoleCues, useRunSheetStaffing } from "./RunSheetStaffing";
-import { ServicePlanPeople } from "./ServicePlanPeople";
+import { CueRoleAssignments, ServicePlanPeople } from "./ServicePlanPeople";
 import { visiblePlanTitle, effectiveServicePlanRoles, personalPlanMatcher, servicePlanContactNames, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { planArrangement, rehearsalLinks, returningSongIndex } from "./service-plan-song-details";
 import { EventSongSequence } from "./EventSongSequence";
@@ -4002,7 +4002,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             : item.durationMinutes !== undefined ? `${item.durationMinutes} ${translate("events.minuteSuffix")}` : "",
           item: <><strong>{visiblePlanTitle(item)}</strong>{cueUrl && <button type="button" className="icon-button"
             aria-label={{ en: "Copy cue link", de: "Link zum Ablaufpunkt kopieren", fr: "Copier le lien de l’élément", it: "Copia link alla voce" }[getActiveLanguage()] + " · " + item.title}
-            onClick={() => void copyCueLink(cueUrl)}><Link2 size={14} /></button>}{item.notes && <small>{item.notes}</small>}{song && <small><button type="button" className="staffing-person-link" data-no-translate onClick={() => {
+            onClick={() => void copyCueLink(cueUrl)}><Link2 size={14} /></button>}{!item.songRestricted && item.notes && <small>{item.notes}</small>}{song && <small><button type="button" className="staffing-person-link" data-no-translate onClick={() => {
             openServiceSong(detailsEvent.id, song.id, item.arrangementUnavailable ? null : arrangement?.id ?? item.arrangementId, false, undefined, item);
           }}>{songDetails}</button>
             {chart && <a className="icon-button" href={chart} target="_blank" rel="noreferrer" title={translate("events.chartLink")}
@@ -4010,8 +4010,9 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             {audio && <a className="icon-button" href={audio} target="_blank" rel="noreferrer" title={translate("events.audioLink")}
               aria-label={translate("events.audioLink") + " · " + song.title}><Headphones size={16} /></a>}
           </small>}</>,
-          responsibility: <>{roles.length > 0 && <span>{item.songRestricted ? roles.join(", ") : cueStaffing.links(roles)}</span>}
-            {assignees.length > 0 && <small><ServicePlanPeople people={assignees} openPerson={onOpenStaffProfile} /></small>}{responsibilityText && <small>{responsibilityText}</small>}</>,
+          responsibility: <><CueRoleAssignments item={item} positions={detailsEvent.positions ?? []} contacts={contacts}
+            linkRoles={cueStaffing.links} openPerson={onOpenStaffProfile} />
+            {responsibilityText && <small>{responsibilityText}</small>}</>,
         };
       })} />}</section>}{Boolean(detailsEvent.assetIds?.length) && <p className="event-details-summary">{translate("events.assets").replace("{assets}", resources.filter((resource) => detailsEvent.assetIds!.includes(resource.id)).map((resource) => resource.name).join(", "))}</p>}<div className="form-actions"><button className="button button-secondary" type="button" onClick={() => { if (!allowEventClose()) return; setDetailsEvent(null); setAttachmentNavigation(null); }}>{translate("events.close")}</button>{canManage && !detailsEvent.importedFrom && <button className="button button-primary" type="button" onClick={() => { if (!allowEventClose()) return; const event = detailsEvent; setDetailsEvent(null); setAttachmentNavigation(null); openEditModal(event); }}><Pencil size={14} />{translate("events.editEvent").replace("{title}", detailsEvent.title)}</button>}{canManage && !detailsEvent.importedFrom && <button className="button button-secondary" type="button" onClick={() => detailsEvent.cancelledAt ? void restoreEvent(detailsEvent) : openEventCancellation(detailsEvent)}>{detailsEvent.cancelledAt ? "Restore event" : "Cancel event"}</button>}</div></section></div>}
       {cancellationEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeEventCancellation(); }}>

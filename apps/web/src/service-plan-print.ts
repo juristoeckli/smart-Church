@@ -29,6 +29,7 @@ type ServicePlanPrintRow = { section: string } | {
   teamCells?: string[];
   musicFields?: (string | number)[];
   number: number; start: string; minutes: string | number; title: string; notes?: string;
+  roleAssignments?: string;
   roles: string; assignedNames: string; responsibilityText?: string; songDetails: string;
 };
 
@@ -70,7 +71,14 @@ function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, r
     const songDetails = [music[index], excess && "Slot overrun: " + printSectionDuration(excess),
       music[index] && item.songId && songById.get(item.songId)?.authors].filter(Boolean).join(" · ");
     const roles = effectiveServicePlanRoles(item);
-    const assignedNames = [...new Set([...roles.flatMap((role) => assigneesForRole?.(role) ?? []), ...(responsiblesForItem?.(item) ?? [])])];
+    const staff = new Map(roles.map(role => [role, [...new Set(assigneesForRole?.(role) ?? [])]]));
+    const direct = [...new Set(responsiblesForItem?.(item) ?? [])];
+    const assignedNames = [...new Set([...staff.values()].flat().concat(direct))];
+    const lines = roles.map(role => {
+      const names = staff.get(role)!;
+      return names.length ? role + " · " + names.join(", ") : assigneesForRole ? role + " —" : role;
+    });
+    if (direct.length) lines.push("Responsible · " + direct.join(", "));
     const responsibilityText = servicePlanResponsibilityText(item, assigneesForRole);
     const scheduled = timing?.[index];
     const start = scheduled ? `${scheduled.dayOffset ? `${scheduled.dayOffset > 0 ? "+" : ""}${scheduled.dayOffset}d ` : ""}${scheduled.startTime}`
@@ -85,6 +93,7 @@ function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, r
       title: item.songRestricted ? "Restricted song" : item.title,
       notes: item.songRestricted ? undefined : item.notes,
       roles: roles.join(", "),
+      roleAssignments: lines.join("\n"),
       assignedNames: assignedNames.join(", "),
       responsibilityText,
       songDetails,
@@ -124,7 +133,7 @@ export function servicePlanCsvRows(plans: CsvRunSheet[], teams?: Map<string, Tea
   for (const columns of teams ?? []) for (const [id, column] of columns) headers.set(id, column.label);
   const rows: (string | number)[][] = [["Date", "Run sheet", "Context", "Status", "Event responsible", "Section",
     "#", "Start", "Minutes", "Cue", "Notes", "Roles", "Assigned people", "Responsibilities",
-    "Song", "Arrangement", "Key", "BPM", "Time signature", "Playing seconds", "Song details", ...headers.values()]];
+    "Song", "Arrangement", "Key", "BPM", "Time signature", "Playing seconds", "Song details", "Assignments by role", ...headers.values()]];
   for (const [index, options] of plans.entries()) {
     const prefix = [options.eventDate, options.title, options.context ?? "", options.cancelled ? "Cancelled" : "", options.responsible ?? ""];
     let section = "";
@@ -135,7 +144,7 @@ export function servicePlanCsvRows(plans: CsvRunSheet[], teams?: Map<string, Tea
         continue;
       }
       rows.push([...prefix, section, row.number, row.start, row.minutes, row.title, row.notes ?? "", row.roles,
-        row.assignedNames, row.responsibilityText ?? "", ...(row.musicFields ?? ["", "", "", "", "", ""]), row.songDetails,
+        row.assignedNames, row.responsibilityText ?? "", ...(row.musicFields ?? ["", "", "", "", "", ""]), row.songDetails, row.roleAssignments ?? "",
         ...Array.from(headers.keys(), key => row.cueId ? teams?.[index]?.get(key)?.notes.get(row.cueId)?.join("\n") ?? "" : "")]);
     }
   }
@@ -155,7 +164,7 @@ export function servicePlanPdfTable(options: ServicePlanPrintOptions, columns: T
   const rows = servicePlanPrintRows(options).flatMap<ServicePlanPrintRow>(row => {
     if ("section" in row) return [row];
     const notes = pdfCellChunks(row.notes ?? "");
-    const duties = pdfCellChunks([row.roles, row.assignedNames, row.responsibilityText].filter(Boolean).join("\n"));
+    const duties = pdfCellChunks([row.roleAssignments, row.responsibilityText].filter(Boolean).join("\n"));
     const music = pdfCellChunks(row.songDetails);
     const cells = columns.map(column => pdfCellChunks(row.cueId ? column.notes.get(row.cueId)?.join("\n") ?? "" : ""));
     return Array.from({ length: Math.max(notes.length, duties.length, music.length, ...cells.map(cell => cell.length)) }, (_, i) => ({
@@ -196,7 +205,7 @@ function servicePlanSectionHtml(options: ServicePlanPrintOptions): string {
     }
     return `<tr><td>${row.number}</td><td>${printHtml(row.start)}</td>
       <td>${printHtml(row.minutes)}</td><td><strong>${printHtml(row.title)}</strong>${row.notes ? `<div class="notes">${printHtml(row.notes)}</div>` : ""}</td>
-      <td>${printHtml(row.roles)}${row.assignedNames ? `<div>${printHtml(row.assignedNames)}</div>` : ""}${row.responsibilityText ? `<div class="notes">${printHtml(row.responsibilityText)}</div>` : ""}</td>
+      <td><div class="notes">${printHtml(row.roleAssignments ?? "")}</div>${row.responsibilityText ? `<div class="notes">${printHtml(row.responsibilityText)}</div>` : ""}</td>
       <td>${printHtml(row.songDetails)}</td></tr>`;
   });
   return `<section>      <h1>${printHtml(title)}</h1>${context ? `<p>${printHtml(context)}</p>` : ""}
