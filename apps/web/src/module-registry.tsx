@@ -19,7 +19,7 @@ export type DirectorySearchNavigation = { query: string; requestId: number; onHa
 
 export type EventCueTarget = { role?: string; agendaItemId?: string; label: string };
 export type EventRoleTarget = {
-  conflict?: { category: string; response: string; eventDate: string; start: string | null };
+  conflict?: { category: string; response: string; eventDate: string; start: string | null; end?: string | null };
   roleNumber: number; role: string; contactId?: string; staffingRoleId?: string | null; assignmentLabel?: string | null };
 
 export interface ModuleContext {

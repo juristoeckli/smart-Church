@@ -234,6 +234,8 @@ Expand **Absences by team** to see the number of distinct people away during the
 
 If the results span several pages, choose **Compare absences across all pages** before exporting. When duty conflicts are enabled, **Duty conflicts across all pages** loads both summaries together. Check the page scope in the heading before using the totals.
 
+For a service crossing midnight, the conflict appears under the service start date. A time such as **23:45–00:31 (+1)** indicates that the service ends the following day. The start-time filter uses 23:45 in this example.
+
 ### Export duty conflicts from the absence calendar
 
 Enable duty conflicts in the team absence calendar. The summary starts with the current page. Choose **Duty conflicts across all pages** to load the full filtered result. Check the scope in the summary heading before exporting.

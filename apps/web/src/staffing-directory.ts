@@ -76,6 +76,7 @@ export function matchesEventRoleTarget(event: ServiceEvent, target: import("./mo
   if (!expected) return true;
   return !event.cancelledAt && event.eventDate === expected.eventDate &&
     (event.isAllDay ? null : event.startTime?.slice(0, 5) ?? null) === expected.start &&
+    (expected.end === undefined || (event.isAllDay ? null : event.endTime?.slice(0, 5) ?? null) === expected.end) &&
     (slot.category?.trim() ?? "") === expected.category &&
     (slot.responseStatus ?? slot.sourceResponseStatus ?? "pending") === expected.response;
 }

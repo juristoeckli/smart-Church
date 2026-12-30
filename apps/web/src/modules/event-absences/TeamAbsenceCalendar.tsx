@@ -11,13 +11,18 @@ type Calendar = {
   overnightDate?: string;
   people: { dayKeys?: Record<string, string>; displayName: string; categories: string[]; matchingCategories?: string[]; matchingRoles?: {category: string | null; role: string}[]; duties?: {role: string; category: string | null; accepted: boolean}[]; absences: AbsencePeriod[] }[];
   roles?: string[]; categories: string[]; hasMore: boolean;
-  conflicts?: Record<string, { role: string; category: string | null; start: string | null; accepted: boolean }[]>;
+  conflicts?: Record<string, { role: string; category: string | null; start: string | null; end?: string; accepted: boolean }[]>;
   conflictsTruncated?: boolean;
   daily?: Record<string, number>; total?: number;
 };
 type OpenRole = NonNullable<import("../../module-registry").ModuleContext["onOpenEventRole"]>;
 type Props = { onOpenEventRole?: OpenRole; initialDate?: string; eventId?: string; departmentId: string; timeZone: string; revision: number;
   onConflicts?: (from: string, to: string, category: string, person: string, eventOnly: boolean, dayKey?: string, role?: string, response?: string) => void };
+
+function dutyTime(start: string | null, end?: string | null) {
+  if (!start) return translate("events.allDay");
+  return end ? start + "–" + end + (end < start ? " (+1)" : "") : start;
+}
 
 function calendarCell(data: Calendar, person: Calendar["people"][number], day: string, time: Intl.DateTimeFormat, away: string, showConflicts: boolean) {
   const unique = absenceDayLabels(person.absences, day, time, away);
@@ -27,7 +32,7 @@ function calendarCell(data: Calendar, person: Calendar["people"][number], day: s
   }
   const key = person.dayKeys?.[day];
   const duties = (showConflicts && key ? data.conflicts?.[key] ?? [] : []).map(duty =>
-    [duty.start ?? translate("events.allDay"), duty.category, duty.role,
+    [dutyTime(duty.start, duty.end), duty.category, duty.role,
       translate(duty.accepted ? "events.accepted" : "events.awaitingResponse")].filter(Boolean).join(" · "));
   return { unique, duties };
 }
@@ -35,7 +40,7 @@ function calendarCell(data: Calendar, person: Calendar["people"][number], day: s
 type ReviewConflict = (day: string, person: string, key: string, category: string, role: string, response: string) => void;
 
 type PositionOption = { label: string; open: () => void };
-type PositionLookup = (day: string, person: string, key: string, category: string, role: string, response: string, start: string | null) => Promise<PositionOption[] | undefined>;
+type PositionLookup = (day: string, person: string, key: string, category: string, role: string, response: string, start: string | null, end?: string) => Promise<PositionOption[] | undefined>;
 
 function usePositionPicker(onPosition: PositionLookup | undefined, cancelLookup: () => void) {
   const [picker, setPicker] = useState<{ id: string; options: PositionOption[] }>();
@@ -85,7 +90,7 @@ function ConflictSummary({ data, dates, onReview, positionButton, closePicker, a
     it: ["Conflitti di servizio in questa pagina", "Senza categoria"],
   }[getActiveLanguage()];
   const groups = dates.flatMap(day => {
-    const categories = new Map<string, { name: string; duties: { person: string; category?: string | null; key: string; role: string; start: string | null; accepted: boolean }[] }>();
+    const categories = new Map<string, { name: string; duties: { person: string; category?: string | null; key: string; role: string; start: string | null; end?: string; accepted: boolean }[] }>();
     for (const person of data.people) {
       const key = person.dayKeys?.[day];
       if (!key) continue;
@@ -167,7 +172,7 @@ function ConflictSummary({ data, dates, onReview, positionButton, closePicker, a
         ]);
       }),
     ] : [columns, ...visible.flatMap(group => group.duties.map(duty => [
-      printing ? formatUserDate(group.day) : group.day, group.name || noCategory, duty.start ?? translate("events.allDay"),
+      printing ? formatUserDate(group.day) : group.day, group.name || noCategory, dutyTime(duty.start, duty.end),
       duty.person, duty.role, translate(duty.accepted ? "events.accepted" : "events.awaitingResponse"),
     ]))];
   }
@@ -311,14 +316,14 @@ function ConflictSummary({ data, dates, onReview, positionButton, closePicker, a
         <summary>{formatUserDate(day)} · <span data-no-translate>{name || noCategory}</span> · {translate("events.accepted")} ({accepted}) · {translate("events.awaitingResponse")} ({duties.length - accepted})</summary>
         <ul>{duties.map((duty,index) => {
           const id = JSON.stringify([day, name, duty.key, index]);
-          const label = [duty.start ?? translate("events.allDay"), duty.person, duty.role,
+          const label = [dutyTime(duty.start, duty.end), duty.person, duty.role,
             translate(duty.accepted ? "events.accepted" : "events.awaitingResponse")].join(" · ");
           return <li key={index} data-no-translate>{onReview && duty.person && duty.person.length <= 120
             ? <button type="button" className="team-calendar-conflict"
                 onClick={() => { closePicker(); onReview(day, duty.person, duty.key, name, duty.role, duty.accepted ? "accepted" : "pending"); }}>{label}</button>
             : label}
             {duty.person && duty.person.length <= 120 && positionButton(id, day, duty.person, duty.key,
-              duty.category?.trim() ?? "", duty.role, duty.accepted ? "accepted" : "pending", duty.start ?? null)}
+              duty.category?.trim() ?? "", duty.role, duty.accepted ? "accepted" : "pending", duty.start ?? null, duty.end)}
           </li>;
         })}</ul>
       </details>;
@@ -451,11 +456,11 @@ function AbsenceTeamCounts({ people, dates, complete, onBlocked, conflicts, onRe
                     closePicker();
                     onReview(selection.day, person.displayName, dayKey, category, duty.role, response);
                   }}>
-                    {[duty.start ?? translate("events.allDay"), duty.role,
+                    {[dutyTime(duty.start, duty.end), duty.role,
                       translate(duty.accepted ? "events.accepted" : "events.awaitingResponse")].join(" · ")}
                   </button>
                   {positionButton(JSON.stringify(["names", selection.day, dayKey, selection.team, i]),
-                    selection.day, person.displayName, dayKey, category, duty.role, response, duty.start ?? null)}
+                    selection.day, person.displayName, dayKey, category, duty.role, response, duty.start ?? null, duty.end)}
                 </div>;
               })}
           </li>);
@@ -486,7 +491,7 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
   const t = calendarLabels[language];
   const lookup = useRef<AbortController | null>(null);
   useEffect(() => () => lookup.current?.abort(), [current, parameters]);
-  async function openPosition(day: string, person: string, key: string, category: string, role: string, response: string, start: string | null) {
+  async function openPosition(day: string, person: string, key: string, category: string, role: string, response: string, start: string | null, end?: string) {
     lookup.current?.abort();
     const controller = lookup.current = new AbortController();
     const eventId = new URLSearchParams(parameters).get("eventId");
@@ -516,22 +521,22 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
         }
         if (more === "true") continue;
         const matches = rows.filter(row => row.role === role && (row.category?.trim() ?? "") === category
-          && (row.startTime ?? null) === start && row.responseStatus === response
+          && (row.startTime ?? null) === start && (end === undefined || row.endTime === end) && row.responseStatus === response
           && (!eventId || eventId === row.eventId));
         if (matches.length > 1 && matches.every(row => row.eventId && row.eventTitle && row.eventDate &&
             row.contactId && Number.isInteger(row.roleNumber) && row.roleNumber > 0)) {
           const options = matches.map(row => ({
-            label: [formatUserDate(row.eventDate), row.startTime ?? translate("events.allDay"), row.eventTitle,
+            label: [formatUserDate(row.eventDate), dutyTime(row.startTime, row.endTime), row.eventTitle,
               row.location, row.room, role + " #" + row.roleNumber].filter(Boolean).join(" · "),
             open: () => onOpenEventRole?.(row.eventId, { roleNumber: row.roleNumber, role, contactId: row.contactId,
-              conflict: { category, response, eventDate: row.eventDate, start } }),
+              conflict: { category, response, eventDate: row.eventDate, start, end: row.endTime } }),
           }));
           if (new Set(options.map(option => option.label)).size === options.length) return options;
         }
         const match = matches[0];
         if (matches.length === 1 && match.eventId && match.eventDate && match.contactId && Number.isInteger(match.roleNumber) && match.roleNumber > 0) {
           onOpenEventRole?.(match.eventId, { roleNumber: match.roleNumber, role, contactId: match.contactId,
-            conflict: { category, response, eventDate: match.eventDate, start } });
+            conflict: { category, response, eventDate: match.eventDate, start, end: match.endTime } });
           return;
         }
         break;

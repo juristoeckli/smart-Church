@@ -264,7 +264,7 @@ function EventAbsencesPanel({ onOpenEventRole, absenceEvent, department, departm
         <div data-no-translate>{[conflict.location, conflict.room].filter(Boolean).join(" · ")}</div>
       </td><td>{onOpenEventRole && conflict.roleNumber ? <button type="button" className="button button-quiet"
         onClick={() => onOpenEventRole(conflict.eventId, { roleNumber: conflict.roleNumber!, role: conflict.role, contactId: conflict.contactId,
-          conflict: { category: conflict.category?.trim() ?? "", response: conflict.responseStatus, eventDate: conflict.eventDate, start: conflict.startTime ?? null } })}>
+          conflict: { category: conflict.category?.trim() ?? "", response: conflict.responseStatus, eventDate: conflict.eventDate, start: conflict.startTime ?? null, end: conflict.endTime } })}>
         <span data-no-translate>{conflict.role}</span></button> : conflict.role}</td><td>{conflict.category || "—"}</td><td>{conflict.personName}</td><td>{conflict.responseStatus}</td>{calendarScope ? <td>
         {(conflict.periods?.length ? conflict.periods : [conflict]).map((period, index) =>
           <div key={index}>{periodLabel(period, time)}{period.reason && <> · {reasons[period.reason]}</>}</div>)}

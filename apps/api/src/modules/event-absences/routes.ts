@@ -408,11 +408,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       eventId: request.query.eventId, calendar: true, limit: 5001, offset: 0,
     });
     if (rows.length > 5000) return { ...calendar, conflictsTruncated: true };
-    const conflicts: Record<string, { role: string; category: string | null; start: string | null; accepted: boolean }[]> = {};
+    const conflicts: Record<string, { role: string; category: string | null; start: string | null; end?: string; accepted: boolean }[]> = {};
     for (const row of rows) {
       if (!row.calendarKey) continue;
       (conflicts[row.calendarKey] ??= []).push({ role: row.role, category: row.category,
-        start: row.startTime, accepted: row.responseStatus === "accepted" });
+        start: row.startTime, ...(row.endTime ? { end: row.endTime } : {}), accepted: row.responseStatus === "accepted" });
     }
     return { ...calendar, conflicts };
   });

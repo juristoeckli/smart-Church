@@ -15,7 +15,7 @@ window.fetch=async (path, options)=>{
     }
     const query=new URL(path,location.href).searchParams;
     if(query.get("dayKey")!=="second" || query.get("role")!=="Video" || query.get("response")!=="pending")throw Error("Wrong query");
-    const row={eventId:"service",eventDate:day,role:"Video",category:"tech",startTime:"10:15",roleNumber:4,contactId:"alex",responseStatus:"pending"};
+    const row={eventId:"service",eventDate:day,role:"Video",category:"tech",startTime:"10:15",endTime:"11:30",roleNumber:4,contactId:"alex",responseStatus:"pending"};
     if (mode==="later" || mode==="split") {
       const first = query.get("page")==="1";
       const full = {...row,eventTitle:"Worship"};
@@ -36,7 +36,7 @@ window.fetch=async (path, options)=>{
   if(page2 && mode!=="duplicate")return Response.json({
     categories:["Tech"],hasMore:false,total:3,conflictsTruncated:mode==="truncated",
     people:[{displayName:"=Sam",categories:["Tech","tech","Music","Unrelated"],matchingCategories:["Tech","tech","Music"],matchingRoles:[{category:"Tech",role:"Lights"},{category:"Music",role:"Vocals"}],dayKeys:{[day]:"third"},absences:[{startsOn:day,endsOn:day}]}],
-    conflicts:{third:[{role:"Lights",category:"Tech",accepted:true,start:"11:00"}]}
+    conflicts:{third:[{role:"Lights",category:"Tech",accepted:true,start:"23:45",end:"00:31"}]}
   });
   return Response.json({
     total:3,categories:["Tech"], hasMore:!page2,
@@ -135,13 +135,13 @@ async function test(){
   await waitFor(()=>opened && !picker());
   if(opened[0]!=="other" || opened[1].roleNumber!==6 || opened[1].contactId!=="alex")throw Error("Wrong conflict choice");
   const slot={name:"Video",category:"tech",contactId:"alex",sourceResponseStatus:"pending"};
-  const service={eventDate:day,startTime:"10:15:00",positions:[null,null,null,null,null,slot]};
+  const service={eventDate:day,startTime:"10:15:00",endTime:"11:30:00",positions:[null,null,null,null,null,slot]};
   if(!matchesEventRoleTarget(service,opened[1]))throw Error("Matching position rejected");
   for(const change of [{category:"Stage"},{responseStatus:"accepted"},{contactId:"other"},{name:"Audio"}]){
     if(matchesEventRoleTarget({...service,positions:[...service.positions.slice(0,5),{...slot,...change}]},opened[1]))
       throw Error("Stale conflict followed");
   }
-  for(const change of [{cancelledAt:day},{eventDate:"2027-02-02"},{startTime:"11:00"},{isAllDay:true}]){
+  for(const change of [{cancelledAt:day},{eventDate:"2027-02-02"},{startTime:"11:00"},{endTime:"11:29"},{isAllDay:true}]){
     if(matchesEventRoleTarget({...service,...change},opened[1]))throw Error("Stale event followed");
   }
   mode="later";
@@ -225,6 +225,7 @@ async function test(){
   teamCounts().querySelector("input").click();
   teamCounts().querySelector("summary").click();
   if(!panel().textContent.includes("(4)") || panel().textContent.includes("Hidden"))throw Error("Wrong totals across pages");
+  if (!panel().textContent.includes("23:45–00:31 (+1)")) throw Error("Missing overnight marker");
   [...panel().querySelectorAll("button")].find(b=>b.textContent.includes("Lights")).click();
   if(target[5]!=="third"||target[6]!=="Lights")throw Error("Wrong second-page target");
   const team = panel().querySelector('select[aria-label="All teams"]');
@@ -234,7 +235,7 @@ async function test(){
   panel().querySelector(".conflict-csv").click();
   const report = await blob.text();
   if (!file.startsWith("duty-conflicts-all-") || report.split("\r\n").length !== 4 ||
-      !report.includes("'=Sam") || !report.includes("Lights") || !report.includes("Audio") || !report.includes("Video") ||
+      !report.includes("'=Sam") || !report.includes("23:45–00:31 (+1)") || !report.includes("Lights") || !report.includes("Audio") || !report.includes("Video") ||
       /Host|Hidden|third/.test(report)) throw Error("Incorrect filtered export " + report);
   panel().querySelector(".conflict-print").click();
   if (printed.querySelectorAll("tbody tr").length !== 3 || printed.body.textContent.includes("Host") ||
