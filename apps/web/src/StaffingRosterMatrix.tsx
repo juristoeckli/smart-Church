@@ -91,6 +91,10 @@ function emptyRoleCell(keys: Set<string> | undefined, key: string) {
   return keys.has(key) ? filtered : absent;
 }
 
+function matchesRoleStatus(actual: string, filter: string) {
+  return filter === "Cover" ? actual === "Unfilled" || actual === "Declined" : !filter || actual === filter;
+}
+
 function coverageForSelection(matrix: StaffingMatrix, visible: StaffingMatrix, status: string): StaffingMatrix {
   // Preserve original category keys and position indexes for planners and email drafts.
   const dates = new Set(visible.rows.map(row => row.event.id));
@@ -100,7 +104,7 @@ function coverageForSelection(matrix: StaffingMatrix, visible: StaffingMatrix, s
     if (row.event.cancelledAt || !dates.has(row.event.id)) return [];
     const roles = new Map<string, Role[]>();
     for (const [category, duties] of row.roles) {
-      const selected = duties.filter(duty => (!status || status === duty.status) &&
+      const selected = duties.filter(duty => matchesRoleStatus(duty.status, status) &&
         columns.has(JSON.stringify([category, duty.name.trim()])));
       if (selected.length) {
         roles.set(category, selected);
@@ -364,10 +368,12 @@ export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft
     fr: ["Service confirmé", "Affectation sans demande"],
     it: ["Servizio confermato", "Assegnazione senza richiesta"]
   }[getActiveLanguage()];
-  const statusLabels: Record<string, string> = { Missing: absent, Unfilled: vacant, Declined: declined,
+  const cover = { en: "Needs cover (unfilled or declined)", de: "Ersatz nötig (offen oder abgelehnt)",
+    fr: "À pourvoir (vacant ou refusé)", it: "Da coprire (vacante o rifiutato)" }[getActiveLanguage()];
+  const statusLabels: Record<string, string> = { Missing: absent, Cover: cover, Unfilled: vacant, Declined: declined,
     Requested: requested, Confirmed: confirmed, Assigned: assigned };
   // Vacancies and missing slots describe the team, not an individual volunteer.
-  const volunteerStatus = byRole && personQuery && roleStatus !== "Missing" && roleStatus !== "Unfilled" ? roleStatus : "";
+  const volunteerStatus = byRole && personQuery && !["Missing", "Unfilled", "Cover"].includes(roleStatus) ? roleStatus : "";
   const displayMatrix = !byRole || !roleStatus ? scopedMatrix : {
     ...scopedMatrix,
     reviewLabel: [scopedMatrix.reviewLabel, statusLabels[roleStatus]].filter(Boolean).join(" · "),
@@ -377,7 +383,7 @@ export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft
         // Other roster filters can hide an existing assignment from the displayed cells.
         return scopedMatrix.categories.some(column => !row.slotKeys?.has(column.key));
       }
-      return [...row.roles.values()].some(duties => duties.some(duty => duty.status === roleStatus
+      return [...row.roles.values()].some(duties => duties.some(duty => matchesRoleStatus(duty.status, roleStatus)
         && (!volunteerStatus || matchesVolunteer(duty, personQuery, selectedVolunteer))));
     })
   };

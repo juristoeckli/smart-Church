@@ -171,6 +171,15 @@ async function check() {
     roleStatus.dispatchEvent(new Event("change", { bubbles:true }));
     await pause();
   };
+  await setStatus("Cover");
+  if (table.tBodies[0].rows.length !== 2) throw Error("Expected both declined and unfilled dates");
+  matrixButton("Export matrix").click();
+  const coverCsv = await csv.text();
+  const coverPanel = [...document.querySelectorAll("label")].find(label=>label.textContent.trim()==="Coverage by event").closest("details");
+  const coverRoles = [...coverPanel.querySelectorAll("tbody tr")].map(row=>row.cells[1].textContent).sort();
+  if (coverRoles.join()!=="Band,Declined,Open") throw Error("Coverage included other duties " + coverRoles);
+  if (!coverCsv.includes("Needs cover (unfilled or declined)") || !coverCsv.includes("Early") || !coverCsv.includes("=Late"))
+    throw Error("Wrong cover export " + coverCsv);
   await setStatus("Unfilled");
   if (table.tBodies[0].rows.length !== 1 || !table.textContent.includes("=Late")) throw Error("Vacancy scope");
   clearRoles.click();
@@ -180,6 +189,8 @@ async function check() {
   if (table.tBodies[0].rows.length || !matrixButton("Export matrix").disabled) throw Error("Absent slot treated as unfilled");
   const coverageControl = () => [...document.querySelectorAll("label")].find(label=>label.textContent.trim()==="Coverage by event");
   if (coverageControl()) throw Error("Unrelated coverage on empty roster");
+  await setStatus("Cover");
+  if (table.tBodies[0].rows.length || coverageControl()) throw Error("Requested or missing role needs cover");
   await setStatus("Missing");
   if (coverageControl()) throw Error("Missing slot offered unrelated assignments");
   matrixButton("Export matrix").click();
