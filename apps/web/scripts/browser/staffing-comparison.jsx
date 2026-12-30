@@ -483,7 +483,7 @@ async function check() {
   window.fetch = async url => {
     requested = new URL(url, location.href).searchParams;
     const roles = [{name:"Audio",category:"Kids",count:2},{name:"Audio",count:1}];
-    return Response.json({staffing:{reviewSlots:3,reviewRoles:roles,reviewTotal:1,
+    return Response.json({lastSyncAt:"original",staffing:{reviewSlots:3,reviewRoles:roles,reviewTotal:1,
       reviewEvents:[{id:"m",date:"2026-11-29",time:"10:00",title:"Review",unmatched:3,roles}]}});
   };
   root.render(<StaffingReviewEvents departmentId="site" initial={{}} unresolved reload={async () => {}} />);
@@ -499,7 +499,14 @@ async function check() {
   await tick();
   if (requested.get("reviewTeam") !== "" || !document.querySelector("input[maxlength='80']").disabled)
     throw Error("Uncategorized shortcut included other teams");
-  root.render(<StaffingReviewEvents key="mixed" departmentId="site" initial={{reviewEvents:[
+  let unresolvedCsv;
+  URL.createObjectURL = blob => { unresolvedCsv = blob.content; return "blob:unresolved"; };
+  HTMLAnchorElement.prototype.click = () => {};
+  requireButton("Export matching events (CSV)");
+  await tick();
+  if (requested.get("unresolved") !== "true" || requested.get("reviewTeam") !== "" ||
+      unresolvedCsv?.split("\r\n").length !== 3) throw Error("Unresolved assignment CSV");
+  root.render(<StaffingReviewEvents key="mixed" departmentId="site" lastSyncAt="original" initial={{reviewEvents:[
     {id:"m",date:"2026-11-29",time:"10:00",title:"Mixed",unmatched:1,roles:[{name:"Audio",category:"Kids",count:1}]}
   ]}} reload={async () => {}} />);
   await tick();
@@ -516,6 +523,29 @@ async function check() {
   await tick();
   if (requested.has("unresolved") || requested.get("reviewTeam") !== "Kids" || requested.get("reviewRole") !== "Audio")
     throw Error("Mixed roster team search");
+  let exported, revision = "original";
+  URL.createObjectURL = blob => { exported = blob.content; return "blob:test"; };
+  HTMLAnchorElement.prototype.click = () => {};
+  const batch = Array.from({length:51},(_,i) => ({id:String(i),title:"=Event "+i,date:"2026-11-30",time:"11:00",
+    unmatched:2,roles:[{name:"Audio",category:"Kids",count:1}],sourceAssigneeName:"Private Volunteer"}));
+  window.fetch = async url => {
+    requested = new URL(url,location.href).searchParams;
+    const start = (Number(requested.get("reviewPage"))-1)*50;
+    return Response.json({lastSyncAt:start ? revision : "original",
+      staffing:{reviewEvents:batch.slice(start,start+50),reviewTotal:51}});
+  };
+  document.querySelector("form button[type=submit]").click();
+  await tick();
+  requireButton("Export matching events (CSV)");
+  await tick();
+  if (requested.get("reviewPage") !== "2" || requested.get("reviewTeam") !== "Kids" || requested.get("reviewRole") !== "Audio" ||
+      exported?.split("\r\n").length !== 103 || !exported.includes("'=Event 50") || exported.includes("Private Volunteer") ||
+      !exported.includes('"Kids","Audio","1"')) throw Error("Multi-page staffing export");
+  exported = undefined;
+  revision = "changed";
+  requireButton("Export matching events (CSV)");
+  await tick();
+  if (exported || !document.querySelector('[role="alert"]')?.textContent.includes("Refresh the results")) throw Error("Mixed sync revisions exported");
   document.body.textContent = "PASS staffing comparison";
 }
 check().catch(error => { document.body.textContent = String(error); });

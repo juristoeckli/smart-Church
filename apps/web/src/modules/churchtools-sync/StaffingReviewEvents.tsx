@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { EventStaffingRefresh } from "./EventStaffingRefresh";
+import { downloadServiceCsv } from "../../service-exports";
 import { formatUserDate } from "../../date-format";
 import { getActiveLanguage } from "../../i18n";
 
@@ -38,7 +39,7 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
   lastSyncAt?: string | null; reload: () => Promise<void>;
 }) {
   const t = staffingListLabels[getActiveLanguage()];
-  const [current, setCurrent] = useState<{ page: number; data: Page }>();
+  const [current, setCurrent] = useState<{ page: number; data: Page; sync?: string | null }>();
   const [title, setTitle] = useState("");
   const review = reviewLabels[getActiveLanguage()];
   const [exact, setExact] = useState(false);
@@ -56,6 +57,7 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
   const [notice,setNotice] = useState<{ title: string; messages: string[] }>();
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [exportFailed, setExportFailed] = useState(false);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
   const data = current?.data ?? initial;
@@ -63,6 +65,58 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
   const total = data.reviewTotal ?? events.length;
   const page = current?.page ?? 1;
   const start = (page - 1) * 50;
+  const [exportLabel, ...headings] = {
+    en: ["Export matching events (CSV)", "Date", "Time", "Event", "Team", "Role", "Positions"],
+    de: ["Passende Anlässe exportieren (CSV)", "Datum", "Zeit", "Anlass", "Team", "Dienst", "Positionen"],
+    fr: ["Exporter les événements filtrés (CSV)", "Date", "Heure", "Événement", "Équipe", "Rôle", "Postes"],
+    it: ["Esporta eventi filtrati (CSV)", "Data", "Ora", "Evento", "Squadra", "Ruolo", "Posti"],
+  }[getActiveLanguage()];
+  async function readPage(target: number, filters: string, signal: AbortSignal) {
+    const response = await fetch("/api/modules/sync/churchtools?reviewPage=" + target + filters + (unresolved ? "&unresolved=true" : ""), {
+      headers: { "x-department-id": departmentId }, signal, cache: "no-store",
+    });
+    if (!response.ok) throw new Error();
+    return await response.json() as { staffing?: Page; lastSyncAt?: string | null };
+  }
+  async function exportReview() {
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    setLoading(true);
+    setFailed(false);
+    try {
+      setExportFailed(false);
+      const table: (string | number)[][] = [headings];
+      const seen = new Set<string>();
+      let slots = 0;
+      for (let offset = 0; offset < total; offset += 50) {
+        const result = await readPage(1 + offset / 50, applied, controller.signal);
+        if (controller.signal.aborted) return;
+        const batch = result.staffing;
+        if (result.lastSyncAt !== (current ? current.sync : lastSyncAt) || batch?.reviewTotal !== total ||
+            batch.reviewSlots !== data.reviewSlots || batch.reviewEvents?.length !== Math.min(50, total - offset)) throw new Error();
+        for (const event of batch.reviewEvents) {
+          if (seen.has(event.id)) throw new Error();
+          seen.add(event.id);
+          slots += event.unmatched;
+          const fields = [event.date, event.time, event.title];
+          let remaining = event.unmatched;
+          for (const role of event.roles ?? []) {
+            table.push([...fields, role.category ?? "", role.name, role.count]);
+            remaining -= role.count;
+          }
+          if (remaining < 0) throw new Error();
+          if (remaining) table.push([...fields, "", "", remaining]);
+        }
+      }
+      if (data.reviewSlots !== undefined && slots !== data.reviewSlots) throw new Error();
+      downloadServiceCsv(unresolved ? "unresolved-duties.csv" : "mixed-rosters.csv", table);
+    } catch {
+      if (!controller.signal.aborted) setExportFailed(true);
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  }
   async function move(target: number, filters = applied) {
     pending.current?.abort();
     const controller = new AbortController();
@@ -70,11 +124,8 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
     setLoading(true);
     setFailed(false);
     try {
-      const response = await fetch("/api/modules/sync/churchtools?reviewPage=" + target + filters + (unresolved ? "&unresolved=true" : ""), {
-        headers: { "x-department-id": departmentId }, signal: controller.signal, cache: "no-store",
-      });
-      if (!response.ok) throw new Error();
-      const result = await response.json() as { staffing?: Page; lastSyncAt?: string | null };
+      setExportFailed(false);
+      const result = await readPage(target, filters, controller.signal);
       if (controller.signal.aborted) return;
       if (unresolved && !result.staffing) throw new Error();
       if (!unresolved && (result.lastSyncAt !== lastSyncAt || !result.staffing || (!result.staffing.reviewEvents?.length && (target > 1 || !filters)))) {
@@ -85,7 +136,7 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
       if (!result.staffing) return;
       if (unresolved && target > 1 && !result.staffing.reviewEvents?.length) { void move(1,filters); return; }
       setApplied(filters);
-      setCurrent({ page: target, data: result.staffing });
+      setCurrent({ page: target, data: result.staffing, sync: result.lastSyncAt });
     } catch {
       if (!controller.signal.aborted) setFailed(true);
     } finally {
@@ -116,7 +167,7 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
       <label>{t.date}<input type="date" value={date} onChange={event => setDate(event.target.value)} /></label>
       <button type="submit" className="button button-secondary" disabled={loading || repairing}>{t.search}</button>
       <button type="button" className="button button-secondary" disabled={loading || repairing} onClick={() => {
-        setTitle(""); setRole(""); setTeam(""); setExact(false); setDate(""); setApplied(""); setCurrent(undefined); setFailed(false);
+        setTitle(""); setRole(""); setTeam(""); setExact(false); setDate(""); setApplied(""); setCurrent(undefined); setFailed(false); setExportFailed(false);
         if (unresolved) void move(1,"");
       }}>{t.clear}</button>
     </form>
@@ -143,6 +194,14 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
       <button type="button" className="button button-secondary" disabled={loading || repairing || page === 1} onClick={() => void move(page - 1)}>{t.previous}</button>
       <button type="button" className="button button-secondary" disabled={loading || repairing || start + events.length >= total} onClick={() => void move(page + 1)}>{t.next}</button>
     </div>}
+    {total > 0 && <button className="button button-secondary" type="button" disabled={loading || repairing}
+      onClick={() => void exportReview()}>{exportLabel}</button>}
+    {exportFailed && <p role="alert">{({
+      en: "Could not export a consistent list. Refresh the results and try again.",
+      de: "Die Liste konnte nicht vollständig exportiert werden. Ergebnisse aktualisieren und erneut versuchen.",
+      fr: "Exportation incomplète. Actualisez les résultats et réessayez.",
+      it: "Esportazione incompleta. Aggiorna i risultati e riprova.",
+    })[getActiveLanguage()]}</p>}
     {failed && <p role="alert">{t.error}</p>}
     {notice && <div role="status"><strong data-no-translate>{notice.title}</strong>
       {notice.messages.map(message => <p key={message}>{message}</p>)}</div>}

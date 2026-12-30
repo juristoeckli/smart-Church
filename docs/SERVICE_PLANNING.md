@@ -68,6 +68,8 @@ Use an event manager account with access to the ChurchTools integration. This ch
 
 ## Compare staffing before refreshing
 
+Choose **Export matching events (CSV)** in either staffing review to download all pages of the applied search. The report lists dates, times, events, teams, roles and position counts. Blank role cells account for positions without a verified role label. If the sync changes during export, refresh the results and try again.
+
 In the mixed-roster review, **Exact team** and the role search must match the same catalog entry. Results show the whole event for review. Older summaries without a team label appear under **No team** until the next sync.
 
 Under **Events with unresolved assignees**, use **Exact team** with a role or select **No team** for uncategorized assignments. Selecting a frequent role applies its exact role and team across all result pages.
