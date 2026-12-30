@@ -635,6 +635,13 @@ async function check() {
   await scopeDates("Missing");
   if (button("Unmark visible events") || !document.querySelector(".event-outside-selection")?.textContent.includes("Missing preacher"))
     throw Error("Filtered mark not preserved outside matrix");
+  button("Mark only visible events (1)").click();
+  await tick();
+  if (document.querySelector(".event-outside-selection") || !button("Unmark visible events (1)"))
+    throw Error("Replacement left hidden events marked");
+  csv = "";
+  document.querySelector(".marked-roster-report button").click();
+  if (!csv.includes("Empty roster") || csv.includes("Missing preacher")) throw Error("Replacement selected unrelated dates");
   await scopeDates("");
   button("Unmark visible events (1)").click();
   await tick();

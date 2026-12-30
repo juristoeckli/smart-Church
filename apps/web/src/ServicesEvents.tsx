@@ -2294,6 +2294,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   }[getActiveLanguage()];
   const visibleEventIds = new Set(visibleRosterIds);
   const outsideEvents = markedScheduleEvents.filter(event => !visibleEventIds.has(event.id));
+  const replaceMarks = {
+    en: "Mark only visible events", de: "Nur sichtbare Anlässe markieren",
+    fr: "Sélectionner uniquement les événements visibles", it: "Seleziona solo gli eventi visibili"
+  }[getActiveLanguage()];
   const unmarkOutside = {
     en: "Unmark events outside this view", de: "Markierungen ausserhalb dieser Ansicht aufheben",
     fr: "Désélectionner les événements hors de cette vue", it: "Deseleziona gli eventi fuori da questa vista",
@@ -3508,6 +3512,11 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
               <div className="event-advanced-filters">
                 {visibleRosterIds.length > visibleMarked && <button className="button button-secondary" type="button"
                   onClick={() => changeVisibleMarks(true)}>{markVisible} ({visibleRosterIds.length - visibleMarked})</button>}
+                {outsideEvents.length > 0 && visibleRosterIds.length > 0 &&
+                  <button className="button button-secondary" type="button"
+                    onClick={() => setStaffingComparison(current => ({ marked: new Set(visibleRosterIds), onlyMarked: current.onlyMarked }))}>
+                    {replaceMarks} ({visibleRosterIds.length})
+                  </button>}
                 {visibleMarked > 0 && <button className="button button-secondary" type="button"
                   onClick={() => changeVisibleMarks(false)}>{unmarkVisible} ({visibleMarked})</button>}
                 {comparisonAvailable && !isLoading && !loadError && eventsDepartmentId === departmentId && outsideEvents.length > 0 &&
