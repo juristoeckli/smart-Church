@@ -598,6 +598,17 @@ async function check() {
   await waitFor(()=>document.querySelector(".personal-service-filter"));
   const servicePicker=document.querySelector(".personal-service-filter");
   if(!servicePicker.options[2].textContent.includes("Hall · #2"))throw Error("Missing duplicate service label");
+  showServices([...sameDay].reverse());
+  await waitFor(()=>servicePicker.options[1]?.value==="same-2");
+  const serviceHeadings=[...document.querySelectorAll(".personal-run-sheets section > button")];
+  if(!serviceHeadings[0].textContent.includes("Hall · #2") || !serviceHeadings[1].textContent.includes("Hall · #1"))
+    throw Error("Service numbering changed on reorder");
+  scheduleButton("CSV").click();
+  scheduleButton("Print my duties").click();
+  for(const report of [await blob.text(),printed]){
+    if(!report.includes("Hall · #1") || !report.includes("Hall · #2") || !report.includes("11:00") ||
+       report.includes("same-1") || report.includes("same-2"))throw Error("Indistinguishable services in combined report");
+  }
   servicePicker.value="same-2";
   servicePicker.dispatchEvent(new Event("change",{bubbles:true}));
   await waitFor(()=>document.querySelectorAll(".personal-run-sheets li").length===1);

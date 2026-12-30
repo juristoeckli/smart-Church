@@ -127,12 +127,13 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone,
   }).sort((a, b) => a.event.eventDate.localeCompare(b.event.eventDate) ||
     (a.event.startTime ?? "").localeCompare(b.event.startTime ?? ""));
   if (!matches.length) return null;
+  const labelService = serviceLabels(matches.map(match => match.event), true);
   const available = expanded ? matches.flatMap(({ event, items, positions, viewer }) => {
     const plan = event.timePlan ?? [];
     const times = slotMap(timedRunSheet(event), scheduledSongGroups(plan));
     const sections = runSheetSections(plan);
     const date = formatDate(event.eventDate);
-    const name = [event.title, event.location, event.room].filter(Boolean).join(" · ");
+    const name = labelService(event);
     const mine = personalRoleKeys(positions);
     const rows = items.flatMap(({ item, index }) => {
       const labels = new Map<string, string>();
@@ -160,7 +161,6 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone,
     });
     return rows.length ? [{ event, date, name, rows }] : [];
   }) : [];
-  const labelService = serviceLabels(matches.map(match => match.event));
   const groups = serviceId ? available.filter(group => group.event.id === serviceId) : available;
   const allServices = { en: "All services", de: "Alle Gottesdienste", fr: "Tous les cultes", it: "Tutti i culti" }[getActiveLanguage()];
   return <details className="personal-run-sheets directory-card" onToggle={e => setExpanded(e.currentTarget.open)}>
@@ -177,12 +177,12 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone,
         <option value="">{allServices}</option>
         {serviceId && !groups.length && <option value={serviceId} disabled>{empty}</option>}
         {available.map(group => <option key={group.event.id} value={group.event.id} data-no-translate>
-          {labelService(group.event)} ({group.rows.length})
+          {group.date} · {group.name} ({group.rows.length})
         </option>)}
       </select>
     </label>}
     {expanded && !groups.length && <p role="status">{empty}</p>}
-    {groups.length > 0 && <PersonalDutyExports title={title} context={timeZone} schedule={groups.flatMap(group => group.rows.map(row => ({ ...row, event: serviceId ? labelService(group.event) : row.event, eventId: group.event.id, title: [row.title, row.songDetails].filter(Boolean).join("\n") })))} />}
+    {groups.length > 0 && <PersonalDutyExports title={title} context={timeZone} schedule={groups.flatMap(group => group.rows.map(row => ({ ...row, eventId: group.event.id, title: [row.title, row.songDetails].filter(Boolean).join("\n") })))} />}
     {groups.map(({ event, date, name, rows }) => {
       return <section key={event.id}>
         <button type="button" className="staffing-person-link" onClick={() => onOpen(event)}>
