@@ -36,6 +36,16 @@ Select **ChurchTools services missing any team** and open **Teams without visibl
 
 The staffing filter can find active ChurchTools services without a visible pastor, audio volunteer, video or projection volunteer, musician or host. These filters also find services where the role was never imported. A hidden name, unresolvable contact or declined assignment does not establish visible coverage. One visible, non-declined assignment covers a team for this check. Mark the services to compare them with ChurchTools. A missing team may be intentional. Switch between the list, month and roster matrix to keep the same review filter. The matrix includes matching services even when no roles are visible. Its detailed and compact CSVs and printouts identify the selected review. When a ChurchTools review filter is active, staffing exports and printouts keep services with no saved positions. The CSV identifies matching services in the Staffing review column. Marked services outside the filter leave this column blank.
 
+## Verify a ChurchTools service after deployment
+
+Use an event manager account with access to the ChurchTools integration. This check is read-only. Record the Smart-Church build number and location before starting.
+
+1. In ChurchTools, open one service with assigned roles. Note its event number, local date, time, and the number of visible assignments per team. Check which assignments are declined or concealed.
+2. In **Services & Events**, open the same month and choose **All** for past services. Enable **Show roles and volunteers**. Check that roles with the same name in different teams have distinct headings. Select a role and check that the dialog focuses the corresponding position.
+3. In the dialog, verify that the positions section precedes recorded event facts even when the roster is empty. Check named pastor and preaching duties separately. Compare visible music, audio, video and moderation assignments with the source. Declined and concealed names must stay out of the summary.
+4. Select **Compare ChurchTools staffing**. Verify the source event number. Check source, saved and proposed counts for each role. If dates differ, check the location time zone and the date in each system. A comparison must leave the saved roster unchanged.
+5. Close and reopen the service. Confirm that the same saved assignments appear. For a discrepancy, record the build number, event number, dates, affected role labels, counts and warning text. Leave volunteer names, raw responses and credentials out of public issues.
+
 ## Compare staffing before refreshing
 
 If the pastor, band or technical team is missing, open **Compare ChurchTools staffing** and match the ChurchTools event number to the service you intended to import. When a source date is available, Smart-Church checks it in the location’s time zone. If dates differ, compare both dates before applying the reviewed staffing. The local service date stays unchanged. Changing either date requires a fresh comparison. When comparing multiple events, **Apply compared rosters** excludes date conflicts by default. Select **Different dates** to review and apply those rosters separately. The export still includes all visible roles.
