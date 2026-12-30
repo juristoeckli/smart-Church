@@ -72,6 +72,16 @@ assert.equal(pendingAgain.responsesUpdated,1);
   assert.ok(!JSON.stringify(roles).includes(second));
   assert.equal(reconcileChurchToolsStaffing(projected.positions,source,true,scope).responsesUpdated,0);
 }
+{
+  const saved = [{name:"Pastor",churchToolsManaged:true}, {name:"Audio",churchToolsManaged:true}, {name:"Audio"}];
+  const incoming = [{position:{name:"Audio"}}, {position:{name:"Audio"}}];
+  const rows = compareStaffingRoles(incoming,saved,saved,new Map());
+  assert.equal(rows.find(row=>row.role==="Pastor").reviewReasons.fewerSource,1);
+  assert.deepEqual(rows.find(row=>row.role==="Audio").reviewReasons,{});
+  const legacy = compareStaffingRoles([], [{name:"Band"}], [], new Map(), undefined, true);
+  assert.equal(legacy[0].reviewReasons.fewerSource,1);
+  assert.deepEqual(compareStaffingRoles([], [{name:"Band"}], [], new Map())[0].reviewReasons,{});
+}
 assert.equal(pendingAgain.positions[0].sourceResponseStatus,"pending");
 for (const override of [{contactId:"another-contact"},{sourceResponseStatus:undefined},{name:"Audio"},{sourceResponseStatus:"invalid"}]) {
   const result = reconcileChurchToolsStaffing([pendingSlot],[{...accepted,position:{...accepted.position,...override}}],true,scope);

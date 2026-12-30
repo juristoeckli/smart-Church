@@ -26,7 +26,7 @@ export type ChurchToolsStaffingCandidate = {
 
 export function compareStaffingRoles(incoming: readonly ChurchToolsStaffingCandidate[],
   saved: readonly StoredChurchToolsStaffingPosition[], proposed: readonly StoredChurchToolsStaffingPosition[], issues: ReadonlyMap<ChurchToolsStaffingCandidate, string>,
-  responseChanges?: ReadonlySet<number>) {
+  responseChanges?: ReadonlySet<number>, sourceOwnsRoster = false) {
   const empty = () => ({ assigned: 0, vacant: 0, unverified: 0, pending: 0, accepted: 0 });
   const create = (role: string, category: string) => ({
     role, category, source: 0, saved: 0, proposed: 0, responseChanges: 0,
@@ -58,7 +58,15 @@ export function compareStaffingRoles(incoming: readonly ChurchToolsStaffingCandi
     const reason = issues.get(item);
     if (reason) row.reviewReasons[reason] = (row.reviewReasons[reason] ?? 0) + 1;
   }
-  for (const slot of saved) count(slot, "saved");
+  // Compare imported quantities within each category, excluding locally created duties.
+  const managed = new Map<ReturnType<typeof create>, number>();
+  for (const slot of saved) {
+    const row = count(slot, "saved");
+    if (sourceOwnsRoster || slot.churchToolsManaged) managed.set(row, (managed.get(row) ?? 0) + 1);
+  }
+  for (const [row, quantity] of managed) {
+    if (quantity > row.source) row.reviewReasons.fewerSource = quantity - row.source;
+  }
   proposed.forEach((slot, index) => {
     const row = count(slot, "proposed");
     if (responseChanges?.has(index) && identifiableAssignment(slot)) row.responseChanges++;

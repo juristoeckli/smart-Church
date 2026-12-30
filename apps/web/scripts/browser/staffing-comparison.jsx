@@ -273,6 +273,22 @@ async function check() {
   requireButton("Compare ChurchTools staffing");
   await tick();
   if (!document.body.innerText.includes("Previously imported positions: 4")) throw Error("Missing managed roster warning");
+  window.fetch = async () => Response.json({ revision: "d".repeat(64), roles: [
+    {role:"Pastor",category:"Team",source:0,saved:1,proposed:1,reviewReasons:{fewerSource:1}},
+    {role:"Audio",category:"Team",source:2,saved:1,proposed:2}
+  ], sourcePositions:2, savedPositions:2, proposedPositions:3, reviewRequired:0, catalog:"complete" });
+  render("balanced");
+  await tick();
+  requireButton("Compare ChurchTools staffing");
+  await tick();
+  const shortage = document.querySelector('option[value="fewerSource"]')?.parentElement;
+  if (!shortage) throw Error("Missing source shortage filter");
+  shortage.value = "fewerSource";
+  shortage.dispatchEvent(new Event("change", {bubbles:true}));
+  await tick();
+  const fewerRows = exportRows("Export visible roles");
+  if (fewerRows.length !== 1 || !fewerRows[0].includes("Pastor") || !fewerRows[0].includes("Fewer positions in ChurchTools (1)"))
+    throw Error("Role shortage export incorrect");
   document.body.textContent = "PASS staffing comparison";
 }
 check().catch(error => { document.body.textContent = String(error); });

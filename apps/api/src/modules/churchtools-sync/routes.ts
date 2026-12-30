@@ -4404,7 +4404,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             error: "The roster changed. Compare ChurchTools staffing again before refreshing." });
         }
         if (compare) {
-          const roles = compareStaffingRoles(incoming, previous, result.positions, issues, responseChanges);
+          const roles = compareStaffingRoles(incoming, previous, result.positions, issues, responseChanges, current.source_system === "churchtools");
           const uncategorized: Record<string, number> = {};
           for (const [candidate, reason] of issues) if (!candidate.position) {
             uncategorized[reason] = (uncategorized[reason] ?? 0) + 1;
