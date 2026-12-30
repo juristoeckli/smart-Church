@@ -4,7 +4,7 @@ import { getActiveLanguage, translate } from "../../i18n";
 import { formatUserDate } from "../../date-format";
 import { printAgendaView } from "../../print-agenda-view";
 import { downloadServiceCsv } from "../../service-exports";
-import { teamCoverage, partialTeamIssues, pendingTeamPositions, churchToolsTeamIssues, serviceTeamChecks, type MissingTeamReason, type ReviewTeam } from "../../staffing-directory";
+import { customDutyKey, teamCoverage, partialTeamIssues, pendingTeamPositions, churchToolsTeamIssues, serviceTeamChecks, type MissingTeamReason, type ReviewTeam } from "../../staffing-directory";
 
 export function ServiceTeamReview({ contacts, onDraft, cover, partial, pending, focus, events, directory, openEvent, openSlot, marked, mark }: {
   contacts: Contact[];
@@ -26,11 +26,13 @@ export function ServiceTeamReview({ contacts, onDraft, cover, partial, pending, 
     fr: ["Équipes sans affectation visible", "Date", "Heure", "Culte", "Pasteur ou prédicateur", "Son", "Vidéo ou projection", "Musique", "Présidence"],
     it: ["Squadre senza incarichi visibili", "Data", "Ora", "Culto", "Pastore o predicatore", "Audio", "Video o proiezione", "Musica", "Conduzione"]
   }[getActiveLanguage()];
-  const checks: readonly ReviewTeam[] = focus ? [focus] : serviceTeamChecks;
+  type TeamKey = ReviewTeam | ReturnType<typeof customDutyKey>;
+  const standardChecks: readonly ReviewTeam[] = focus ? [focus] : serviceTeamChecks;
+  const customLabels = new Map<ReturnType<typeof customDutyKey>, string>();
   const [pastorOnly, preacherOnly] = {
     en: ["Pastor", "Preacher"], de: ["Pastor", "Prediger"], fr: ["Pasteur", "Prédicateur"], it: ["Pastore", "Predicatore"]
   }[getActiveLanguage()];
-  const labels = { missingPastor: pastorOnly, missingPreacher: preacherOnly, missingPreaching: pastor, missingAudio: audio, missingVideo: video, missingMusic: music, missingModeration: host };
+  const labels: Record<TeamKey, string> = { missingPastor: pastorOnly, missingPreacher: preacherOnly, missingPreaching: pastor, missingAudio: audio, missingVideo: video, missingMusic: music, missingModeration: host };
   const [why, absent, vacant, declined, hidden, unknown] = {
     en: ["Reason", "No matching role", "Vacant", "Declined", "Name hidden", "Name unavailable"],
     de: ["Grund", "Kein passender Dienst", "Offen", "Abgesagt", "Name verborgen", "Name nicht verfügbar"],
@@ -45,7 +47,7 @@ export function ServiceTeamReview({ contacts, onDraft, cover, partial, pending, 
     fr: ["Imprimer le bilan des équipes", "Autorisez les fenêtres contextuelles pour imprimer le bilan des équipes."],
     it: ["Stampa il riepilogo delle squadre", "Consenti le finestre pop-up per stampare il riepilogo delle squadre."]
   }[getActiveLanguage()];
-  const [teams, setTeams] = useState<ReviewTeam[]>([]);
+  const [teams, setTeams] = useState<TeamKey[]>([]);
   const [missingPrompt, resetTeams, noMatches] = {
     en: ["Show services missing every checked team", "Clear team filters", "No services match these team filters."],
     de: ["Gottesdienste anzeigen, bei denen alle ausgewählten Teams fehlen", "Teamfilter zurücksetzen", "Keine Gottesdienste entsprechen diesen Teamfiltern."],
@@ -101,7 +103,8 @@ export function ServiceTeamReview({ contacts, onDraft, cover, partial, pending, 
   }[getActiveLanguage()];
   const entries = events.map(event => ({
     event, start: event.isAllDay ? "" : event.startTime,
-    missing: checks.flatMap(team => {
+    missing: standardChecks.flatMap<{ team: TeamKey; issues: MissingTeamReason[]; detail: string;
+      slots: { index?: number; reason?: MissingTeamReason }[] }>(team => {
       const slots: { index?: number; reason?: MissingTeamReason }[] = pending
         ? pendingTeamPositions(event, team, directory, isPastorServiceRole, pending).map(index => ({ index }))
         : (cover ? teamCoverage : partial ? partialTeamIssues : churchToolsTeamIssues)(event, team, directory, isPastorServiceRole);
@@ -109,7 +112,26 @@ export function ServiceTeamReview({ contacts, onDraft, cover, partial, pending, 
       const detail = labels[team] + " (" + (pending ? waitingDetail : reason ? reasons[reason] : issues.map(key => reasons[key]).join(", ")) + ")";
       return slots.length ? [{ team, issues, detail, slots }] : [];
     })
-  })).filter(row => row.missing.length);
+  })).filter(row => {
+    if (cover) {
+      const groups = new Map<ReturnType<typeof customDutyKey>, ReturnType<typeof teamCoverage>>();
+      for (const gap of teamCoverage(row.event, "custom", directory, isPastorServiceRole)) {
+        const slot = row.event.positions![gap.index];
+        const key = customDutyKey(slot);
+        customLabels.set(key, [slot.category?.trim(), slot.name.trim()].filter(Boolean).join(" · "));
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key)!.push(gap);
+      }
+      for (const [team, slots] of groups) {
+        const issues = [...new Set(slots.map(slot => slot.reason))];
+        labels[team] = customLabels.get(team)!;
+        const detail = labels[team] + " (" + (reason ? reasons[reason] : issues.map(key => reasons[key]).join(", ")) + ")";
+        row.missing.push({ team, issues, detail, slots });
+      }
+    }
+    return row.missing.length;
+  });
+  const checks = [...standardChecks, ...customLabels.keys()];
   function matches(row: typeof entries[number], issue: MissingTeamReason | "") {
     return row.missing.filter(item => (!issue || item.issues.includes(issue)) && (!teams.length || teams.includes(item.team)));
   }
@@ -174,7 +196,7 @@ export function ServiceTeamReview({ contacts, onDraft, cover, partial, pending, 
     setOmitted(current => new Map([...current].filter(([id]) =>
       next.has(id) && next.get(id) === draftSelection.get(id))));
   }
-  function changeTeamScope(next: ReviewTeam[], any: boolean) {
+  function changeTeamScope(next: TeamKey[], any: boolean) {
     setTeams(next);
     setMatchAny(next.length > 1 && any);
     // A broader filter can bring previously hidden draft recipients back into view.
@@ -228,7 +250,7 @@ export function ServiceTeamReview({ contacts, onDraft, cover, partial, pending, 
       </select></label>}
       {!focus && <div className="event-tag-filter"><fieldset>
         <legend>{teamPrompt}</legend>
-        {serviceTeamChecks.map(team => <label key={team}>
+        {checks.map(team => <label key={team}>
           <input type="checkbox" checked={teams.includes(team)}
             onChange={() => changeTeamScope(teams.includes(team) ? teams.filter(key => key !== team) : [...teams, team], matchAny)} />
           {labels[team]}

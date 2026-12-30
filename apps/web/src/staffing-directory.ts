@@ -406,13 +406,19 @@ export function partialTeamIssues(event: ServiceEvent, team: ReviewTeam,
   return teamCoverage(event, team, directory, isPastor, true);
 }
 
-export function teamCoverage(event: ServiceEvent, team: ReviewTeam,
+export function customDutyKey(slot: ServicePosition): `custom:${string}` {
+  return `custom:${JSON.stringify([slot.category?.trim() || "", slot.name.trim()])}`;
+}
+
+export function teamCoverage(event: ServiceEvent, team: ReviewTeam | "custom",
   directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean, partialOnly = false) {
   if (event.cancelledAt || event.kind !== "service" || !(event.importedFrom === "churchtools" || event.churchToolsAttachmentSource)) return [];
   const gaps: { index: number; reason: MissingTeamReason }[] = [];
   let staffed = false;
   for (const [index, slot] of (event.positions ?? []).entries()) {
-    if (!matchesReviewTeam(slot.name, team, isPastor)) continue;
+    if (team === "custom"
+      ? !slot.name.trim() || serviceTeamChecks.some(check => matchesReviewTeam(slot.name, check, isPastor))
+      : !matchesReviewTeam(slot.name, team, isPastor)) continue;
     const label = staffingLabel(slot) || (slot.contactId && directory.get(slot.contactId)?.trim());
     if (label && isStaffingPlaceholder(label)) continue;
     if (!label && (slot.responseStatus ?? slot.sourceResponseStatus) === "pending") continue;
@@ -442,7 +448,8 @@ export function matchesChurchToolsRoster(event: ServiceEvent, filter: ChurchTool
   if (isPendingReviewTeam(filter))
     return pendingTeamPositions(event, pendingReviewTeams[filter], directory, isPastor).length > 0;
   if (filter === "pendingMixed") return serviceTeamChecks.some(team => pendingTeamPositions(event, team, directory, isPastor, "mixed").length > 0);
-  if (filter === "coverTeam") return serviceTeamChecks.some(team => teamCoverage(event, team, directory, isPastor).length > 0);
+  if (filter === "coverTeam") return serviceTeamChecks.some(team => teamCoverage(event, team, directory, isPastor).length > 0)
+    || teamCoverage(event, "custom", directory, isPastor).length > 0;
   if (filter === "partialTeam") return serviceTeamChecks.some(team => partialTeamIssues(event, team, directory, isPastor).length > 0);
   if (filter === "pendingTeam") return serviceTeamChecks.some(team => teamAwaitingConfirmation(event, team, directory, isPastor));
   if (filter === "missingAnyTeam") return serviceTeamChecks.some(team => matchesChurchToolsRoster(event, team, directory, isPastor));

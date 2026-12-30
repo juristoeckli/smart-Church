@@ -322,6 +322,15 @@ for (const [filter, name] of [["pendingAudio","Ton"], ["pendingVideo","Kamera"],
 }
 assert.ok(isChurchToolsRosterFilter("coverTeam"));
 {
+  const custom = {kind:"service", importedFrom:"churchtools", positions:[
+    {name:"Welcome", category:"Kids"}, {name:"Setup", sourceAssigneeName:"Name hidden in ChurchTools"},
+    {name:"Welcome", category:"Entrance", responseStatus:"declined"}, {name:"Childcare", responseStatus:"pending"}
+  ]};
+  assert.ok(matchesChurchToolsRoster(custom, "coverTeam", new Map(), isPastorServiceRole));
+  assert.deepEqual(teamCoverage(custom, "custom", new Map(), isPastorServiceRole),
+    [{index:0,reason:"vacant"},{index:2,reason:"declined"}]);
+}
+{
   const event = { kind:"service", importedFrom:"churchtools", positions: [
     {name:"Audio", sourceResponseStatus:"pending"},
     {name:"Audio", sourceResponseStatus:"accepted"},

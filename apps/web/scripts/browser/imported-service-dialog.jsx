@@ -927,6 +927,20 @@ async function check() {
   button("Clear team filters").click();
   await tick();
   if(!teamScope.querySelector(".team-review-email").disabled)throw Error("Clearing team scope expanded draft");
+  root.render(<ServiceTeamReview key="custom" cover events={[{...event,positions:[
+    {name:"Welcome",category:"Kids"}, {name:"Welcome",category:"Entrance",sourceResponseStatus:"declined"},
+    {name:"Setup",sourceAssigneeName:"Name hidden in ChurchTools"}, {name:"Ton / Bild"}
+  ]}]} contacts={[]} marked={new Set()} directory={new Map()} />);
+  const customReview = await waitFor(()=>button("Vacant and declined duties (CSV)")?.closest("details"));
+  await tick();
+  customReview.open = true;
+  customReview.querySelector("button").click();
+  if (!csv.includes("Kids · Welcome · #1") || !csv.includes("Entrance · Welcome · #2") ||
+      csv.includes("Setup") || csv.split("Ton / Bild · #4").length !== 2) throw Error("Custom coverage report " + csv);
+  [...customReview.querySelectorAll("fieldset label")].find(el=>el.textContent==="Kids · Welcome").querySelector("input").click();
+  await tick();
+  button("Vacant and declined duties (CSV)").click();
+  if (!csv.includes("Kids · Welcome · #1") || /Entrance|Setup|Bild/.test(csv)) throw Error("Custom category scope " + csv);
   document.body.textContent = "PASS imported service dialog";
 }
 check().catch(error => { document.body.textContent = String(error); });
