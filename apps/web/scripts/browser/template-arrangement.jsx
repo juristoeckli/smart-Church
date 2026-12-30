@@ -137,6 +137,15 @@ async function check() {
       !sharedText.includes("#1 · Over scheduled time by at least 0:15") ||
       (sharedText.match(/Over scheduled time/g) ?? []).length !== 1 || /Hidden|Unrelated/.test(sharedText))
     throw Error("Incorrect shared slot impact " + sharedText);
+  root.render(<ArrangementImpact today="2027-01-01" catalog={[other,song]} song={song} events={[]}
+    plans={[{id:"active",active:true,name:"Shared service",items:shared.timePlan},
+      {id:"disabled",active:false,name:"Archived",items:shared.timePlan}]}
+    draft={{arrangements:[{...song.arrangements[0],isDefault:true,durationText:"3:15"}]}} />);
+  await new Promise(resolve=>setTimeout(resolve,60));
+  const template = document.querySelector(".arrangement-impact details")?.innerText ?? "";
+  if (!template.includes("Shared service") || !template.includes("#1 · Over scheduled time by at least 0:15 · Minimum slot 6 min") ||
+      (template.match(/Minimum slot/g) ?? []).length !== 1 || /Archived|Hidden|Unrelated/.test(template))
+    throw Error("Incorrect template overrun " + template);
   document.body.textContent = "PASS template arrangement";
 }
 check().catch(error => { document.body.textContent = String(error); });

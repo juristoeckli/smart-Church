@@ -185,6 +185,8 @@ export function ArrangementImpact({ song, draft, events, today, plans, catalog =
   const schedules = new Map(events?.map(entry => [entry.id, entry.timePlan ?? []]));
   const excessLabel = { en: "Over scheduled time by at least", de: "Zeitüberschreitung mindestens",
     fr: "Dépassement minimal", it: "Sforamento minimo" }[getActiveLanguage()];
+  const templatePlans = new Map(plans.map(plan => [plan.id, plan.items]));
+  const minimum = { en: "Minimum slot", de: "Mindestdauer", fr: "Durée minimale", it: "Durata minima" }[getActiveLanguage()];
   const impacts = usage.flatMap(({ event, usesDefault }) => {
     const implicit = defaultAffected && usesDefault;
     const impacted = affected.filter(item => event.arrangements.includes(item.id));
@@ -195,7 +197,22 @@ export function ArrangementImpact({ song, draft, events, today, plans, catalog =
       return item && !item.arrangementUnavailable && (item.arrangementId
         ? impacted.some(version => version.id === item.arrangementId) : implicit);
     });
+    return [{ event, cues, plan }];
+  });
+  const timingPreview = (plan: ServicePlanItem[], indexes: number[]) => {
+    const touched = new Set<number>();
+    const selected = new Set(indexes);
     const seconds = new Map<number, number>();
+    for (const { start, end, anchor } of liveSegments(plan)) {
+      if (plan[anchor].songRestricted) continue;
+      for (let i = start; i < end; i++) {
+        if (selected.has(i)) {
+          touched.add(anchor);
+          break;
+        }
+      }
+    }
+    if (!touched.size) return null;
     plan.forEach((item, index) => {
       if (!item.songId || item.songRestricted || item.arrangementUnavailable || item.isSectionHeading) return;
       const arrangement: ArrangementDraft | undefined = item.songId === song.id
@@ -204,22 +221,20 @@ export function ArrangementImpact({ song, draft, events, today, plans, catalog =
       const duration = arrangement?.durationText == null ? arrangement?.durationSeconds : parseArrangementDuration(arrangement.durationText);
       if (duration) seconds.set(index, duration);
     });
-    const touched = new Set(liveSegments(plan).filter(segment => cues.some(cue =>
-      cue.index >= segment.start && cue.index < segment.end)).map(segment => segment.anchor));
-    const warnings = songTimingWarnings(plan, seconds).filter(row => touched.has(row.anchor));
-    return [{ event, cues, warnings }];
-  });
+    return songTimingWarnings(plan, seconds).filter(row => touched.has(row.anchor)).map(row =>
+      <p key={row.anchor}>#{row.anchor + 1} · {excessLabel} {formatArrangementDuration(row.excess)} · {minimum} {row.minutesNeeded} min</p>);
+  };
   return <aside className="arrangement-impact directory-card">
     <strong>{heading} · {events ? impacts.length : unavailable}</strong>
     {defaultAffected && <p>{inheritedLabel} · <span data-no-translate>{arrangementSummary(before, song)} → {arrangementSummary(after, draft)}</span></p>}
-    <ul>{impacts.map(({ event, cues, warnings }) => <li key={event.id}>
+    <ul>{impacts.map(({ event, cues, plan }) => <li key={event.id}>
       {formatUserDate(event.eventDate)} {event.startTime} · <span data-no-translate>{event.title}</span>
       <ul>{cues.map(cue => <li key={cue.index}>
         <span data-no-translate>#{cue.index + 1} · {cue.title}</span> · {cue.arrangementId
           ? <>{changeLabel(cue.arrangementId)} · <span data-no-translate>{label(affected.find(item => item.id === cue.arrangementId))}</span></>
           : inheritedLabel}
       </li>)}</ul>
-      {warnings.map(row => <p key={row.anchor}>#{row.anchor + 1} · {excessLabel} {formatArrangementDuration(row.excess)}</p>)}
+      {timingPreview(plan, cues.map(cue => cue.index))}
     </li>)}</ul>
     {templates.length > 0 && <details open>
       <summary>{templateLabel} · {templates.length}</summary>
@@ -230,6 +245,7 @@ export function ArrangementImpact({ song, draft, events, today, plans, catalog =
             ? <>{changeLabel(item.arrangementId)} · <span data-no-translate>{label(affected.find(candidate => candidate.id === item.arrangementId))}</span></>
             : inheritedLabel}
         </li>)}</ul>
+        {timingPreview(templatePlans.get(template.id) ?? [], template.items.map(item => item.number - 1))}
       </div>)}
     </details>}
   </aside>;
