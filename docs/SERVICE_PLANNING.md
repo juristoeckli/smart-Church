@@ -215,9 +215,9 @@ The volunteer comparison shows scheduled hours for the checked services before p
 
 When comparing volunteers, suggested dates cover as many compatible services as possible. If two schedules cover the same number, the suggestion favors the one with fewer declined assignments to replace. Services can start when the previous one ends. For an overlapping service, review the dates and slot numbers listed beside it. **Select this service and uncheck** replaces just those conflicts in the proposed schedule. Other checked dates stay selected. **Restore suggested dates** returns to the automatic selection. Review the selected positions before applying.
 
-### Review registrations before cancelling marked dates
+### Review registrations before cancellation
 
-The cancellation preview counts active registrations for each date and totals them across checked events. A person registered for two events counts twice. Waitlisted entries are excluded. Choose **Uncheck dates with registrations** to leave those events scheduled. If a selected count changes before submission, refresh the schedule and review the dates again.
+The cancellation preview shows active registrations for each date in the chosen scope. For marked dates, it also totals them across checked events. A person registered for two events counts twice. Waitlisted entries are excluded. Choose **Uncheck dates with registrations** to leave those events scheduled. If a selected count changes before submission, refresh the schedule and review the dates again.
 
 ### Find personal duties where the team needs help
 

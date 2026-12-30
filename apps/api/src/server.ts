@@ -85,7 +85,7 @@ import { reverse } from "node:dns/promises";
 import { cpus, freemem, totalmem } from "node:os";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { lockSelectedCancellations, matchesCancellationReview, type CancellationReview, type SelectedCancellationEvent } from "./event-selected-cancellation.js";
+import { lockSelectedCancellations, matchesCancellationReview, matchesRegistrationCounts, type CancellationReview, type SelectedCancellationEvent } from "./event-selected-cancellation.js";
 import type { PoolClient } from "pg";
 import { createHash, createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import { wikiAttachmentSignInLocation } from "@smart-church/contracts";
@@ -4272,7 +4272,7 @@ app.post<{ Params: { id: string }; Body: { reason: string; scope?: "single" | "f
     body: { type: "object", additionalProperties: false, required: ["reason"], properties: { reason: { type: "string", minLength: 1, maxLength: 1000 }, scope: { type: "string", enum: ["single", "following", "all", "selected"] },
       reviewedEvents: { type: "array", minItems: 1, items: {
         type: "object", additionalProperties: false, required: ["id", "rosterRevision"],
-        properties: { id: { type: "string", format: "uuid" }, rosterRevision: { type: "string", minLength: 1, maxLength: 64 } },
+        properties: { id: { type: "string", format: "uuid" }, registrationCount: { type: "integer", minimum: 0 }, rosterRevision: { type: "string", minLength: 1, maxLength: 64 } },
       } },
       selectedEvents: { type: "array", minItems: 2, maxItems: 50, items: {
         type: "object", additionalProperties: false, required: ["id", "title", "eventDate", "startTime"],
@@ -4329,9 +4329,10 @@ app.post<{ Params: { id: string }; Body: { reason: string; scope?: "single" | "f
         targetIds = targets.map((target) => target.id);
         reviewedRows = targets;
       }
-      if (request.body.reviewedEvents && !matchesCancellationReview(request.body.reviewedEvents, reviewedRows)) {
+      if (request.body.reviewedEvents && (!matchesCancellationReview(request.body.reviewedEvents, reviewedRows) ||
+          !await matchesRegistrationCounts(client, request.body.reviewedEvents))) {
         await client.query("ROLLBACK");
-        return reply.code(409).send({ error: "The dates or assignments changed. Refresh and review the cancellation again." });
+        return reply.code(409).send({ error: "The dates, assignments or registration counts changed. Refresh and review the cancellation again." });
       }
     }
     const actor = request.authenticatedUser?.id ?? null;
