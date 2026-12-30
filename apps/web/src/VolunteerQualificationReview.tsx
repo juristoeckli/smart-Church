@@ -47,6 +47,31 @@ export function useVolunteerQualifications(departmentId: string, accountId: stri
   return { items: current?.items ?? [], failed: current?.failed, reload };
 }
 
+export function RoleQualificationPicker({ role, required, qualifications, ready, onChange }: {
+  role: string; required: string[]; qualifications: VolunteerQualification[]; ready: boolean;
+  onChange: (ids: string[]) => void;
+}) {
+  const active = qualifications.filter(item => item.active);
+  const missing = required.filter(id => !active.some(item => item.id === id));
+  const [label, unavailable, remove, pending] = {
+    en: ["Required qualifications for", "Unavailable requirements", "Remove unavailable requirements", "Requirements cannot be checked yet"],
+    de: ["Erforderliche Qualifikationen für", "Nicht verfügbare Anforderungen", "Nicht verfügbare Anforderungen entfernen", "Anforderungen können noch nicht geprüft werden"],
+    fr: ["Qualifications requises pour", "Exigences indisponibles", "Retirer les exigences indisponibles", "Vérification des exigences en attente"],
+    it: ["Qualifiche richieste per", "Requisiti non disponibili", "Rimuovi requisiti non disponibili", "Verifica dei requisiti in attesa"],
+  }[getActiveLanguage()];
+  if (!ready) return required.length ? <small className="role-qualification-warning" role="status">{pending} ({required.length})</small> : null;
+  return <>
+    {active.length > 0 && <select multiple aria-label={label + " " + role} value={required}
+      onChange={event => onChange([...Array.from(event.currentTarget.selectedOptions, option => option.value), ...missing])}>
+      {active.map(item => <option key={item.id} value={item.id}>{[item.category, item.name].filter(Boolean).join(" · ")}</option>)}
+    </select>}
+    {missing.length > 0 && <div className="role-qualification-warning" role="alert">
+      <small>{unavailable} ({missing.length}) · <bdi data-no-translate>{role}</bdi></small>
+      <button type="button" className="button" aria-label={remove + " · " + role} onClick={() => onChange(required.filter(id => !missing.includes(id)))}>{remove}</button>
+    </div>}
+  </>;
+}
+
 export function hasQualifications(contactId: string, requiredIds: string[], qualifications: VolunteerQualification[], eventDate: string) {
   return requiredIds.every(id => !qualificationIssue(contactId, qualifications.find(item => item.id === id), eventDate));
 }

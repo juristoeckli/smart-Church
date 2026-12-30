@@ -1,5 +1,6 @@
 import "./text-download.mjs";
 import React from "react";
+import { RoleQualificationPicker } from "../../src/VolunteerQualificationReview";
 import { servicePlanLinkFromHash } from "../../src/service-plan-link";
 import { ServicesEvents } from "../../src/ServicesEvents";
 import { createRoot } from "react-dom/client";
@@ -30,6 +31,22 @@ const render = data => root.render(<RosterQualificationReview matrix={matrix} qu
   onOpenSlot={(event, index) => { opened = [event.id, index]; }} />);
 const tick = () => new Promise(resolve => setTimeout(resolve, 100));
 async function test() {
+  let required = ["sound", "unknown-id"];
+  const picker = ready => root.render(<RoleQualificationPicker role="Audio" ready={ready}
+    qualifications={qualifications} required={required} onChange={ids => { required = ids; picker(true); }} />);
+  picker(false);
+  await tick();
+  if (document.querySelector("select,button") || !document.body.textContent.includes("cannot be checked")) throw Error("Editable before load");
+  picker(true);
+  await tick();
+  const select = document.querySelector("select");
+  select.value = "video";
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+  await tick();
+  if (required.join() !== "video,unknown-id" || document.body.textContent.includes("unknown-id")) throw Error("Lost or exposed unavailable requirement");
+  document.querySelector('[role="alert"] button').click();
+  await tick();
+  if (required.join() !== "video" || document.querySelector('[role="alert"]')) throw Error("Incorrect requirement removal");
   render(qualifications);
   await tick();
   document.querySelector("summary").click();
