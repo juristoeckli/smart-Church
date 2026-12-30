@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Contact } from "@smart-church/contracts";
-import { getActiveLanguage } from "./i18n";
+import { getActiveLanguage, translate } from "./i18n";
 
 export type VolunteerQualification = {
   id: string;
@@ -45,6 +45,13 @@ export function useVolunteerQualifications(departmentId: string, accountId: stri
   }, [scope, reload]);
   const current = state?.scope === scope ? state : undefined;
   return { items: current?.items ?? [], failed: current?.failed, reload };
+}
+
+export function QualificationLoadAlert({ retry }: { retry: () => void }) {
+  return <p role="alert" className="qualification-manager-error">
+    {({ en: "Volunteer qualifications could not be checked.", de: "Qualifikationen konnten nicht geprüft werden.", fr: "Impossible de vérifier les qualifications.", it: "Impossibile verificare le qualifiche." })[getActiveLanguage()]}{" "}
+    <button type="button" className="button button-secondary" onClick={() => retry()}>{translate("events.tryAgain")}</button>
+  </p>;
 }
 
 export function RoleQualificationPicker({ role, required, qualifications, ready, onChange }: {

@@ -59,7 +59,7 @@ import { MarkedFactsDownload, ServiceEventFactsPanel } from "./ServiceEventFacts
 import { ServiceEventFilesPanel } from "./ServiceEventFilesPanel";
 import { ChurchToolsEventAttachments } from "./ChurchToolsEventAttachments";
 import { RosterQualificationReview, type QualificationTarget } from "./RosterQualificationReview";
-import { hasQualifications, qualificationIssue, RoleQualificationPicker, useVolunteerQualifications, VolunteerQualificationReview, type VolunteerQualification } from "./VolunteerQualificationReview";
+import { hasQualifications, qualificationIssue, QualificationLoadAlert, RoleQualificationPicker, useVolunteerQualifications, VolunteerQualificationReview, type VolunteerQualification } from "./VolunteerQualificationReview";
 import { VolunteerQualificationVerification } from "./VolunteerQualificationVerification";
 import { EventVolunteerAvailabilityWarning, MarkedAvailabilityReview, VolunteerAvailability } from "./VolunteerAvailability";
 import { allowedScheduleView, readScheduleView, rememberScheduleView, type ScheduleView } from "./schedule-view";
@@ -1400,10 +1400,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const [scheduleRevision, setScheduleRevision] = useState(0);
   const { items: volunteerQualifications, failed: qualificationsFailed, reload: loadVolunteerQualifications } =
     useVolunteerQualifications(departmentId, accountId, canManage, scheduleRevision);
-  const qualificationAlert = qualificationsFailed && <p role="alert" className="qualification-manager-error">
-    {({ en: "Volunteer qualifications could not be checked.", de: "Qualifikationen konnten nicht geprüft werden.", fr: "Impossible de vérifier les qualifications.", it: "Impossibile verificare le qualifiche." })[getActiveLanguage()]}{" "}
-    <button type="button" className="button button-secondary" onClick={() => void loadVolunteerQualifications()}>{translate("events.tryAgain")}</button>
-  </p>;
+  const qualificationAlert = qualificationsFailed && <QualificationLoadAlert retry={loadVolunteerQualifications} />;
   const [staffingGroupDirectory, setStaffingGroupDirectory] = useState<{ departmentId: string; groups: DirectoryGroup[] }>();
 
   useEffect(() => {

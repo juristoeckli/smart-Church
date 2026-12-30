@@ -20,6 +20,7 @@ import { StaffingRolePicker, type ServiceStaffingRole } from "./StaffingRoleCata
 import { servicePlanContactNames } from "./service-plan-responsibility-ui";
 import { MissingRunSheetRoles } from "./MissingRunSheetRoles";
 import { StaffingRoleSlotCounts, updateServicePlanRoleReference, updateStaffingSlotCount } from "./StaffingRoleSlotCounts";
+import { QualificationLoadAlert, RoleQualificationPicker, useVolunteerQualifications } from "./VolunteerQualificationReview";
 import { getActiveLanguage, translate } from "./i18n";
 import { formatUserDate } from "./date-format";
 import { csvCell } from "./service-exports";
@@ -39,7 +40,7 @@ type SongDraft = Omit<WorshipSong, "id" | "arrangements" | "categories" | "tags"
   removedArrangements?: { index: number; item: ArrangementDraft }[];
 };
 type PlanDraft = Omit<ServicePlanTemplate, "id"> & { id?: string };
-type VolunteerQualification = { id: string; name: string; category: string; active: boolean; contactIds: string[] };
+
 
 const SONGS_PER_PAGE = 30;
 
@@ -436,7 +437,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
   const planCalendars = useAgendaTemplateCalendars(departmentId, tab === "plans");
   const [songs, setSongs] = useState<WorshipSong[]>([]);
   const [plans, setPlans] = useState<ServicePlanTemplate[]>([]);
-  const [qualifications, setQualifications] = useState<VolunteerQualification[]>([]);
+  const { items: qualifications, failed: qualificationFailure, reload: reloadQualifications } = useVolunteerQualifications(departmentId, undefined, canManage, 0);
   const [songDraft, setSongDraft] = useState<SongDraft | null>(null);
   const [planDraft, setPlanDraft] = useState<PlanDraft | null>(canManage ? initialTemplate ?? null : null);
   const templateIndex = useMemo(() => songTemplateIndex(canManage ? plans : []), [canManage, plans]);
@@ -523,19 +524,15 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
     setLoading(true); setError("");
     try {
       const headers = { "x-department-id": departmentId };
-      const [songResponse, planResponse, qualificationResponse] = await Promise.all([
+      const [songResponse, planResponse] = await Promise.all([
         fetch(canManage ? "/api/worship/songs?includeArchived=true" : "/api/worship/songs", { headers, signal }),
         fetch("/api/service-plan-templates", { headers, signal }),
-        canManage ? fetch("/api/events/volunteer-qualifications", { headers, signal }) : Promise.resolve(null),
+
       ]);
       const [songData, planData] = await Promise.all([songResponse.json(), planResponse.json()]) as [WorshipSong[] | { error?: string }, ServicePlanTemplate[] | { error?: string }];
       if (!songResponse.ok || !Array.isArray(songData)) throw new Error(!Array.isArray(songData) ? songData.error ?? translate("events.worshipLoadFailed") : translate("events.worshipLoadFailed"));
       if (!planResponse.ok || !Array.isArray(planData)) throw new Error(!Array.isArray(planData) ? planData.error ?? translate("events.worshipLoadFailed") : translate("events.worshipLoadFailed"));
       setSongs(songData); setPlans(planData);
-      if (qualificationResponse?.ok) {
-        const qualificationData = await qualificationResponse.json() as VolunteerQualification[] | { error?: string };
-        if (Array.isArray(qualificationData)) setQualifications(qualificationData.filter((item) => item.active));
-      }
     } catch (cause) {
       if (!signal?.aborted) setError(localizedError(cause instanceof Error ? cause.message : "The worship library is unavailable."));
     } finally { if (!signal?.aborted) setLoading(false); }
@@ -956,7 +953,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
             onPolicyChanged={enabled => {
               setSongCategoryAccess(current => current && { ...current, enabled });
               if (!enabled) setSongCategoryFilter("");
-              void load();
+              void load(); void reloadQualifications();
               onChanged();
             }} />}
         </>}
@@ -1273,8 +1270,15 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
               onChange={positions => setPlanDraft(current => current && { ...current, positions })}
               onRelink={items => setPlanDraft(current => current && { ...current, items })} />
           </fieldset>
+          {qualificationFailure && <QualificationLoadAlert retry={reloadQualifications} />}
           <StaffingRoleSlotCounts roles={staffingRoles} positions={planDraft.positions} onApply={setTemplateStaffingCount} disabled={busy} />
-          {planDraft.positions.map((position, index) => <div className="worship-position" key={index}><StaffingRolePicker roles={staffingRoles} selectedId={position.staffingRoleId} onChange={(role) => updatePlanPosition(index, role?.name ?? position.name, role)} /><input aria-label={translate("events.planPositions")} required maxLength={80} value={position.name} onChange={(event) => updatePlanPosition(index, event.target.value)} /><input aria-label="Role category" maxLength={80} placeholder="Optional category" value={position.category ?? ""} onChange={(event) => setPlanDraft((current) => current ? { ...current, positions: current.positions.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item) } : current)} />{qualifications.length > 0 && <label className="worship-position-qualifications">Required qualifications<select multiple aria-label={`Required qualifications for ${position.name || "this role"}`} value={position.qualificationIds ?? []} onChange={(event) => { const qualificationIds = Array.from(event.currentTarget.selectedOptions, (option) => option.value); setPlanDraft((current) => current ? { ...current, positions: current.positions.map((item, itemIndex) => itemIndex === index ? { ...item, qualificationIds } : item) } : current); }}>{qualifications.map((item) => <option key={item.id} value={item.id}>{item.category} · {item.name}</option>)}</select></label>}<button className="community-row-action community-row-delete" type="button" aria-label={translate("events.remove")} onClick={() => removePlanPosition(index)}><Trash2 size={14} /></button>
+          {planDraft.positions.map((position, index) => <div className="worship-position" key={index}><StaffingRolePicker roles={staffingRoles} selectedId={position.staffingRoleId} onChange={(role) => updatePlanPosition(index, role?.name ?? position.name, role)} /><input aria-label={translate("events.planPositions")} required maxLength={80} value={position.name} onChange={(event) => updatePlanPosition(index, event.target.value)} /><input aria-label="Role category" maxLength={80} placeholder="Optional category" value={position.category ?? ""} onChange={(event) => setPlanDraft((current) => current ? { ...current, positions: current.positions.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item) } : current)} />{(qualifications.some(item => item.active) || !!position.qualificationIds?.length) && <div className="worship-position-qualifications">
+              {({ en: "Required qualifications", de: "Erforderliche Qualifikationen", fr: "Qualifications requises", it: "Qualifiche richieste" })[getActiveLanguage()]}
+              <RoleQualificationPicker role={position.name || "#" + (index + 1)} required={position.qualificationIds ?? []}
+                ready={qualificationFailure === false} qualifications={qualifications}
+                onChange={qualificationIds => setPlanDraft(current => current ? { ...current, positions: current.positions.map((item, i) =>
+                  i === index ? { ...item, qualificationIds } : item) } : current)} />
+            </div>}<button className="community-row-action community-row-delete" type="button" aria-label={translate("events.remove")} onClick={() => removePlanPosition(index)}><Trash2 size={14} /></button>
             <label className="worship-position-swap"><input type="checkbox" checked={position.swapAllowed !== false}
               onChange={(event) => setPlanDraft((current) => current ? { ...current, positions: current.positions.map((item, itemIndex) =>
                 itemIndex === index ? { ...item, swapAllowed: event.target.checked } : item) } : current)} />{translate("events.allowRoleSwaps")}</label>

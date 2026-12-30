@@ -365,6 +365,33 @@ async function test() {
   if (filename !== "song-occurrences.csv" || report.trim().split("\r\n").length !== 3 ||
       !report.includes("23:55") || !report.includes("00:05") || !report.includes("2026-01-01") ||
       !report.includes("Reprise") || report.includes("Hidden")) throw Error("Incorrect occurrence report " + report);
+  const libraryFetch = window.fetch;
+  let attempts = 0, savedTemplate;
+  window.fetch = async (url, options) => {
+    if (url === "/api/events/volunteer-qualifications") {
+      if (++attempts === 1) throw Error("Offline");
+      return Response.json([{ id: "mix", name: "Mixer", active: true, category: "Tech", contactIds: [] }]);
+    }
+    if (url === "/api/service-plan-templates" && options?.method === "POST") {
+      savedTemplate = JSON.parse(options.body);
+      return Response.json({ ...savedTemplate, id: "saved" });
+    }
+    return libraryFetch(url, options);
+  };
+  root.render(<WorshipPlanning key="template-requirements" departmentId="site" canManage today="2026-01-02"
+    initialTemplate={{ name:"Sunday", active:true, items:[], positions:[{ name:"Audio", qualificationIds:["obsolete"] }] }}
+    contacts={[]} staffingRoleCatalog={{ roles: [] }} csrfToken="" onChanged={() => {}} onClose={() => {}} onNotice={() => {}} />);
+  (await waitFor(() => document.querySelector(".qualification-manager-error button"))).click();
+  const requirements = await waitFor(() => document.querySelector(".worship-position-qualifications select"));
+  requirements.value = "mix";
+  requirements.dispatchEvent(new Event("change", { bubbles:true }));
+  await waitFor(() => document.querySelector(".worship-position-qualifications select").value === "mix");
+  document.querySelector(".role-qualification-warning button").click();
+  await waitFor(() => !document.querySelector(".role-qualification-warning"));
+  requirements.form.requestSubmit();
+  await waitFor(() => savedTemplate);
+  if (attempts !== 2 || savedTemplate.positions[0].qualificationIds.join() !== "mix") throw Error("Incorrect template qualifications");
+  window.fetch = libraryFetch;
   let openedPerson;
   const originalDutyFetch = window.fetch;
   window.fetch = async (url, options) => url === "/api/events" ? Response.json([
