@@ -1,7 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { ArrangementRepair } from "../../src/ArrangementRepair";
-import { PlanArrangementPicker } from "../../src/WorshipPlanning";
+import { ArrangementImpact, PlanArrangementPicker } from "../../src/WorshipPlanning";
 
 const song = { id: "song", title: "Fixture", active: true, defaultArrangementId: "band", arrangements: [
   { id: "band", name: "Band", active: true, durationSeconds: 181, key: "C", bpm: 90, chartUrl: "https://example.org/chart", audioUrl: "http://example.org/unsafe" },
@@ -80,6 +80,26 @@ async function check() {
       applied[1].durationMinutes !== 7 || applied[2].durationMinutes !== 2 || applied[2].arrangementId !== "band" ||
       applied.slice(3).some((item, index) => item !== plan[index + 3]))
     throw Error("Incorrect repair");
+  const cue = {title:"Song",songId:"song"};
+  const sample = (id, fields) => ({id,title:id,eventDate:"2027-01-03",timePlan:[{...cue,...fields}]});
+  const upcoming = [sample("Uses default",{}),sample("Explicit",{arrangementId:"band"}),
+    sample("Protected",{songRestricted:true}),sample("Unavailable",{arrangementUnavailable:true}),
+    {...sample("Cancelled",{}),cancelledAt:"2027-01-01"}, {...sample("Historical",{}),eventDate:"2026-12-25"}];
+  const preview = async (patch, defaults = {}) => {
+    root.render(<ArrangementImpact today="2027-01-01" song={song} events={upcoming}
+      plans={[{id:"p",name:"Sunday template",active:true,items:[cue,{...cue,arrangementId:"band"}]}]}
+      draft={{...defaults,arrangements:[{...song.arrangements[0],isDefault:true,...patch}]}} />);
+    await new Promise(resolve=>setTimeout(resolve,60));
+    return document.querySelector(".arrangement-impact")?.innerText;
+  };
+  if (await preview({}, {defaultKey:"E",bpm:144})) throw Error("Overridden defaults changed a pinned key or tempo");
+  if (!(await preview({}, {timeSignature:"3/4"}))?.includes("3/4")) throw Error("Inherited meter missing");
+  if (await preview({durationText:"03:01"})) throw Error("Unchanged duration flagged");
+  const impact = await preview({durationText:"3:15",timeSignature:"6/8",bpm:110,key:"D"});
+  if (!impact?.includes("Upcoming services affected · 2") || !impact.includes("Uses default") ||
+      !impact.includes("Explicit") || !impact.includes("Sunday template") || !impact.includes("#2") ||
+      !impact.includes("Band · C · 90 BPM · 3:01 → Band · D · 110 BPM · 6/8 · 3:15") ||
+      /Protected|Unavailable|Cancelled|Historical/.test(impact)) throw Error("Bad arrangement impact " + impact);
   document.body.textContent = "PASS template arrangement";
 }
 check().catch(error => { document.body.textContent = String(error); });

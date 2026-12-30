@@ -229,6 +229,8 @@ In the run-sheet responsibility filter, managers can choose **Staffing issues by
 
 In an editable event, expand **Review timing**. Select an item to focus its duration. For a single overlap or event overrun, **Shorten** shows the proposed duration. When at least two durations can be reduced, expand **Review shorter durations for fixed starts and event end** to compare each old and new value before applying the changes to the draft.
 
+When editing a song, **Upcoming services affected** compares the saved and proposed arrangement name, key, BPM, time signature and duration. It lists upcoming services and active template cues that use the changed arrangement, including cues that follow the default. An arrangement’s own key, tempo or time signature takes precedence over the song defaults. The preview leaves scheduled cue durations unchanged.
+
 Printed and PDF run sheets show each known arrangement’s playing time in the Song column. If the known playing time exceeds the scheduled slot, the last timed song in that slot shows the overrun. Missing or restricted arrangements do not contribute to the calculation. In the PDF, long notes, staff lists and credits continue under the same cue number and title. Count the scheduled minutes only once per cue.
 
 Check the music warnings before shortening a slot. For a medley, the minimum includes all linked arrangements in the shared slot. When some proposed changes are too short or cannot be checked, **Apply only changes that fit the music** skips those slots. **Apply shorter durations to draft** includes every listed change, even those with warnings.

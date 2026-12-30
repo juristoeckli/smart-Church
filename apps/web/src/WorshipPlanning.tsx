@@ -115,7 +115,19 @@ function ArchivedArrangements({ song, draft, restore }: {
   </details>;
 }
 
-function ArrangementImpact({ song, draft, events, today, plans }: {
+function arrangementFields(item: ArrangementDraft | undefined, song: Pick<WorshipSong, "defaultKey" | "bpm" | "timeSignature">) {
+  if (!item) return [];
+  const bpm = item.bpm ?? song.bpm;
+  const seconds = item.durationText === undefined ? item.durationSeconds : parseArrangementDuration(item.durationText);
+  return [item.name.trim(), item.key?.trim() || song.defaultKey?.trim(), bpm && bpm + " BPM", item.timeSignature?.trim() || song.timeSignature?.trim(),
+    formatArrangementDuration(seconds === undefined ? item.durationSeconds : seconds)];
+}
+
+function arrangementSummary(...args: Parameters<typeof arrangementFields>) {
+  return arrangementFields(...args).filter(Boolean).join(" · ") || "—";
+}
+
+export function ArrangementImpact({ song, draft, events, today, plans }: {
   plans: readonly ServicePlanTemplate[];
   song?: WorshipSong; draft: SongDraft; events?: readonly ServiceEvent[]; today: string;
 }) {
@@ -124,7 +136,14 @@ function ArrangementImpact({ song, draft, events, today, plans }: {
   const changed = Boolean(after && draft.defaultArrangementChanged && (!after.id || after.id !== before?.id));
   const removed = song?.arrangements.filter(item => item.active && !draft.arrangements.some(candidate => candidate.id === item.id)) ?? [];
   const restored = song?.arrangements.filter(item => !item.active && draft.arrangements.some(candidate => candidate.id === item.id)) ?? [];
-  const affected = [...removed, ...restored];
+  const edits = new Map<string, ArrangementDraft>();
+  const edited = song?.arrangements.filter(item => {
+    const next = draft.arrangements.find(candidate => candidate.id === item.id);
+    if (!item.active || !next || JSON.stringify(arrangementFields(item, song)) === JSON.stringify(arrangementFields(next, draft))) return false;
+    edits.set(item.id, next);
+    return true;
+  }) ?? [];
+  const affected = [...removed, ...restored, ...edited];
   const active = changed || affected.length > 0;
   const usage = useMemo(() => {
     if (!active || !events || !song) return [];
@@ -144,23 +163,28 @@ function ArrangementImpact({ song, draft, events, today, plans }: {
   }[getActiveLanguage()];
   const restoredLabel = { en: "Restored arrangement", de: "Wiederhergestelltes Arrangement",
     fr: "Arrangement restauré", it: "Arrangiamento ripristinato" }[getActiveLanguage()];
-  const changeLabel = (id: string) => restored.some(item => item.id === id) ? restoredLabel : removedLabel;
+  const editedLabel = { en: "Edited arrangement", de: "Bearbeitetes Arrangement",
+    fr: "Arrangement modifié", it: "Arrangiamento modificato" }[getActiveLanguage()];
+  const changeLabel = (id: string) => edits.has(id) ? editedLabel : restored.some(item => item.id === id) ? restoredLabel : removedLabel;
   const defaultRemoved = removed.some(item => item.id === before?.id);
-  const label = (item?: { name: string; key?: string; bpm?: number | null }) =>
-    [item?.name, item?.key, item?.bpm && item.bpm + " BPM"].filter(Boolean).join(" · ") || "—";
-  const templates = affectedSongTemplates(plans, song.id, changed || defaultRemoved, new Set(affected.map(item => item.id)));
+  const defaultAffected = changed || defaultRemoved || Boolean(before && edits.has(before.id));
+  const label = (item?: WorshipSongArrangement) => {
+    const next = item && edits.get(item.id);
+    return arrangementSummary(item, song) + (next ? " → " + arrangementSummary(next, draft) : "");
+  };
+  const templates = affectedSongTemplates(plans, song.id, defaultAffected, new Set(affected.map(item => item.id)));
   const templateLabel = {
     en: "Affected service templates", de: "Betroffene Ablaufvorlagen",
     fr: "Modèles de culte concernés", it: "Modelli di culto interessati",
   }[getActiveLanguage()];
   const impacts = usage.flatMap(({ event, usesDefault }) => {
-    const implicit = (changed || defaultRemoved) && usesDefault;
+    const implicit = defaultAffected && usesDefault;
     const impacted = affected.filter(item => event.arrangements.includes(item.id));
     return implicit || impacted.length ? [{ event, implicit, impacted }] : [];
   });
   return <aside className="arrangement-impact directory-card">
     <strong>{heading} · {events ? impacts.length : unavailable}</strong>
-    {(changed || defaultRemoved) && <p>{defaultLabel} · <span data-no-translate>{label(before)} → {label(after ?? draft.arrangements[0])}</span></p>}
+    {defaultAffected && <p>{defaultLabel} · <span data-no-translate>{arrangementSummary(before, song)} → {arrangementSummary(after ?? draft.arrangements[0], draft)}</span></p>}
     <ul>{impacts.map(({ event, implicit, impacted }) => <li key={event.id}>
       {formatUserDate(event.eventDate)} {event.startTime} · <span data-no-translate>{event.title}</span>
       {implicit && <small> · {defaultLabel}</small>}
