@@ -551,7 +551,7 @@ try {
     };
     assert.deepEqual((await staffing()).map(row=>[row.person,row.response]),[
       ["Alex Guest","confirmed"],["Taylor","assigned"],["","unfilled"],["Test Staff00","requested"],
-      ["Name hidden in ChurchTools","requested"],["Assigned in ChurchTools (name unavailable)","assigned"],
+      ["Name hidden in ChurchTools","assigned"],["Assigned in ChurchTools (name unavailable)","assigned"],
       ["Legacy pastor","assigned"],["Assigned person unavailable","requested"],
     ]);
     assert.equal((await staffing("&dutyPerson=Staff01")).length,0);
@@ -560,14 +560,35 @@ try {
     await db.query(`INSERT INTO service_events(id,department_id,event_date,cancelled_at,positions)
       VALUES(gen_random_uuid(),$1,'2027-03-01',now(),$2),(gen_random_uuid(),$1,'2027-03-01',NULL,$3)`,
       [dept,JSON.stringify([{name:"Cancelled role"}]),JSON.stringify([{name:"Camera",sourceAssigneeName:"Sam",sourceResponseStatus:"declined"}])]);
-    for (const [state,count] of Object.entries({cover:2,unfilled:1,requested:3,confirmed:1,declined:1,assigned:3,unresolved:1,cancelled:1})) {
+    for (const [state,count] of Object.entries({cover:2,unfilled:1,requested:2,confirmed:1,declined:1,assigned:4,unresolved:1,cancelled:1})) {
       const matches=await staffing("&dutyState="+state);
       assert.equal(matches.length,count,state);
       assert.ok(matches.every(row=>row.cancelled===(state==="cancelled")));
     }
     assert.deepEqual((await staffing("&dutyState=cover&dutyCategory=Tech")).map(row=>row.role),["Video"]);
-    assert.deepEqual((await staffing("&dutyState=assigned")).map(row=>row.role),["Audio","Keys","Speaker"]);
+    assert.deepEqual((await staffing("&dutyState=assigned")).map(row=>row.role),["Audio","Host","Keys","Speaker"]);
     assert.deepEqual((await staffing("&dutyState=unresolved")).map(row=>row.role),["Keys"]);
+    await db.query("BEGIN");
+    try {
+      await db.query("UPDATE service_events SET positions=$2 WHERE id=$1",[rosterId,JSON.stringify([
+        {name:"Audio",contactId:people[0],churchToolsManaged:true},
+        {name:"Video",contactId:people[0]},
+        {name:"Host",contactId:people[1],assigneeName:" Name hidden in ChurchTools "},
+        {name:"Keys",contactId:people[1],sourceAssigneeName:"Assigned in ChurchTools (name unavailable)"}
+      ])]);
+      assert.deepEqual((await staffing("&dutyState=requested")).map(row=>row.role),["Video"]);
+      assert.deepEqual((await staffing("&dutyState=assigned")).map(row=>row.role),["Audio","Host","Keys"]);
+      assert.equal((await staffing("&dutyPerson=Staff01")).length,0);
+      await db.query("UPDATE service_events SET source_system='churchtools' WHERE id=$1",[rosterId]);
+      assert.equal((await staffing("&dutyState=requested")).length,0);
+      const workbook = await reports.inject({url:"/api/modules/reports/run?reportKey=event-staffing&from=2027-03-01&to=2027-03-01&dutyState=assigned&format=xlsx",headers:{manager:"yes"}});
+      assert.equal(workbook.statusCode,200);
+      const exported = worksheet(workbook.rawPayload);
+      assert.match(exported,/Name hidden in ChurchTools/);
+      assert.match(exported,/Assigned in ChurchTools \(name unavailable\)/);
+      assert.match(exported,/Staff00/);
+      assert.doesNotMatch(exported,/Staff01|requested|confirmed/);
+    } finally { await db.query("ROLLBACK"); }
     await runFiltered("&dutyState=cover",400);
     console.log("PASS staffing report imported names, guests, open slots, hidden assignments and stale replies");
     const save = await reports.inject({method:"POST",url:"/api/modules/reports/saved",headers:{manager:"yes",manage:"yes"},

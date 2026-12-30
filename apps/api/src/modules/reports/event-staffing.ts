@@ -17,19 +17,29 @@ export const eventStaffingSql = `
   CROSS JOIN LATERAL (
     SELECT CASE
       WHEN slot.value->>'churchToolsStaffingConcealed'='true'
-        OR $6::text IN (slot.value->>'sourceAssigneeName',slot.value->>'sourcePastorName') THEN $6
-      WHEN slot.value->>'churchToolsUnresolvedAssignee'='true' THEN $7::text
+        OR $6::text IN (trim(slot.value->>'sourceAssigneeName'),trim(slot.value->>'sourcePastorName'),
+          trim(slot.value->>'assigneeName'),trim(slot.value->>'guestAssigneeName')) THEN $6
+      WHEN slot.value->>'churchToolsUnresolvedAssignee'='true'
+        OR $7::text IN (trim(slot.value->>'sourceAssigneeName'),trim(slot.value->>'sourcePastorName'),
+          trim(slot.value->>'assigneeName'),trim(slot.value->>'guestAssigneeName')) THEN $7::text
       ELSE COALESCE(NULLIF(trim(concat_ws(' ',c.first_name,c.last_name)),''),
         NULLIF(trim(slot.value->>'guestAssigneeName'),''),NULLIF(trim(slot.value->>'sourceAssigneeName'),''),
         NULLIF(trim(slot.value->>'sourcePastorName'),''),
         CASE WHEN NULLIF(slot.value->>'contactId','') IS NOT NULL THEN 'Assigned person unavailable' END)
-      END AS name, COALESCE(r.status,slot.value->>'sourceResponseStatus') AS status
+      END AS name
   ) identity
   CROSS JOIN LATERAL (
+    SELECT COALESCE(CASE WHEN identity.name NOT IN ($6,$7) THEN r.status END,
+      NULLIF(slot.value->>'sourceResponseStatus','')) AS status
+  ) reply
+  CROSS JOIN LATERAL (
     SELECT CASE WHEN identity.name IS NULL THEN 'unfilled'
-      WHEN identity.status='accepted' THEN 'confirmed'
-      WHEN identity.status='declined' THEN 'declined'
-      WHEN identity.status='pending' OR NULLIF(slot.value->>'contactId','') IS NOT NULL THEN 'requested'
+      WHEN reply.status='accepted' THEN 'confirmed'
+      WHEN reply.status='declined' THEN 'declined'
+      WHEN reply.status='pending' THEN 'requested'
+      WHEN identity.name IN ($6,$7) OR event.source_system='churchtools'
+        OR slot.value->>'churchToolsManaged'='true' THEN 'assigned'
+      WHEN NULLIF(slot.value->>'contactId','') IS NOT NULL THEN 'requested'
       ELSE 'assigned' END AS response
   ) duty
   WHERE event.department_id=$1 AND ($2::date IS NULL OR event.event_date >= $2::date)
