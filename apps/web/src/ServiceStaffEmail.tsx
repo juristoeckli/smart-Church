@@ -339,6 +339,27 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   const canNarrowDuties = scopedDuties && assignments.some(slot =>
     matchingDates.get(slot.contactId)?.has(slot.event.id) &&
     matchingSlots.has(slotKey(slot.event, slot.index)) !== included(slot));
+  const hasNewMatches = scopedDuties && personIds.length > 0 && assignments.some(slot =>
+    matchingSlots.has(slotKey(slot.event, slot.index)) &&
+    (!eventChoices.get(slot.contactId)?.includes(slot.event.id) || !included(slot)));
+  function addMatchingDuties() {
+    if (busy || selectionWouldExceedLimit || !hasNewMatches || reviewRoster) return;
+    changeRecipients(shownIds, true);
+    const dates = new Map(dateChoices);
+    for (const [id, matches] of matchingDates) {
+      dates.set(id, [...new Set([...(eventChoices.get(id) ?? []), ...matches])]);
+    }
+    const excluded = new Set(excludedSlots);
+    for (const slot of assignments) {
+      if (!matchingDates.get(slot.contactId)?.has(slot.event.id)) continue;
+      const key = slotKey(slot.event, slot.index);
+      if (matchingSlots.has(key)) excluded.delete(key);
+      // Newly selected dates must not bring unrelated roles into the email.
+      else if (!eventChoices.get(slot.contactId)?.includes(slot.event.id)) excluded.add(key);
+    }
+    setDateChoices(dates);
+    setExcludedSlots(excluded);
+  }
   function selectMatchingDuties() {
     if (busy || selectionWouldExceedLimit || !canNarrowDuties) return;
     selectMatchingDates();
@@ -859,6 +880,11 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
             onClick={() => changeRecipients(shownIds, true)}>{translate("events.staffMailSelectShown")}</button>
           <button className="button button-secondary" type="button" disabled={!personIds.some(id => shownIds.has(id))}
             onClick={() => changeRecipients(shownIds, false)}>{translate("events.staffMailClearShown")}</button>
+          {hasNewMatches && <button className="button button-secondary" type="button"
+            disabled={busy || reviewRoster || selectionWouldExceedLimit} onClick={addMatchingDuties}>{{
+              en: "Add matching duties to selection", de: "Passende Dienste zur Auswahl hinzufügen",
+              fr: "Ajouter les services correspondants à la sélection", it: "Aggiungi gli incarichi corrispondenti alla selezione"
+            }[getActiveLanguage()]}</button>}
           {canNarrowDuties && <>
             <button className="button button-secondary" type="button" disabled={busy || selectionWouldExceedLimit}
               onClick={selectMatchingDuties}>{{

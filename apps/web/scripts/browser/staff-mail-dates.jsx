@@ -449,6 +449,28 @@ async function check() {
     { name: "Band", contactId: "Lee", responseStatus: "pending" },
     { name: "Video", contactId: "Lee", responseStatus: "accepted" }
   ] };
+  root.render(<ServiceStaffEmail key="combine" event={events[0]} events={events} contacts={contacts}
+    dutyScope="mixed" initialEventIds={["First","Second"]} rosterMatches={() => true}
+    departmentId="site" csrfToken="" />);
+  await tick();
+  const combineSearch = document.querySelector('input[type="search"]');
+  input(combineSearch,"First");
+  await tick();
+  button("Select matching dates only").click();
+  await tick();
+  input(combineSearch,"Band");
+  await tick();
+  button("Add matching duties to selection").click();
+  await tick();
+  for (const field of document.querySelectorAll("input[required],textarea[required]")) input(field,"Combined roles");
+  await tick();
+  document.querySelector('button[type="submit"]').click();
+  await tick();
+  const combined = requests.at(-1).eventStaff;
+  if (combined.recipientEvents.length !== 1 || combined.recipientEvents[0].contactId !== "Lee" ||
+      combined.recipientEvents[0].eventIds.slice().sort().join() !== "First,Second" ||
+      combined.pendingDuties.map(item => item.eventId + "/" + item.name).sort().join() !== "First/Audio,Second/Band")
+    throw Error("Cross-date selection included unrelated people or roles " + JSON.stringify(combined));
   root.render(<ServiceStaffEmail key="confirmed" event={confirmed} events={[confirmed]} contacts={contacts}
     dutyScope="accepted" initialEventIds={["Second"]} rosterMatches={(_, item, index) => index < 2}
     departmentId="site" csrfToken="" />);
@@ -503,6 +525,16 @@ async function check() {
     if (scoped.length !== 1 || scoped[0].name !== role || scoped[0].index !== (role === "Audio" ? 0 : 1) ||
         scoped[0].expectedResponse !== (role === "Audio" ? "accepted" : undefined)) throw Error("Wrong same-date role selection " + role);
   }
+  input(dutySearch,"Band");
+  await tick();
+  button("Add matching duties to selection").click();
+  await tick();
+  if (button("Queue email") || button("Add matching duties to selection") || (await dutyReport()).length !== 2)
+    throw Error("Adding a role dropped an earlier duty or reused preview");
+  document.querySelector('button[type="submit"]').click();
+  await tick();
+  if (requests.at(-1).eventStaff.pendingDuties.map(slot => slot.name).join() !== "Audio,Band")
+    throw Error("Missing mixed response selection");
   const revised = { ...confirmed, positions: confirmed.positions.map((role,index) => index === 1 ? {...role,name:"Piano"} : role) };
   root.render(<ServiceStaffEmail key="mixed" event={revised} events={[revised]} contacts={contacts}
     dutyScope="mixed" initialEventIds={["Second"]} rosterMatches={(_, item, index) => index < 2}
