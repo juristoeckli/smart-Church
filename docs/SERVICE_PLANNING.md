@@ -38,7 +38,7 @@ Choose **ChurchTools teams awaiting confirmation** to find a visible pending req
 
 Choose the audio, video, music or moderation team awaiting confirmation to find services with a visible pending request and no visible confirmation for that team. Use **ChurchTools teams with confirmed and pending replies** for services where another member of the same team has already accepted.
 
-In a review with multiple teams, selecting Audio and Video requires both teams to match by default. Enable **Match at least one selected team** to include services where either team matches. The reason counts, marking action, CSV, printed report and email draft use the filtered results. **Clear team filters** restores the default.
+In a review with multiple teams, selecting Audio and Video requires both teams to match by default. Enable **Match at least one selected team** to include services where either team matches. The reason counts, marking action, CSV, printed report and email draft use the filtered results. **Clear team filters** restores the default. Changing team filters clears the dates selected for a draft. Review the matches and select dates again before opening the composer.
 
 Use **Print team review** for a meeting copy of the filtered ChurchTools review. It uses the same rows as the review CSV, including matching position numbers and reasons, without adding assignee names. The full staffing report is separate and includes visible assignees.
 

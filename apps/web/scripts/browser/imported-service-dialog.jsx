@@ -872,6 +872,33 @@ async function check() {
   await tick();
   document.querySelector(".team-review-email").click();
   if(chosen.length!==4 || document.querySelector(".team-review-changed"))throw Error("Could not accept updated roster");
+  const audio = dates[0].positions[0];
+  const video = {...audio, name:"Video", contactId:"replacement", sourceAssigneeName:"Replacement"};
+  showDraftReview([[audio], [video], [{...audio, name:"Ton / Bild"}], [{...audio, name:"Band"}]]
+    .map((positions,i)=>({...dates[i],positions})), "team-scope");
+  await waitFor(()=>document.querySelectorAll(".team-review-date:checked").length===4);
+  const teamScope = document.querySelector(".service-team-review");
+  teamScope.open = true;
+  const toggleScope = async name => {
+    [...teamScope.querySelectorAll("fieldset label")].find(label=>label.textContent===name).querySelector("input").click();
+    await tick();
+  };
+  await toggleScope("Audio");
+  await toggleScope("Video or projection");
+  button("Use all dates").click();
+  await tick();
+  teamScope.querySelector(".team-review-email").click();
+  if(chosen.length!==1 || chosen[0].event.id!=="service-2")throw Error("Shared duty duplicated in draft");
+  await toggleScope("Match at least one selected team");
+  if(!teamScope.querySelector(".team-review-email").disabled)throw Error("Changed team scope retained draft dates");
+  button("Use all dates").click();
+  await tick();
+  teamScope.querySelector(".team-review-email").click();
+  if(chosen.map(s=>s.event.id).join()!=="service-0,service-1,service-2" ||
+      !teamScope.querySelector(".team-review-email").textContent.includes("(2)"))throw Error("Wrong any-team draft recipients");
+  button("Clear team filters").click();
+  await tick();
+  if(!teamScope.querySelector(".team-review-email").disabled)throw Error("Clearing team scope expanded draft");
   document.body.textContent = "PASS imported service dialog";
 }
 check().catch(error => { document.body.textContent = String(error); });

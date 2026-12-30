@@ -163,6 +163,12 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
   const [draftSelection, setDraftSelection] = useState(() => snapshot(eligible.size <= 10 ? eligible : []));
   if (!entries.length) return null;
   const selectDates = (ids: Iterable<string>) => setDraftSelection(snapshot(ids));
+  function changeTeamScope(next: ReviewTeam[], any: boolean) {
+    setTeams(next);
+    setMatchAny(next.length > 1 && any);
+    // A broader filter can bring previously hidden draft recipients back into view.
+    selectDates([]);
+  }
   const changedDates = new Set([...eligible].filter(id => draftSelection.has(id) && draftSelection.get(id) !== revision(id)));
   const selectedDates = new Set([...eligible].filter(id => draftSelection.has(id) && !changedDates.has(id)));
   const changedLabel = {
@@ -200,14 +206,14 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
         <legend>{teamPrompt}</legend>
         {serviceTeamChecks.map(team => <label key={team}>
           <input type="checkbox" checked={teams.includes(team)}
-            onChange={() => setTeams(current => current.includes(team) ? current.filter(key => key !== team) : [...current, team])} />
+            onChange={() => changeTeamScope(teams.includes(team) ? teams.filter(key => key !== team) : [...teams, team], matchAny)} />
           {labels[team]}
         </label>)}
         {teams.length > 1 && <label>
-          <input type="checkbox" checked={matchAny} onChange={event => setMatchAny(event.currentTarget.checked)} />
+          <input type="checkbox" checked={matchAny} onChange={event => changeTeamScope(teams, event.currentTarget.checked)} />
           {anyTeamLabel}
         </label>}
-        {teams.length > 0 && <button type="button" className="button button-quiet" onClick={() => { setTeams([]); setMatchAny(false); }}>{resetTeams}</button>}
+        {teams.length > 0 && <button type="button" className="button button-quiet" onClick={() => changeTeamScope([], false)}>{resetTeams}</button>}
       </fieldset></div>}
       {!rows.length && <p role="status">{teams.length || excludedOnly ? noMatches : none}</p>}
       <p>{checks.map(team => {
