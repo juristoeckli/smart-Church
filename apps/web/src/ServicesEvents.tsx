@@ -2397,7 +2397,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       setLocalResponsibleContactIds(settings.localResponsibleContactIds);
       setDelegateStaffingByDefault(settings.delegateStaffing);
     }
-    if (choices.usePlan && template.items.length) setTimePlanRaw(template.items.map(({ agendaItemId: _itemId, sourceOffsetMinutes: _sourceOffsetMinutes,
+    if (choices.usePlan && template.items.length) setTimePlanRaw((choices.mappedPlan ?? template.items).map(({ agendaItemId: _itemId, sourceOffsetMinutes: _sourceOffsetMinutes,
       songRestricted: _songRestricted, ...item }) => (
         item.durationMinutes === 0 && !item.songId ? { ...item, durationMinutes: undefined } : item
       )));

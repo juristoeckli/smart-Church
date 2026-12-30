@@ -262,6 +262,8 @@ Managers can give each event or reusable service-plan role an optional category,
 
 Choose a template and expand **Review run sheet** to check the cue order, times, durations and roles. For a new event, **Apply event defaults** previews the supplied title, type, location, times and description. An all-day event keeps its all-day setting and ignores the template times.
 
+When applying a run sheet without its template positions, match each missing role to a role on the event or choose **Leave unassigned**. **Leave remaining roles unassigned** keeps mappings already chosen. These changes apply to the copied cues only. They preserve directly assigned people and leave your roster and source template untouched.
+
 If the editor receives a newer revision while the preview is open, **Apply template** pauses. Check the updated preview and choose **Use this revision** or cancel. Applying a template changes the draft. Save the event to keep those changes.
 
 ## Review a service before publishing the roster

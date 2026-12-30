@@ -11,13 +11,14 @@ import { formatUserDate } from "./date-format";
 
 const recentAgendaLimit = 20;
 
-export type TemplateChoices = { keepPositions: boolean; useDefaults: boolean; usePositions: boolean; usePlan: boolean };
+export type TemplateChoices = { mappedPlan?: ServicePlanItem[]; keepPositions: boolean; useDefaults: boolean; usePositions: boolean; usePlan: boolean };
 
 export function PlanTemplatePicker({ allDay = false, templates, positions, editing, itemCount, locked, applied, onApply }: {
   allDay?: boolean; templates: ServicePlanTemplate[]; positions: ServicePosition[]; editing: boolean; itemCount: number;
   locked: boolean; applied: string; onApply: (id: string, form: HTMLFormElement | null, choices?: TemplateChoices) => void;
 }) {
   const [pending, setPending] = useState("");
+  const [links, setLinks] = useState(new Map<string, string>());
   const [reviewedRevision, setReviewedRevision] = useState<string>();
   const [keepPositions, setKeepPositions] = useState(false);
   const [useDefaults, setUseDefaults] = useState(true);
@@ -56,6 +57,30 @@ export function PlanTemplatePicker({ allDay = false, templates, positions, editi
   const canChoose = usePositions && !preserve && positions.length > 0 && template && template.positions.length > 0;
   const replace = canChoose && !keepPositions;
   const next = template && usePositions ? templateRoster(positions, template.positions, !replace) : positions;
+  const targets = new Map(next.map(slot => slot.name.trim()).filter(Boolean).map(name => [roleKey(name), name]));
+  const planItems = template && usePlan ? template.items : [];
+  const missing = new Map(planItems.filter(item => !item.songRestricted && !item.isSectionHeading)
+    .flatMap(effectiveServicePlanRoles).filter(name => !targets.has(roleKey(name))).map(name => [roleKey(name), name]));
+  function validLink(key: string) {
+    const value = links.get(key);
+    return value !== undefined && (value === "" || targets.get(roleKey(value)) === value);
+  }
+  const unresolved = [...missing.keys()].some(key => !validLink(key));
+  const mappedPlan = missing.size && !unresolved ? planItems.map(item => {
+    if (item.songRestricted || item.isSectionHeading) return item;
+    const roles = effectiveServicePlanRoles(item);
+    if (!roles.some(name => missing.has(roleKey(name)))) return item;
+    const mapped = roles.map(name => targets.get(roleKey(name)) ?? links.get(roleKey(name)) ?? "").filter(Boolean);
+    const names = [...new Set(mapped)];
+    return { ...item, position: names.length === 1 ? names[0] : undefined,
+      responsiblePositions: names.length ? names : undefined };
+  }) : undefined;
+  const [reviewRoles, chooseRole, unassigned, skipMissing] = {
+    en: ["Roles missing from this event", "Choose a role", "Leave unassigned", "Leave remaining roles unassigned"],
+    de: ["Fehlende Dienste", "Dienst wählen", "Nicht zuweisen", "Übrige Dienste nicht zuweisen"],
+    fr: ["Rôles manquants", "Choisir un rôle", "Ne pas attribuer", "Ne pas attribuer les rôles restants"],
+    it: ["Ruoli mancanti", "Scegli un ruolo", "Non assegnare", "Non assegnare i ruoli restanti"],
+  }[getActiveLanguage()];
   const additions = next.slice(replace ? 0 : positions.length);
   const [apply, cancel, roster, plan, unchanged, defaults, limit] = {
     en: ["Apply template", "Cancel", "Positions after applying", "Replace run sheet", "Keep run sheet", "Event defaults will also be applied.", "Too many positions"],
@@ -65,7 +90,7 @@ export function PlanTemplatePicker({ allDay = false, templates, positions, editi
   }[getActiveLanguage()];
   return <div className="event-plan-template-select">
     <label>{translate("events.planTemplate")}<select disabled={locked} value={template ? pending : applied}
-      onChange={e => { setKeepPositions(false); setUseDefaults(true); setUsePositions(true); setUsePlan(true); setReviewedRevision(templates.find(entry => entry.id === e.target.value)?.revision); setPending(e.target.value); if (!e.target.value && !pending) onApply("", e.currentTarget.form); }}>
+      onChange={e => { setLinks(new Map()); setKeepPositions(false); setUseDefaults(true); setUsePositions(true); setUsePlan(true); setReviewedRevision(templates.find(entry => entry.id === e.target.value)?.revision); setPending(e.target.value); if (!e.target.value && !pending) onApply("", e.currentTarget.form); }}>
       <option value="">{translate("events.chooseTemplate")}</option>
       {templates.map(entry => <option key={entry.id} value={entry.id}>{serviceTemplateLabel(entry)}</option>)}
     </select></label>
@@ -94,20 +119,42 @@ export function PlanTemplatePicker({ allDay = false, templates, positions, editi
       </div>
         {usePlan && template.items.length > 0 && <details key={template.id + ":" + template.revision} open={changed || undefined}>
           <summary>{previewLabel} ({template.items.length})</summary>
-          <ol>{template.items.map((item, index) => <li key={index} data-no-translate>
+          <ol>{(mappedPlan ?? template.items).map((item, index) => <li key={index} data-no-translate>
             {item.songRestricted ? "—" : [item.startTime, item.title,
               item.durationMinutes != null && item.durationMinutes + " min",
               ...effectiveServicePlanRoles(item)].filter(Boolean).join(" · ")}
           </li>)}</ol>
         </details>}
       <div className="form-actions">
+        {!changed && missing.size > 0 && <fieldset className="template-role-links">
+          <legend>{reviewRoles}</legend>
+          {[...missing].map(([key, name]) => <label key={key}>
+            <span data-no-translate>{name}</span>
+            <select value={validLink(key) ? ":" + links.get(key) : "?"} onChange={e => {
+              const value = e.currentTarget.value;
+              const updated = new Map(links);
+              if (value === "?") updated.delete(key);
+              else updated.set(key, value.slice(1));
+              setLinks(updated);
+            }}>
+              <option value="?">{chooseRole}</option>
+              <option value=":">{unassigned}</option>
+              {[...targets.values()].map(target => <option key={target} value={":" + target} data-no-translate>{target}</option>)}
+            </select>
+          </label>)}
+          {unresolved && <button type="button" className="button button-quiet" onClick={() => {
+            const updated = new Map(links);
+            for (const key of missing.keys()) if (!validLink(key)) updated.set(key, "");
+            setLinks(updated);
+          }}>{skipMissing}</button>}
+        </fieldset>}
         {changed && <div role="alert">{changedLabel}
           <button type="button" className="button button-secondary"
-            onClick={() => setReviewedRevision(template.revision)}>{acknowledge}</button>
+            onClick={() => { setLinks(new Map()); setReviewedRevision(template.revision); }}>{acknowledge}</button>
         </div>}
-        <button type="button" className="button button-secondary" disabled={changed || next.length > 40 ||
+        <button type="button" className="button button-secondary" disabled={changed || unresolved || next.length > 40 ||
             !(usePlan && template.items.length || usePositions && template.positions.length || !editing && useDefaults && template.eventDefaults)}
-          onClick={e => { onApply(template.id, e.currentTarget.form, { keepPositions: Boolean(canChoose && keepPositions), useDefaults, usePositions, usePlan }); setPending(""); }}>{apply}</button>
+          onClick={e => { onApply(template.id, e.currentTarget.form, { mappedPlan, keepPositions: Boolean(canChoose && keepPositions), useDefaults, usePositions, usePlan }); setPending(""); }}>{apply}</button>
         <button type="button" className="button button-secondary" onClick={() => setPending("")}>{cancel}</button>
       </div>
     </>}

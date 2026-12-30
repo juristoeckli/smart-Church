@@ -63,6 +63,9 @@ async function check() {
   button("Apply template").click();
   if (applied.length) throw Error("Excess duties applied");
   document.querySelector(".template-use-positions").click();
+  await waitFor(() => button("Leave remaining roles unassigned"));
+  if (!button("Apply template").disabled) throw Error("Unresolved roles allowed");
+  button("Leave remaining roles unassigned").click();
   await waitFor(() => !button("Apply template").disabled && document.querySelector('[role="status"]').textContent.includes("39 / 40"));
   document.querySelector(".template-use-positions").click();
   await waitFor(() => button("Apply template").disabled);
@@ -72,9 +75,9 @@ async function check() {
   if (applied.length !== 1 || applied[0][0] !== "t" || applied[0][1] !== document.querySelector("form")) throw Error("Wrong template target");
   showPicker(roster, true);
   await waitFor(() => document.querySelector("select").disabled && !button("Apply template"));
-  const showDefaults = allDay => root.render(<form><PlanTemplatePicker allDay={allDay}
+  const showDefaults = (allDay, roleName = "Welcome") => root.render(<form><PlanTemplatePicker allDay={allDay}
     templates={[{...template, eventDefaults: {location: "Hall", startTime:"10:15", endTime:"11:30", description:"Doors open early"}}]}
-    positions={[{ name: "Welcome", category: "Hosts" }]} editing={false} itemCount={0} locked={false} applied=""
+    positions={[{ name: roleName, category: "Hosts" }]} editing={false} itemCount={0} locked={false} applied=""
     onApply={(...args) => applied.push(args)} /></form>);
   showDefaults(false);
   await waitFor(() => !document.querySelector("select").disabled);
@@ -109,8 +112,23 @@ async function check() {
   await waitFor(() => button("Apply template").disabled && review().includes("1 / 40"));
   if (review().includes("Welcome") || review().includes("Band")) throw Error("Unselected roster in preview");
   document.querySelector(".template-use-plan").click();
+  await waitFor(() => document.querySelector(".template-role-links select"));
+  const roleLink = document.querySelector(".template-role-links select");
+  if (!button("Apply template").disabled || !roleLink.closest("label").textContent.includes("Band")) throw Error("Missing role review");
+  roleLink.value = ":Welcome";
+  roleLink.dispatchEvent(new Event("change", {bubbles:true}));
+  await waitFor(() => roleLink.value === ":Welcome");
+  button("Leave remaining roles unassigned").click();
   await waitFor(() => !button("Apply template").disabled);
+  showDefaults(true, "Hosts");
+  await waitFor(() => button("Apply template").disabled && roleLink.value === "?");
+  showDefaults(true);
+  await waitFor(() => !button("Apply template").disabled && roleLink.value === ":Welcome");
   button("Apply template").click();
+  const mappedCues = applied[3][2].mappedPlan;
+  if (mappedCues[0].position !== "Welcome" || mappedCues[0].responsibleContactIds[0] !== "other" ||
+      mappedCues[1].position || mappedCues[2].responsiblePositions || template.items[0].position !== "Band")
+    throw Error("Plan-only mapping lost a person or retained unmatched roles");
   if (!applied[3][2].usePlan || applied[3][2].usePositions || applied[3][2].useDefaults) throw Error("Plan-only selection lost");
   let result;
   function insertView(draft, positions) {
