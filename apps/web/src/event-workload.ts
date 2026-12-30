@@ -1,3 +1,4 @@
+import { staffingStatus } from "./staffing-directory";
 import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
 
 type Assignment = {
@@ -194,7 +195,7 @@ export function buildWorkload(
     for (const [index, position] of (event.positions ?? []).entries()) {
       if (!matchesCategory(position) || !position.name.trim()) continue;
       const { contactId } = position;
-      const responseStatus = position.responseStatus ?? position.sourceResponseStatus;
+      const state = staffingStatus(position);
       const labels = [position.assigneeName, position.guestAssigneeName, position.sourceAssigneeName, position.sourcePastorName]
         .map(name => name?.trim());
       if (labels.includes("Name hidden in ChurchTools") || labels.includes("Assigned in ChurchTools (name unavailable)")) continue;
@@ -203,8 +204,8 @@ export function buildWorkload(
       const link = contactId ? "linked" : position.sourceAssigneeName?.trim() || position.sourcePastorName?.trim() || position.churchToolsManaged
         ? "imported" : "unlinked";
       if (filters.link && filters.link !== link) continue;
-      const state = responseStatus === "accepted" ? "Confirmed" : responseStatus === "declined" ? "Declined"
-        : contactId || responseStatus === "pending" ? "Requested" : "Assigned";
+      if (state === "Unfilled") continue;
+
       if (status && status !== state) continue;
 
       // A text label is not an identity, even when another slot has the same name.

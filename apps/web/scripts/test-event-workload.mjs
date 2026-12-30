@@ -87,6 +87,16 @@ const events = [event, { ...event, id: "cancelled", cancelledAt: "2026-11-28" },
 const run = (filters = {}, match = () => true) =>
   buildWorkload(events, contacts, match, { query: "", status: "", fromDate: "", toDate: "", ...filters });
 
+const mixedDuties = status => buildWorkload([{ ...event, positions: [
+  { name: "Audio", contactId: "a", churchToolsManaged: true },
+  { name: "Video", contactId: "a", churchToolsManaged: true, sourceResponseStatus: "pending" },
+  { name: "Host", contactId: "a" }
+] }], contacts, () => true, { status, query: "", fromDate: "", toDate: "" });
+assert.deepEqual(mixedDuties("Assigned")[0].rows.map(row=>row.role), ["Audio"]);
+assert.deepEqual(mixedDuties("Requested")[0].rows.map(row=>row.role).sort(), ["Host","Video"]);
+assert.equal(mixedDuties("")[0].assigned, 1);
+assert.equal(mixedDuties("")[0].requested, 2);
+
 const importedEvent = { ...event, positions: [
   { name: "Pastor", sourcePastorName: "Alex", sourceResponseStatus: "accepted" },
   { name: "Audio", sourceAssigneeName: "Alex", sourceResponseStatus: "pending" },

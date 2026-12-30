@@ -600,7 +600,9 @@ try {
       {contactId,name:"Video",sourceResponseStatus:"accepted"},
       {contactId,name:"Band",churchToolsStaffingConcealed:true},
       {contactId,name:"Host",sourceAssigneeName:"Name hidden in ChurchTools"},
-      {contactId,name:"Keys",churchToolsUnresolvedAssignee:true}
+      {contactId,name:"Keys",churchToolsUnresolvedAssignee:true},
+      {contactId,name:"Moderation",churchToolsManaged:true},
+      {contactId,name:"Lights"}
     ]),rosterId]);
     await db.query("INSERT INTO event_position_responses VALUES($1,2,$2,'declined')",[rosterId,contactId]);
     const workloadUrl="/api/people-records/"+contactId+"/service-workload";
@@ -608,8 +610,8 @@ try {
     const workload=await reports.inject({url:workloadUrl,headers:{manager:"yes"}});
     assert.equal(workload.statusCode,200,workload.body);
     const summary=workload.json();
-    assert.deepEqual(summary.assignments.map(a=>[a.role,a.status]),[["Pastor","confirmed"],["Audio","requested"],["Video","declined"]]);
-    assert.deepEqual(summary.months.find(m=>m.month===summary.selectedMonth),{month:summary.selectedMonth,confirmed:1,requested:1,declined:1});
+    assert.deepEqual(summary.assignments.map(a=>[a.role,a.status]),[["Pastor","confirmed"],["Audio","requested"],["Video","declined"],["Moderation","assigned"],["Lights","requested"]]);
+    assert.deepEqual(summary.months.find(m=>m.month===summary.selectedMonth),{month:summary.selectedMonth,confirmed:1,requested:2,assigned:1,declined:1});
     await db.query("ROLLBACK");
     console.log("PASS profile workload permissions, imported responses, overrides and hidden roles");
 

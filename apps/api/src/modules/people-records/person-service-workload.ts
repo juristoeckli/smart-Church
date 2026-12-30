@@ -1,4 +1,4 @@
-import { identifiableAssignmentSql } from "../churchtools-sync/visible-staffing.js";
+import { dutyFeedStatusSql, identifiableAssignmentSql } from "../churchtools-sync/visible-staffing.js";
 import { concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel } from "../churchtools-sync/event-assignee.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ModuleServerContext } from "../module-sdk.js";
@@ -37,7 +37,7 @@ export function registerPersonServiceWorkload(app: FastifyInstance, context: Mod
          SELECT event.id AS "eventId",event.title,event.event_date::text AS "eventDate",
                 (position.ordinality-1)::int AS "positionIndex",position.value->>'name' AS role,
                 NULLIF(btrim(position.value->>'category'),'') AS category,
-                CASE COALESCE(response.status,position.value->>'sourceResponseStatus') WHEN 'accepted' THEN 'confirmed' WHEN 'declined' THEN 'declined' ELSE 'requested' END AS status,
+                CASE ${dutyFeedStatusSql("position.value")} WHEN 'assigned' THEN 'assigned' WHEN 'accepted' THEN 'confirmed' WHEN 'declined' THEN 'declined' ELSE 'requested' END AS status,
                 date_trunc('month',event.event_date)::date AS month
            FROM scope JOIN service_events event ON event.department_id=$1 AND event.cancelled_at IS NULL
             AND event.event_date>=scope.current_month-interval '2 months' AND event.event_date<scope.current_month+interval '2 months'
@@ -51,6 +51,7 @@ export function registerPersonServiceWorkload(app: FastifyInstance, context: Mod
        ), monthly AS (
          SELECT months.start_date,count(assigned."eventId") FILTER(WHERE assigned.status='confirmed')::int AS confirmed,
                 count(assigned."eventId") FILTER(WHERE assigned.status='requested')::int AS requested,
+                count(assigned."eventId") FILTER(WHERE assigned.status='assigned')::int AS without_response,
                 count(assigned."eventId") FILTER(WHERE assigned.status='declined')::int AS declined
            FROM months LEFT JOIN assigned ON assigned.month=months.start_date GROUP BY months.start_date
        ), page AS (
@@ -59,7 +60,7 @@ export function registerPersonServiceWorkload(app: FastifyInstance, context: Mod
           ORDER BY "eventDate","eventId","positionIndex" LIMIT $4 OFFSET $5
        )
        SELECT to_char(selected_month.start_date,'YYYY-MM') AS "selectedMonth",
-              (SELECT jsonb_agg(jsonb_build_object('month',to_char(start_date,'YYYY-MM'),'confirmed',confirmed,'requested',requested,'declined',declined)
+              (SELECT jsonb_agg(jsonb_build_object('month',to_char(start_date,'YYYY-MM'),'confirmed',confirmed,'requested',requested,'assigned',without_response,'declined',declined)
                        ORDER BY start_date) FROM monthly) AS months,
               (SELECT COUNT(*)::int FROM assigned WHERE month=selected_month.start_date) AS total,
               COALESCE((SELECT jsonb_agg(to_jsonb(page) ORDER BY "eventDate","eventId","positionIndex") FROM page),'[]'::jsonb) AS assignments

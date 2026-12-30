@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import type { ModuleContext } from "../../module-registry";
 import { getActiveLanguage } from "../../i18n";
 
-type MonthlySummary = { month: string; confirmed: number; requested: number; declined: number };
-type Assignment = { eventId: string; title: string; eventDate: string; positionIndex: number; role: string | null; category: string | null; status: "confirmed" | "requested" | "declined" };
+type MonthlySummary = { month: string; confirmed: number; requested: number; assigned: number; declined: number };
+type Assignment = { eventId: string; title: string; eventDate: string; positionIndex: number; role: string | null; category: string | null; status: "confirmed" | "requested" | "assigned" | "declined" };
 type Workload = { selectedMonth: string; months: MonthlySummary[]; assignments: Assignment[]; total: number; offset: number; pageSize: number };
-const statusLabels = { confirmed: "Confirmed", requested: "Requested", declined: "Declined" } as const;
+const statusLabels = { confirmed: "Confirmed", requested: "Requested", assigned: "Assigned without response", declined: "Declined" } as const;
 
 export function PersonServiceWorkload({ departmentId, contactId, onNavigateEntity }: {
   departmentId: string;
@@ -45,7 +45,7 @@ export function PersonServiceWorkload({ departmentId, contactId, onNavigateEntit
       {summary.months.map((month) => <button key={month.month} type="button" aria-pressed={month.month === (workload?.selectedMonth ?? (view.month || summary.selectedMonth))}
         onClick={() => setView({ month: month.month, offset: 0 })}>
         <strong>{monthFormat.format(new Date(month.month + "-01T12:00:00Z"))}</strong>{" · "}
-        <span>{month.confirmed} confirmed · {month.requested} requested · {month.declined} declined</span>
+        <span>{month.confirmed} confirmed · {month.requested} requested · {month.declined} declined{month.assigned > 0 && <> · {month.assigned} assigned without response</>}</span>
       </button>)}
     </div>}
     {error ? <p role="alert">{error}</p> : !workload

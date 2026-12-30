@@ -4,6 +4,7 @@ import { ownDutyCalendar, buildOwnDutyRows, ownDutyCsv, ownDutyPrintHtml } from 
 import { WorshipPlanning } from "../../src/WorshipPlanning";
 import { useTeamPreference } from "../../src/AgendaTeamPreference";
 import { MarkedServiceSongs } from "../../src/MarkedServiceSongs";
+import { OwnCalendarDuty } from "../../src/OwnCalendarDuty";
 import { ServicesEvents } from "../../src/ServicesEvents";
 
 const today = new Date().toISOString().slice(0, 10);
@@ -1174,6 +1175,16 @@ async function test() {
     if (!view.textContent.includes("First Pastor") || !view.textContent.includes("Second Pastor") ||
         view.textContent.includes("Declined Pastor")) throw Error("Partial pastor summary " + view.textContent);
   }
+  root.render(<OwnCalendarDuty matches={()=>true} event={{ positions:[
+    { name:"Audio", canRespond:true, contactId:"me", churchToolsManaged:true },
+    { name:"Video", canRespond:true, contactId:"me", churchToolsManaged:true, responseStatus:"pending" },
+    { name:"Host", canRespond:true, contactId:"me" }
+  ] }} />);
+  await waitFor(()=>document.querySelector(".schedule-calendar-own-duty .is-assigned"));
+  const assignedBadge = document.querySelector(".schedule-calendar-own-duty .is-assigned").textContent;
+  const pendingBadge = document.querySelector(".schedule-calendar-own-duty .is-requested").textContent;
+  if (!assignedBadge.includes("Audio") || /Video|Host/.test(assignedBadge) || pendingBadge.includes("Audio") ||
+      !pendingBadge.includes("Video") || !pendingBadge.includes("Host")) throw Error("Incorrect duty badges");
   root.unmount();
   document.body.textContent = "PASS personal duty month";
 }

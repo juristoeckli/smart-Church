@@ -3,7 +3,7 @@ import { concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel }
 export const staffingPrivacyLabels = [concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel] as const;
 
 // Callers match response to the assigned contact using the event and response aliases.
-export function dutyFeedStatusSql(slot: "slot.item" | "position.item" | "role_item.value") {
+export function dutyFeedStatusSql(slot: "slot.item" | "position.item" | "role_item.value" | "position.value") {
   return `COALESCE(response.status,NULLIF(${slot}->>'sourceResponseStatus',''),
     CASE WHEN event.source_system='churchtools' OR ${slot}->>'churchToolsManaged'='true'
       THEN 'assigned' ELSE 'pending' END)`;
