@@ -891,6 +891,25 @@ try {
   assert.deepEqual(redacted[1], savedDirect[1]);
   assert.equal((await query("SELECT * FROM event_position_responses WHERE event_id=$1",[newId])).rowCount, 0);
   assert.doesNotMatch(JSON.stringify(redacted), /Changed pastor|Private/);
+
+  // A missing index roster must not prevent a real withdrawal or a later restoration.
+  const currentRoles = fresh.eventServices;
+  delete fresh.eventServices;
+  globalThis.fetch = async url => new URL(url).pathname === "/api/events/103"
+    ? Response.json({ data: { ...fresh, eventServices: currentRoles.map(role => ({ ...role, isValid: false })) } })
+    : fullDirectSource(url);
+  await runRoster();
+  assert.deepEqual(await roster(newId), []);
+  assert.equal((await settings()).emptyRosterConflicts, 0);
+  globalThis.fetch = fullDirectSource;
+  fresh.eventServices = currentRoles;
+  await runRoster();
+  assert.deepEqual((await roster(newId)).map(slot => slot.name), ["Pastor", "Band"]);
+  fresh.eventServices = [];
+  await runRoster();
+  assert.deepEqual(await roster(newId), []);
+  assert.equal((await settings()).emptyRosterConflicts, 0);
+  console.log("PASS direct withdrawals, restoration and confirmed empty staffing");
   console.log("PASS concealed pastor cleared during incomplete sync without changing Band");
   console.log("PASS partial roster cancellation, restoration, local override and idempotent audit");
   console.log("PASS contradictory roster retry, preservation, independent event progress and genuine empty roster");
