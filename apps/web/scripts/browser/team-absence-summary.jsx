@@ -5,10 +5,14 @@ import {createRoot} from "react-dom/client";
 import {TeamAbsenceCalendar} from "../../src/modules/event-absences/TeamAbsenceCalendar";
 
 const day="2027-02-01";
-let opened, target, mode="complete";
+let opened, target, pendingLookup, mode="complete";
 const root=createRoot(document.getElementById("root"));
 window.fetch=async (path, options)=>{
   if(path.includes("role-conflicts?")){
+    if (mode==="pendingLookup") {
+      pendingLookup=options.signal;
+      return new Promise((_,reject)=>options.signal.addEventListener("abort",()=>reject(new Error("Cancelled")),{once:true}));
+    }
     const query=new URL(path,location.href).searchParams;
     if(query.get("dayKey")!=="second" || query.get("role")!=="Video" || query.get("response")!=="pending")throw Error("Wrong query");
     const row={eventId:"service",eventDate:day,role:"Video",category:"tech",startTime:"10:15",roleNumber:4,contactId:"alex",responseStatus:"pending"};
@@ -184,11 +188,34 @@ async function test(){
   teamCounts().querySelector('button[aria-label^="Show names · Tech · Video"]').click();
   await waitFor(()=>teamCounts().querySelector(".absence-team-names button"));
   const dutyLink = teamCounts().querySelector(".absence-team-names button");
-  if (teamCounts().querySelectorAll(".absence-team-names button").length !== 1 || !dutyLink.textContent.includes("10:15 · Video"))
+  if (teamCounts().querySelectorAll(".absence-team-names button").length !== 2 || !dutyLink.textContent.includes("10:15 · Video"))
     throw Error("Mixed role conflicts");
   dutyLink.click();
   if (target[5] !== "second" || target[6] !== "Video" || target[7] !== "pending") throw Error("Wrong same-name volunteer " + target);
   target = undefined;
+  const teamJump = teamCounts().querySelector(".absence-team-names button[aria-expanded]");
+  mode="split";
+  opened=null;
+  teamJump.click();
+  await waitFor(()=>teamCounts().querySelector(".conflict-position-picker"));
+  const choices = teamCounts().querySelectorAll(".conflict-position-picker button");
+  if (choices.length !== 2 || opened || target) throw Error("Wrong daily choices");
+  choices[1].click();
+  await waitFor(()=>opened);
+  if (opened[0]!=="evening" || opened[1].roleNumber!==7) throw Error("Wrong daily position");
+  mode="complete";
+  opened=null;
+  teamJump.click();
+  await waitFor(()=>opened);
+  if (opened[0]!=="service" || opened[1].roleNumber!==4) throw Error("Wrong direct daily position");
+  opened=null;
+  mode="pendingLookup";
+  teamJump.click();
+  await waitFor(()=>pendingLookup);
+  teamCounts().querySelector('button[aria-label^="Show names · Tech · Video"]').click();
+  await waitFor(()=>pendingLookup.aborted && !teamCounts().querySelector(".absence-team-names"));
+  if (opened || target) throw Error("Closed summary triggered navigation");
+  mode="complete";
   action("Absences by team and role · CSV").click();
   const rolesCsv = await blob.text();
   if (/Sam|Alex|third|first|second/.test(rolesCsv) || !rolesCsv.includes('"Tech · Video","2","2"') ||

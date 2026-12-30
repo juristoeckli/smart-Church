@@ -35,17 +35,40 @@ function calendarCell(data: Calendar, person: Calendar["people"][number], day: s
 type ReviewConflict = (day: string, person: string, key: string, category: string, role: string, response: string) => void;
 
 type PositionOption = { label: string; open: () => void };
-function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allLabel }: {
-  cancelLookup: () => void;
-  onPosition?: (day: string, person: string, key: string, category: string, role: string, response: string, start: string | null) => Promise<PositionOption[] | undefined>;
-  data: Calendar; dates: string[]; allLabel?: string;
-  onReview?: ReviewConflict;
-}) {
+type PositionLookup = (day: string, person: string, key: string, category: string, role: string, response: string, start: string | null) => Promise<PositionOption[] | undefined>;
+
+function usePositionPicker(onPosition: PositionLookup | undefined, cancelLookup: () => void) {
   const [picker, setPicker] = useState<{ id: string; options: PositionOption[] }>();
   function closePicker() {
     cancelLookup();
     setPicker(undefined);
   }
+  function positionButton(id: string, ...args: Parameters<PositionLookup>) {
+    if (!onPosition) return null;
+    return <>
+      <button type="button" className="button button-quiet" aria-expanded={picker?.id === id}
+        onClick={async () => {
+          closePicker();
+          if (picker?.id === id) return;
+          const options = await onPosition(...args);
+          if (options) setPicker({ id, options });
+        }}>
+        {{ en: "Open position", de: "Dienst öffnen", fr: "Ouvrir le poste", it: "Apri incarico" }[getActiveLanguage()]}
+      </button>
+      {picker?.id === id && <fieldset className="conflict-position-picker">
+        <legend>{{ en: "Choose a position", de: "Dienst wählen", fr: "Choisir un poste", it: "Scegli un incarico" }[getActiveLanguage()]}</legend>
+        {picker.options.map((option, i) => <button type="button" key={i} className="button button-secondary"
+          onClick={() => { closePicker(); option.open(); }}>{option.label}</button>)}
+      </fieldset>}
+    </>;
+  }
+  return { closePicker, positionButton };
+}
+
+function ConflictSummary({ data, dates, onReview, positionButton, closePicker, allLabel }: ReturnType<typeof usePositionPicker> & {
+  data: Calendar; dates: string[]; allLabel?: string;
+  onReview?: ReviewConflict;
+}) {
   const [totals, setTotals] = useState(false);
   const [splitRoles, setSplitRoles] = useState(false);
   const [reportDate, setReportDate] = useState("");
@@ -294,22 +317,8 @@ function ConflictSummary({ data, dates, onReview, onPosition, cancelLookup, allL
             ? <button type="button" className="team-calendar-conflict"
                 onClick={() => { closePicker(); onReview(day, duty.person, duty.key, name, duty.role, duty.accepted ? "accepted" : "pending"); }}>{label}</button>
             : label}
-            {onPosition && duty.person && duty.person.length <= 120 && <button type="button" className="button button-quiet"
-              aria-expanded={picker?.id === id}
-              onClick={async () => {
-                closePicker();
-                if (picker?.id === id) return;
-                const options = await onPosition(day, duty.person, duty.key, duty.category?.trim() ?? "", duty.role,
-                  duty.accepted ? "accepted" : "pending", duty.start ?? null);
-                if (options) setPicker({ id, options });
-              }}>
-              {{ en: "Open position", de: "Dienst öffnen", fr: "Ouvrir le poste", it: "Apri incarico" }[getActiveLanguage()]}
-            </button>}
-            {picker?.id === id && <fieldset className="conflict-position-picker">
-              <legend>{{ en: "Choose a position", de: "Dienst wählen", fr: "Choisir un poste", it: "Scegli un incarico" }[getActiveLanguage()]}</legend>
-              {picker.options.map((option, i) => <button type="button" key={i} className="button button-secondary"
-                onClick={() => { closePicker(); option.open(); }}>{option.label}</button>)}
-            </fieldset>}
+            {duty.person && duty.person.length <= 120 && positionButton(id, day, duty.person, duty.key,
+              duty.category?.trim() ?? "", duty.role, duty.accepted ? "accepted" : "pending", duty.start ?? null)}
           </li>;
         })}</ul>
       </details>;
@@ -355,7 +364,7 @@ function printCalendar(popup: Window, title: string, rows: string[][]) {
   popup.print();
 }
 
-function AbsenceTeamCounts({ people, dates, complete, onBlocked, conflicts, onReview }: {
+function AbsenceTeamCounts({ people, dates, complete, onBlocked, conflicts, onReview, positionButton, closePicker }: ReturnType<typeof usePositionPicker> & {
   conflicts?: Calendar["conflicts"]; onReview?: ReviewConflict;
   people: Calendar["people"]; dates: string[]; complete: boolean; onBlocked: (value: boolean) => void;
 }) {
@@ -405,11 +414,11 @@ function AbsenceTeamCounts({ people, dates, complete, onBlocked, conflicts, onRe
   const rows = teams
     .map(([,row]) => [row.name, String(row.members.length), ...row.counts.map(String)]);
   const table = [[caption, distinct, ...dates.map(day => formatUserDate(day))], ...rows];
-  return <details className="absence-team-counts" onToggle={e => { setOpen(e.currentTarget.open); if (!e.currentTarget.open) setSelection(undefined); }}>
+  return <details className="absence-team-counts" onToggle={e => { setOpen(e.currentTarget.open); if (!e.currentTarget.open) { closePicker(); setSelection(undefined); } }}>
     <summary>{title}</summary>
     {open && <>
       {available && <label><input type="checkbox" checked={split} onChange={e => {
-        setSelection(undefined);
+        closePicker(); setSelection(undefined);
         setSplit(e.currentTarget.checked);
       }} /> {roleHeading}</label>}
       <p>{byRole ? roleHelp : help}</p>
@@ -435,12 +444,19 @@ function AbsenceTeamCounts({ people, dates, complete, onBlocked, conflicts, onRe
                 const role = duty.role.trim().normalize("NFC").toLowerCase();
                 const group = byRole ? JSON.stringify([team, role]) : team;
                 if (group !== selection.team) return null;
-                return <button key={i} type="button" className="button button-secondary"
-                  onClick={() => onReview(selection.day, person.displayName, dayKey,
-                    duty.category ?? "", duty.role, duty.accepted ? "accepted" : "pending")}>
-                  {[duty.start ?? translate("events.allDay"), duty.role,
-                    translate(duty.accepted ? "events.accepted" : "events.awaitingResponse")].join(" · ")}
-                </button>;
+                const response = duty.accepted ? "accepted" : "pending";
+                const category = duty.category?.trim() ?? "";
+                return <div key={i}>
+                  <button type="button" className="button button-secondary" onClick={() => {
+                    closePicker();
+                    onReview(selection.day, person.displayName, dayKey, category, duty.role, response);
+                  }}>
+                    {[duty.start ?? translate("events.allDay"), duty.role,
+                      translate(duty.accepted ? "events.accepted" : "events.awaitingResponse")].join(" · ")}
+                  </button>
+                  {positionButton(JSON.stringify(["names", selection.day, dayKey, selection.team, i]),
+                    selection.day, person.displayName, dayKey, category, duty.role, response, duty.start ?? null)}
+                </div>;
               })}
           </li>);
         })}</ul>
@@ -454,7 +470,7 @@ function AbsenceTeamCounts({ people, dates, complete, onBlocked, conflicts, onRe
             const selected = active === teams[i][1] && selection?.day === day;
             return <td key={j}>{day && Number(value) > 0 ? <button type="button" className="staffing-person-link"
               aria-label={[showNames, name, formatUserDate(day), value].join(" · ")} aria-expanded={selected}
-              onClick={() => setSelection(selected ? undefined : { team, day, people })}>{value}</button> : value}</td>;
+              onClick={() => { closePicker(); setSelection(selected ? undefined : { team, day, people }); }}>{value}</button> : value}</td>;
           })}</tr>)}</tbody>
       </table></div>
     </>}
@@ -525,6 +541,7 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
     }
     if (!controller.signal.aborted) onReview?.(day, person, key, category, role, response);
   }
+  const positionPicker = usePositionPicker(onOpenEventRole && onReview ? openPosition : undefined, () => lookup.current?.abort());
   const [label, cancel, failed] = {
     en: ["Export all matching people", "Cancel export", "Export incomplete. Refresh the calendar and try again."],
     de: ["Alle Treffer exportieren", "Export abbrechen", "Export unvollständig. Kalender aktualisieren und erneut versuchen."],
@@ -605,6 +622,7 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
       }
       if (count !== expected) throw new Error();
       if (review) {
+        positionPicker.closePicker();
         setCombined({ people, conflicts, categories: current.categories, hasMore: false });
         return;
       }
@@ -624,7 +642,7 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
       <button type="button" className="button button-secondary" onClick={() => download()}>{label} · CSV ({expected})</button>
       <button type="button" className="button button-secondary" onClick={() => download(true)}>{printLabel} ({expected})</button>
       {expected > current.people.length && <button type="button" className="button button-secondary"
-        onClick={() => combined ? setCombined(undefined) : void download(false, true)}>{combined ? reset : showConflicts ? allLabel : ({
+        onClick={() => { positionPicker.closePicker(); combined ? setCombined(undefined) : void download(false, true); }}>{combined ? reset : showConflicts ? allLabel : ({
           en: "Compare absences across all pages", de: "Abwesenheiten aller Seiten vergleichen",
           fr: "Comparer les absences de toutes les pages", it: "Confronta le assenze di tutte le pagine",
         })[language]}</button>}
@@ -632,11 +650,11 @@ function CalendarExport({ departmentId, parameters, dates, time, expected, showC
       : <button type="button" className="button button-secondary" onClick={() => active.current?.abort()}>{reviewing ? stopReview : cancel} ({progress}/{expected})</button>}
     {error && <span role="alert">{reviewing && showConflicts ? reviewFailed : failed}</span>}
   </div>
-    {(combined ?? current).people.every(person => person.dayKeys) && <AbsenceTeamCounts
+    {(combined ?? current).people.every(person => person.dayKeys) && <AbsenceTeamCounts {...positionPicker}
       conflicts={showConflicts ? (combined ?? current).conflicts : undefined} onReview={onReview}
       people={(combined ?? current).people} dates={dates} complete={Boolean(combined) || current.people.length === expected} onBlocked={setBlocked} />}
     {showConflicts && <ConflictSummary key={combined ? "all" : "page"} data={combined ?? current} dates={dates}
-      allLabel={combined ? allLabel : undefined} cancelLookup={() => lookup.current?.abort()} onReview={onReview} onPosition={onOpenEventRole && onReview ? openPosition : undefined} />}
+      allLabel={combined ? allLabel : undefined} {...positionPicker} onReview={onReview} />}
   </>;
 }
 
