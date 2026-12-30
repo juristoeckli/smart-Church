@@ -145,6 +145,16 @@ function responseLabels() {
   }[getActiveLanguage()];
 }
 
+function missingResponses(coverage?: Coverage) {
+  if (coverage?.assigned == null || coverage.pending == null || coverage.accepted == null) return undefined;
+  return Math.max(0, coverage.assigned - coverage.pending - coverage.accepted);
+}
+
+function missingResponseLabel() {
+  return { en: "Response unavailable", de: "Antwort nicht verfügbar",
+    fr: "Réponse indisponible", it: "Risposta non disponibile" }[getActiveLanguage()];
+}
+
 function coverageCell(total: number, coverage?: Coverage) {
   const [assigned, vacant, unverified] = {
     en: ["assigned", "vacant", "unverified"],
@@ -153,10 +163,12 @@ function coverageCell(total: number, coverage?: Coverage) {
     it: ["assegnati", "liberi", "non verificati"],
   }[getActiveLanguage()];
   const [pending, accepted] = responseLabels();
+  const missing = missingResponses(coverage);
   const details = coverage && [
     coverage.assigned && coverage.assigned + " " + assigned,
     coverage.pending && coverage.pending + " " + pending,
     coverage.accepted && coverage.accepted + " " + accepted,
+    missing && missing + " " + missingResponseLabel(),
     coverage.vacant && coverage.vacant + " " + vacant,
     coverage.unverified && coverage.unverified + " " + unverified,
   ].filter(Boolean).join(" · ");
@@ -288,12 +300,13 @@ export function responseChangeLabels() {
     it: ["Più conferme dopo l’aggiornamento", "Meno conferme dopo l’aggiornamento", "Più richieste in sospeso dopo l’aggiornamento", "Meno richieste in sospeso dopo l’aggiornamento"]
   }[getActiveLanguage()];
   const responseChanges = { en: "Response changes", de: "Antwortänderungen", fr: "Changements de réponse", it: "Modifiche alle risposte" }[getActiveLanguage()];
-  return { responseChanges, moreAccepted, fewerAccepted, morePending, fewerPending };
+  return { missingResponses: missingResponseLabel() + " · ChurchTools", responseChanges, moreAccepted, fewerAccepted, morePending, fewerPending };
 }
 
-export const staffingGapKinds = ["positions", "assignments", "vacant", "unverified", "responseChanges", "moreAccepted", "fewerAccepted", "morePending", "fewerPending", ...staffingReasonKeys] as const;
+export const staffingGapKinds = ["positions", "assignments", "vacant", "unverified", "missingResponses", "responseChanges", "moreAccepted", "fewerAccepted", "morePending", "fewerPending", ...staffingReasonKeys] as const;
 
 export function staffingGapCount(row: Comparison["roles"][number], kind: typeof staffingGapKinds[number]) {
+  if (kind === "missingResponses") return missingResponses(row.coverage?.source) ?? 0;
   if (kind === "responseChanges") return row.responseChanges ?? 0;
   if (kind === "positions") return Math.max(0, row.source - row.saved);
   if (kind === "assignments") {
@@ -356,7 +369,7 @@ export function StaffingCsv({ entries, t, batch = false }: {
         header.append(cell);
       }
       const body = table.createTBody();
-      const counts = [t("Positions"), assigned, vacant, unknown, ...responseLabels()];
+      const counts = [t("Positions"), assigned, vacant, unknown, ...responseLabels(), missingResponseLabel()];
       const metric = (label: string, value: string | number) => value === "" ? "" : label + " · " + value;
       for (const entry of entries) {
         const datesText = dates(entry).map((value, i) => metric(dateColumns[i], value));
@@ -368,7 +381,7 @@ export function StaffingCsv({ entries, t, batch = false }: {
         for (const role of entry.roles) {
           const details = stages.map(stage => {
             const coverage = role.coverage?.[stage];
-            return [role[stage], coverage?.assigned, coverage?.vacant, coverage?.unverified, coverage?.pending, coverage?.accepted]
+            return [role[stage], coverage?.assigned, coverage?.vacant, coverage?.unverified, coverage?.pending, coverage?.accepted, missingResponses(coverage)]
               .map((value, i) => metric(counts[i], value ?? "")).filter(Boolean).join("\n");
           });
           const reasons = [...staffingReviewReasons(role.reviewReasons),
@@ -386,7 +399,7 @@ export function StaffingCsv({ entries, t, batch = false }: {
         const counts = row.coverage?.[stage];
         return [row[stage], counts?.assigned ?? "", counts?.vacant ?? "", counts?.unverified ?? ""];
       }), staffingReviewReasons(row.reviewReasons).join(" · "),
-      row.responseChanges ?? "", ...stages.flatMap(stage => [row.coverage?.[stage]?.pending ?? "", row.coverage?.[stage]?.accepted ?? ""]), ...dates(entry)
+      row.responseChanges ?? "", ...stages.flatMap(stage => [row.coverage?.[stage]?.pending ?? "", row.coverage?.[stage]?.accepted ?? ""]), ...stages.map(stage => missingResponses(row.coverage?.[stage]) ?? ""), ...dates(entry)
     ]));
     // Assignments without a role have no reliable saved or proposed counterpart.
     for (const entry of entries) {
@@ -394,11 +407,11 @@ export function StaffingCsv({ entries, t, batch = false }: {
       if (!reasons.length) continue;
       const count = unclassifiedCount(entry);
       rows.push([entry.event, "", "", count, ...columns.slice(1).map(() => ""),
-        reasons.join(" · "), "", ...stages.flatMap(() => ["", ""]), ...dates(entry)]);
+        reasons.join(" · "), "", ...stages.flatMap(() => ["", "", ""]), ...dates(entry)]);
     }
     downloadServiceCsv("churchtools-staffing.csv", [
       [t("Event"), t("Category"), t("Role"), ...columns, t("Needs review"),
-        responseChangeLabels().responseChanges, ...stages.flatMap(stage => responseLabels().map(label => labels[stage] + " · " + label)), ...dateColumns], ...rows
+        responseChangeLabels().responseChanges, ...stages.flatMap(stage => responseLabels().map(label => labels[stage] + " · " + label)), ...stages.map(stage => labels[stage] + " · " + missingResponseLabel()), ...dateColumns], ...rows
     ]);
   }
   return <>

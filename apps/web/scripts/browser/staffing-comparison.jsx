@@ -20,7 +20,7 @@ window.fetch = async (url, options = {}) => {
     revision: "a".repeat(64), positionsChanged: !url.includes("/c/staffing/"), reopened: url.includes("/a/staffing/") ? 1 : 0,
     roles: [
       { role: "Predigt", category: "Programm", source: 2, saved: 1, proposed: 2, responseChanges: 1, sourceAssigneeName: "Private Volunteer", coverage: url.includes("/c/staffing/") ? undefined : {
-          source: { pending:0, accepted:1 }, saved: { pending:1, accepted:0 }, proposed: { pending:0, accepted:1 }
+          source: { assigned:2, pending:0, accepted:1 }, saved: { pending:1, accepted:0 }, proposed: { pending:0, accepted:1 }
         }, reviewReasons: { assigneeChanged: 1 } },
       { role: "Audio", category: url.includes("/c/staffing/") ? "Band" : "Tech", source: 1, saved: 1, proposed: 1,
         reviewReasons: url.includes("/c/staffing/") ? { assigneeChanged: 1 } : undefined,
@@ -68,7 +68,7 @@ async function check() {
   document.querySelector("input[type=checkbox]").click();
   await tick();
   if (rows().length !== 1 || document.querySelector("tfoot") ||
-      rows()[0].textContent !== "Programm · PredigtResponse changes (1)Different assignees (1)21 Accepted11 Pending21 Accepted")
+      rows()[0].textContent !== "Programm · PredigtResponse changes (1)Different assignees (1)22 assigned · 1 Accepted · 1 Response unavailable11 Pending21 Accepted")
     throw Error("Review filter must show the affected role, reason and counts only");
   const roleGap = document.querySelector(".staffing-role-gap");
   async function chooseGap(value) {
@@ -76,7 +76,7 @@ async function check() {
     roleGap.dispatchEvent(new Event("change", {bubbles:true}));
     await tick();
   }
-  for (const key of ["responseChanges","moreAccepted","fewerPending"]) {
+  for (const key of ["missingResponses","responseChanges","moreAccepted","fewerPending"]) {
     await chooseGap(key);
     if (roleGap.value !== key || rows().length !== 1 || !rows()[0].textContent.includes("Predigt") ||
         exportRows("Export visible roles").some(row => row.includes("Audio"))) throw Error("Response change filter " + key);
@@ -101,7 +101,7 @@ async function check() {
   jumpButtons[0].click();
   if (JSON.stringify(singleJumps) !== "[[1,true]]" || calls.length !== 1) throw Error("Single service linked wrong slot");
   const audioCsv = exportRows("Export visible roles");
-  if (!rows()[0].textContent.includes("1 Pending") || !audioCsv[0].endsWith('"1","0","","","",""'))
+  if (!rows()[0].textContent.includes("1 Pending") || !audioCsv[0].endsWith('"1","0","","","","","0","",""'))
     throw Error("Missing source response totals " + audioCsv);
   if (audioCsv.length !== 1 || !audioCsv[0].includes('"Tech","Audio","1","1","","","1","0","1",""'))
     throw Error("Expected only audio with zero and missing coverage distinguished " + audioCsv);
@@ -184,7 +184,7 @@ async function check() {
   await tick();
   const responseCsv = exportRows("Export matching roles");
   if (responseCsv.length !== 1 || !responseCsv[0].includes("Predigt")) throw Error("Counted unknown responses as changes");
-  if (!responseCsv[0].endsWith('"1","0","1","1","0","0","1"')) throw Error("Wrong response count or stage order " + responseCsv);
+  if (!responseCsv[0].endsWith('"1","0","1","1","0","0","1","1","",""')) throw Error("Wrong response count or stage order " + responseCsv);
   gaps.value = pastor.value;
   gaps.dispatchEvent(new Event("change", { bubbles: true }));
   await tick();
