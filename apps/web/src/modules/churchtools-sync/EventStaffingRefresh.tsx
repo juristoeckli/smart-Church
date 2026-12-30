@@ -301,7 +301,7 @@ export function staffingGapCount(row: Comparison["roles"][number], kind: typeof 
 }
 
 export function StaffingCsv({ entries, t, batch = false }: {
-  entries: { event: string; roles: Comparison["roles"]; uncategorized?: Comparison["uncategorized"] }[];
+  entries: { event: string; dateMismatch?: ServiceDates; roles: Comparison["roles"]; uncategorized?: Comparison["uncategorized"] }[];
   t: (key: string) => string;
   batch?: boolean;
 }) {
@@ -316,12 +316,20 @@ export function StaffingCsv({ entries, t, batch = false }: {
   function download() {
     const labels = { source: "ChurchTools", saved: t("Saved"), proposed: t("After refresh") };
     const columns = stages.flatMap(stage => [t("Positions"), assigned, vacant, unknown].map(label => labels[stage] + " · " + label));
+    const dateColumns = entries.some(entry => entry.dateMismatch) ? {
+      en: ["Conflicting Smart-Church date", "Conflicting ChurchTools date"],
+      de: ["Abweichendes Smart-Church-Datum", "Abweichendes ChurchTools-Datum"],
+      fr: ["Date Smart-Church différente", "Date ChurchTools différente"],
+      it: ["Data Smart-Church diversa", "Data ChurchTools diversa"]
+    }[getActiveLanguage()] : [];
+    const dates = (entry: typeof entries[number]) => dateColumns.length
+      ? [entry.dateMismatch?.savedDate ?? "", entry.dateMismatch?.sourceDate ?? ""] : [];
     const rows = entries.flatMap(entry => entry.roles.map(row => [
       entry.event, row.category ?? "", row.role, ...stages.flatMap(stage => {
         const counts = row.coverage?.[stage];
         return [row[stage], counts?.assigned ?? "", counts?.vacant ?? "", counts?.unverified ?? ""];
       }), staffingReviewReasons(row.reviewReasons).join(" · "),
-      row.responseChanges ?? "", ...stages.flatMap(stage => [row.coverage?.[stage]?.pending ?? "", row.coverage?.[stage]?.accepted ?? ""])
+      row.responseChanges ?? "", ...stages.flatMap(stage => [row.coverage?.[stage]?.pending ?? "", row.coverage?.[stage]?.accepted ?? ""]), ...dates(entry)
     ]));
     // Assignments without a role have no reliable saved or proposed counterpart.
     for (const entry of entries) {
@@ -332,11 +340,11 @@ export function StaffingCsv({ entries, t, batch = false }: {
         return sum + (Number.isInteger(value) && value > 0 ? value : 0);
       }, 0);
       rows.push([entry.event, "", "", count, ...columns.slice(1).map(() => ""),
-        reasons.join(" · "), "", ...stages.flatMap(() => ["", ""])]);
+        reasons.join(" · "), "", ...stages.flatMap(() => ["", ""]), ...dates(entry)]);
     }
     downloadServiceCsv("churchtools-staffing.csv", [
       [t("Event"), t("Category"), t("Role"), ...columns, t("Needs review"),
-        responseChangeLabels().responseChanges, ...stages.flatMap(stage => responseLabels().map(label => labels[stage] + " · " + label))], ...rows
+        responseChangeLabels().responseChanges, ...stages.flatMap(stage => responseLabels().map(label => labels[stage] + " · " + label)), ...dateColumns], ...rows
     ]);
   }
   return <button type="button" className="button button-secondary" onClick={download}>{batch ? multiple : single} (CSV)</button>;
@@ -393,7 +401,7 @@ export function StaffingComparison({ comparison, t, eventLabel, positions, onPos
       <label><input type="checkbox" checked={issuesOnly} onChange={e => setIssuesOnly(e.currentTarget.checked)} />
         {{ en: "Only roles needing review", de: "Nur zu prüfende Dienste", fr: "Rôles à vérifier uniquement", it: "Solo ruoli da verificare" }[getActiveLanguage()]}
       </label>}
-    <StaffingCsv entries={[{ event: eventLabel, roles: visible, uncategorized: selected || roleSearch.trim() ? undefined : comparison.uncategorized }]} t={t} />
+    <StaffingCsv entries={[{ event: eventLabel, dateMismatch: comparison.dateMismatch, roles: visible, uncategorized: selected || roleSearch.trim() ? undefined : comparison.uncategorized }]} t={t} />
     {filtered && <p>{scope}</p>}
     {!visible.length && filtered && <p role="status">{empty}</p>}
     {staffingReviewReasons(comparison.uncategorized).map(reason => <p key={reason}>{reason}</p>)}

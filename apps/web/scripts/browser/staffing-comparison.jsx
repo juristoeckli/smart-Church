@@ -267,6 +267,39 @@ async function check() {
     reviewRequired: 2, uncategorized: { missingRole: 2 }, catalog: "limited"
   });
   const missingRoles = window.fetch;
+  const appliedIds = [];
+  window.fetch = async (url, options) => {
+    const id = url.includes("/a/staffing") ? "a" : "b";
+    if (options.method === "POST") {
+      appliedIds.push(id);
+      return Response.json({sourcePositions:1,savedPositions:1,status:"current"});
+    }
+    return Response.json({ revision:"a".repeat(64), sourcePositions:1, savedPositions:1, proposedPositions:1,
+      positionsChanged:true, reviewRequired:0, roles:[{role:"Audio",category:"Tech",source:1,saved:1,proposed:1}],
+      dateMismatch:id==="a" ? {savedDate:"2026-11-29",sourceDate:"2026-11-30"} : undefined });
+  };
+  root.render(<MarkedStaffingRefresh key="moved" events={events.slice(0,2)} departmentId="site" csrfToken="demo" t={s=>s} />);
+  await tick();
+  document.querySelector("summary").click();
+  requireButton("Compare ChurchTools staffing (2)");
+  await tick();
+  if (!document.body.innerText.includes("Excluded from bulk updates") || exportRows("Export matching roles").length !== 2)
+    throw Error("Date conflict was hidden from review");
+  const datesCsv = exportRows("Export matching roles");
+  if (!datesCsv[0].endsWith('"2026-11-29","2026-11-30"') || !datesCsv[1].endsWith('"",""') ||
+      datesCsv[0].split(",").length !== datesCsv[1].split(",").length) throw Error("Wrong date columns");
+  requireButton("Apply compared rosters (1)");
+  await tick();
+  if (appliedIds.join() !== "b" || button("Apply compared rosters")) throw Error("Bulk applied date conflict");
+  const movedFilter = document.querySelector("select");
+  movedFilter.value = "moved";
+  movedFilter.dispatchEvent(new Event("change",{bubbles:true}));
+  await tick();
+  if (!document.body.innerText.includes("2026-11-30") || document.querySelectorAll("ol > li").length !== 1)
+    throw Error("Wrong date conflict scope");
+  requireButton("Apply compared rosters (1)");
+  await tick();
+  if (appliedIds.join() !== "b,a") throw Error("Separate date review failed");
   window.fetch = async () => Response.json({code:"roster_omitted", sourceEventId:"123", error:"Private details"}, {status:502});
   render("omitted");
   await tick();
@@ -283,7 +316,7 @@ async function check() {
   if (!document.body.innerText.includes("2026-11-30") || !document.body.innerText.includes("2026-11-29"))
     throw Error("Missing service date warning");
   const missing = exportRows("Export visible roles");
-  if (missing.length !== 1 || !missing[0].includes("Missing role details (2)") ||
+  if (missing.length !== 1 || !missing[0].endsWith('"2026-11-29","2026-11-30"') || !missing[0].includes("Missing role details (2)") ||
       document.body.innerText.includes("returned no visible staffing positions"))
     throw Error("Unclassified roster treated as empty");
   window.fetch = async () => Response.json({ revision: "e".repeat(64), roles: [], sourcePositions: 2,

@@ -34,7 +34,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   const [gap, setGap] = useState("");
   const [reviewed, setReviewed] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number }>();
-  const [filter, setFilter] = useState<"all" | "review" | "failed" | "pending" | "checked" | "empty" | "changed" | "unchanged">("all");
+  const [filter, setFilter] = useState<"all" | "review" | "failed" | "pending" | "checked" | "empty" | "changed" | "unchanged" | "moved">("all");
   const [reports, setReports] = useState<Record<string, { comparison?: Comparison; noVisibleStaffing?: boolean; messages: string[]; failed: boolean; needsReview: boolean }>>({});
   const running = useRef<AbortController | null>(null);
   const stop = useRef(false);
@@ -60,6 +60,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   const [results, all, review, pending, checked, recheck] = resultLabels[getActiveLanguage()];
   const groups = {
     all: targets,
+    moved: targets.filter(event => reports[event.id]?.comparison?.dateMismatch),
     empty: targets.filter(event => reports[event.id]?.noVisibleStaffing),
     changed: targets.filter(event => reports[event.id]?.comparison?.positionsChanged === true),
     unchanged: targets.filter(event => reports[event.id]?.comparison?.positionsChanged === false),
@@ -80,7 +81,13 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   }[getActiveLanguage()];
   const empty = { en: "No visible ChurchTools positions", de: "Keine sichtbaren ChurchTools-Dienste",
     fr: "Aucun poste ChurchTools visible", it: "Nessun ruolo ChurchTools visibile" }[getActiveLanguage()];
-  const names = { all, empty, review, failed: failedLabel, pending, checked, changed, unchanged };
+  const [moved, held] = {
+    en: ["Different dates", "Excluded from bulk updates. Select Different dates to review and apply these rosters separately."],
+    de: ["Abweichende Termine", "Von der Sammelaktualisierung ausgeschlossen. Wähle „Abweichende Termine“, um diese Dienstpläne separat zu prüfen und zu übernehmen."],
+    fr: ["Dates différentes", "Exclus de la mise à jour groupée. Sélectionnez « Dates différentes » pour vérifier et appliquer ces plannings séparément."],
+    it: ["Date diverse", "Esclusi dall’aggiornamento collettivo. Seleziona «Date diverse» per verificare e applicare questi turni separatamente."]
+  }[getActiveLanguage()];
+  const names = { all, moved, empty, review, failed: failedLabel, pending, checked, changed, unchanged };
   const active = groups[filter].length ? filter : "all";
   const [coverageLabel, positions, assignments, vacant, unverified, wholeEvent] = {
     en: ["Staffing gaps", "Fewer saved positions", "Fewer saved assignments", "Vacant after refresh", "Unverified after refresh", "Applying updates the entire event roster."],
@@ -108,6 +115,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   }
   const visible = gap ? matching.filter(event => gaps.get(gap)?.ids.has(event.id)) : matching;
   const ready = visible.filter(event => reports[event.id]?.comparison?.revision);
+  const applicable = active === "moved" ? ready : ready.filter(event => !reports[event.id]?.comparison?.dateMismatch);
   const eventLabel = (item: T) => [item.eventDate, item.startTime, item.title].join(" · ");
   function openPositions(event: T, trigger: HTMLButtonElement, index?: number) {
     onOpenPositions?.(event, trigger, report => {
@@ -168,7 +176,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   return <details className="stack">
     <summary>{title} ({targets.length})</summary>
     {!progress && <StaffingCsv batch t={t} entries={ready.map(item => ({
-      event: eventLabel(item),
+      event: eventLabel(item), dateMismatch: reports[item.id].comparison!.dateMismatch,
       uncategorized: gap || searching ? undefined : reports[item.id].comparison!.uncategorized,
       roles: reports[item.id].comparison!.roles.filter(matches).filter(row => !gap || staffingGapKinds.some(kind =>
         JSON.stringify([kind, row.category, row.role]) === gap && staffingGapCount(row, kind) > 0))
@@ -177,7 +185,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     {!progress && remaining.length < targets.length && <label>{results}
       <select value={active} onChange={e => { setGap(""); setQuery(""); setFilter(e.currentTarget.value as keyof typeof groups); }}>
         {(Object.keys(groups) as Array<keyof typeof groups>).filter(key =>
-          (key !== "empty" && key !== "changed" && key !== "unchanged") || groups[key].length > 0).map(key =>
+          (key !== "moved" && key !== "empty" && key !== "changed" && key !== "unchanged") || groups[key].length > 0).map(key =>
           <option key={key} value={key} disabled={!groups[key].length}>{names[key]} ({groups[key].length})</option>)}
       </select>
     </label>}
@@ -187,8 +195,8 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
       <input type="search" className="marked-role-search" value={query}
         onChange={e => { setGap(""); setQuery(e.currentTarget.value); }} />
     </label>}
-    {!progress && !searching && active === "empty" && <button type="button" className="button button-secondary"
-      disabled={disabled} onClick={() => void run(groups.empty, false, true)}>{t("Compare ChurchTools staffing")} ({groups.empty.length})</button>}
+    {!progress && !searching && !gap && (active === "empty" || active === "moved") && <button type="button" className="button button-secondary"
+      disabled={disabled} onClick={() => void run(groups[active], false, true)}>{t("Compare ChurchTools staffing")} ({groups[active].length})</button>}
     {!progress && (gaps.size > 0 || gap) && <label>{coverageLabel}
       <select value={gap} onChange={e => setGap(e.currentTarget.value)}>
         <option value="">{all} ({matching.length})</option>
@@ -221,8 +229,9 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
         disabled={disabled} onClick={() => void run(reviewEvents, false, true)}>{recheck} ({reviewEvents.length})</button>}
       {!gap && !searching && active === "all" && <button type="button" className="button button-secondary" disabled={disabled}
         onClick={() => void run(targets, true, true)}>{t("Compare ChurchTools staffing")} ({targets.length})</button>}
-      {reviewed && ready.length > 0 && <button type="button" className="button button-secondary" disabled={disabled}
-        onClick={() => void run(ready, false, false)}>{applyLabel} ({ready.length})</button>}
+      {ready.length > applicable.length && <p role="status">{moved} ({ready.length - applicable.length}) · {held}</p>}
+      {reviewed && applicable.length > 0 && <button type="button" className="button button-secondary" disabled={disabled}
+        onClick={() => void run(applicable, false, false)}>{applyLabel} ({applicable.length})</button>}
       {!searching && !reviewed && active === "all" && <button type="button" className="button button-secondary" disabled={disabled} onClick={() => void run(targets, true)}>{start}</button>}
       {!gap && !searching && (active === "all" || active === "failed") && failedEvents.length > 0 && <button type="button" className="button button-secondary"
         disabled={disabled} onClick={() => void run(failedEvents)}>{retry} ({failedEvents.length})</button>}
