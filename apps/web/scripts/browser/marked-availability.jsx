@@ -307,7 +307,7 @@ async function check() {
   await until(() => comparison.querySelector('[role="alert"]'));
   check.click();
   await until(() => comparison.querySelector(".rotation-absence"));
-  if (comparison.querySelector(".rotation-matches button, .rotation-rank-coverage")) throw Error("Incomplete check allowed selection");
+  if (comparison.querySelector(".rotation-matches button, .rotation-rank-coverage, .rotation-by-date")) throw Error("Incomplete check allowed selection");
   if (comparison.textContent.includes("Absent (0)") || !comparison.querySelector('[role="status"]')) throw Error("Incomplete check implied availability");
   check.click();
   await until(() => comparison.textContent.includes("Absent (0)"));
@@ -316,12 +316,20 @@ async function check() {
   await until(() => comparison.querySelectorAll(".rotation-capacity").length === 2);
   const capacities = [...comparison.querySelectorAll(".rotation-capacity")].map(el => Number(el.textContent.match(/\d+/)[0]));
   if (capacities[0] < capacities[1] || !capacities[0] || inputs.length) throw Error("Wrong compatible services " + capacities);
+  comparison.querySelector(".rotation-by-date summary").click();
+  await until(() => comparison.querySelector(".rotation-date-options"));
+  const dateRows = [...comparison.querySelectorAll(".rotation-date-options")];
+  const serviceTwo = dateRows[2]?.textContent ?? "";
+  if (dateRows.length !== 4 || dateRows.slice(0, 2).some(row => row.querySelector("button")) || !serviceTwo.includes("Zoe")
+      || serviceTwo.includes("Lee") || !serviceTwo.includes("Service 2") || !serviceTwo.includes("Audio #2")
+      || dateRows[3].querySelectorAll("button").length !== 2 || inputs.length)
+    throw Error("Wrong per-service coverage " + dateRows.map(row => row.textContent));
   const away = comparison.querySelector(".rotation-absence");
   if (!away.textContent.includes("Service 5")) throw Error("Wrong affected service");
   away.querySelector("summary").click();
   away.querySelector("button").click();
   await until(() => !initialDates[5].checked && !comparison.querySelector(".rotation-absence"));
-  if (initialDates[1].checked || inputs.length || comparison.textContent.includes("Absent (0)")) throw Error("Stale check or unrelated change");
+  if (comparison.querySelector(".rotation-by-date") || initialDates[1].checked || inputs.length || comparison.textContent.includes("Absent (0)")) throw Error("Stale check or unrelated change");
   check.click();
   const matches = compareButtons[1].closest("li").querySelector(".rotation-matches");
   matches.querySelector("summary").click();

@@ -344,6 +344,19 @@ function RotationComparison({ labels, people, targets, schedule, selected, choos
     return { ...row, affected, matches, capacity };
   });
   if (verified && rankCoverage) candidates.sort((a, b) => b.capacity - a.capacity);
+  const [byDate, setByDate] = useState(false);
+  const [dateLabel, dateAdvice, replaceLabel] = {
+    en: ["Checked volunteers by service", "Each service is assessed separately. Choose a person to prepare a preview for that service only.", "Replaces a decline"],
+    de: ["Geprüfte Freiwillige pro Anlass", "Jeder Anlass wird einzeln geprüft. Wähle eine Person für die Vorschau nur dieses Anlasses.", "Ersetzt eine Absage"],
+    fr: ["Bénévoles vérifiés par événement", "Chaque événement est évalué séparément. Choisissez une personne pour préparer l’aperçu de ce seul événement.", "Remplace un refus"],
+    it: ["Volontari verificati per evento", "Ogni evento viene valutato separatamente. Scegli una persona per preparare l’anteprima solo per questo evento.", "Sostituisce un rifiuto"],
+  }[getActiveLanguage()];
+  const optionsByDate = new Map((verified && byDate ? targets : []).map(event => [event.id, { event, options: [] as {
+    person: typeof people[number]; match: ReturnType<typeof rotationMatches>[number];
+  }[] }]));
+  if (verified && byDate) for (const { person, matches } of candidates) {
+    for (const match of matches) optionsByDate.get(match.event.id)?.options.push({ person, match });
+  }
   async function checkAbsences() {
     if (pending.current) return;
     const controller = new AbortController();
@@ -377,6 +390,23 @@ function RotationComparison({ labels, people, targets, schedule, selected, choos
       {typeof current === "object" && current.incomplete && <p role="status">{partial}</p>}
       {verified && <label><input type="checkbox" className="rotation-rank-coverage" checked={rankCoverage}
         onChange={event => setRankCoverage(event.currentTarget.checked)} /> {rankLabel}</label>}
+      {verified && <details className="rotation-by-date" open={byDate}
+        onToggle={event => { if (event.target === event.currentTarget) setByDate(event.currentTarget.open); }}>
+        <summary>{dateLabel} ({ids.length})</summary>
+        {byDate && <>
+          <p>{dateAdvice}</p>
+          {[...optionsByDate.values()].sort((a, b) => a.options.length - b.options.length).map(({ event, options }) => {
+            return <details key={event.id} className="rotation-date-options">
+              <summary><span data-no-translate>{eventDetails({ ...event, allDay: event.isAllDay })} · {event.title}</span> ({options.length})</summary>
+              {options.map(({ person, match }) => <button key={person.id} type="button" className="button button-secondary"
+                onClick={() => selectMatches(person.id, [match])}>
+                {selectLabel} · <bdi data-no-translate>{labels.get(person.id) ?? personName(person)} · {match.name} #{match.index + 1}</bdi>
+                {match.declined && " · " + replaceLabel}
+              </button>)}
+            </details>;
+          })}
+        </>}
+      </details>}
       <ul>{candidates.map(({ person, workload, minutes, untimed, affected, matches, capacity }) => {
         return <li key={person.id}>
         <button type="button" className="button button-secondary" aria-pressed={person.id === selected}
