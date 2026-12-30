@@ -1,9 +1,21 @@
 import type { PoolClient } from "pg";
 import { churchToolsAgendaSourceId } from "./event-agenda.js";
 
+const adminFields = ["adminIds", "eventAdminIds", "admin_ids", "event_admin_ids"];
+
+export function hasChurchToolsEventResponsibles(event: Record<string, unknown>) {
+  return adminFields.some(key => Object.hasOwn(event, key) && event[key] != null);
+}
+
 export function churchToolsEventResponsibleIds(event: Record<string, unknown>): string[] | undefined {
-  const raw = Object.hasOwn(event, "adminIds") ? event.adminIds : event.eventAdminIds;
-  return normalizeChurchToolsResponsibleIds(raw);
+  const fields = adminFields.filter(key => Object.hasOwn(event, key));
+  let result: string[] | undefined;
+  for (const key of fields) {
+    const ids = normalizeChurchToolsResponsibleIds(event[key]);
+    if (!ids || (result && (result.length !== ids.length || ids.some((id, i) => id !== result![i])))) return undefined;
+    result = ids;
+  }
+  return result;
 }
 
 export function normalizeChurchToolsResponsibleIds(value: unknown): string[] | undefined {

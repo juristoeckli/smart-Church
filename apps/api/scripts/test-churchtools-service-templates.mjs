@@ -24,6 +24,14 @@ assert.ok(event.omitted.includes("unavailable_role_names"));
 assert.ok(event.omitted.includes("default_event_facts"));
 assert.deepEqual(event.eventDefaults, { title: "Actual event title", startTime: "09:30", endTime: "11:30" });
 assert.deepEqual(event.sourceAdminIds, ["12345"]);
+const {adminIds: originalAdmins, ...withoutAdmins} = sourceEvent;
+for (const key of ["eventAdminIds","admin_ids","event_admin_ids"]) {
+  const [alias] = readChurchToolsServiceTemplates("event",list([{...withoutAdmins,[key]:[12345,"12345",12346]}]),roles);
+  assert.deepEqual(alias.sourceAdminIds,["12345","12346"]);
+  const [conflicting] = readChurchToolsServiceTemplates("event",list([{...sourceEvent,[key]:[]}]),roles);
+  assert.equal(conflicting.sourceAdminIds,undefined);
+  assert.equal(conflicting.unsupportedAdministrators,true);
+}
 assert.equal(event.sourceCalendarId, "3");
 assert.deepEqual(event.sourceStaffingSlots.map(({ sourceServiceId, count }) => [sourceServiceId, count]), [["1", 2], ["2", 1], ["3", 1]]);
 assert.doesNotMatch(JSON.stringify(event), /Confidential source value/);

@@ -1051,6 +1051,22 @@ try {
   assert.deepEqual((await query("SELECT first_name,source_system FROM contacts WHERE id=$1",[reviewedPerson])).rows,
     [{first_name:"Local pastor",source_system:null}]);
   assert.equal((await query("SELECT first_name FROM contacts WHERE id=$1",[otherChurch])).rows[0]?.first_name,"Different church");
+  await query("ALTER TABLE service_events ADD churchtools_responsible_contact_ids uuid[] DEFAULT '{}'");
+  const eventAdmins = async () => (await query("SELECT churchtools_responsible_contact_ids AS ids FROM service_events WHERE id=$1",[newId])).rows[0].ids;
+  fresh.event_admin_ids = [94000, "92401", 94000];
+  await runRoster();
+  assert.deepEqual(await eventAdmins(),[reviewedPerson, recoveredContact]);
+  fresh.adminIds = [];
+  await runRoster();
+  assert.deepEqual(await eventAdmins(),[reviewedPerson, recoveredContact]);
+  delete fresh.event_admin_ids;
+  delete fresh.adminIds;
+  await runRoster();
+  assert.deepEqual(await eventAdmins(),[reviewedPerson, recoveredContact]);
+  fresh.admin_ids = [];
+  await runRoster();
+  assert.deepEqual(await eventAdmins(),[]);
+  console.log("PASS event administrators from verified and direct contacts, conflicting fields and explicit removal");
   foreignConflict = true;
   const foreignRun = await app.inject({method:"POST",url:"/api/modules/sync/churchtools/run",headers:{admin:"yes",csrf:"yes"}});
   assert.equal(foreignRun.statusCode,400);

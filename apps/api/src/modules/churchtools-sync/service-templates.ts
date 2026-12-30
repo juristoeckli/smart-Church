@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { ServiceEventTemplateDefaults } from "@smart-church/contracts";
 import type { PoolClient } from "pg";
 import { churchToolsAgendaSourceId, normalizeChurchToolsAgenda, resolveChurchToolsAgendaSongs } from "./event-agenda.js";
-import { normalizeChurchToolsResponsibleIds } from "./event-responsibles.js";
+import { churchToolsEventResponsibleIds, hasChurchToolsEventResponsibles } from "./event-responsibles.js";
 import { churchToolsTemplateCalendarKey, reviewChurchToolsTemplateCalendars, ServiceTemplateReviewError,
   type TemplateCalendarMapping } from "./service-template-calendars.js";
 
@@ -76,7 +76,8 @@ function eventDefaults(row: Raw, roles: Map<string, string>, template: Template)
   if (row.eventName != null) template.omitted.push("default_event_title");
   if (row.calendarId != null) template.omitted.push("default_calendar");
   if (row.hour != null || row.minute != null || Number(row.durationInSeconds) > 0) template.omitted.push("default_event_time_and_duration");
-  if (Array.isArray(row.adminIds) && row.adminIds.length) template.omitted.push("default_event_administrators");
+  const adminIds = churchToolsEventResponsibleIds(row);
+  if (adminIds?.length) template.omitted.push("default_event_administrators");
   if (row.facts && typeof row.facts === "object" && Object.keys(row.facts).length) template.omitted.push("default_event_facts");
 
   const defaults: ServiceEventTemplateDefaults = {};
@@ -95,9 +96,9 @@ function eventDefaults(row: Raw, roles: Map<string, string>, template: Template)
   }
   if ((hour != null || minute != null || hasDuration) && (!defaults.startTime || hasDuration && !defaults.endTime)) template.unsupportedTime = true;
   if (Object.keys(defaults).length) template.eventDefaults = defaults;
-  const adminIds = normalizeChurchToolsResponsibleIds(row.adminIds);
+
   if (adminIds?.length && adminIds.length <= 20) template.sourceAdminIds = adminIds;
-  if (row.adminIds != null && (!adminIds || adminIds.length > 20)) template.unsupportedAdministrators = true;
+  if (hasChurchToolsEventResponsibles(row) && (!adminIds || adminIds.length > 20)) template.unsupportedAdministrators = true;
 }
 
 function agendaDefaults(row: Raw, template: Template, roles: Map<string, string>) {
