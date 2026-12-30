@@ -90,6 +90,14 @@ async function test() {
     { title: "Secret", responsibleContactIds: ["me"], songRestricted: true },
   ] };
   const rowsFor = value => buildOwnDutyRows([value], () => true, false, () => "");
+  const imported = { ...directEvent, positions: [
+    { name: "Audio", canRespond: true, contactId: "me", churchToolsManaged: true },
+    { name: "Band", canRespond: true, contactId: "me", churchToolsManaged: true, responseStatus: "pending" },
+    { name: "Video", canRespond: true, contactId: "me" }
+  ] };
+  if (rowsFor(imported).map(row => row.status).join() !== "Assigned,Requested,Requested" ||
+      buildOwnDutyRows([imported], () => true, true, () => "").map(row => row.role).join() !== "Band,Video")
+    throw Error("Missing ChurchTools response became a pending request");
   const directRows = rowsFor(directEvent);
   for (const output of [ownDutyCsv(directRows, true), ownDutyPrintHtml(directRows, "Hall", false, true),
     ownDutyCalendar(directRows, "UTC", true).replaceAll("\r\n ", "")]) {

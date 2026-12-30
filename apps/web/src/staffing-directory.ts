@@ -662,11 +662,15 @@ export function buildDutyCandidateContext(events: ServiceEvent[], contactId: str
   };
 }
 
+export function dutyResponse(position: ServicePosition) {
+  return position.responseStatus ?? position.sourceResponseStatus ?? (position.churchToolsManaged ? undefined : "pending");
+}
+
 export function staffingStatus(position: ServicePosition) {
   const assignee = position.contactId || staffingLabel(position);
   const response = position.responseStatus ?? position.sourceResponseStatus;
   return response === "accepted" ? "Confirmed" : response === "declined" ? "Declined"
-    : !assignee ? "Unfilled" : position.contactId || response === "pending" ? "Requested" : "Assigned";
+    : !assignee ? "Unfilled" : (position.contactId && !position.churchToolsManaged) || response === "pending" ? "Requested" : "Assigned";
 }
 
 export function matchesTeamStaffing(position: ServicePosition, filter: TeamStaffingFilter) {

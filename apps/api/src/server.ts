@@ -34,7 +34,7 @@ import { registerServiceEventFilesRoutes } from "./service-event-files.js";
 import { activeChurchToolsAttachmentLinkSql } from "./modules/churchtools-sync/event-attachments.js";
 import { churchToolsSavedAttachmentEvents } from "./modules/churchtools-sync/event-attachment-copies.js";
 import { identifiableAssignment } from "./modules/churchtools-sync/visible-staffing.js";
-import { unresolvedChurchToolsAssigneeLabel, visibleEventAssignment } from "./modules/churchtools-sync/event-assignee.js";
+import { eventAssignmentResponse, unresolvedChurchToolsAssigneeLabel, visibleEventAssignment } from "./modules/churchtools-sync/event-assignee.js";
 import { preserveUnchangedChurchToolsStaffing } from "./modules/churchtools-sync/event-staffing-repair.js";
 import { personalDutyFeedPath, registerPersonalDutyCalendar } from "./personal-duty-calendar.js";
 import { registerUpcomingDuties } from "./event-upcoming-duties.js";
@@ -4218,7 +4218,8 @@ app.get<{ Querystring: { eventId?: string; openDuties?: boolean } }>("/api/event
         || (canViewStaffingPosition(staffingCategories, position)
           && canViewStaffingPosition(staffingCategories, { category: claimCategory })));
       const undo = assignedToCurrentUser && openLocalEvent ? responseUndo?.get(row.id + ":" + index) : undefined;
-      return { ...role, canSwap, ...(undo ? { responseUndo: undo } : {}), ...(canClaim ? { canClaim: true } : {}), ...(assigneeName ? { assigneeName } : {}), responseStatus: (response?.contact_id === position.contactId ? response?.status : undefined) ?? sourceResponseStatus ?? (position.contactId ? "pending" : undefined), canRespond: assignedToCurrentUser,
+      const managed = row.source_system === "churchtools" || position.churchToolsManaged === true;
+      return { ...role, ...(managed ? { churchToolsManaged: true } : {}), canSwap, ...(undo ? { responseUndo: undo } : {}), ...(canClaim ? { canClaim: true } : {}), ...(assigneeName ? { assigneeName } : {}), responseStatus: eventAssignmentResponse({ contactId: position.contactId, sourceResponseStatus }, managed, response), canRespond: assignedToCurrentUser,
         ...(assignedToCurrentUser && openLocalEvent && position.staffingRoleId && commentRoles.has(position.staffingRoleId.toLowerCase())
           && !request.authenticatedUser?.isServiceUser && !request.headers.authorization ? { canCommentOnConfirmation: true } : {}),
         ...(assignedToCurrentUser && openLocalEvent && position.staffingRoleId && restrictedRoles.has(position.staffingRoleId.toLowerCase()) ? { canDecline: false } : {}),

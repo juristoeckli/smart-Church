@@ -12,6 +12,13 @@ export function visibleEventAssignment<T extends {
   return { ...role, sourceAssigneeName: concealedChurchToolsAssigneeLabel, assigneeName: concealedChurchToolsAssigneeLabel };
 }
 
+// Only local contact assignments imply a request when no response was recorded.
+export function eventAssignmentResponse(position: { contactId?: string; sourceResponseStatus?: "pending" | "accepted" },
+  churchToolsManaged: boolean, response?: { contact_id: string; status: "pending" | "accepted" | "declined" }) {
+  if (position.contactId && response?.contact_id === position.contactId) return response.status;
+  return position.sourceResponseStatus ?? (position.contactId && !churchToolsManaged ? "pending" : undefined);
+}
+
 export function unresolvedAssignment(personId: unknown, contactId: unknown, name: unknown) {
   return personId && !contactId && !name ? { churchToolsUnresolvedAssignee: true as const } : {};
 }

@@ -10,7 +10,7 @@ import { LiveRunSheetSession } from "./LiveRunSheetSession";
 import { liveSegments } from "@smart-church/contracts";
 import { formatArrangementDuration, rehearsalTiming } from "./WorshipArrangementDuration";
 import { cueDate, missingSlotLabels, songsWithoutScheduledMinutes, songTimingWarnings, nextTeamCue, scheduledTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } from "./live-run-sheet-schedule";
-import { overlapTimeLabel } from "./staffing-directory";
+import { dutyResponse, overlapTimeLabel } from "./staffing-directory";
 import { serviceLabels } from "./service-labels";
 import { useLiveTeamNotes } from "./use-live-team-notes";
 import { AgendaTeamPicker, AgendaTeamPreference, unavailableTeam } from "./AgendaTeamPreference";
@@ -131,7 +131,7 @@ export function PersonalRunSheets({ contacts = [], openPerson, events, formatDat
     if (event.cancelledAt || !event.timePlan?.length) return [];
     const positions = (event.positions ?? []).filter(position =>
       (!matchesPosition || matchesPosition(position)) &&
-      (!pendingOnly || (position.responseStatus ?? position.sourceResponseStatus ?? "pending") === "pending"));
+      (!pendingOnly || dutyResponse(position) === "pending"));
     const viewer = pendingOnly || confirmedOnly ? undefined : event.viewerAgendaContactId;
     const matchesItem = personalPlanMatcher(positions, viewer);
     const items = event.timePlan.flatMap((item, index) => matchesItem(item) ? [{ item, index }] : []);

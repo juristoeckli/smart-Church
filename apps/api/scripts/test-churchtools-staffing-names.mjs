@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
-import { churchToolsAssigneeName, concealedChurchToolsAssigneeLabel } from "../src/modules/churchtools-sync/event-assignee.ts";
+import { eventAssignmentResponse, churchToolsAssigneeName, concealedChurchToolsAssigneeLabel } from "../src/modules/churchtools-sync/event-assignee.ts";
+
+const linked = { contactId: "a" };
+assert.equal(eventAssignmentResponse(linked, true), undefined);
+assert.equal(eventAssignmentResponse(linked, false), "pending");
+assert.equal(eventAssignmentResponse({}, false), undefined);
+assert.equal(eventAssignmentResponse(linked, true, { contact_id: "b", status: "accepted" }), undefined);
+assert.equal(eventAssignmentResponse({ ...linked, sourceResponseStatus: "pending" }, true), "pending");
+assert.equal(eventAssignmentResponse({ ...linked, sourceResponseStatus: "accepted" }, true), "accepted");
+assert.equal(eventAssignmentResponse({ ...linked, sourceResponseStatus: "accepted" }, true,
+  { contact_id: "a", status: "declined" }), "declined");
 
 for (const role of ["Pastor", "Band", "Audio", "Video", "Moderation"]) {
   for (const field of ["assigneeName", "assignee_name"]) {

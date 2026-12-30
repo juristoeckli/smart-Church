@@ -1,6 +1,7 @@
 import { Download, Printer } from "lucide-react";
 import { useState } from "react";
 import { getActiveLanguage } from "./i18n";
+import { dutyResponse } from "./staffing-directory";
 import { scheduledRoleCues } from "./RunSheetStaffing";
 import type { ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { csvCell, printHtml } from "./service-exports";
@@ -38,7 +39,7 @@ export function buildOwnDutyRows(events: readonly ServiceEvent[], matchesPositio
     let roleCues: ReturnType<typeof scheduledRoleCues> | undefined;
     const duties: OwnDuty[] = (event.positions ?? []).flatMap((position, index) => {
       if (!position.canRespond || !position.contactId || !matchesPosition(position)) return [];
-      const status = position.responseStatus ?? position.sourceResponseStatus ?? "pending";
+      const status = dutyResponse(position);
       if (pendingOnly && status !== "pending") return [];
       if (!roleCues && plan.length && !event.cancelledAt && status !== "declined") {
         roleCues = scheduledRoleCues(event);
@@ -51,7 +52,7 @@ export function buildOwnDutyRows(events: readonly ServiceEvent[], matchesPositio
         location: [event.location, event.room].filter(Boolean).join(" · "),
         role: personalRoleLabel(event, position, index),
         cues: status !== "declined" && roleCues ? roleCues(position.name).map(cue => cue.label) : [],
-        status: status === "accepted" ? "Confirmed" : status === "declined" ? "Declined" : "Requested",
+        status: status === "accepted" ? "Confirmed" : status === "declined" ? "Declined" : status === "pending" ? "Requested" : "Assigned",
         cancelled: Boolean(event.cancelledAt),
       }];
     });

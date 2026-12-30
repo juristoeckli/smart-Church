@@ -57,7 +57,7 @@ async function test() {
       return Response.json({}, { status: 404 });
     if (combined) return Response.json([{ isAllDay:serviceMode==="allDay", cancelledAt:serviceMode==="cancelled"?"2098-12-01":undefined, importedFrom:"churchtools", id:"linked", title:"Service", kind:"service", eventDate:"2099-01-01",
       startTime:"00:05", endTime:"01:00", location:"Chapel", room:"Gallery", viewerAgendaContactId:"me",
-      positions:[{name:"Band", canRespond:true, responseStatus:"accepted"}, {name:"Band", canRespond:true},
+      positions:[{name:"Band", canRespond:true, responseStatus:"accepted"}, {name:"Band", canRespond:true, contactId:"me", churchToolsManaged:true},
         {name:"Video",canRespond:true,sourceResponseStatus:"declined"}, {name:"Host",canRespond:true},
         {name:"Band",contactId:"peer",sourceAssigneeName:"Peer Musician",responseStatus:"accepted"}],
       timePlan:[
@@ -305,10 +305,17 @@ async function test() {
   if (!myRoster.includes("Chapel · Gallery") || myRoster.split("Band").length!==3 || !myRoster.includes("Host") || myRoster.includes("Video") ||
       team().includes("Peer Musician")) throw Error("Imported personal duties mixed with peer or declined slots");
   const myStatus = document.querySelector(".calendar-team-status");
+  myStatus.value="assigned";
+  myStatus.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>document.querySelector(".calendar-duty-roster summary")?.textContent.includes("(1 / 5)"));
+  const noResponse = await rosterCsv();
+  if (!noResponse.includes("Band") || /accepted|pending/.test(noResponse)) throw Error("Invented ChurchTools response");
   myStatus.value="confirmed";
   myStatus.dispatchEvent(new Event("change",{bubbles:true}));
   await waitFor(()=>document.querySelector(".calendar-duty-roster summary")?.textContent.includes("(1 / 5)"));
-  if ((await rosterCsv()).split("Band").length!==2) throw Error("Confirmed personal duty filter");
+  await waitFor(()=>document.querySelector(".calendar-duty-roster") && team().includes("accepted"));
+  const confirmedRoster = await rosterCsv();
+  if (confirmedRoster.split("Band").length!==2 || !confirmedRoster.includes("accepted")) throw Error("Confirmed personal duty filter");
   const ownCues = [...document.querySelectorAll(".calendar-direct-cues li")];
   if (ownCues.length!==3 || !ownCues[0].textContent.includes("Opening") ||
       !ownCues[1].textContent.includes("Shared") || !ownCues[1].textContent.includes("Band · Host") ||

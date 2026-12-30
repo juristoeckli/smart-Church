@@ -3,7 +3,7 @@ import { useTeamPreference } from "./AgendaTeamPreference";
 import { MarkedServiceSongs } from "./MarkedServiceSongs";
 import { VolunteerWorkload } from "./VolunteerWorkload";
 import { StaffingFilterPresets, type StaffingPreset } from "./StaffingFilterPresets";
-import { staffingIdentityLabels, matchesEventRoleTarget, overlappingDuties, visibleDutySlots, staffingEndDate, dutyOverlapTime, conflictingVolunteerSlots, matchesRosterReadiness, type RosterReadiness, serviceRoleFamilies, isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, matchesChurchToolsRoster, isChurchToolsRosterFilter, isPendingReviewTeam, pendingReviewTeams, withVisiblePastors, type ChurchToolsRosterFilter, eventPreachers, buildDutyCandidateContext, serviceEditTargets, archivedRemovalScope, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, isStaffingPlaceholder, staffingDirectory, eventSearchTerms, matchesEventSearch, matchingScheduleCues, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
+import { dutyResponse, staffingIdentityLabels, matchesEventRoleTarget, overlappingDuties, visibleDutySlots, staffingEndDate, dutyOverlapTime, conflictingVolunteerSlots, matchesRosterReadiness, type RosterReadiness, serviceRoleFamilies, isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, matchesChurchToolsRoster, isChurchToolsRosterFilter, isPendingReviewTeam, pendingReviewTeams, withVisiblePastors, type ChurchToolsRosterFilter, eventPreachers, buildDutyCandidateContext, serviceEditTargets, archivedRemovalScope, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, isStaffingPlaceholder, staffingDirectory, eventSearchTerms, matchesEventSearch, matchingScheduleCues, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 import { ResponsiblePeople, StaffingPerson, staffingPlaceholder } from "./StaffingPerson";
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
@@ -2096,7 +2096,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     && (!teamFilter || teamFilter === "allFilled" || teamFilter === "allConfirmed" || teamFilter === "allNamed" || matchesTeamStaffing(position, teamFilter))
     && (!showMyDuties || Boolean(position.canRespond))
     && (!showMyConfirmed || (position.responseStatus ?? position.sourceResponseStatus) === "accepted")
-    && (!showMyRequests || (position.responseStatus ?? position.sourceResponseStatus ?? "pending") === "pending");
+    && (!showMyRequests || dutyResponse(position) === "pending");
   const responsibleContacts = useMemo(() => {
     const responsibleIds = new Set(events.flatMap(responsibleIdsForEvent));
     return contacts.filter((contact) => responsibleIds.has(contact.id) && !contact.archivedAt);
