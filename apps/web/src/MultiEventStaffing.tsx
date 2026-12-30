@@ -704,22 +704,21 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
           translate(statusKey[row.status]), reasons, row.pendingSwaps ?? 0];
       }),
     ];
-    if (print) {
-      const table = document.createElement("table");
-      const body = table.createTBody();
-      rows.forEach((values, index) => {
-        const row = (index ? body : table.createTHead()).insertRow();
-        for (const value of values) {
-          const cell = document.createElement(index ? "td" : "th");
-          cell.textContent = String(value ?? "");
-          row.append(cell);
-        }
-      });
-      const context = displayedRows.length + " / " + previewRows.length;
-      if (!printAgendaView(table, printLabel, context)) window.alert(blockedLabel);
-      return;
-    }
+    if (print) return printRows(rows, printLabel, displayedRows.length + " / " + previewRows.length);
     downloadRows(rows, filteredReview ? "staffing-exceptions.csv" : "staffing-preview.csv");
+  }
+  function printRows(rows: (string | number)[][], title: string, context: string) {
+    const table = document.createElement("table");
+    const body = table.createTBody();
+    rows.forEach((values, index) => {
+      const row = (index ? body : table.createTHead()).insertRow();
+      for (const value of values) {
+        const cell = document.createElement(index ? "td" : "th");
+        cell.textContent = String(value ?? "");
+        row.append(cell);
+      }
+    });
+    if (!printAgendaView(table, title, context)) window.alert(blockedLabel);
   }
   const resultRows = receipt.flatMap(({eventId, eventDate, status, reasons}) => {
     const event = currentEvents.get(eventId);
@@ -732,6 +731,11 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
     return [{eventId, saved, label, title:event.title, date:eventDetails({...event, allDay:event.isAllDay}),
       reason:saved ? "" : detail || translate(statusKey[status])}];
   });
+  const receiptTitle = {en:"Last assignment by date", de:"Letzte Einteilung nach Datum", fr:"Dernière affectation par date", it:"Ultima assegnazione per data"}[getActiveLanguage()];
+  const receiptRows = () => [
+    [translate("events.gathering"), detailsLabel, translate("events.multiStaffRole"), translate("events.multiStaffResult"), reasonsLabel],
+    ...resultRows.map(row => [row.title, row.date, roleOptions.find(role => role.id === staffingRoleId)?.name ?? "", row.label, row.reason]),
+  ];
   function downloadRows(rows: (string | number)[][], filename: string) {
     const csv = "\uFEFF" + rows.map(row => row.map(csvCell).join(",")).join("\r\n");
     const link = document.createElement("a");
@@ -1001,11 +1005,11 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
       </form>
       {error && <p role="alert" className="user-access-feedback user-access-feedback-error">{error}</p>}
       {resultRows.length > 0 && <details className="staffing-receipt">
-        <summary>{{en:"Last assignment by date", de:"Letzte Einteilung nach Datum", fr:"Dernière affectation par date", it:"Ultima assegnazione per data"}[getActiveLanguage()]}</summary>
-        <button type="button" className="button button-secondary" onClick={() => downloadRows([
-          [translate("events.gathering"), detailsLabel, translate("events.multiStaffRole"), translate("events.multiStaffResult"), reasonsLabel],
-          ...resultRows.map(row => [row.title, row.date, roleOptions.find(role => role.id === staffingRoleId)?.name ?? "", row.label, row.reason]),
-        ], "staffing-results.csv")}>CSV ({resultRows.length})</button>
+        <summary>{receiptTitle}</summary>
+        <button type="button" className="button button-secondary" onClick={() => downloadRows(receiptRows(), "staffing-results.csv")}>CSV ({resultRows.length})</button>
+        <button type="button" className="button button-secondary" onClick={() => printRows(receiptRows(), receiptTitle, String(resultRows.length))}>
+          {{en:"Print results",de:"Ergebnisse drucken",fr:"Imprimer les résultats",it:"Stampa risultati"}[getActiveLanguage()]}
+        </button>
         <ul>{resultRows.map(row => <li key={row.eventId} data-saved={row.saved}>
           <strong>{row.label}</strong>{" · "}<span data-no-translate>{row.title} · {row.date}</span>
           {row.reason && <div>{row.reason}</div>}

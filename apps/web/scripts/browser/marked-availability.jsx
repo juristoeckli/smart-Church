@@ -489,6 +489,15 @@ async function check() {
   refreshPlanner(dates.map(row => row.id==="1" ? {...row, positions:row.positions.map(slot=>({...slot,canEditAssignment:false}))} : row));
   if (bulk.querySelector('.staffing-receipt [data-saved="false"]') || bulk.querySelector(".staffing-retry-skipped") || !bulk.querySelector(".staffing-revisit"))
     throw Error("Retry ignored current roster access");
+  const printedResults = document.implementation.createHTMLDocument();
+  printed = false;
+  try {
+    window.open = () => ({ document: printedResults, focus() {}, print() { printed = true; } });
+    bulk.querySelector(".staffing-receipt button:last-of-type").click();
+  } finally { window.open = originalOpen; }
+  if (!printed || !printedResults.body.textContent.includes("Service 2") ||
+      /Service 1|Lee Example|Former volunteer/.test(printedResults.body.textContent))
+    throw Error("Printed results failed access check");
   if ((await resultCsv()).includes("Service 1")) throw Error("Export included restricted date");
   refreshPlanner(dates.map(row => row.id==="2" ? {...row,eventDate:"2027-05-01"} : row));
   if (bulk.querySelector('.staffing-receipt [data-saved="true"]') || (await resultCsv()).includes("Service 2"))
