@@ -13,7 +13,7 @@ import { SongArrangementDetails } from "../../src/WorshipPlanning";
 import { EventSongSequence } from "../../src/EventSongSequence";
 import { sectionItemTotals, ServicePlanHeadingEditor } from "../../src/ServicePlanHeadingEditor";
 import { CopyEventAgenda, insertAgendaItems } from "../../src/CopyEventAgenda";
-import { servicePlanPrintHtml, servicePlanPdfTable } from "../../src/service-plan-print";
+import { servicePlanCsvRows, servicePlanPrintHtml, servicePlanPdfTable } from "../../src/service-plan-print";
 import { agendaPdfRows } from "../../src/print-agenda-view";
 
 const rows = ["Intro", "Solo", "Finale"].map((title, index) => ({
@@ -60,6 +60,17 @@ async function check() {
     defaultArrangementId: "band", arrangements: [{ id: "band", active: true, name: "Band version" }] };
   const printSong = fields => servicePlanPrintHtml({ title: "Sunday", songs: [song],
     plan: [{ title: "Opening", songId: song.id, ...fields }] });
+  const sheetRows = servicePlanCsvRows([{ title:"Sunday", eventDate:"2026-11-29", songs:[song], plan:[
+    { title:"Music", isSectionHeading:true },
+    { title:"Opening", songId:song.id, notes:"Line one\nLine two" },
+    { title:"Private cue", songId:song.id, notes:"Private note", songRestricted:true },
+    { title:"Closing", songId:song.id, arrangementUnavailable:true },
+  ] }]);
+  if (sheetRows.length !== 5 || sheetRows.some(row => row.length !== sheetRows[0].length) ||
+      sheetRows[2].slice(14,19).join("|") !== "Hymn|Band version|F|119|7/8" ||
+      !sheetRows[2][5].includes("Music") || sheetRows[2][10] !== "Line one\nLine two" ||
+      /Private|Hymn|Band version|119/.test(sheetRows[3].join("|")) ||
+      sheetRows[4].slice(16,19).some(Boolean)) throw Error("Run sheet CSV lost metadata or exposed restricted music");
   const defaults = printSong({});
   if (!["Band version", "Key: F", "119 BPM", "7/8"].every(value => defaults.includes(value)))
     throw Error("Missing default arrangement details");

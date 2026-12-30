@@ -72,7 +72,7 @@ import { buildStaffingMatrix, StaffingRosterMatrix, CompareStaffingEvent } from 
 import { StaffingCategorySettings, staffingCategoryKey, useStaffingCategories } from "./StaffingCategorySettings";
 import { StaffingColumnPreferences, useStaffingColumnPreferences } from "./StaffingColumnPreferences";
 import { csvCell, downloadServiceCsv, printHtml } from "./service-exports";
-import { downloadServicePlanPdf, openServicePlanPrint, servicePlanSectionHeading, servicePlanSongDetails } from "./service-plan-print";
+import { downloadServicePlanPdf, servicePlanCsvRows, openServicePlanPrint, servicePlanSectionHeading, servicePlanSongDetails } from "./service-plan-print";
 import { PersonalRunSheets, hasLiveRunSheet, LiveRunSheet, LiveRunSheetDialog, LiveRunSheetShortcut } from "./LiveRunSheet";
 import { RunSheetRowActions, useRunSheetOrdering } from "./RunSheetRowActions";
 import { normalizeServicePlanTiming, ServicePlanTimingBoundary, withoutSourceOffsets } from "./ServicePlanTimingBoundary";
@@ -3051,6 +3051,12 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       setBuildingRunSheets(false);
     }
   }
+  function downloadRunSheetCsv(dates: ServiceEvent[]) {
+    if (!dates.length || departmentId !== eventsDepartmentId) return;
+    const plans = dates.map(event => ({ ...runSheetPrintOptions(event), eventDate: event.eventDate }));
+    downloadServiceCsv("run-sheets-" + dates[0].eventDate + ".csv", servicePlanCsvRows(plans));
+  }
+
   function printMarkedRunSheets() {
     if (markedRunSheets.length && !openServicePlanPrint(markedRunSheets.map(runSheetPrintOptions))) {
       onNotice("Allow pop-ups to print the service run sheets.");
@@ -3457,6 +3463,9 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                     openSong={(eventId, songId, arrangementId, trigger) => openServiceSong(eventId, songId, arrangementId, false, trigger)} />
                   <button type="button" className="button button-secondary marked-run-sheets-pdf" disabled={buildingRunSheets} onClick={downloadMarkedRunSheets}>
                     <Download size={15} />{buildingRunSheets ? "…" : ({ en: "Marked run sheets", de: "Markierte Ablaufpläne", fr: "Déroulés sélectionnés", it: "Scalette selezionate" })[getActiveLanguage()]} · PDF ({markedRunSheets.length})
+                  </button>
+                  <button type="button" className="button button-secondary marked-run-sheets-csv" onClick={() => downloadRunSheetCsv(markedRunSheets)}>
+                    <Download size={15} />{({ en: "Marked run sheets", de: "Markierte Ablaufpläne", fr: "Déroulés sélectionnés", it: "Scalette selezionate" })[getActiveLanguage()]} CSV ({markedRunSheets.length}/{markedScheduleEvents.length})
                   </button>
                   <button type="button" className="button button-secondary marked-run-sheets" onClick={printMarkedRunSheets}>
                     <Printer size={15} />{({ en: "Print marked run sheets", de: "Markierte Ablaufpläne drucken",
@@ -3901,6 +3910,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             onNotice(translate("events.agendaDeleted"));
           }} />}{Boolean(detailsEvent.timePlan?.length) && <><button className="button button-secondary" type="button" onClick={() => void copyServicePlanLink(detailsEvent.id)}><Link2 size={15} />Copy plan link</button><button className="button button-secondary" type="button" onClick={() => printRunSheet(detailsEvent)}><Printer size={15} />Print run sheet</button>
       {eventsDepartmentId === departmentId && <button className="button button-secondary" type="button" onClick={() => void downloadRunSheetPdf(detailsEvent)}><Download size={15} />Download agenda PDF</button>}
+      {eventsDepartmentId === departmentId && <button className="button button-secondary" type="button" onClick={() => downloadRunSheetCsv([detailsEvent])}><Download size={15} />{({ en: "Run sheet", de: "Ablaufplan", fr: "Déroulé", it: "Scaletta" })[getActiveLanguage()]} CSV</button>}
       {canEmailStaff && eventsDepartmentId === departmentId && detailsEvent.agendaStatus?.locked && !detailsEvent.cancelledAt &&
         canEmailAssignedStaff([detailsEvent], contacts) && <button className="button button-secondary" type="button"
           onClick={() => setStaffAgendaRequestId(previous => (previous ?? 0) + 1)}><Mail size={15} />{translate("events.staffMailAgendaAction")}</button>}

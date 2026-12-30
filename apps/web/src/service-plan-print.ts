@@ -1,5 +1,5 @@
 import { songSegmentOverruns } from "./live-run-sheet-schedule";
-import { planArrangement, rehearsalSeconds, servicePlanSongDetails } from "./service-plan-song-details";
+import { planArrangement, planSongFields, rehearsalSeconds, servicePlanSongDetails } from "./service-plan-song-details";
 import { scheduleServicePlan, servicePlanHeadingDurations, type ServicePlanItem, type WorshipSong } from "@smart-church/contracts";
 import { effectiveServicePlanRoles, servicePlanResponsibilityText } from "./service-plan-responsibility-ui";
 import { printHtml } from "./service-exports";
@@ -25,6 +25,7 @@ export function servicePlanSectionHeading(plan: ServicePlanItem[], index: number
 
 export { servicePlanSongDetails };
 type ServicePlanPrintRow = { section: string } | {
+  musicFields?: (string | number)[];
   number: number; start: string; minutes: string | number; title: string; notes?: string;
   roles: string; assignedNames: string; responsibilityText?: string; songDetails: string;
 };
@@ -40,6 +41,7 @@ function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, r
   const headingDurations = servicePlanHeadingDurations(plan);
   const songById = new Map(songs.map(song => [song.id, song]));
   const seconds = new Map<number, number>();
+  const musicFields = new Map<number, (string | number)[]>();
   const music = plan.map((item, index) => {
     if (item.isSectionHeading || item.songRestricted || !item.songId) return "";
     const song = songById.get(item.songId);
@@ -47,6 +49,8 @@ function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, r
     const selected = item.arrangementUnavailable ? null : item.arrangementId;
     const version = planArrangement(song, selected);
     const length = rehearsalSeconds(version);
+    const fields = planSongFields(song, version, selected);
+    musicFields.set(index, [song.title, fields.name ?? "", fields.key ?? "", fields.bpm ?? "", fields.meter ?? "", length ?? ""]);
     if (length) seconds.set(index, length);
     return [servicePlanSongDetails(song, version, selected),
       length && "Playing time: " + printSectionDuration(length)].filter(Boolean).join(" · ");
@@ -71,6 +75,7 @@ function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, r
       : item.timing ? item.timing === "before-service" ? "Before service" : "Service" : item.startTime ?? "";
     const section = servicePlanSectionHeading(plan, index);
     return [...(section ? [{ section }] : []), {
+      musicFields: musicFields.get(index),
       number: ++number,
       start,
       minutes: item.durationMinutes ?? "",
@@ -106,6 +111,26 @@ function pdfCellChunks(value: string) {
   }
   chunks.push(lines.join("\n"));
   return chunks;
+}
+
+export function servicePlanCsvRows(plans: (ServicePlanPrintOptions & { eventDate: string })[]) {
+  const rows: (string | number)[][] = [["Date", "Run sheet", "Context", "Status", "Event responsible", "Section",
+    "#", "Start", "Minutes", "Cue", "Notes", "Roles", "Assigned people", "Responsibilities",
+    "Song", "Arrangement", "Key", "BPM", "Time signature", "Playing seconds", "Song details"]];
+  for (const options of plans) {
+    const prefix = [options.eventDate, options.title, options.context ?? "", options.cancelled ? "Cancelled" : "", options.responsible ?? ""];
+    let section = "";
+    for (const row of servicePlanPrintRows(options)) {
+      if ("section" in row) {
+        section = row.section;
+        rows.push([...prefix, section, ...Array(rows[0].length - prefix.length - 1).fill("")]);
+        continue;
+      }
+      rows.push([...prefix, section, row.number, row.start, row.minutes, row.title, row.notes ?? "", row.roles,
+        row.assignedNames, row.responsibilityText ?? "", ...(row.musicFields ?? ["", "", "", "", "", ""]), row.songDetails]);
+    }
+  }
+  return rows;
 }
 
 export function servicePlanPdfTable(options: ServicePlanPrintOptions) {

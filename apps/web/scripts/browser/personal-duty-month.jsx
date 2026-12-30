@@ -304,6 +304,14 @@ async function test() {
   for (const selector of [".event-name-trigger", ".event-details-button", ".event-time-cell"]) {
     (await waitFor(() => document.querySelector(".event-clickable-row " + selector))).click();
     await waitFor(() => document.querySelector(".event-my-duty-requests")?.textContent.includes("Audio"));
+    if (selector === ".event-name-trigger") {
+      const exportSheet = [...document.querySelectorAll(".event-details-modal button")].find(b => b.textContent.includes("Run sheet CSV"));
+      if (!exportSheet) throw Error("Missing single run sheet export");
+      exportSheet.click();
+      const oneSheet = await blob.text();
+      if (!filename.startsWith("run-sheets-") || !oneSheet.includes("Line check") || !oneSheet.includes("Reprise") ||
+          oneSheet.includes("Next gathering")) throw Error("Single run sheet export mixed event dates");
+    }
     closeDetails();
     await waitFor(() => !document.querySelector(".event-my-duty-requests"));
   }
@@ -534,6 +542,11 @@ async function test() {
   window.open = () => ({ focus() {}, document: { open() {}, write(text) {
     agendas = new DOMParser().parseFromString(text, "text/html");
   }, close() {}, getElementById(id) { return agendas.getElementById(id); } } });
+  document.querySelector(".marked-run-sheets-csv").click();
+  const markedSheetsCsv = await blob.text();
+  if (!filename.startsWith("run-sheets-") || !filename.endsWith(".csv") ||
+      !["Gathering", "Next gathering", "Jo Lee", "90 BPM", "6/8"].every(value => markedSheetsCsv.includes(value)) ||
+      markedSheetsCsv.includes("Rehearsal")) throw Error("Wrong marked run sheet CSV " + markedSheetsCsv.slice(0,400));
   document.querySelector(".marked-run-sheets").click();
   window.open = savedOpen;
   if ([...agendas.querySelectorAll("section h1")].map(el => el.textContent).join("|") !== "Gathering|Next gathering" ||
