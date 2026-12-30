@@ -204,6 +204,15 @@ function eventWindow(event: ScheduleDraft) {
   return [start, end < start ? end + 1440 : end === start ? start + 1 : end];
 }
 
+export function staffingEndDate(event: ScheduleDraft) {
+  if (event.isAllDay || !event.endTime) return "";
+  if (event.endTime >= event.startTime) return event.eventDate;
+  const next = new Date(event.eventDate + "T00:00:00Z");
+  if (!Number.isFinite(next.getTime())) return "";
+  next.setUTCDate(next.getUTCDate() + 1);
+  return next.toISOString().slice(0, 10);
+}
+
 export function nextServiceGatherings(events: readonly ServiceEvent[], timeZone: string, now: Date) {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone, year: "numeric", month: "2-digit", day: "2-digit",

@@ -73,7 +73,7 @@ window.fetch = async (url, options) => {
   if (url === "/api/events/service/position-notes") return Response.json([{ positionIndex: 0, note: "Reading" }]);
   if (url === "/api/events/local") return Response.json(local);
   if (url === "/api/events") return Response.json([local, saved,
-    { ...event, title: "Empty roster", id: "empty", eventDate: "2099-11-29", positions: [] },
+    { ...event, title: "Empty roster", id: "empty", eventDate: "2099-11-29", startTime: "23:00", endTime: "00:15", positions: [] },
     { ...event, id: "partial", title: "Missing preacher", eventDate: "2099-11-28", positions: [...event.positions.slice(1),
       { name: "Predigt", sourceAssigneeName: "Name hidden in ChurchTools", contactId: "private" },
       { name: "Predigt", sourceAssigneeName: "Declined Example", sourceResponseStatus: "declined" },
@@ -506,12 +506,12 @@ async function check() {
   filter.dispatchEvent(new Event("change", { bubbles: true }));
   await tick();
   button("Export staffing").click();
-  if (!csv.includes("Empty roster") || !csv.includes("No saved positions") || !csv.includes("without a visible host") ||
+  if (!csv.includes("Empty roster") || !csv.includes("No saved positions") || !csv.includes('"","2099-11-30","00:15"') || !csv.includes("without a visible host") ||
       csv.includes("Covered roster")) throw Error("Empty service missing in export " + csv.slice(-150));
   let printed = "";
   window.open = () => ({ document: { open() {}, write(html) { printed += html; }, close() {}, getElementById() { return null; } } });
   button("Print staffing").click();
-  if (!printed.includes("Empty roster") || !printed.includes("No saved positions") ||
+  if (!printed.includes("Empty roster") || !printed.includes("23:00–00:15 (+1)") || !printed.includes("No saved positions") ||
       !printed.includes("without a visible host") || printed.includes("Covered roster")) throw Error("Incorrect printed roster");
   button("Roster matrix").click();
   const matrix = await waitFor(() => document.querySelector(".staffing-roster-matrix"));

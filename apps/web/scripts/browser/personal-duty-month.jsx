@@ -582,7 +582,8 @@ async function test() {
   listExport.click();
   if (filename !== "event-staffing.csv" || !blob.content.includes("Lighting") || !blob.content.includes("Band") ||
       !blob.content.includes("Next gathering")) throw Error("Incorrect list export");
-  const duplicateNumbers = blob.content.split("\r\n").filter(line => line.includes('"Next gathering"')).map(line => line.split(",").at(-1));
+  const duplicateNumbers = blob.content.split("\r\n").filter(line => line.includes('"Next gathering"')).map(line => line.split(",").at(-4));
+  if (!blob.content.includes('"2","' + next.toISOString().slice(0, 10) + '","11:00","UTC"')) throw Error("Missing staffing end time");
   if (duplicateNumbers.join() !== '"1","2"') throw Error("Missing repeated role numbers " + duplicateNumbers);
   const reportFilter = (await waitFor(() => document.querySelector('option[value="changed"]'))).closest("select");
   reportFilter.value = "time";
@@ -820,6 +821,8 @@ async function test() {
   window.open = originalOpen;
   const printed = new DOMParser().parseFromString(html, "text/html");
   if (!printed.querySelector("h1").textContent.includes(today.slice(0, 7)) || printed.querySelectorAll("tbody tr").length !== 1 ||
+      !printed.querySelector("thead").textContent.includes("Time (UTC)") ||
+      !printed.querySelector("tbody").textContent.includes("10:30–11:30") ||
       printed.querySelector("tbody td:last-child").textContent !== "1" || !printed.querySelector("tbody").textContent.includes("Lighting")) throw Error("Incorrect printed month");
   setQuery("");
   (await waitFor(() => document.querySelector('.calendar-roster-slot[aria-label^="Gathering · Band #2"]'))).click();

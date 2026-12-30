@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import { isPastorServiceRole } from "../../../packages/contracts/src/pastor-service-role.ts";
-import { matchesChurchToolsRoster, isChurchToolsRosterFilter, rotationSelection, rotationWorkloads, matchesRosterReadiness, serviceRoleFamilies, reviewedStaffingSlot, nextServiceGatherings, dutyOverlapTime, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchingScheduleCues, matchesTeamStaffing, teamStaffingFilters, archivedRemovalScope, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+import { staffingEndDate, matchesChurchToolsRoster, isChurchToolsRosterFilter, rotationSelection, rotationWorkloads, matchesRosterReadiness, serviceRoleFamilies, reviewedStaffingSlot, nextServiceGatherings, dutyOverlapTime, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchingScheduleCues, matchesTeamStaffing, teamStaffingFilters, archivedRemovalScope, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
 
 const midnightTarget = { id: "target", eventDate: "2027-01-01", startTime: "00:00", endTime: "01:00",
   positions: [{ name: "Band", contactId: "lee", sourceResponseStatus: "accepted" }] };
 const late = { ...midnightTarget, id: "eve", eventDate: "2026-12-31", startTime: "23:30", endTime: "00:30" };
+assert.equal(staffingEndDate(late), "2027-01-01");
+assert.equal(staffingEndDate({ ...late, eventDate: "2028-02-28", endTime: "00:00" }), "2028-02-29");
+assert.equal(staffingEndDate(midnightTarget), midnightTarget.eventDate);
+assert.equal(staffingEndDate({ ...late, endTime: undefined }), "");
+assert.equal(staffingEndDate({ ...late, isAllDay: true }), "");
 const loads = rotationWorkloads([midnightTarget, late, { ...late, id: "touch", endTime: "00:00", positions: [{ name: "Audio", contactId: "sam" }] },
   { ...midnightTarget, id: "extra", positions: [{ name: "Video", contactId: "lee" }, { name: "Sound", contactId: "other", responseStatus: "declined" }] },
   { ...midnightTarget, id: "cancel", cancelledAt: "2026-12-20" }], [midnightTarget]);
