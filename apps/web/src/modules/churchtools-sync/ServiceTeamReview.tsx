@@ -112,10 +112,14 @@ export function ServiceTeamReview({ contacts, onDraft, cover, partial, pending, 
       const detail = labels[team] + " (" + (pending ? waitingDetail : reason ? reasons[reason] : issues.map(key => reasons[key]).join(", ")) + ")";
       return slots.length ? [{ team, issues, detail, slots }] : [];
     })
-  })).filter(row => {
-    if (cover) {
-      const groups = new Map<ReturnType<typeof customDutyKey>, ReturnType<typeof teamCoverage>>();
-      for (const gap of teamCoverage(row.event, "custom", directory, isPastorServiceRole)) {
+  }));
+  for (const row of entries) {
+    if (!focus && (cover || partial || pending)) {
+      const groups = new Map<ReturnType<typeof customDutyKey>, { index: number; reason?: MissingTeamReason }[]>();
+      const duties = pending
+        ? pendingTeamPositions(row.event, "custom", directory, isPastorServiceRole, pending).map(index => ({ index }))
+        : teamCoverage(row.event, "custom", directory, isPastorServiceRole, partial);
+      for (const gap of duties) {
         const slot = row.event.positions![gap.index];
         const key = customDutyKey(slot);
         customLabels.set(key, [slot.category?.trim(), slot.name.trim()].filter(Boolean).join(" · "));
@@ -123,14 +127,13 @@ export function ServiceTeamReview({ contacts, onDraft, cover, partial, pending, 
         groups.get(key)!.push(gap);
       }
       for (const [team, slots] of groups) {
-        const issues = [...new Set(slots.map(slot => slot.reason))];
+        const issues = [...new Set(slots.flatMap(slot => slot.reason ? [slot.reason] : []))];
         labels[team] = customLabels.get(team)!;
-        const detail = labels[team] + " (" + (reason ? reasons[reason] : issues.map(key => reasons[key]).join(", ")) + ")";
+        const detail = labels[team] + " (" + (pending ? waitingDetail : reason ? reasons[reason] : issues.map(key => reasons[key]).join(", ")) + ")";
         row.missing.push({ team, issues, detail, slots });
       }
     }
-    return row.missing.length;
-  });
+  }
   const checks = [...standardChecks, ...customLabels.keys()];
   function matches(row: typeof entries[number], issue: MissingTeamReason | "") {
     return row.missing.filter(item => (!issue || item.issues.includes(issue)) && (!teams.length || teams.includes(item.team)));
@@ -189,7 +192,7 @@ export function ServiceTeamReview({ contacts, onDraft, cover, partial, pending, 
   const snapshot = (ids: Iterable<string>) => new Map(Array.from(ids, id => [id, revision(id)] as const));
   const [draftSelection, setDraftSelection] = useState(() => snapshot(eligible.size <= 10 ? eligible : []));
   const [omitted, setOmitted] = useState(new Map<string, Set<number>>());
-  if (!entries.length) return null;
+  if (!entries.some(row => row.missing.length)) return null;
   function selectDates(ids: Iterable<string>) {
     const next = snapshot(ids);
     setDraftSelection(next);

@@ -375,21 +375,21 @@ export function teamAwaitingConfirmation(event: ServiceEvent, team: typeof servi
   return pendingTeamPositions(event, team, directory, isPastor).length > 0;
 }
 
-export function pendingTeamPositions(event: ServiceEvent, team: ReviewTeam,
+export function pendingTeamPositions(event: ServiceEvent, team: ReviewTeam | "custom",
   directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean,
   mode: "mixed" | "unconfirmed" = "unconfirmed") {
-  let confirmed = false;
+  const confirmed = new Set<string>();
   if (event.cancelledAt || event.kind !== "service" || !(event.importedFrom === "churchtools" || event.churchToolsAttachmentSource)) return [];
   const pending: number[] = [];
   for (const [index, slot] of (event.positions ?? []).entries()) {
-    if (!matchesReviewTeam(slot.name, team, isPastor)) continue;
+    if (!matchesDutyGroup(slot, team, isPastor)) continue;
     const status = slot.responseStatus ?? slot.sourceResponseStatus;
     const label = staffingLabel(slot) || (slot.contactId && directory.get(slot.contactId)?.trim());
     if (!label || isStaffingPlaceholder(label)) continue;
-    if (status === "accepted") confirmed = true;
+    if (status === "accepted") confirmed.add(team === "custom" ? customDutyKey(slot) : team);
     if (status === "pending") pending.push(index);
   }
-  return confirmed === (mode === "mixed") ? pending : [];
+  return pending.filter(index => confirmed.has(team === "custom" ? customDutyKey(event.positions![index]) : team) === (mode === "mixed"));
 }
 
 export type ReviewTeam = typeof serviceTeamChecks[number] | "missingPastor" | "missingPreacher";
@@ -410,23 +410,27 @@ export function customDutyKey(slot: ServicePosition): `custom:${string}` {
   return `custom:${JSON.stringify([slot.category?.trim() || "", slot.name.trim()])}`;
 }
 
+function matchesDutyGroup(slot: ServicePosition, team: ReviewTeam | "custom", isPastor: (name: string) => boolean) {
+  return team === "custom"
+    ? Boolean(slot.name.trim()) && !serviceTeamChecks.some(check => matchesReviewTeam(slot.name, check, isPastor))
+    : matchesReviewTeam(slot.name, team, isPastor);
+}
+
 export function teamCoverage(event: ServiceEvent, team: ReviewTeam | "custom",
   directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean, partialOnly = false) {
   if (event.cancelledAt || event.kind !== "service" || !(event.importedFrom === "churchtools" || event.churchToolsAttachmentSource)) return [];
   const gaps: { index: number; reason: MissingTeamReason }[] = [];
-  let staffed = false;
+  const staffed = new Set<string>();
   for (const [index, slot] of (event.positions ?? []).entries()) {
-    if (team === "custom"
-      ? !slot.name.trim() || serviceTeamChecks.some(check => matchesReviewTeam(slot.name, check, isPastor))
-      : !matchesReviewTeam(slot.name, team, isPastor)) continue;
+    if (!matchesDutyGroup(slot, team, isPastor)) continue;
     const label = staffingLabel(slot) || (slot.contactId && directory.get(slot.contactId)?.trim());
     if (label && isStaffingPlaceholder(label)) continue;
     if (!label && (slot.responseStatus ?? slot.sourceResponseStatus) === "pending") continue;
     if (matchesTeamStaffing(slot, "cover")) {
       gaps.push({ index, reason: matchesTeamStaffing(slot, "declined") ? "declined" : "vacant" });
-    } else if (label) staffed = true;
+    } else if (label && partialOnly) staffed.add(team === "custom" ? customDutyKey(slot) : team);
   }
-  return !partialOnly || staffed ? gaps : [];
+  return partialOnly ? gaps.filter(({ index }) => staffed.has(team === "custom" ? customDutyKey(event.positions![index]) : team)) : gaps;
 }
 
 export function churchToolsTeamIssues(event: ServiceEvent, team: ReviewTeam,
@@ -447,11 +451,14 @@ export function matchesChurchToolsRoster(event: ServiceEvent, filter: ChurchTool
   directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean): boolean {
   if (isPendingReviewTeam(filter))
     return pendingTeamPositions(event, pendingReviewTeams[filter], directory, isPastor).length > 0;
-  if (filter === "pendingMixed") return serviceTeamChecks.some(team => pendingTeamPositions(event, team, directory, isPastor, "mixed").length > 0);
+  if (filter === "pendingMixed") return serviceTeamChecks.some(team => pendingTeamPositions(event, team, directory, isPastor, "mixed").length > 0)
+    || pendingTeamPositions(event, "custom", directory, isPastor, "mixed").length > 0;
   if (filter === "coverTeam") return serviceTeamChecks.some(team => teamCoverage(event, team, directory, isPastor).length > 0)
     || teamCoverage(event, "custom", directory, isPastor).length > 0;
-  if (filter === "partialTeam") return serviceTeamChecks.some(team => partialTeamIssues(event, team, directory, isPastor).length > 0);
-  if (filter === "pendingTeam") return serviceTeamChecks.some(team => teamAwaitingConfirmation(event, team, directory, isPastor));
+  if (filter === "partialTeam") return serviceTeamChecks.some(team => partialTeamIssues(event, team, directory, isPastor).length > 0)
+    || teamCoverage(event, "custom", directory, isPastor, true).length > 0;
+  if (filter === "pendingTeam") return serviceTeamChecks.some(team => teamAwaitingConfirmation(event, team, directory, isPastor))
+    || pendingTeamPositions(event, "custom", directory, isPastor).length > 0;
   if (filter === "missingAnyTeam") return serviceTeamChecks.some(team => matchesChurchToolsRoster(event, team, directory, isPastor));
   if (filter === "emptyChurchTools") return hasEmptyChurchToolsRoster(event);
   if (filter === "missingPreaching") return missingChurchToolsPreaching(event, directory, isPastor);

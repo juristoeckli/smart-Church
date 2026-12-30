@@ -941,6 +941,21 @@ async function check() {
   await tick();
   button("Vacant and declined duties (CSV)").click();
   if (!csv.includes("Kids · Welcome · #1") || /Entrance|Setup|Bild/.test(csv)) throw Error("Custom category scope " + csv);
+  showDraftReview([{...dates[0],positions:[
+    {...audio,name:"Welcome",category:"Kids"}, {...video,name:"Welcome",category:"Entrance"},
+    {...audio,name:"Welcome",category:"Entrance",responseStatus:"accepted"},
+    {...video,name:"Setup",category:"Hall"}
+  ]}], "custom-requests");
+  const customDraft = await waitFor(()=>document.querySelector(".team-review-email"));
+  customDraft.closest("details").open = true;
+  customDraft.click();
+  if (chosen.map(s=>s.index).join()!=="0,3")throw Error("Custom requests crossed categories");
+  [...document.querySelectorAll(".service-team-review fieldset label")].find(el=>el.textContent==="Kids · Welcome").querySelector("input").click();
+  await tick();
+  button("Use all dates").click();
+  await tick();
+  customDraft.click();
+  if (chosen.length!==1 || chosen[0].index!==0)throw Error("Wrong custom duty draft");
   document.body.textContent = "PASS imported service dialog";
 }
 check().catch(error => { document.body.textContent = String(error); });

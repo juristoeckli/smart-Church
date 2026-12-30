@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { isPastorServiceRole } from "../../../packages/contracts/src/pastor-service-role.ts";
-import { teamCoverage, churchToolsTeamIssues, staffingEndDate, matchesChurchToolsRoster, isChurchToolsRosterFilter, rotationSelection, rotationWorkloads, matchesRosterReadiness, serviceRoleFamilies, reviewedStaffingSlot, nextServiceGatherings, dutyOverlapTime, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchingScheduleCues, matchesTeamStaffing, teamStaffingFilters, archivedRemovalScope, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+import { pendingTeamPositions, teamCoverage, churchToolsTeamIssues, staffingEndDate, matchesChurchToolsRoster, isChurchToolsRosterFilter, rotationSelection, rotationWorkloads, matchesRosterReadiness, serviceRoleFamilies, reviewedStaffingSlot, nextServiceGatherings, dutyOverlapTime, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchingScheduleCues, matchesTeamStaffing, teamStaffingFilters, archivedRemovalScope, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
 
 const midnightTarget = { id: "target", eventDate: "2027-01-01", startTime: "00:00", endTime: "01:00",
   positions: [{ name: "Band", contactId: "lee", sourceResponseStatus: "accepted" }] };
@@ -319,6 +319,20 @@ for (const [filter, name] of [["pendingAudio","Ton"], ["pendingVideo","Kamera"],
   assert.ok(!matches(slot, {...slot, responseStatus:"accepted"}));
   assert.ok(!matches({...slot, responseStatus:"declined"}));
   assert.ok(!matches({...slot, sourceAssigneeName:"Name hidden in ChurchTools"}));
+}
+{
+  const welcome = { name:"Welcome", category:"Kids", sourceAssigneeName:"Lee", sourceResponseStatus:"pending" };
+  const event = {kind:"service", importedFrom:"churchtools", positions:[
+    welcome, {...welcome,category:"Entrance"}, {...welcome,category:"Entrance",responseStatus:"accepted"},
+    {name:"Welcome",category:"Entrance"}, {name:"Setup",category:"Entrance"},
+    {...welcome,sourceAssigneeName:"Name hidden in ChurchTools",responseStatus:"accepted"}
+  ]};
+  const args = [event,"custom",new Map(),isPastorServiceRole];
+  assert.deepEqual(pendingTeamPositions(...args),[0]);
+  assert.deepEqual(pendingTeamPositions(...args,"mixed"),[1]);
+  assert.deepEqual(teamCoverage(...args,true),[{index:3,reason:"vacant"}]);
+  for(const filter of ["pendingTeam","pendingMixed","partialTeam"])
+    assert.ok(matchesChurchToolsRoster(event,filter,new Map(),isPastorServiceRole));
 }
 assert.ok(isChurchToolsRosterFilter("coverTeam"));
 {
