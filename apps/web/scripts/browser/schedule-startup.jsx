@@ -278,7 +278,10 @@ async function checkSchedule() {
       { name: "Declined", contactId: "pat", responseStatus: "declined" },
       { name: "", contactId: "pat" }, { name: "Vacant" }],
   }));
-  flushSync(() => root.render(<MarkedEventCancellation directory={new Map([["lee","Lee"],["pat","Pat"]])}
+  flushSync(() => root.render(<MarkedEventCancellation reload={async onLoaded => onLoaded([
+      ...marked.map(item => item.id === "b" ? {...item,registrationCount:5,rosterRevision:"101.1"} : item),
+      {...marked[0],id:"added"},
+    ])} directory={new Map([["lee","Lee"],["pat","Pat"]])}
     swaps={[{ id:"one", event_id:"a", target_event_id:"c", status:"pending" },
       { id:"old", event_id:"b", target_event_id:"d", status:"accepted" }]}
     events={marked} visibleIds={["a","b","c","d","imported"]} departmentId="site" csrfToken="test" onCancelled={() => {}} />));
@@ -307,8 +310,9 @@ async function checkSchedule() {
   if (impact.querySelectorAll("li").length !== 2 || impact.textContent.includes("pending swaps") ||
       [...dialog.querySelectorAll("input[type=checkbox]")].map(input => Number(input.checked)).join("") !== "01010" ||
       requests.some(path => path.endsWith("/cancel"))) throw Error("Unsafe cancellation selection");
-  let cancellation;
+  let cancellation, cancellationWrites = 0;
   window.fetch = async (url, options) => {
+    cancellationWrites++;
     cancellation = JSON.parse(options.body);
     return Response.json({ error: "Review again" }, { status: 409 });
   };
@@ -322,6 +326,21 @@ async function checkSchedule() {
   if (cancellation?.selectedEvents.map(item => item.id + ":" + item.rosterRevision).join() !== "b:100.1,d:100.3" ||
       cancellation.selectedEvents.map(item => item.registrationWaitlistCount).join() !== "0,4" ||
       cancellation.selectedEvents.map(item => item.registrationCount).join() !== "3,0" || JSON.stringify(cancellation).includes("Lee")) throw Error("Incorrect cancellation snapshot");
+  await new Promise(resolve => setTimeout(resolve, 80));
+  const reload = dialog.querySelector(".cancel-review-refresh");
+  if (!reload || !dialog.querySelector("button[type=submit]").disabled) throw Error("Stale review still actionable");
+  dialog.querySelector("form").requestSubmit();
+  flushSync(() => reload.click());
+  await new Promise(resolve => setTimeout(resolve, 80));
+  if (cancellationWrites !== 1 || dialog.querySelector("textarea").value !== "Weather" ||
+      checks.map(input => Number(input.checked)).join("") !== "00010" ||
+      !dialog.querySelector(".cancel-date-changed") || !dialog.textContent.includes("Active registrations (5)") ||
+      dialog.textContent.includes("added") || dialog.querySelector(".cancel-review-refresh")) throw Error("Incorrect updated selection");
+  flushSync(() => checks[1].click());
+  dialog.querySelector("form").requestSubmit();
+  if (cancellationWrites !== 2 || cancellation.reason !== "Weather" ||
+      cancellation.selectedEvents.map(item => item.id+":"+item.registrationCount+":"+item.rosterRevision).join() !== "b:5:101.1,d:0:100.3")
+    throw Error("Did not submit the fresh review");
   root.unmount();
   document.body.textContent = "PASS schedule startup";
 }

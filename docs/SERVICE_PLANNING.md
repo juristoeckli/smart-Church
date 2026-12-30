@@ -217,7 +217,7 @@ When comparing volunteers, suggested dates cover as many compatible services as 
 
 ### Review registrations before cancellation
 
-The cancellation preview shows active registrations for each date in the chosen scope. For marked dates, it also totals them across checked events. A person registered for two events counts twice. Waiting-list places appear separately. **Uncheck dates with people waiting** leaves those events scheduled, including dates with no active registrations. Choose **Uncheck dates with registrations** to leave those events scheduled. If a selected count changes before submission, refresh the schedule and review the dates again.
+The cancellation preview shows active registrations for each date in the chosen scope. For marked dates, it also totals them across checked events. A person registered for two events counts twice. Waiting-list places appear separately. **Uncheck dates with people waiting** leaves those events scheduled, including dates with no active registrations. Choose **Uncheck dates with registrations** to leave those events scheduled. If a selected count changes before submission, choose **Reload and review dates**. The marked-date dialog keeps the cancellation reason and unchanged selections. Check any changed dates again before submitting.
 
 ### Find personal duties where the team needs help
 

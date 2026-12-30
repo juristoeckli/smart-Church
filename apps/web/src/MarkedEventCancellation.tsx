@@ -17,7 +17,14 @@ export function waitingLabel() {
   return { en: "Waiting list", de: "Warteliste", fr: "Liste d’attente", it: "Lista d’attesa" }[getActiveLanguage()];
 }
 
-export function MarkedEventCancellation({ events, directory, swaps, visibleIds, departmentId, csrfToken, onCancelled }: {
+function cancellationSnapshot(events: ServiceEvent[]): Target[] {
+  return events.map(({ id, title, eventDate, startTime, rosterRevision, registrationCount, registrationWaitlistCount }) =>
+    ({ id, title, eventDate, startTime, rosterRevision, registrationCount: registrationCount ?? 0, registrationWaitlistCount: registrationWaitlistCount ?? 0 }))
+    .sort((a, b) => a.eventDate.localeCompare(b.eventDate) || a.startTime.localeCompare(b.startTime));
+}
+
+export function MarkedEventCancellation({ events, directory, swaps, visibleIds, departmentId, csrfToken, onCancelled, reload }: {
+  reload: (onLoaded: (events: ServiceEvent[]) => void) => Promise<void>;
   directory: ReadonlyMap<string, string>;
   swaps: readonly { id: string; event_id: string; target_event_id: string; status: string }[];
   visibleIds: readonly string[];
@@ -28,7 +35,9 @@ export function MarkedEventCancellation({ events, directory, swaps, visibleIds, 
   const [checked, setChecked] = useState(new Set<string>());
   const visible = new Set(visibleIds);
   const selected = preview.filter(item => checked.has(item.id));
-  const invalid = selected.length < 2 || selected.length > 50;
+  const [stale, setStale] = useState(false);
+  const [changed, setChanged] = useState(new Set<string>());
+  const invalid = stale || selected.length < 2 || selected.length > 50;
   const [outside, minimum] = {
     en: ["Outside current filters", "Check at least two dates."],
     de: ["Ausserhalb der aktuellen Filter", "Mindestens zwei Termine auswählen."],
@@ -64,6 +73,25 @@ export function MarkedEventCancellation({ events, directory, swaps, visibleIds, 
   const totalWaiting = waitingDates.reduce((sum, item) => sum + (item.registrationWaitlistCount ?? 0), 0);
   const registeredDates = selected.filter(item => (item.registrationCount ?? 0) > 0);
   const totalRegistered = registeredDates.reduce((sum, item) => sum + (item.registrationCount ?? 0), 0);
+  async function refreshReview() {
+    if (busy || !stale) return;
+    setBusy(true);
+    try {
+      await reload(latest => {
+        if (!active.current) return;
+        const previous = new Map(preview.map(item => [item.id, JSON.stringify(item)]));
+        const updated = cancellationSnapshot(latest.filter(item => previous.has(item.id) && !item.importedFrom && !item.cancelledAt));
+        const modified = new Set(updated.filter(item => previous.get(item.id) !== JSON.stringify(item)).map(item => item.id));
+        setChecked(new Set(updated.filter(item => checked.has(item.id) && !modified.has(item.id)).map(item => item.id)));
+        setChanged(modified);
+        setPreview(updated);
+        setStale(false);
+        setError("");
+      });
+    } catch {
+      setError(failure);
+    } finally { setBusy(false); }
+  }
   async function submit() {
     if (busy || !reason.trim() || invalid) return;
     setBusy(true);
@@ -75,6 +103,7 @@ export function MarkedEventCancellation({ events, directory, swaps, visibleIds, 
         body: JSON.stringify({ reason: reason.trim(), scope: "selected", selectedEvents: selected }),
       });
       const result = await response.json();
+      if (response.status === 409) setStale(true);
       if (!response.ok) throw new Error(result.error || failure);
       if (!result.cancelled || !result.cancelledAt || !Array.isArray(result.cancelledEventIds)
         || result.cancelledEventIds.length !== selected.length || !selected.every(item => result.cancelledEventIds.includes(item.id))) throw new Error(failure);
@@ -91,9 +120,9 @@ export function MarkedEventCancellation({ events, directory, swaps, visibleIds, 
       setError("");
       setReason("");
       setChecked(new Set(eligible.filter(item => visible.has(item.id)).map(item => item.id)));
-      setPreview(eligible.map(({ id, title, eventDate, startTime, rosterRevision, registrationCount, registrationWaitlistCount }) =>
-        ({ id, title, eventDate, startTime, rosterRevision, registrationCount: registrationCount ?? 0, registrationWaitlistCount: registrationWaitlistCount ?? 0 }))
-        .sort((a, b) => a.eventDate.localeCompare(b.eventDate) || a.startTime.localeCompare(b.startTime)));
+      setStale(false);
+      setChanged(new Set());
+      setPreview(cancellationSnapshot(eligible));
     }}>{title} ({eligible.length})</button>
     {preview.length > 0 && <dialog ref={dialog} className="modal" aria-labelledby="marked-cancel-title"
       onCancel={event => { if (busy) event.preventDefault(); }} onClose={() => setPreview([])}>
@@ -109,6 +138,9 @@ export function MarkedEventCancellation({ events, directory, swaps, visibleIds, 
           setError("");
         }} />
           <span data-no-translate>{formatUserDate(item.eventDate)} · {item.startTime} · {item.title}</span>
+          {changed.has(item.id) && <strong className="cancel-date-changed"> · {{
+            en:"Changed since review", de:"Seit der Prüfung geändert", fr:"Modifié depuis la vérification", it:"Modificato dopo la verifica"
+          }[getActiveLanguage()]}</strong>}
           {Boolean(item.registrationWaitlistCount) && <strong> · {waitingLabel()} ({item.registrationWaitlistCount})</strong>}
           {Boolean(item.registrationCount) && <strong> · {registered} ({item.registrationCount})</strong>}
           {swapDates.has(item.id) && <strong> · {swapLabel}</strong>}
@@ -135,7 +167,11 @@ export function MarkedEventCancellation({ events, directory, swaps, visibleIds, 
         onClick={() => { setChecked(new Set([...checked].filter(id => !swapDates.has(id)))); setError(""); }}>
         {omit} ({swapDates.size})
       </button>}
-      {invalid && <p role="status">{selected.length < 2 ? minimum : limit}</p>}
+      {stale && <button className="button button-secondary cancel-review-refresh" type="button" disabled={busy}
+        onClick={() => void refreshReview()}>{{
+          en:"Reload and review dates", de:"Termine neu laden und prüfen", fr:"Recharger et vérifier les dates", it:"Ricarica e verifica le date"
+        }[getActiveLanguage()]}</button>}
+      {!stale && invalid && <p role="status">{selected.length < 2 ? minimum : limit}</p>}
       <form onSubmit={event => { event.preventDefault(); void submit(); }}>
         <label>{reasonLabel}<textarea required maxLength={1000} rows={3} disabled={busy} value={reason} onChange={event => setReason(event.target.value)} /></label>
         {error && <p role="alert">{error}</p>}
