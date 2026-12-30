@@ -297,5 +297,26 @@ for (const button of importedDuties) {
   visited.add(slot);
 }
 if ([...visited].sort().join() !== "2,3,4,5") throw Error("Wrong imported workload slots");
+const overlap = [
+  { ...events[0], eventDate:"2027-01-03", startTime:"23:00", endTime:"00:30" },
+  { ...events[1], eventDate:"2027-01-03", startTime:"23:30", endTime:"01:30",
+    positions:[{name:"Audio",contactId:"Lee",sourceResponseStatus:"pending"}] },
+  { ...events[5], eventDate:"2027-01-04" },
+];
+root.render(<VolunteerWorkload key="commitment" events={overlap} history={overlap} contacts={contacts}
+  today="2027-01-01" matchesCategory={() => true} onOpenEvent={() => {}} onNotice={() => {}} />);
+await tick();
+label("Summarize by volunteer").querySelector("input").click();
+await tick();
+await checkOrder(14, "descending", "Lee Example");
+const lee = document.querySelector("tbody tr").cells;
+if (lee[5].textContent !== "2:30" || lee[14].textContent !== "1:30" || lee[15].textContent !== "1:00")
+  throw Error("Overlapping hours split");
+click("Print weekly workload");
+const breakdown = [...new DOMParser().parseFromString(report, "text/html").querySelectorAll("tbody tr")]
+  .filter(row => row.cells[0].textContent.includes("Lee")).map(row => [row.cells[7].textContent,row.cells[8].textContent].join("/"));
+if (breakdown.join() !== "1:00/0:00,0:30/1:00") throw Error("Weekly confirmation hours " + breakdown);
+click("Export workload");
+if (!(await blob.text()).includes("Additional unconfirmed (h:mm)")) throw Error("Missing confirmation hours export");
 root.unmount();
 document.body.textContent = "PASS workload peak";

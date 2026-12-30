@@ -194,6 +194,10 @@ export function buildWorkload(
       : person.rows.filter(row => row.role.toLowerCase().includes(query) || row.category.toLowerCase().includes(query));
     if (!rows.length) return [];
     const active = rows.filter(row => row.status !== "Declined");
+    const time = scheduledDutyTime(active.map(row => row.event));
+    const confirmedRows = active.filter(row => row.status === "Confirmed");
+    const committed = confirmedRows.length === active.length ? time : scheduledDutyTime(confirmedRows.map(row => row.event));
+    const confirmedByWeek = new Map(committed.weeks.map(week => [week.monday, week.minutes]));
     const daily = new Map<string, Set<string>>();
     let peak = 0;
     for (const { event } of active) {
@@ -204,13 +208,13 @@ export function buildWorkload(
     }
     return [{
       ...person, rows,
-      time: scheduledDutyTime(active.map(row => row.event)),
+      time, confirmedMinutes: committed.minutes, confirmedByWeek,
       stretch: consecutiveDutyWeeks(active.map(row => row.event.eventDate)),
       dutyDates: daily.size,
       peak,
       peakDates: new Set([...daily].filter(([, ids]) => ids.size === peak).map(([date]) => date)),
       dutyEvents: new Set(active.map(row => row.event.id)).size,
-      confirmed: rows.filter(row => row.status === "Confirmed").length,
+      confirmed: confirmedRows.length,
       requested: rows.filter(row => row.status === "Requested").length,
       declined: rows.filter(row => row.status === "Declined").length,
       assigned: rows.filter(row => row.status === "Assigned").length,
