@@ -64,8 +64,24 @@ export function canEmailAssignedStaff(events: ServiceEvent[], contacts: Contact[
 
 const categoryKey = (category: string) => "role:" + category.normalize("NFC").toLowerCase();
 
-function eventLabel(event: ServiceEvent) {
-  return `${event.eventDate} · ${event.title}${event.isAllDay ? " · All day" : ` · ${event.startTime}`}`;
+function serviceLabels(events: ServiceEvent[]) {
+  const groups = new Map<string, string[]>();
+  for (const event of events) {
+    const start = event.startTime?.slice(0, 5);
+    const end = event.endTime?.slice(0, 5);
+    const time = event.isAllDay ? translate("events.allDay") :
+      start && end ? start + "–" + end + (end < start ? " (+1)" : "") : start;
+    const label = [event.eventDate, event.title, time, event.location?.trim(), event.room?.trim()].filter(Boolean).join(" · ");
+    const ids = groups.get(label) ?? [];
+    ids.push(event.id);
+    groups.set(label, ids);
+  }
+  const labels = new Map<string, string>();
+  for (const [label, ids] of groups) {
+    // Resolve identical display names independently of selection or API order.
+    ids.sort().forEach((id, index) => labels.set(id, ids.length > 1 ? label + " · #" + (index + 1) : label));
+  }
+  return (event: ServiceEvent) => labels.get(event.id) ?? event.title;
 }
 
 export function ServiceStaffEmail({ reminderRef, event, events, contacts, departmentId, csrfToken, agendaRequestId, initialEventIds, rosterMatches, pendingOnly, dutyScope, fromEditor }: {
@@ -121,6 +137,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     .sort((left, right) => left.eventDate.localeCompare(right.eventDate) || left.startTime.localeCompare(right.startTime)), [events]);
   const availableEvents = activeEvents.some((candidate) => candidate.id === event.id)
     ? activeEvents : [event, ...activeEvents];
+  const eventLabel = useMemo(() => serviceLabels(availableEvents), [availableEvents]);
   const selectedEvents = selectedEventIds.flatMap((id) => {
     const selectedEvent = availableEvents.find((candidate) => candidate.id === id);
     return selectedEvent ? [selectedEvent] : [];
@@ -899,8 +916,8 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
             {{ en: "Filter staff by service", de: "Mitarbeitende nach Anlass filtern", fr: "Filtrer par événement", it: "Filtra per evento" }[getActiveLanguage()]}
             <select className="staff-mail-service-filter" value={activeService} onChange={e => setServiceFilter(e.currentTarget.value)}>
               <option value="">{allDates}</option>
-              {selectedEvents.map((item, index) => <option key={item.id} value={item.id} data-no-translate>
-                {["#" + (index + 1), eventLabel(item), item.location, item.room].filter(Boolean).join(" · ")}
+              {selectedEvents.map(item => <option key={item.id} value={item.id} data-no-translate>
+                {eventLabel(item)}
               </option>)}
             </select>
           </label>}

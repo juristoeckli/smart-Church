@@ -672,6 +672,31 @@ async function check() {
   reminderRef.current(new Set([0, 999]));
   await tick();
   if (document.querySelector(".event-staff-email-recipients input:checked")) throw Error("Partial selection after roster change");
+  const simultaneous = ["Chapel", "Hall", "Hall"].map((room, i) => ({
+    ...events[0], id: "internal-service-" + i, title: "Sunday", location: "Main", room, endTime: "11:15",
+  }));
+  const simultaneousView = rows => root.render(<ServiceStaffEmail key="parallel-services" event={simultaneous[0]}
+    events={rows} contacts={contacts} initialEventIds={simultaneous.map(item=>item.id)} departmentId="site" csrfToken="" />);
+  simultaneousView(simultaneous);
+  await tick();
+  const optionLabels = () => [...document.querySelectorAll(".staff-mail-service-filter option")].slice(1).map(option=>option.textContent);
+  const services = optionLabels();
+  if (new Set(services).size !== 3 || services.some(label=>!label.includes("10:00–11:15") || /internal-service/.test(label)))
+    throw Error("Unclear service choices " + services);
+  simultaneousView([...simultaneous].reverse());
+  await tick();
+  if (services.join() !== optionLabels().join()) throw Error("Unstable service labels");
+  const roomSearch = document.querySelector('input[type="search"]');
+  input(roomSearch, "Chapel");
+  await tick();
+  button("Select matching dates only").click();
+  await tick();
+  const reviewPanel = document.querySelector(".event-staff-email-coverage");
+  reviewPanel.querySelector(".staff-email-export").click();
+  const report = await exported.text();
+  if (!services.every(label=>report.includes(label)) || report.includes("internal-service") ||
+      !report.split("\r\n").some(line=>line.includes("Chapel") && line.includes("Lee")) ||
+      report.split("\r\n").some(line=>line.includes("Hall") && line.includes("Lee"))) throw Error("Wrong room export " + report);
   document.body.textContent = "PASS staff mail dates";
 }
 check().catch(error => { document.body.textContent = String(error); });
