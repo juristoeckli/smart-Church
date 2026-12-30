@@ -234,7 +234,14 @@ export function StaffingRosterMatrix({ onOpenCue, onPendingDraft, departmentId, 
   const [byRole, setByRole] = useState(false);
   const roleMatrix = useMemo(() => byRole ? splitRosterColumns(matrix, compact) : matrix, [matrix, byRole, compact]);
   const [selectedColumns, setSelectedColumns] = useState<Set<string> | null>(null);
-  const displayMatrix = useMemo(() => {
+  const [roleStatus, setRoleStatus] = useState("");
+  const [dateFilter, allDates, absent, vacant, declined, requested, noDates] = {
+    en: ["Dates by selected role", "All dates", "Missing role slot", "Unfilled slot", "Declined duty", "Requested duty", "No matching dates."],
+    de: ["Termine nach ausgewähltem Dienst", "Alle Termine", "Dienst fehlt", "Unbesetzter Dienst", "Abgelehnter Dienst", "Angefragter Dienst", "Keine passenden Termine."],
+    fr: ["Dates par rôle sélectionné", "Toutes les dates", "Rôle absent", "Poste vacant", "Service refusé", "Service demandé", "Aucune date correspondante."],
+    it: ["Date per ruolo selezionato", "Tutte le date", "Ruolo mancante", "Posto vacante", "Incarico rifiutato", "Incarico richiesto", "Nessuna data corrispondente."]
+  }[getActiveLanguage()];
+  const scopedMatrix = useMemo(() => {
     if (!byRole || !selectedColumns) return roleMatrix;
     return {
       ...roleMatrix,
@@ -244,6 +251,21 @@ export function StaffingRosterMatrix({ onOpenCue, onPendingDraft, departmentId, 
       }))
     };
   }, [roleMatrix, byRole, selectedColumns]);
+  const statusLabels: Record<string, string> = { Missing: absent, Unfilled: vacant, Declined: declined, Requested: requested };
+  const displayMatrix = !byRole || !roleStatus ? scopedMatrix : {
+    ...scopedMatrix,
+    reviewLabel: [scopedMatrix.reviewLabel, statusLabels[roleStatus]].filter(Boolean).join(" · "),
+    rows: scopedMatrix.rows.filter(row => {
+      if (row.event.cancelledAt) return false;
+      if (roleStatus === "Missing") {
+        // Other roster filters can hide an existing assignment from the displayed cells.
+        const slots = new Set((row.event.positions ?? []).map(slot =>
+          JSON.stringify([slot.category?.trim().toLowerCase() ?? "", slot.name.trim()])));
+        return scopedMatrix.categories.some(column => !slots.has(column.key));
+      }
+      return [...row.roles.values()].some(duties => duties.some(duty => duty.status === roleStatus));
+    })
+  };
   const noColumns = byRole && selectedColumns !== null && !displayMatrix.categories.length;
   const [columnPrompt, showAll, clearColumns, pickColumn] = {
     en: ["Role columns", "Show all roles", "Clear role columns", "Choose a role column to print or export."],
@@ -299,15 +321,15 @@ export function StaffingRosterMatrix({ onOpenCue, onPendingDraft, departmentId, 
 
   if (!matrix.rows.length) return <p className="empty-state">No staffed roles match these filters.</p>;
   return <section className="staffing-roster-matrix">
-    {matrix.reviewLabel && <p role="status">{matrix.reviewLabel} ({matrix.rows.length})</p>}
+    {displayMatrix.reviewLabel && <p role="status">{displayMatrix.reviewLabel} ({displayMatrix.rows.length})</p>}
     <div className="staffing-roster-tools">
       <label className="event-registration-toggle"><input type="checkbox" checked={showOverlaps}
         onChange={event => setShowOverlaps(event.currentTarget.checked)} />{checkLabel}</label>
       {showOverlaps && <label className="event-registration-toggle"><input type="checkbox" checked={confirmedOnly}
         onChange={event => setConfirmedOnly(event.currentTarget.checked)} />{bothConfirmed}</label>}
       {overlaps?.pairs.length === 0 && <span role="status">{none}</span>}
-      <button className="button button-secondary" type="button" disabled={noColumns} onClick={() => download(staffingMatrixCsv(displayMatrix, compact), compact ? "event-staffing-counts.csv" : "event-staffing-matrix.csv")}><Download size={15} />Export matrix</button>
-      <button className="button button-secondary" type="button" disabled={noColumns} onClick={print}><Printer size={15} />Print matrix</button>
+      <button className="button button-secondary" type="button" disabled={noColumns || !displayMatrix.rows.length} onClick={() => download(staffingMatrixCsv(displayMatrix, compact), compact ? "event-staffing-counts.csv" : "event-staffing-matrix.csv")}><Download size={15} />Export matrix</button>
+      <button className="button button-secondary" type="button" disabled={noColumns || !displayMatrix.rows.length} onClick={print}><Printer size={15} />Print matrix</button>
       <label className="event-registration-toggle"><input type="checkbox" checked={byRole}
         onChange={event => setByRole(event.currentTarget.checked)} />{roleColumnLabel}</label>
       <label className="event-registration-toggle"><input type="checkbox" checked={compact}
@@ -330,7 +352,13 @@ export function StaffingRosterMatrix({ onOpenCue, onPendingDraft, departmentId, 
         </label>)}
       </fieldset>
     </details>}
-    {noColumns && <p role="status">{pickColumn}</p>}
+    {byRole && <label>{dateFilter}
+      <select className="roster-role-status" value={roleStatus} onChange={event => setRoleStatus(event.currentTarget.value)}>
+        <option value="">{allDates}</option>
+        {Object.entries(statusLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      </select>
+    </label>}
+    {noColumns ? <p role="status">{pickColumn}</p> : !displayMatrix.rows.length && <p role="status">{noDates}</p>}
     {compact && <p role="status">{compactHelp}</p>}
     {overlaps && overlaps.pairs.length > 0 && <details className="roster-overlap-review">
       <summary>{reviewLabel} ({overlaps.pairs.length})</summary>

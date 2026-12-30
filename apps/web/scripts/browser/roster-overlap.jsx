@@ -165,6 +165,37 @@ async function check() {
   }
   allRoles.click();
   await pause();
+  const roleStatus = document.querySelector(".roster-role-status");
+  const setStatus = async value => {
+    roleStatus.value = value;
+    roleStatus.dispatchEvent(new Event("change", { bubbles:true }));
+    await pause();
+  };
+  await setStatus("Unfilled");
+  if (table.tBodies[0].rows.length !== 1 || !table.textContent.includes("=Late")) throw Error("Vacancy scope");
+  clearRoles.click();
+  await pause();
+  chooseColumn("Tech · Video");
+  await pause();
+  if (table.tBodies[0].rows.length || !matrixButton("Export matrix").disabled) throw Error("Absent slot treated as unfilled");
+  await setStatus("Missing");
+  matrixButton("Export matrix").click();
+  const missingCsv = await csv.text();
+  matrixButton("Print matrix").click();
+  if (table.tBodies[0].rows.length !== 1 || [missingCsv,compactHtml].some(report =>
+      !report.includes("Missing role slot") || !report.includes("Early") || report.includes("=Late")))
+    throw Error("Missing video role report");
+  const filtered = [{...early, positions:[...early.positions, {...role,name:"Video",hiddenByFilter:true}]},coverageEvents[1]];
+  render(buildStaffingMatrix(filtered, [], slot=>!slot.hiddenByFilter, d=>d, e=>e.startTime),filtered);
+  await pause();
+  if (table.tBodies[0].rows.length || !matrixButton("Print matrix").disabled) throw Error("Filtered video treated as missing");
+  render(buildStaffingMatrix(coverageEvents, [{id:"person",firstName:"Lee",lastName:"Example"}],()=>true,d=>d,e=>e.startTime),coverageEvents);
+  await pause();
+  await setStatus("Requested");
+  if (table.tBodies[0].rows.length !== 1 || !table.textContent.includes("=Late")) throw Error("Video request scope");
+  await setStatus("");
+  allRoles.click();
+  await pause();
   const videoColumn = headings.indexOf("Tech · Video");
   const band = headings.indexOf("Tech · Band");
   if (videoColumn<1 || band<1 || table.tBodies[0].rows[1].cells[videoColumn].querySelector("summary")?.textContent!=="Requested 1" ||
