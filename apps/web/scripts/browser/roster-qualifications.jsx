@@ -360,7 +360,7 @@ async function test() {
       items[1].querySelector("mark") || panel.textContent.includes("Other") || !panel.querySelector('[role="status"]'))
     throw Error("Wrong reminder targets " + panel?.textContent);
   for (let i = 0; i < 10 && !panel.textContent.includes("Overlaps my absence"); i++) await tick();
-  if (!panel.textContent.includes("Overlaps my absence") || !panel.textContent.includes("Concurrent · Mixer #1") ||
+  if (!panel.textContent.includes("Overlaps my absence") || !panel.textContent.includes("Concurrent · Hall · Mixer #1 · 10:30–11:00 · 30 min") ||
       /Adjacent|Excluded/.test(panel.textContent)) throw Error("Wrong duty conflicts " + panel.textContent);
   const request = items[0];
   const cueLinks = request.querySelectorAll("details button");

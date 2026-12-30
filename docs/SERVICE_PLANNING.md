@@ -148,6 +148,8 @@ Expand **My run-sheet assignments** to filter across services by direct assignme
 
 In the month view, managers can select **Show roles and volunteers** to see each team's roles under the service. Collapse a team to keep its position count and coverage gaps visible. Select a role to open its original roster row, even if another team has a role with the same name.
 
+In the month view, choose **My duties**, pending requests or confirmed duties. Use **My scheduling conflicts** to show only duties that overlap an absence or another duty. The song list and personal CSV and calendar downloads follow the selection. Select **All matching duties** to clear it.
+
 The month view and request warnings show the venue and shared time for overlapping personal duties. If either duty has no known duration, the warning omits the shared interval.
 
 In the list or month view, filter to your duties, pending requests or **My confirmed duties**. The confirmed view excludes cancelled services, pending roles and direct agenda assignments unrelated to an accepted role. Enable **Include run-sheet items for my roles and direct assignments** before exporting. CSV and print show additional direct assignments once per service in a separate column. The calendar download combines them with role assignments in run-sheet order. Only services with a matching active duty include these items. In **My pending requests**, the overview and exports include only items matching a pending role. Switch to **My duties** for direct assignments and confirmed roles.

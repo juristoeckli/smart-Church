@@ -2184,12 +2184,55 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         event.positions?.some(dutyPositionMatches) &&
         (!vacancyFilter || event.positions.some(slot => slot.name.trim() && matchesTeamStaffing(slot, "unfilled"))))
     : matchingResponsibleEvents;
-  const calendarEvents = scheduleView === "month" ? dutyRosterEvents.filter(event => event.eventDate.startsWith(calendarMonth)) : [];
+  const [absenceRevision, setAbsenceRevision] = useState(0);
+  const monthAbsences = useOwnCalendarAbsences(departmentId, scheduleView === "month" && eventsDepartmentId === departmentId,
+    absenceRevision, calendarMonth, eventRecords);
+  const absenceConflictLabel = ({ en: "Overlaps my absence", de: "Überschneidung mit meiner Abwesenheit",
+    fr: "Pendant mon absence", it: "Durante la mia assenza" })[getActiveLanguage()];
+  const hasPersonalConflict = (event: ServiceEvent) => !event.cancelledAt && monthAbsences.conflicts.has(event.id)
+    && event.positions?.some(position => position.canRespond && (position.responseStatus ?? position.sourceResponseStatus) !== "declined"
+      && (!showMyDuties || dutyPositionMatches(position)));
+  const monthCandidates = scheduleView === "month" ? dutyRosterEvents.filter(event => event.eventDate.startsWith(calendarMonth)) : [];
+  const [conflictChoice, setConflictChoice] = useState("");
+  const conflictMode = showMyDuties && scheduleView === "month" ? conflictChoice : "";
+  const absenceMatches = monthCandidates.filter(hasPersonalConflict);
+  const overlapLabel = ({ en: "Overlaps my other duties", de: "Überschneidung mit meinen anderen Diensten",
+    fr: "Chevauchement avec mes autres services", it: "Sovrapposizione con altri miei servizi" })[getActiveLanguage()];
+  const personalPairs = useMemo(() => {
+    if (scheduleView !== "month" || eventsDepartmentId !== departmentId) return [];
+    const selected = new Map<string, Set<string>>();
+    const ownEvents = events.filter(event => {
+      const slots = visibleDutySlots(event).filter(slot => slot.role && event.positions?.[slot.roleNumber - 1]?.canRespond);
+      if (event.eventDate.startsWith(calendarMonth)) for (const slot of slots) {
+        const ids = selected.get(slot.contactId) ?? new Set<string>();
+        ids.add(event.id);
+        selected.set(slot.contactId, ids);
+      }
+      return slots.length > 0;
+    });
+    return overlappingDuties(ownEvents, selected);
+  }, [events, calendarMonth, scheduleView, eventsDepartmentId, departmentId]);
+  const shownIds = new Set((conflictMode === "absence" ? absenceMatches : monthCandidates).map(event => event.id));
+  const overlapIds = new Set<string>();
+  const monthPairs = personalPairs.filter(({ first, second, contactId }) => {
+    const matches = [first, second].map(event => visibleDutySlots(event).filter(slot =>
+      slot.contactId === contactId && slot.role && event.positions?.[slot.roleNumber - 1]?.canRespond));
+    if (!matches[0].length || !matches[1].length) return false;
+    return [first, second].some((event, i) => shownIds.has(event.id) && (!showMyDuties ||
+      matches[i].some(slot => dutyPositionMatches(event.positions![slot.roleNumber - 1]))));
+  });
+  for (const pair of monthPairs) {
+    overlapIds.add(pair.first.id);
+    overlapIds.add(pair.second.id);
+  }
+  const conflictingDuties = conflictMode === "duties" ? absenceMatches.filter(event => overlapIds.has(event.id)) : absenceMatches;
+  const calendarEvents = conflictMode === "absence" ? absenceMatches
+    : conflictMode === "duties" ? monthCandidates.filter(event => overlapIds.has(event.id)) : monthCandidates;
   const calendarEventCount = calendarEvents.length;
   const ownDutyRows = (scheduleView === "list" || scheduleView === "month") && showMyDuties && !isLoading && !loadError && eventsDepartmentId === departmentId
     ? buildOwnDutyRows(scheduleView === "month" ? calendarEvents : dutyRosterEvents, dutyPositionMatches, showMyRequests, eventTimeLabel, !showMyConfirmed)
     : [];
-  const songScope = showMyConfirmed || showMyRequests || activeRole || roleCategoryFilter ? dutyRosterEvents : matchingResponsibleEvents;
+  const songScope = conflictMode ? calendarEvents : showMyConfirmed || showMyRequests || activeRole || roleCategoryFilter ? dutyRosterEvents : matchingResponsibleEvents;
   const personalSongs = showMyDuties && !isLoading && !loadError && eventsDepartmentId === departmentId && <MarkedServiceSongs noteView={noteView} contacts={contacts} openPerson={onOpenStaffProfile} departmentId={departmentId}
     personal={{ matches: dutyPositionMatches, pending: showMyRequests, confirmed: showMyConfirmed }}
     events={songScope.filter(event => !event.cancelledAt && (scheduleView !== "month" || event.eventDate.startsWith(calendarMonth)))}
@@ -2264,44 +2307,6 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       return { date: date.toISOString().slice(0, 10), inMonth: date.getUTCMonth() === month - 1 };
     });
   }, [calendarMonth]);
-  const [absenceRevision, setAbsenceRevision] = useState(0);
-  const monthAbsences = useOwnCalendarAbsences(departmentId, scheduleView === "month" && eventsDepartmentId === departmentId,
-    absenceRevision, calendarMonth, eventRecords);
-  const absenceConflictLabel = ({ en: "Overlaps my absence", de: "Überschneidung mit meiner Abwesenheit",
-    fr: "Pendant mon absence", it: "Durante la mia assenza" })[getActiveLanguage()];
-  const hasPersonalConflict = (event: ServiceEvent) => !event.cancelledAt && monthAbsences.conflicts.has(event.id)
-    && event.positions?.some(position => position.canRespond && (position.responseStatus ?? position.sourceResponseStatus) !== "declined"
-      && (!showMyDuties || dutyPositionMatches(position)));
-  const conflictingDuties = calendarEvents.filter(hasPersonalConflict);
-  const overlapLabel = ({ en: "Overlaps my other duties", de: "Überschneidung mit meinen anderen Diensten",
-    fr: "Chevauchement avec mes autres services", it: "Sovrapposizione con altri miei servizi" })[getActiveLanguage()];
-  const personalPairs = useMemo(() => {
-    if (scheduleView !== "month" || eventsDepartmentId !== departmentId) return [];
-    const selected = new Map<string, Set<string>>();
-    const ownEvents = events.filter(event => {
-      const slots = visibleDutySlots(event).filter(slot => slot.role && event.positions?.[slot.roleNumber - 1]?.canRespond);
-      if (event.eventDate.startsWith(calendarMonth)) for (const slot of slots) {
-        const ids = selected.get(slot.contactId) ?? new Set<string>();
-        ids.add(event.id);
-        selected.set(slot.contactId, ids);
-      }
-      return slots.length > 0;
-    });
-    return overlappingDuties(ownEvents, selected);
-  }, [events, calendarMonth, scheduleView, eventsDepartmentId, departmentId]);
-  const shownIds = new Set(calendarEvents.map(event => event.id));
-  const overlapIds = new Set<string>();
-  const monthPairs = personalPairs.filter(({ first, second, contactId }) => {
-    const matches = [first, second].map(event => visibleDutySlots(event).filter(slot =>
-      slot.contactId === contactId && slot.role && event.positions?.[slot.roleNumber - 1]?.canRespond));
-    if (!matches[0].length || !matches[1].length) return false;
-    return [first, second].some((event, i) => shownIds.has(event.id) && (!showMyDuties ||
-      matches[i].some(slot => dutyPositionMatches(event.positions![slot.roleNumber - 1]))));
-  });
-  for (const pair of monthPairs) {
-    overlapIds.add(pair.first.id);
-    overlapIds.add(pair.second.id);
-  }
   const dutyEvent = detailsEvent && dutyLink?.id === detailsEvent.id && eventsDepartmentId === departmentId ? detailsEvent : null;
   const dutyMonth = dutyEvent?.eventDate.slice(0, 7);
   const useCalendarAvailability = scheduleView === "month" && dutyMonth === calendarMonth;
@@ -3672,6 +3677,13 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           <div className="schedule-calendar-toolbar"><div><strong>{new Intl.DateTimeFormat(document.documentElement.lang || "en", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${calendarMonth}-01T12:00:00Z`))}</strong><span>{translate("events.gatheringCount").replace("{count}", String(calendarEventCount))}</span></div><div><button className="community-row-action" type="button" aria-label={translate("events.previousMonth")} onClick={() => moveCalendarMonth(-1)}><ArrowLeft size={16} /></button><button className="button button-secondary" type="button" onClick={() => { setCalendarMonth(today.slice(0, 7)); }}>{translate("events.today")}</button><button className="community-row-action" type="button" aria-label={translate("events.nextMonth")} onClick={() => moveCalendarMonth(1)}><ArrowRight size={16} /></button></div></div>
           {showMyDuties && <div className="event-duty-quick-filters">
             {personalSongs}
+            <label>{({ en: "My scheduling conflicts", de: "Meine Terminkonflikte", fr: "Mes conflits horaires", it: "I miei conflitti di orario" })[getActiveLanguage()]}
+              <select className="personal-conflict-filter" value={conflictMode} onChange={event => setConflictChoice(event.currentTarget.value)}>
+                <option value="">{({ en: "All matching duties", de: "Alle passenden Dienste", fr: "Tous les services correspondants", it: "Tutti i turni corrispondenti" })[getActiveLanguage()]}</option>
+                <option value="absence">{absenceConflictLabel}</option>
+                <option value="duties">{overlapLabel}</option>
+              </select>
+            </label>
             <OwnDutyExports timeZone={departmentTimeZone} rows={ownDutyRows} month={calendarMonth} departmentLocation={departmentLocation} scope={personalScope} onNotice={onNotice} />
           </div>}
           {canManage && <div className="event-duty-quick-filters"><label className="calendar-roster-toggle">
@@ -3706,7 +3718,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
               </button>)}</div>
           </details>}
           <div className="schedule-calendar-grid" role="grid" aria-label={translate("events.calendarDates")}><div className="schedule-calendar-weekdays" role="row">{["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05", "2024-01-06", "2024-01-07"].map((date) => { const day = new Intl.DateTimeFormat(document.documentElement.lang || "en", { weekday: "short", timeZone: "UTC" }).format(new Date(`${date}T12:00:00Z`)); return <span role="columnheader" key={date}>{day}</span>; })}</div><div className="schedule-calendar-days">{calendarDays.map((day) => {
-            const dayEvents = dutyRosterEvents.filter((event) => event.eventDate === day.date);
+            const dayEvents = (conflictMode ? calendarEvents : dutyRosterEvents).filter((event) => event.eventDate === day.date);
             const absence = ownCalendarAbsenceForDate(monthAbsences.rows, day.date);
             return <article className={`schedule-calendar-day${day.inMonth ? "" : " is-outside"}${day.date === today ? " is-today" : ""}`} role="gridcell" key={day.date}><time dateTime={day.date}>{Number(day.date.slice(-2))}</time>
               {absence && <span className="schedule-calendar-absence">{translate(absence === "timed" ? "events.ownTimedAbsence" : "events.ownAllDayAbsence")}</span>}
@@ -3724,7 +3736,12 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           })}</div></div>
 
           {monthAbsences.failed && <p role="status">{translate("events.ownAbsencesUnavailable")}</p>}
-          {calendarEventCount === 0 && <p className="empty-state schedule-calendar-empty">{translate("events.emptyMonth")}</p>}
+          {conflictMode === "absence" && monthAbsences.loading && <p role="status">{translateEventText("Checking volunteer availability…")}</p>}
+          {calendarEventCount === 0 && !(conflictMode === "absence" && (monthAbsences.loading || monthAbsences.failed)) &&
+            <p className="empty-state schedule-calendar-empty">{conflictMode
+              ? ({ en: "No matching conflicts this month.", de: "Keine passenden Konflikte in diesem Monat.",
+                  fr: "Aucun conflit correspondant ce mois-ci.", it: "Nessun conflitto corrispondente questo mese." })[getActiveLanguage()]
+              : translate("events.emptyMonth")}</p>}
         </div> : <div className="table-scroll"><table className="people-table event-table event-schedule-list"><thead><tr><th>{translate("events.date")}</th><th>{translate("events.gathering")}</th><th>{translate("events.time")}</th><th>{translate("events.location")}</th><th>{translate("events.type")}</th><th><span className="sr-only">{translate("events.actions")}</span></th></tr></thead><tbody>
           {dutyRosterEvents.map((event) => {
             const matchingCues = matchingScheduleCues(event, staffNames, eventSearchTerms(query), scheduleSongLabel);

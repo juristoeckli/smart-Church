@@ -168,6 +168,18 @@ async function test() {
   const filters = document.querySelectorAll(".event-toolbar-main .event-duty-quick-filters button");
   filters[1].click();
   await waitFor(() => calendar().textContent.includes("My duties (3)"));
+  const chooseConflict = value => {
+    const select = calendar().querySelector(".personal-conflict-filter");
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  chooseConflict("absence");
+  await waitFor(() => calendar().textContent.includes("My duties (2)") && calendar().querySelectorAll(".schedule-calendar-event").length === 1);
+  if (calendar().querySelector(".schedule-calendar-event").textContent.includes("Rehearsal")) throw Error("Wrong absence selection");
+  chooseConflict("duties");
+  await waitFor(() => calendar().textContent.includes("My duties (3)") && calendar().querySelectorAll(".schedule-calendar-event").length === 2);
+  chooseConflict("");
+  await waitFor(() => calendar().querySelector(".personal-conflict-filter").value === "");
   const mySongs = () => document.querySelector(".personal-service-songs");
   await waitFor(() => mySongs()?.textContent.includes("Acoustic"));
   if (!mySongs().textContent.includes("Gathering × 2") || !mySongs().textContent.includes("Rehearsal × 1") ||
@@ -194,6 +206,15 @@ async function test() {
     if (!filename.endsWith(".ics") || !blob.type.startsWith("text/calendar")) throw Error("Missing calendar download");
     return (blob.content).replaceAll("\r\n ", "");
   };
+  chooseConflict("absence");
+  await waitFor(() => calendar().textContent.includes("My duties (2)") && mySongs()?.textContent.includes("Gathering × 2"));
+  if (mySongs().textContent.includes("Rehearsal × 1")) throw Error("Songs outside conflict selection");
+  exportButton().click();
+  if (blob.content.includes("Lighting") || !blob.content.includes("Audio")) throw Error("Wrong absence CSV");
+  const limitedCalendar = await downloadCalendar();
+  if (limitedCalendar.split("BEGIN:VEVENT").length !== 2 || limitedCalendar.includes("Rehearsal")) throw Error("Wrong absence ICS");
+  chooseConflict("");
+  await waitFor(() => calendar().textContent.includes("My duties (3)"));
   const full = await downloadCalendar();
   if (full.split("BEGIN:VEVENT").length !== 3 || !full.includes("Audio · Requested") || !full.includes("Band · Confirmed")
     || !full.includes("Line check") || /Private|Next gathering/.test(full)) throw Error("Wrong personal calendar");
