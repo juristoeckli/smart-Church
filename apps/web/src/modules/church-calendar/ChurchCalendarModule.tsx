@@ -51,7 +51,7 @@ import { personalRoleKeys, roleKey } from "../../service-plan-responsibility-ui"
 import { PersonalDutyExports } from "../../PersonalDutyExports";
 import { cueDate } from "../../live-run-sheet-schedule";
 import { scheduledRoleCues } from "../../RunSheetStaffing";
-import { eventPreachers, withVisiblePastors, eventSearchTerms, matchesTeamStaffing, staffingLabel } from "../../staffing-directory";
+import { staffingIdentityLabels, eventPreachers, withVisiblePastors, eventSearchTerms, matchesTeamStaffing, staffingLabel } from "../../staffing-directory";
 import { staffingPlaceholder } from "../../StaffingPerson";
 import { canClaimServiceDuty, claimServiceDuty } from "../../service-duty-claim";
 import { publicText } from "../../public-translations";
@@ -226,6 +226,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   eventId: string; headers: Record<string,string>; realtime?: ModuleContext["realtime"];
 }) {
   const statusOptions = {
+    ...staffingIdentityLabels(getActiveLanguage()),
     unfilled: labels.unassigned, awaiting: labels.status.pending, confirmed: labels.status.accepted,
     declined: labels.status.declined, assigned: labels.assigned
   };
@@ -388,6 +389,9 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   const requests = matching.filter(row => row.canRespond && !row.churchToolsManaged && (row.responseStatus ?? "pending") === "pending");
   const filteredTeams = {
     all: matching, attention, claimable, requests,
+    sourceNameOnly: matching.filter(row => matchesTeamStaffing(row, "sourceNameOnly")),
+    concealed: matching.filter(row => matchesTeamStaffing(row, "concealed")),
+    unresolved: matching.filter(row => matchesTeamStaffing(row, "unresolved")),
     unfilled: matching.filter(row => matchesTeamStaffing(row, "unfilled")),
     awaiting: matching.filter(row => matchesTeamStaffing(row, "awaiting")),
     confirmed: matching.filter(row => matchesTeamStaffing(row, "confirmed")),

@@ -516,6 +516,29 @@ export const teamStaffingFilters = {
   unresolved: "ChurchTools assignments with missing names",
   sourceNameOnly: "ChurchTools names without a visible contact link",
 };
+const sourceNameOnlyLabels = {
+  en: teamStaffingFilters.sourceNameOnly,
+  de: "ChurchTools-Namen ohne sichtbare Kontaktverknüpfung",
+  fr: "Noms ChurchTools sans lien visible vers un contact",
+  it: "Nomi ChurchTools senza collegamento visibile a un contatto",
+};
+
+export function staffingIdentityLabels(language: "en" | "fr" | "de" | "it") {
+  return {
+    concealed: {
+      en: teamStaffingFilters.concealed, de: "Von ChurchTools verborgene Namen",
+      fr: "Noms masqués par ChurchTools", it: "Nomi nascosti da ChurchTools",
+    }[language],
+    sourceNameOnly: sourceNameOnlyLabels[language],
+    unresolved: {
+      en: teamStaffingFilters.unresolved,
+      de: "ChurchTools-Einsätze mit fehlenden Namen",
+      fr: "Affectations ChurchTools sans nom disponible",
+      it: "Incarichi ChurchTools con nome non disponibile",
+    }[language],
+  };
+}
+
 export type TeamStaffingFilter = keyof typeof teamStaffingFilters;
 
 export const rosterReadiness = ["allFilled", "allConfirmed", "allNamed"] as const;

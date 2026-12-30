@@ -3,7 +3,7 @@ import { useTeamPreference } from "./AgendaTeamPreference";
 import { MarkedServiceSongs } from "./MarkedServiceSongs";
 import { VolunteerWorkload } from "./VolunteerWorkload";
 import { StaffingFilterPresets, type StaffingPreset } from "./StaffingFilterPresets";
-import { matchesEventRoleTarget, overlappingDuties, visibleDutySlots, staffingEndDate, dutyOverlapTime, conflictingVolunteerSlots, matchesRosterReadiness, type RosterReadiness, serviceRoleFamilies, isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, matchesChurchToolsRoster, isChurchToolsRosterFilter, isPendingReviewTeam, pendingReviewTeams, withVisiblePastors, type ChurchToolsRosterFilter, eventPreachers, buildDutyCandidateContext, serviceEditTargets, archivedRemovalScope, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, isStaffingPlaceholder, staffingDirectory, eventSearchTerms, matchesEventSearch, matchingScheduleCues, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
+import { staffingIdentityLabels, matchesEventRoleTarget, overlappingDuties, visibleDutySlots, staffingEndDate, dutyOverlapTime, conflictingVolunteerSlots, matchesRosterReadiness, type RosterReadiness, serviceRoleFamilies, isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, matchesChurchToolsRoster, isChurchToolsRosterFilter, isPendingReviewTeam, pendingReviewTeams, withVisiblePastors, type ChurchToolsRosterFilter, eventPreachers, buildDutyCandidateContext, serviceEditTargets, archivedRemovalScope, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, isStaffingPlaceholder, staffingDirectory, eventSearchTerms, matchesEventSearch, matchingScheduleCues, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 import { ResponsiblePeople, StaffingPerson, staffingPlaceholder } from "./StaffingPerson";
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
@@ -362,19 +362,14 @@ function EventSpeakers({ event, directory, preachingLabel, open }: {
 
 type FollowUpReminders = { eligible: Set<number>; prepare: (indices: Set<number>) => void };
 
-const sourceNameOnlyLabels = {
-  en: teamStaffingFilters.sourceNameOnly,
-  de: "ChurchTools-Namen ohne sichtbare Kontaktverknüpfung",
-  fr: "Noms ChurchTools sans lien visible vers un contact",
-  it: "Nomi ChurchTools senza collegamento visibile a un contatto",
-};
+
 
 function ImportedContactReview({ positions }: { positions: ServicePosition[] }) {
   const rows = orderStaffingPositions(positions).filter(({ position }) =>
     position.name.trim() && matchesTeamStaffing(position, "sourceNameOnly"));
   if (!rows.length) return null;
   return <details className="event-schedule-disclosure imported-contact-review">
-    <summary>{sourceNameOnlyLabels[getActiveLanguage()]} ({rows.length})</summary>
+    <summary>{staffingIdentityLabels(getActiveLanguage()).sourceNameOnly} ({rows.length})</summary>
     <p>{({
       en: "Permissions may hide contact links. Check the assignment in ChurchTools before linking a person.",
       de: "Berechtigungen können Kontaktlinks verbergen. Prüfe vor dem Verknüpfen die Zuweisung in ChurchTools.",
@@ -2061,17 +2056,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       en: "All visible roles confirmed", de: "Alle sichtbaren Dienste bestätigt",
       fr: "Tous les rôles visibles confirmés", it: "Tutti i ruoli visibili confermati",
     }[getActiveLanguage()],
-    concealed: {
-      en: teamStaffingFilters.concealed, de: "Von ChurchTools verborgene Namen",
-      fr: "Noms masqués par ChurchTools", it: "Nomi nascosti da ChurchTools",
-    }[getActiveLanguage()],
-    sourceNameOnly: sourceNameOnlyLabels[getActiveLanguage()],
-    unresolved: {
-      en: teamStaffingFilters.unresolved,
-      de: "ChurchTools-Einsätze mit fehlenden Namen",
-      fr: "Affectations ChurchTools sans nom disponible",
-      it: "Incarichi ChurchTools con nome non disponibile",
-    }[getActiveLanguage()],
+    ...staffingIdentityLabels(getActiveLanguage()),
   };
   const showUnfilledRoles = teamFilter === "unfilled";
   const showMyConfirmed = staffingFilter === "myConfirmed";

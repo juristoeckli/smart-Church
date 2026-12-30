@@ -69,7 +69,7 @@ async function test() {
     if (personal) return Response.json([{ id: "linked", title: "Service", kind: "service", eventDate: "2099-01-01",
       startTime: "23:00", endTime: "00:30", location: "Hall", assetIds: [], positions: [
       { name: "Guitar", staffingRoleId: "instrument", canClaim: true },
-      { name: "Keys", staffingRoleId: "keys", canClaim: false },
+      { name: "Keys", staffingRoleId: "keys", canClaim: false, churchToolsManaged:true, assigneeName:"Assigned in ChurchTools (name unavailable)" },
       { name: "Imported", staffingRoleId: "import", canClaim: true, churchToolsManaged: true, canRespond: true },
       { name: "Host", canRespond: !incoming || swapped, contactId: incoming && !swapped ? "peer" : "me", responseStatus: swapped ? "accepted" : "pending", assigneeName: swapped ? "New host" : undefined },
       { name: "Video", contactId: incoming && !swapped ? "me" : "peer", canRespond: incoming && !swapped, assigneeName: "Jamie", canSwap: true },
@@ -155,7 +155,7 @@ async function test() {
   if ((await rosterPdf.slice(0,5).text())!=="%PDF-") throw Error("Invalid roster PDF");
   rosterNames.click();
   const statusPicker = document.querySelector(".calendar-team-status");
-  for (const [status, expected, role] of [["unfilled",2,"Video"],["declined",1,"Moderation"],["awaiting",1,"Band"],["confirmed",2,"Predigt"],["all",6,"Video"]]) {
+  for (const [status, expected, role] of [["concealed",1,"Audio"],["sourceNameOnly",1,"Moderation"],["unfilled",2,"Video"],["declined",1,"Moderation"],["awaiting",1,"Band"],["confirmed",2,"Predigt"],["all",6,"Video"]]) {
     statusPicker.value = status;
     statusPicker.dispatchEvent(new Event("change",{bubbles:true}));
     await waitFor(()=>document.querySelectorAll(".church-calendar-event-link").length===expected &&
@@ -344,6 +344,12 @@ async function test() {
   document.querySelector("summary.church-calendar-signup-link").click();
   const filter = text => [...document.querySelectorAll("button")].find(b => b.textContent === text);
   await waitFor(() => filter("Duties I can take (1)"));
+  const identityPicker = document.querySelector(".calendar-team-status");
+  identityPicker.value = "unresolved";
+  identityPicker.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>team().includes("Keys") && !team().includes("Guitar"));
+  const unresolvedRoster = await rosterCsv();
+  if (!unresolvedRoster.includes("Keys") || unresolvedRoster.includes("Guitar")) throw Error("Unresolved filter ignored");
   filter("Duties I can take (1)").click();
   await waitFor(() => !team().includes("Keys"));
   if (!team().includes("Guitar") || team().includes("Imported")) throw Error("Wrong eligible duties");
