@@ -300,10 +300,21 @@ export function responseChangeLabels() {
     it: ["Più conferme dopo l’aggiornamento", "Meno conferme dopo l’aggiornamento", "Più richieste in sospeso dopo l’aggiornamento", "Meno richieste in sospeso dopo l’aggiornamento"]
   }[getActiveLanguage()];
   const responseChanges = { en: "Response changes", de: "Antwortänderungen", fr: "Changements de réponse", it: "Modifiche alle risposte" }[getActiveLanguage()];
-  return { missingResponses: missingResponseLabel() + " · ChurchTools", responseChanges, moreAccepted, fewerAccepted, morePending, fewerPending };
+  const [moreAssigned, fewerAssigned, moreVacant, fewerVacant, moreUnverified, fewerUnverified] = {
+    en: ["More assignments after refresh", "Fewer assignments after refresh", "More vacancies after refresh", "Fewer vacancies after refresh", "More unverified after refresh", "Fewer unverified after refresh"],
+    de: ["Mehr Besetzungen nach Aktualisierung", "Weniger Besetzungen nach Aktualisierung", "Mehr offene Dienste nach Aktualisierung", "Weniger offene Dienste nach Aktualisierung", "Mehr ungeprüfte Dienste nach Aktualisierung", "Weniger ungeprüfte Dienste nach Aktualisierung"],
+    fr: ["Plus d’affectations après actualisation", "Moins d’affectations après actualisation", "Plus de postes vacants après actualisation", "Moins de postes vacants après actualisation", "Plus de postes non vérifiés après actualisation", "Moins de postes non vérifiés après actualisation"],
+    it: ["Più assegnazioni dopo l’aggiornamento", "Meno assegnazioni dopo l’aggiornamento", "Più posti vacanti dopo l’aggiornamento", "Meno posti vacanti dopo l’aggiornamento", "Più incarichi non verificati dopo l’aggiornamento", "Meno incarichi non verificati dopo l’aggiornamento"],
+  }[getActiveLanguage()];
+  return { moreAssigned, fewerAssigned, moreVacant, fewerVacant, moreUnverified, fewerUnverified, missingResponses: missingResponseLabel() + " · ChurchTools", responseChanges, moreAccepted, fewerAccepted, morePending, fewerPending };
 }
 
-export const staffingGapKinds = ["positions", "assignments", "vacant", "unverified", "missingResponses", "responseChanges", "moreAccepted", "fewerAccepted", "morePending", "fewerPending", ...staffingReasonKeys] as const;
+const coverageChanges = {
+  moreAccepted: "accepted", fewerAccepted: "accepted", morePending: "pending", fewerPending: "pending",
+  moreAssigned: "assigned", fewerAssigned: "assigned", moreVacant: "vacant", fewerVacant: "vacant",
+  moreUnverified: "unverified", fewerUnverified: "unverified",
+} as const satisfies Record<string, keyof Coverage>;
+export const staffingGapKinds = ["positions", "assignments", "vacant", "unverified", "missingResponses", "responseChanges", ...Object.keys(coverageChanges) as (keyof typeof coverageChanges)[], ...staffingReasonKeys] as const;
 
 export function staffingGapCount(row: Comparison["roles"][number], kind: typeof staffingGapKinds[number]) {
   if (kind === "missingResponses") return missingResponses(row.coverage?.source) ?? 0;
@@ -315,8 +326,8 @@ export function staffingGapCount(row: Comparison["roles"][number], kind: typeof 
     return source == null || saved == null ? 0 : Math.max(0, source - saved);
   }
   if (kind === "vacant" || kind === "unverified") return row.coverage?.proposed?.[kind] ?? 0;
-  if (kind === "moreAccepted" || kind === "fewerAccepted" || kind === "morePending" || kind === "fewerPending") {
-    const field = kind === "moreAccepted" || kind === "fewerAccepted" ? "accepted" : "pending";
+  if (Object.hasOwn(coverageChanges, kind)) {
+    const field = coverageChanges[kind as keyof typeof coverageChanges];
     const saved = row.coverage?.saved?.[field];
     const proposed = row.coverage?.proposed?.[field];
     if (saved == null || proposed == null) return 0;

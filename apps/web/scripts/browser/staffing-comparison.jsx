@@ -3,7 +3,7 @@ import { StaffingReviewEvents } from "../../src/modules/churchtools-sync/Staffin
 import { SyncModule } from "../../src/modules/churchtools-sync/ChurchToolsSyncSettings";
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { EventStaffingRefresh, refreshEventStaffing } from "../../src/modules/churchtools-sync/EventStaffingRefresh";
+import { EventStaffingRefresh, refreshEventStaffing, staffingGapCount } from "../../src/modules/churchtools-sync/EventStaffingRefresh";
 
 import { MarkedStaffingRefresh } from "../../src/modules/churchtools-sync/MarkedStaffingRefresh";
 
@@ -20,11 +20,11 @@ window.fetch = async (url, options = {}) => {
     revision: "a".repeat(64), positionsChanged: !url.includes("/c/staffing/"), reopened: url.includes("/a/staffing/") ? 1 : 0,
     roles: [
       { role: "Predigt", category: "Programm", source: 2, saved: 1, proposed: 2, responseChanges: 1, sourceAssigneeName: "Private Volunteer", coverage: url.includes("/c/staffing/") ? undefined : {
-          source: { assigned:2, pending:0, accepted:1 }, saved: { pending:1, accepted:0 }, proposed: { pending:0, accepted:1 }
+          source: { assigned:2, pending:0, accepted:1 }, saved: { vacant:1, pending:1, accepted:0 }, proposed: { vacant:0, pending:0, accepted:1 }
         }, reviewReasons: { assigneeChanged: 1 } },
       { role: "Audio", category: url.includes("/c/staffing/") ? "Band" : "Tech", source: 1, saved: 1, proposed: 1,
         reviewReasons: url.includes("/c/staffing/") ? { assigneeChanged: 1 } : undefined,
-        coverage: { source: { assigned: 1, pending: 1, accepted: 0 }, saved: url.includes("/c/staffing/") ? { assigned: 1 } : { vacant: 1, assigned: 0 }, proposed: url.includes("/c/staffing/") ? { unverified: 1 } : { vacant: 1 } } },
+        coverage: { source: { assigned: 1, pending: 1, accepted: 0 }, saved: url.includes("/c/staffing/") ? { assigned: 1, unverified:0 } : { vacant: 1, assigned: 0 }, proposed: url.includes("/c/staffing/") ? { unverified: 1, assigned:0 } : { vacant: 1 } } },
     ],
     uncategorized: { missingRole: 2 }, sourcePositions: 5, savedPositions: 2, proposedPositions: 3,
     imported: 1, filled: 0, contactsLinked: 0, responsesUpdated: 0, redacted: 0, reviewRequired: 1,
@@ -53,6 +53,14 @@ function exportRows(label) {
   }
 }
 async function check() {
+  for (const field of ["assigned", "vacant", "unverified"]) {
+    const label = field[0].toUpperCase() + field.slice(1);
+    for (const [before, after, gain, loss] of [[0,2,2,0],[3,1,0,2],[1,1,0,0],[undefined,2,0,0],[2,undefined,0,0]]) {
+      const row = { coverage: { saved: { [field]: before }, proposed: { [field]: after } } };
+      if (staffingGapCount(row,"more"+label)!==gain || staffingGapCount(row,"fewer"+label)!==loss)
+        throw Error("Wrong change count for " + field);
+    }
+  }
   render("a");
   await tick();
   [...document.querySelectorAll("button")].find(b => b.textContent.includes("Compare ChurchTools")).click();
@@ -68,7 +76,7 @@ async function check() {
   document.querySelector("input[type=checkbox]").click();
   await tick();
   if (rows().length !== 1 || document.querySelector("tfoot") ||
-      rows()[0].textContent !== "Programm · PredigtResponse changes (1)Different assignees (1)22 assigned · 1 Accepted · 1 Response unavailable11 Pending21 Accepted")
+      rows()[0].textContent !== "Programm · PredigtResponse changes (1)Different assignees (1)22 assigned · 1 Accepted · 1 Response unavailable11 Pending · 1 vacant21 Accepted")
     throw Error("Review filter must show the affected role, reason and counts only");
   const roleGap = document.querySelector(".staffing-role-gap");
   async function chooseGap(value) {
@@ -76,7 +84,7 @@ async function check() {
     roleGap.dispatchEvent(new Event("change", {bubbles:true}));
     await tick();
   }
-  for (const key of ["missingResponses","responseChanges","moreAccepted","fewerPending"]) {
+  for (const key of ["missingResponses","responseChanges","moreAccepted","fewerPending","fewerVacant"]) {
     await chooseGap(key);
     if (roleGap.value !== key || rows().length !== 1 || !rows()[0].textContent.includes("Predigt") ||
         exportRows("Export visible roles").some(row => row.includes("Audio"))) throw Error("Response change filter " + key);
@@ -211,6 +219,8 @@ async function check() {
     throw Error("Expected both compared services without the failed event");
   for (const [label, expected] of [
     ["Fewer saved assignments · Tech · Audio (1)", false],
+    ["Fewer assignments after refresh · Band · Audio (1)", true],
+    ["More unverified after refresh · Band · Audio (1)", true],
     ["Different assignees · Band · Audio (1)", true],
     ["Unverified after refresh · Band · Audio (1)", true],
     ["Vacant after refresh · Tech · Audio (1)", false],
