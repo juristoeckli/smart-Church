@@ -44,6 +44,7 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
     fr: ["Imprimer le bilan des équipes", "Autorisez les fenêtres contextuelles pour imprimer le bilan des équipes."],
     it: ["Stampa il riepilogo delle squadre", "Consenti le finestre pop-up per stampare il riepilogo delle squadre."]
   }[getActiveLanguage()];
+  const [draftSelection, setDraftSelection] = useState<Set<string>>();
   const [teams, setTeams] = useState<ReviewTeam[]>([]);
   const [missingPrompt, resetTeams, noMatches] = {
     en: ["Show services missing every checked team", "Clear team filters", "No services match these team filters."],
@@ -131,8 +132,17 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
       const id = event.positions?.[index]?.contactId;
       return id && activeContacts.has(id) ? [{ event, index }] : [];
     })) : [];
-  const draftCount = new Set(draftSlots.map(({ event, index }) => event.positions![index].contactId)).size;
-  const tooManyDates = new Set(draftSlots.map(({ event }) => event.id)).size > 10;
+  const eligible = new Set(draftSlots.map(slot => slot.event.id));
+  const markedDates = [...eligible].filter(id => marked.has(id));
+  const selectedDates = new Set([...eligible].filter(id => draftSelection ? draftSelection.has(id) : eligible.size <= 10));
+  const selectedSlots = draftSlots.filter(slot => selectedDates.has(slot.event.id));
+  const [include, useMarked, clearDates, allDates] = {
+    en: ["Include in draft", "Use marked services", "Clear dates", "Use all dates"],
+    de: ["In Entwurf aufnehmen", "Markierte Gottesdienste verwenden", "Auswahl löschen", "Alle Termine verwenden"],
+    fr: ["Inclure dans le brouillon", "Utiliser les cultes sélectionnés", "Effacer les dates", "Toutes les dates"],
+    it: ["Includi nella bozza", "Usa i culti selezionati", "Cancella date", "Tutte le date"]
+  }[getActiveLanguage()];
+  const draftCount = new Set(selectedSlots.map(({ event, index }) => event.positions![index].contactId)).size;
   const draftLabel = {
     en: "Draft email to linked volunteers", de: "E-Mail an verknüpfte Mitarbeitende vorbereiten",
     fr: "Préparer un e-mail aux bénévoles liés", it: "Prepara email per i volontari collegati"
@@ -167,11 +177,26 @@ export function ServiceTeamReview({ contacts, onDraft, partial, pending, focus, 
       {printBlocked && <p role="alert">{blockedLabel}</p>}
       <button type="button" className="button button-secondary" disabled={!unmarked.length}
         onClick={() => mark(unmarked)}>{markMatches} ({unmarked.length})</button>
-      {onDraft && draftCount > 0 && (tooManyDates ? <p role="status">{translate("events.markedMailLimit")}</p> :
-        <button type="button" className="button button-secondary team-review-email" onClick={() => onDraft(draftSlots)}>
-          {draftLabel} ({draftCount})
-        </button>)}
+      {onDraft && eligible.size > 0 && <div className="event-duty-quick-filters">
+        {eligible.size > 10 && <p role="status">{translate("events.markedMailLimit")}</p>}
+        <button type="button" className="button button-secondary team-review-email" disabled={!draftCount || selectedDates.size > 10}
+          onClick={() => onDraft(selectedSlots)}>{draftLabel} ({draftCount})</button>
+        <span aria-live="polite">{selectedDates.size}/10</span>
+        {markedDates.length > 0 && <button type="button" className="button button-quiet team-review-marked"
+          disabled={markedDates.length > 10} onClick={() => setDraftSelection(new Set(markedDates))}>{useMarked} ({markedDates.length})</button>}
+        {eligible.size <= 10 && <button type="button" className="button button-quiet"
+          onClick={() => setDraftSelection(new Set(eligible))}>{allDates}</button>}
+        <button type="button" className="button button-quiet" onClick={() => setDraftSelection(new Set())}>{clearDates}</button>
+      </div>}
       <ul>{rows.map(({ event, start, missing }) => <li key={event.id}>
+        {eligible.has(event.id) && <label><input type="checkbox" className="team-review-date"
+          aria-label={[include, formatUserDate(event.eventDate), start, event.title].filter(Boolean).join(" · ")}
+          checked={selectedDates.has(event.id)} disabled={selectedDates.size >= 10 && !selectedDates.has(event.id)}
+          onChange={e => {
+            const next = new Set(selectedDates);
+            if (e.target.checked) next.add(event.id); else next.delete(event.id);
+            setDraftSelection(next);
+          }} />{include}</label>}
         <button type="button" className="button button-quiet" data-no-translate onClick={() => openEvent(event)}>
           {[formatUserDate(event.eventDate), start, event.title].filter(Boolean).join(" · ")}
         </button>

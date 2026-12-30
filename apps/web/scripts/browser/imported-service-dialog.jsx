@@ -1,4 +1,5 @@
 import React from "react";
+import { ServiceTeamReview } from "../../src/modules/churchtools-sync/ServiceTeamReview";
 import "./text-download.mjs";
 import { createRoot } from "react-dom/client";
 import { StaffingFilterPresets } from "../../src/StaffingFilterPresets";
@@ -790,6 +791,28 @@ async function check() {
   if (appliedPreset?.staffing !== "pendingPreacher" || appliedPreset.from !== "2027-01-10" || appliedPreset.to !== appliedPreset.from)
     throw Error("Saved pending preacher filter did not roll forward");
   localStorage.removeItem(presetKey);
+  let chosen;
+  const dates = Array.from({length:11}, (_, i) => ({...event, id:"service-"+i, title:"Service "+i,
+    eventDate:"2027-01-"+String(i+1).padStart(2,"0"), positions:[
+      {name:"Audio",contactId:"sam",sourceAssigneeName:"Sam",sourceResponseStatus:"pending"},
+      {name:"Video",contactId:"former",sourceAssigneeName:"Former",sourceResponseStatus:"pending"}
+    ]}));
+  root.render(<ServiceTeamReview events={dates} contacts={[{id:"sam"},{id:"former",archivedAt:"2026-01-01"}]}
+    marked={new Set(["service-1","service-10","outside"])} directory={new Map()} pending="unconfirmed"
+    onDraft={slots=>chosen=slots} />);
+  const chooseDates = await waitFor(()=>document.querySelector(".team-review-email"));
+  chooseDates.closest("details").open=true;
+  const boxes=[...document.querySelectorAll(".team-review-date")];
+  if(boxes.length!==11 || !chooseDates.disabled || boxes.some(b=>b.checked))throw Error("Unexpected default email batch");
+  document.querySelector(".team-review-marked").click();
+  await tick();
+  chooseDates.click();
+  if(!chooseDates.textContent.includes("(1)") || chosen?.map(s=>s.event.id+":"+s.index).join()!=="service-1:0,service-10:0")
+    throw Error("Wrong marked service recipients");
+  for(const box of boxes.filter(b=>!b.checked).slice(0,8)) {box.click();await tick();}
+  if(boxes.filter(b=>b.checked).length!==10 || !boxes.find(b=>!b.checked)?.disabled)throw Error("Draft limit bypassed");
+  chooseDates.click();
+  if(chosen.length!==10)throw Error("Wrong batch size");
   document.body.textContent = "PASS imported service dialog";
 }
 check().catch(error => { document.body.textContent = String(error); });
