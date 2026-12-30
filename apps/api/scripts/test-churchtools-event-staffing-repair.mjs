@@ -278,6 +278,21 @@ assert.equal(append([local, newPastor], [secondPastor]).unmatched, 1);
 assert.equal(append([local, newPastor, {name:"pastor"}], [newPastor, secondPastor]).unmatched, 1);
 assert.equal(append([local, newPastor], [newPastor, {...secondPastor, category:"Different"}]).unmatched, 1);
 assert.equal(append([local, newPastor], [newPastor, {...secondPastor, churchToolsStaffingServiceRef:"other"}]).unmatched, 1);
+const mainTeam = { ...newPastor, category: "Main" };
+const otherTeam = { ...secondPastor, category: "Children", churchToolsStaffingServiceRef: "other" };
+assert.deepEqual(append([local], [mainTeam, otherTeam]), { positions: [local, mainTeam, otherTeam], unmatched: 0 });
+assert.deepEqual(append([local], [mainTeam, { ...otherTeam, category: "Main" }]), { positions: [local], unmatched: 2 });
+assert.deepEqual(append([local], [mainTeam, { ...otherTeam, churchToolsStaffingServiceRef: mainTeam.churchToolsStaffingServiceRef }]),
+  { positions: [local], unmatched: 2 });
+const separateTeams = append([local, mainTeam], [otherTeam, mainTeam]);
+assert.deepEqual(separateTeams, { positions: [local, mainTeam, otherTeam], unmatched: 0 });
+assert.deepEqual(append(separateTeams.positions, [mainTeam, otherTeam]), separateTeams);
+for (const unsafe of [{ ...otherTeam, category: " MAIN " }, { ...otherTeam, category: "" },
+  { ...otherTeam, churchToolsStaffingServiceRef: mainTeam.churchToolsStaffingServiceRef }]) {
+  assert.equal(append([local, mainTeam], [mainTeam, unsafe]).unmatched, 1);
+}
+assert.equal(append([local, mainTeam], [{ ...mainTeam, category: "Changed" }, otherTeam]).unmatched, 1);
+assert.equal(append([local, { ...mainTeam, churchToolsManaged: false }], [mainTeam, otherTeam]).unmatched, 2);
 assert.equal(append(full.slice(1), [newPastor,secondPastor]).unmatched,2);
 console.log("PASS distinct source roles, repeat sync, overlapping roles, ambiguous identities, privacy and capacity");
 assert.deepEqual(mixed.positions, [local, evidenced]);

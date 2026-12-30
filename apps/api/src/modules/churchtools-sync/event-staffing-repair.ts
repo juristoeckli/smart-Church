@@ -372,22 +372,31 @@ export function reviewManagedChurchToolsStaffing(
   if (appendNewRoles && unmatched) {
     const existing = [...current, ...positions];
     const refs = new Set([...savedRefs, ...existing.map(row => row.churchToolsStaffingRef)]);
-    // A further seat in the same service is safe only when every colliding
+    // A repeated role name is safe only when every colliding
     // slot has a distinct source assignment that was refreshed in place.
     function canAppend(candidate: StoredChurchToolsStaffingPosition) {
       const name = label(candidate.name);
       const service = candidate.churchToolsStaffingServiceRef;
       const collides = (slot: StoredChurchToolsStaffingPosition) =>
         slot.churchToolsStaffingServiceRef === service || label(slot.name) === name;
-      const equivalent = (slot: StoredChurchToolsStaffingPosition) =>
+      const category = label(candidate.category);
+      const compatible = (slot: StoredChurchToolsStaffingPosition) =>
         slot.churchToolsManaged && !slot.churchToolsStaffingConcealed && !slot.churchToolsUnresolvedAssignee
-        && slot.churchToolsStaffingServiceRef === service && label(slot.name) === name
-        && label(slot.category) === label(candidate.category);
+        && slot.churchToolsStaffingServiceRef && label(slot.name) === name
+        && (slot.churchToolsStaffingServiceRef === service
+          ? label(slot.category) === category
+          : category && label(slot.category) && label(slot.category) !== category);
+      // New rows arrive as a batch. Check their metadata against each other
+      // before any of them can become the precedent for the next sync.
+      if (source.some(other => other !== candidate && collides(other) &&
+        (!compatible(other) || !other.churchToolsStaffingRef || !sourceRefs.has(other.churchToolsStaffingRef)))) return false;
       return current.every((before, index) => {
         const after = positions[index];
         if (!collides(before) && !collides(after)) return true;
         const ref = savedRefs[index];
-        return ref && currentRefs.has(ref) && replacements.get(ref) === after && equivalent(before) && equivalent(after);
+        return ref && currentRefs.has(ref) && replacements.get(ref) === after
+          && before.churchToolsStaffingServiceRef === after.churchToolsStaffingServiceRef
+          && label(before.category) === label(after.category) && compatible(before) && compatible(after);
       });
     }
 

@@ -274,7 +274,18 @@ try {
   assert.equal((await settings()).unmatchedPositions,1);
   assert.equal((await repeatRoleSync()).statusCode,200);
   assert.deepEqual(await roster(second),expandedRoster);
-  events[1].eventServices.shift();
+  events[1].eventServices.unshift({id: 47, serviceId: 42, serviceName: "Video", serviceGroupName: "Kids",
+    name: "Children's camera", isValid: true, isAccepted: false});
+  const distinctTeamSync = await repeatRoleSync();
+  assert.equal(distinctTeamSync.statusCode,200,distinctTeamSync.body);
+  assert.deepEqual(distinctTeamSync.json().staffing.appendedEvents[0].roleDetails,[{name:"Video",category:"Kids"}]);
+  const teamRoster = await roster(second);
+  assert.deepEqual(teamRoster.slice(0,4), expandedRoster);
+  assert.equal(teamRoster[4].sourceResponseStatus,"pending");
+  assert.equal(teamRoster[4].category,"Kids");
+  assert.equal((await repeatRoleSync()).statusCode,200);
+  assert.deepEqual(await roster(second),teamRoster);
+  events[1].eventServices.splice(0,2);
   await query("UPDATE service_events SET positions=$2 WHERE id=$1",[second,JSON.stringify(scheduledRoster)]);
   const beforeFailure = await settings();
   const savedRoster = await roster(second);
