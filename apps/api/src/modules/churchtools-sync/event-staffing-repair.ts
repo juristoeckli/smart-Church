@@ -138,6 +138,18 @@ export function reconcileChurchToolsStaffing(
   let contactsLinked = 0;
   let responsesUpdated = 0;
   let reopened = 0;
+  // Only the connector resolves a person ID to a contact. A matching visible
+  // label guards against replacement and never serves as a directory lookup.
+  function linkResolvedContact(index: number, incoming: StoredChurchToolsStaffingPosition) {
+    const saved = positions[index];
+    const name = label(incoming.sourceAssigneeName);
+    if (!incoming.contactId || saved.contactId || !name || !sameVisibleAssignee(saved, incoming)
+      || name === label(unresolvedChurchToolsAssigneeLabel) || incoming.churchToolsStaffingConcealed
+      || incoming.churchToolsUnresolvedAssignee || saved.guestAssigneeName || saved.assigneeName
+      || saved.churchToolsStaffingConcealed || saved.churchToolsUnresolvedAssignee) return;
+    positions[index] = { ...saved, contactId: incoming.contactId };
+    contactsLinked++;
+  }
   function syncResponse(index: number, incoming: StoredChurchToolsStaffingPosition) {
     const saved = positions[index];
     const status = incoming.sourceResponseStatus;
@@ -233,13 +245,7 @@ export function reconcileChurchToolsStaffing(
         filled++;
       }
       const confirmed = matchingRole && position && sameVisibleAssignee(positions[index], position);
-      // The source person ID was resolved by the connector. Never look up a contact by name.
-      if (confirmed && position?.contactId && !currentPosition.contactId && !vacant
-        && visibleName && hasVolunteer && !currentPosition.guestAssigneeName && !currentPosition.assigneeName
-        && !currentPosition.churchToolsStaffingConcealed && !currentPosition.churchToolsUnresolvedAssignee) {
-        positions[index] = { ...positions[index], contactId: position.contactId };
-        contactsLinked++;
-      }
+      if (confirmed && position && !vacant) linkResolvedContact(index, position);
       if (!position) flag(candidate, "missingRole");
       else if (candidate.unresolvedAssignee) flag(candidate, candidate.identityConflict ? "conflicts" : "unresolved");
       else if (!matchingRole) flag(candidate, "roleChanged");
@@ -290,6 +296,7 @@ export function reconcileChurchToolsStaffing(
         const { sourceAssignmentId: _legacyId, ...role } = row;
         positions[index] = { ...role, churchToolsManaged: true, churchToolsStaffingRef: ref,
           ...(position.churchToolsStaffingServiceRef ? { churchToolsStaffingServiceRef: position.churchToolsStaffingServiceRef } : {}) };
+        linkResolvedContact(index, position);
         syncResponse(index,position);
         adopted++;
       }

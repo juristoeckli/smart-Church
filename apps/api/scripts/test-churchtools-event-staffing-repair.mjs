@@ -129,6 +129,21 @@ assert.deepEqual(reconcileChurchToolsStaffing(teamRepair.positions, [pendingBand
 const exactLegacy = reconcileChurchToolsStaffing([{ ...oldBand, sourceAssignmentId: "10" }], [pendingBand], false, scope);
 assert.equal(exactLegacy.positions[0].churchToolsStaffingRef, band.ref);
 assert.equal(exactLegacy.positions[0].sourceResponseStatus, "pending");
+const namedPastor = { name: "Pastor", churchToolsManaged: true, sourcePastorName: "Visible Pastor" };
+const identified = { ...pastor, position: { ...pastor.position, contactId, sourceResponseStatus: "accepted" } };
+const repairedName = reconcileChurchToolsStaffing([namedPastor], [identified], false, scope);
+assert.deepEqual([repairedName.adopted, repairedName.contactsLinked, repairedName.responsesUpdated], [1, 1, 1]);
+assert.equal(repairedName.positions[0].contactId, contactId);
+assert.equal(repairedName.positions[0].sourceResponseStatus, "accepted");
+const again = reconcileChurchToolsStaffing(repairedName.positions, [identified], false, scope);
+assert.deepEqual([again.adopted, again.contactsLinked, again.responsesUpdated], [0, 0, 0]);
+for (const saved of [[namedPastor, namedPastor], [{ ...namedPastor, churchToolsStaffingConcealed: true }],
+  [{ ...namedPastor, guestAssigneeName: "Guest" }], [{ ...namedPastor, churchToolsUnresolvedAssignee: true }],
+  [{ ...namedPastor, churchToolsManaged: false }]]) {
+  const unchanged = reconcileChurchToolsStaffing(saved, [identified], false, scope);
+  assert.equal(unchanged.contactsLinked, 0);
+  assert.ok(unchanged.positions.every(slot => !slot.contactId));
+}
 const oldRoster = [local, oldBand];
 const untouchedRoster = structuredClone(oldRoster);
 const first = reconcileChurchToolsStaffing(oldRoster, [band, pastor], false, scope);
