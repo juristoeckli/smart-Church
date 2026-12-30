@@ -1,5 +1,6 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { RosterTeamNotes } from "./RosterTeamNotes";
+import { matchesTeamStaffing, staffingLabel } from "./staffing-directory";
 import { scheduledRoleCues } from "./RunSheetStaffing";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage } from "./i18n";
@@ -240,8 +241,15 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
     fr: ["Services sans contact visible", "Exporter les services sans contact", "Ces services ne peuvent pas être sélectionnés pour un courriel. Vérifiez les affectations ou contactez les personnes séparément."],
     it: ["Turni senza contatto visibile", "Esporta turni senza contatto", "Questi turni non sono selezionabili per email. Verifica le assegnazioni o contatta le persone separatamente."],
   }[getActiveLanguage()];
-  const lineup = filter === "unlinked" || mixed || confirmedReport || filter === "all" || filter === "Assigned";
-  const statuses = new Map([["all", allPositions], ["mixed", combined], ["mixedMissing", mixedMissing], ["unlinked", unlinkedLabel], ["Confirmed", columns[6]], ["Assigned", columns[7]], ["Unfilled", columns[3]], ["Declined", columns[4]], ["Requested", columns[5]],
+  const [named, concealed, unresolved] = {
+    en: ["Named duties without a visible contact", "Names hidden in ChurchTools", "Names unavailable in ChurchTools"],
+    de: ["Namentliche Dienste ohne sichtbaren Kontakt", "In ChurchTools verborgene Namen", "In ChurchTools nicht verfügbare Namen"],
+    fr: ["Noms sans contact visible", "Noms masqués dans ChurchTools", "Noms indisponibles dans ChurchTools"],
+    it: ["Nomi senza contatto visibile", "Nomi nascosti in ChurchTools", "Nomi non disponibili in ChurchTools"],
+  }[getActiveLanguage()];
+  const contactReview = ["unlinked", "named", "concealed", "unresolved"].includes(filter);
+  const lineup = contactReview || mixed || confirmedReport || filter === "all" || filter === "Assigned";
+  const statuses = new Map([["all", allPositions], ["mixed", combined], ["mixedMissing", mixedMissing], ["unlinked", unlinkedLabel], ["named", named], ["concealed", concealed], ["unresolved", unresolved], ["Confirmed", columns[6]], ["Assigned", columns[7]], ["Unfilled", columns[3]], ["Declined", columns[4]], ["Requested", columns[5]],
     ["confirmedSent", confirmedSent], ["confirmedMissing", confirmedMissing], ["confirmedExternal", confirmedExternal],
     ["sent", sent], ["missing", missing], ["external", external]]);
   const pendingReport = ["Requested", "sent", "missing", "external"].includes(filter);
@@ -260,8 +268,13 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
       const reminder = row.event.importedFrom ? "external" : role.unansweredReminderAt ? "sent" : "missing";
       const confirmation = row.event.importedFrom ? "confirmedExternal" : role.confirmedReminderAt ? "confirmedSent" : "confirmedMissing";
       const withoutContact = !role.contactId && ["Confirmed", "Requested", "Assigned"].includes(role.status);
-      if (filter === "unlinked") {
+      if (contactReview) {
         if (!withoutContact) return [];
+        const slot = row.event.positions?.[role.index];
+        if (filter === "concealed" || filter === "unresolved") {
+          if (!slot || !matchesTeamStaffing(slot, filter)) return [];
+        } else if (filter === "named" && (!slot || !staffingLabel(slot) ||
+          matchesTeamStaffing(slot, "concealed") || matchesTeamStaffing(slot, "unresolved"))) return [];
       } else if (mixed) {
         if (role.status !== "Confirmed" && role.status !== "Requested") return [];
         if (filter === "mixedMissing" && (role.status === "Confirmed" ? confirmation !== "confirmedMissing" : reminder !== "missing")) return [];
@@ -412,7 +425,7 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
     const table = contactsMissing
       ? [lineup ? headings : [...headings, person], ...unlinked.map(row => lineup ? row.cells : [...row.cells, row.assignee])]
       : [headings, ...(onlySelected ? selected : report).map(row => row.cells)];
-    const filename = contactsMissing || (byEvent && filter === "unlinked") ? "staffing-without-contacts.csv" : onlySelected ? "selected-staffing-positions.csv" : byEvent ? "staffing-positions.csv" : eventTotals ? "event-coverage.csv" : categoryTotals ? "category-coverage.csv" : "staffing-coverage.csv";
+    const filename = contactsMissing || (byEvent && contactReview) ? "staffing-without-contacts.csv" : onlySelected ? "selected-staffing-positions.csv" : byEvent ? "staffing-positions.csv" : eventTotals ? "event-coverage.csv" : categoryTotals ? "category-coverage.csv" : "staffing-coverage.csv";
     downloadServiceCsv(filename, table);
   }
   function printReport(onlySelected = false) {
@@ -482,7 +495,7 @@ export function StaffingCoverage({ departmentId, onOpenCue, matrix, onOpenSlot, 
     </div>
     {onPendingDraft && unlinked.length > 0 && <div className="staffing-roster-tools">
       <span role="status">{unlinkedLabel} ({unlinked.length}) · {noRecipient}</span>
-      {filter !== "unlinked" && <button type="button" className="button button-secondary"
+      {!contactReview && <button type="button" className="button button-secondary"
         onClick={() => exportCsv("unlinked")}>{exportUnlinked} ({unlinked.length})</button>}
     </div>}
     {byEvent && (selectable || canDraft) && selected.length > 0 && <div className="staffing-roster-tools">

@@ -78,6 +78,8 @@ Use **Export visible roles (CSV)** for the filtered rows of one comparison. For 
 
 ## Review assignments without a linked contact
 
+In the roster coverage report, show positions by event and filter the status. **Named duties without a visible contact** lists visible names that cannot be matched to a contact you can use. **Names hidden in ChurchTools** and **Names unavailable in ChurchTools** separate concealed assignments from unresolved ones. Open a position to check the event and slot before following up. The printout and CSV use the active filter. These assignments cannot be selected for staff email from this report.
+
 When an event’s availability check cannot verify an assignment, select its team, role and slot number under the warning to inspect the position. The links require a matching roster revision. Vacant and declined positions are excluded. In the marked-event scan, choose **Missing linked contact** to isolate these events. Filter by team and role, then choose **Recheck matching events** to update only the matching services while retaining the other scan results. The CSV lists each affected slot with blank absence and overlap fields because availability is unknown. When the server supplies only an event warning, the report leaves the position blank.
 
 ## Correct attendance with another planner

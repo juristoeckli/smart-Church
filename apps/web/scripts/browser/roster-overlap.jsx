@@ -465,6 +465,7 @@ async function check() {
   const reviewEvents = [{ ...imported, positions: [
     { name: "Band", sourceAssigneeName: "Sam" }, { name: "Video", sourceAssigneeName: "Alias", sourceResponseStatus: "pending" },
     { ...role, sourceAssigneeName: "Name hidden in ChurchTools", sourceResponseStatus: "accepted" },
+    { name: "Camera", sourceAssigneeName: "Assigned in ChurchTools (name unavailable)" },
     { name: "Vacant" }, { ...role, name: "Declined", responseStatus: "declined" }, role
   ] }];
   render(buildStaffingMatrix(reviewEvents, [{ id: "person", firstName: "Lee", lastName: "Example" }],
@@ -473,12 +474,31 @@ async function check() {
   requestFilter.value = "unlinked";
   requestFilter.dispatchEvent(new Event("change", { bubbles: true }));
   await pause();
-  if (coveragePanel.querySelectorAll("tbody tr").length !== 3 || coveragePanel.querySelector("tbody input") ||
+  if (coveragePanel.querySelectorAll("tbody tr").length !== 4 || coveragePanel.querySelector("tbody input") ||
       bulkButton("Review email")) throw Error("Wrong unlinked roster");
   bulkButton("Export positions").click();
   const unlinkedCsv = await csv.text();
   if (!unlinkedCsv.includes("Name hidden in ChurchTools") || !unlinkedCsv.includes("Alias") || !unlinkedCsv.includes("Sam") ||
       /Lee Example|Declined|Vacant/.test(unlinkedCsv)) throw Error("Unlinked privacy " + unlinkedCsv);
+  for (const [mode, expected, excluded] of [
+    ["named", ["Sam","Alias"], /Name hidden|name unavailable/],
+    ["concealed", ["Name hidden in ChurchTools"], /Sam|Alias|name unavailable/],
+    ["unresolved", ["Assigned in ChurchTools (name unavailable)"], /Sam|Alias|Name hidden/],
+  ]) {
+    requestFilter.value = mode;
+    requestFilter.dispatchEvent(new Event("change",{bubbles:true}));
+    await pause();
+    bulkButton("Export positions").click();
+    const result = await csv.text();
+    if (coveragePanel.querySelectorAll("tbody tr").length !== expected.length || coveragePanel.querySelector("tbody input") ||
+        bulkButton("Review email") || !expected.every(name => result.includes(name)) ||
+        /Lee Example|Vacant|Declined/.test(result) || excluded.test(result)) throw Error("Contact review " + mode + result);
+    bulkButton("Print positions").click();
+    const paper = new DOMParser().parseFromString(reportHtml, "text/html").querySelector("tbody");
+    if (paper.rows.length !== expected.length || !expected.every(name => paper.textContent.includes(name)) ||
+        /Lee Example|Vacant|Declined/.test(paper.textContent) || excluded.test(paper.textContent))
+      throw Error("Contact print scope " + mode);
+  }
   requestFilter.value = "Requested";
   requestFilter.dispatchEvent(new Event("change", { bubbles: true }));
   await pause();
