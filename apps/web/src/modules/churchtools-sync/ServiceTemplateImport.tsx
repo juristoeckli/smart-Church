@@ -2,12 +2,12 @@ import { useState } from "react";
 
 type Kind = "event" | "agenda";
 type Row = {
-  sourceId: string; name: string; description: string; positions: Array<{ name: string }>;
+  sourceId: string; name: string; description: string; positions: Array<{ name: string; category?: string }>;
   items: Array<{ title: string; responsiblePositions?: string[]; durationMinutes?: number; notes?: string; songId?: string }>;
   defaults?: { title?: string; startTime?: string; endTime?: string; administratorCount: number } | null;
   status: string; omitted: string[]; blocked: string[];
   calendarMapping?: { sourceCalendarKey: string; calendarId: string | null; calendarName: string | null };
-  staffingMappings?: Array<{ sourceStaffingRoleKey: string; sourceName: string; count: number; staffingRoleId: string | null; staffingRoleName: string | null }>;
+  staffingMappings?: Array<{ sourceStaffingRoleKey: string; sourceName: string; sourceCategory?: string; count: number; staffingRoleId: string | null; staffingRoleName: string | null }>;
 };
 type Review = {
   reviewHash: string;
@@ -64,7 +64,7 @@ export function ServiceTemplateImport({ departmentId, csrfToken, t }: {
   const calendarChoices = review?.calendarChoices ?? [];
   const staffingRoleChoices = review?.staffingRoleChoices ?? [];
   const calendarGroups = new Map<string, string[]>();
-  const roleGroups = new Map<string, { name: string; templates: string[] }>();
+  const roleGroups = new Map<string, { name: string; hasName: boolean; templates: string[] }>();
   for (const row of review?.rows ?? []) {
     const missingContent = row.status === "unsupported" && row.blocked.length === 1 && row.blocked[0] === "nothing_importable";
     if (row.status !== "create" && !missingContent) continue;
@@ -75,8 +75,11 @@ export function ServiceTemplateImport({ departmentId, csrfToken, t }: {
       calendarGroups.set(sourceCalendarKey, templates);
     }
     for (const role of row.staffingMappings ?? []) {
-      const group = roleGroups.get(role.sourceStaffingRoleKey) ?? { name: role.sourceName, templates: [] };
-      group.templates.push(row.name);
+      const group = roleGroups.get(role.sourceStaffingRoleKey) ?? {
+        name: [role.sourceCategory, role.sourceName || t("Unnamed source role")].filter(Boolean).join(" · "),
+        hasName: !!role.sourceName, templates: [],
+      };
+      group.templates.push(role.count > 1 ? row.name + " × " + role.count : row.name);
       roleGroups.set(role.sourceStaffingRoleKey, group);
     }
   }
@@ -163,14 +166,14 @@ export function ServiceTemplateImport({ departmentId, csrfToken, t }: {
           : <p>{t("No active Smart-Church staffing catalog roles are available for this review.")}</p>}
         {[...roleGroups].map(([key, group]) => {
           const roleId = roleDraft[key] ?? "";
-          return <label key={key}>{group.name || t("Unnamed source role")}
+          return <label key={key}>{group.name}
             <small>{group.templates.join(" · ")}</small>
             <select value={roleId} onChange={event => {
               const target = event.currentTarget.value;
               setError("");
               setRoleDraft(current => nextMapping(current, key, target));
             }}>
-              <option value="">{t(group.name ? "Keep the source role name" : "Leave this role unmapped")}</option>
+              <option value="">{t(group.hasName ? "Keep the source role name" : "Leave this role unmapped")}</option>
               {roleId && !staffingRoleChoices.some(choice => choice.id === roleId) &&
                 <option value={roleId} disabled>{t("Staffing role no longer available")}</option>}
               {staffingRoleChoices.map(choice => <option value={choice.id} key={choice.id}>
@@ -191,7 +194,7 @@ export function ServiceTemplateImport({ departmentId, csrfToken, t }: {
             {template.defaults.endTime && `–${template.defaults.endTime}`}</p>}
           {template.calendarMapping?.calendarName && <p>{t("Default calendar")} · {template.calendarMapping.calendarName}</p>}
           {!!template.defaults?.administratorCount && <p>{t("Matched event administrators with staffing access")} · {template.defaults.administratorCount}</p>}
-          {!!template.positions.length && <p>{t("Volunteer slots")} · {template.positions.map(({ name }) => name).join(", ")}</p>}
+          {!!template.positions.length && <p>{t("Volunteer slots")} · {template.positions.map(({ name, category }) => category ? category + " · " + name : name).join(", ")}</p>}
           {!!template.items.length && <ol>{template.items.map((item, index) => <li key={index}>
             {item.title}{item.durationMinutes != null && ` · ${item.durationMinutes} ${t("minutes")}`}{item.songId && ` · ${t("Linked song")}`}
             {!!item.responsiblePositions?.length && <span data-no-translate> · {item.responsiblePositions.join(", ")}</span>}

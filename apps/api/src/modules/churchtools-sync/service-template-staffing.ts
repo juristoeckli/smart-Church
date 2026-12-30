@@ -12,6 +12,7 @@ export type TemplateStaffingSourceSlot = { sourceServiceId: string; sourceName: 
 export type TemplateStaffingRoleReview = {
   sourceStaffingRoleKey: string;
   sourceName: string;
+  sourceCategory?: string;
   count: number;
   staffingRoleId: string | null;
   staffingRoleName: string | null;
@@ -73,7 +74,7 @@ export function resolveChurchToolsTemplateStaffingPositions(scope: Scope, slots:
     const sourceStaffingRoleKey = churchToolsTemplateStaffingRoleKey(scope, sourceServiceId);
     const role = selected.get(sourceStaffingRoleKey);
     sourceRoles.push({
-      sourceStaffingRoleKey, sourceName: Array.from(sourceName).slice(0, 160).join(""), count,
+      sourceStaffingRoleKey, ...(category ? { sourceCategory: category } : {}), sourceName: Array.from(sourceName).slice(0, 160).join(""), count,
       staffingRoleId: role?.id ?? null, staffingRoleName: role?.name ?? null, staffingRoleCategory: role?.category ?? null,
     });
     if (!role && (!sourceName || sourceName.length > 80)) {

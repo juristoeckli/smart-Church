@@ -103,6 +103,7 @@ const staffing = teamEvent([{ service_id: 1, count: 2 }, { serviceId: 2, count: 
 assert.ok(teamEvent([{ serviceId: 1, service_id: 2, count: 1 }])[0].blocked.includes("invalid_service_roles"));
 const eventScope = { ...scope, kind: "event" };
 const review = await reviewChurchToolsServiceTemplates(db, eventScope, staffing);
+assert.deepEqual(review.rows[0].staffingMappings.map(role => role.sourceCategory), ["Hall", "Stream"]);
 assert.deepEqual(review.rows[0].positions.map(p => p.category), ["Hall", "Hall", "Stream"]);
 const override = await reviewChurchToolsServiceTemplates(db, eventScope, staffing, true, [],
   [{ sourceStaffingRoleKey: review.rows[0].staffingMappings[1].sourceStaffingRoleKey, staffingRoleId: localRole.id }]);

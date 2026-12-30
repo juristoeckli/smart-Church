@@ -13,8 +13,9 @@ window.fetch = async (_, options) => {
   return Response.json({
     reviewHash: "review-" + name, staffingRoleChoices: [{ id: "audio", name: "Audio", category: "Tech" }],
     rows: [{ sourceId: "8", status: "create", name: "Sunday", omitted: [], blocked: [],
-      staffingMappings: [{ sourceStaffingRoleKey: "source", sourceName: "Sound", count: 1 }],
-      positions: [{ name }], items: ["Intro", "Talk"].map(title => ({ title, responsiblePositions: [name] })) }],
+      staffingMappings: [{ sourceStaffingRoleKey: "source", sourceName: "Sound", sourceCategory: "Hall", count: 2 },
+        { sourceStaffingRoleKey: "stream", sourceName: "Sound", sourceCategory: "Stream", count: 1 }],
+      positions: [{ name, category: name === "Audio" ? "Tech" : "Hall" }, { name, category: name === "Audio" ? "Tech" : "Hall" }, { name: "Sound", category: "Stream" }], items: ["Intro", "Talk"].map(title => ({ title, responsiblePositions: [name] })) }],
   });
 };
 const wait = () => new Promise(resolve => setTimeout(resolve, 80));
@@ -32,11 +33,13 @@ async function run() {
   await wait();
   document.querySelector("summary").click();
   if (!document.body.innerText.includes("Intro · Sound")) throw Error("Missing initial role");
+  const labels = [...document.querySelectorAll("fieldset select")].map(select => select.closest("label").innerText);
+  if (!labels[0].includes("Hall · Sound") || !labels[0].includes("Sunday × 2") || !labels[1].includes("Stream · Sound")) throw Error("Indistinguishable source teams");
   await select(document.querySelector("fieldset select"), "audio");
   if (!document.querySelector("input").matches(":disabled")) throw Error("Stale review selectable");
   button("Review service").click();
   await wait();
-  if (!["Volunteer slots · Audio", "Intro · Audio", "Talk · Audio"].every(s => document.body.innerText.includes(s)))
+  if (!["Volunteer slots · Tech · Audio, Tech · Audio, Stream · Sound", "Intro · Audio", "Talk · Audio"].every(s => document.body.innerText.includes(s)))
     throw Error("Inconsistent role preview");
   document.querySelector("input").click();
   await wait();
