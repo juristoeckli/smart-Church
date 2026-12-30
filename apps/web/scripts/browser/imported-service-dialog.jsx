@@ -56,8 +56,8 @@ window.fetch = async (url, options) => {
         { name: "Audio", responseStatus: "declined", sourceAssigneeName: "Declined Example" },
         { name: "Band", sourceAssigneeName: "Name hidden in ChurchTools", contactId: "private" },
         { name: "Video", sourceAssigneeName: "Assigned in ChurchTools (name unavailable)" },
-        { name: "Pastor", assigneeName: "Dana Pastor", responseStatus: "pending" },
-        { name: "Pfarrer", sourcePastorName: "Dana Pastor", category: "Music" },
+        { name: "Pastor#2", assigneeName: "Dana Pastor", responseStatus: "pending" },
+        { name: "Pfarrer/in(3)", sourcePastorName: "Dana Pastor", category: "Music" },
         ...["Welcome", "Translation", "Children", "Coffee", "Setup"].map(name => ({name, category:"Community", sourceAssigneeName:"Team " + name})),
         { name:"Welcome", sourceAssigneeName:"Name hidden in ChurchTools" },
         { name:"Coffee", sourceAssigneeName:"Declined Example", responseStatus:"declined" },
@@ -287,7 +287,7 @@ async function check() {
   const speakers = [...header.querySelectorAll(".event-speakers button")];
   if (!header.innerText.includes("Summary Only") || speakers.length !== 3 ||
       speakers.some(el => el.textContent.includes("Summary Only"))) throw Error("Wrong speaker summary");
-  const secondPastor = speakers.find(el => el.innerText.includes("Music · Pfarrer #10"));
+  const secondPastor = speakers.find(el => el.innerText.includes("Music · Pfarrer/in(3) #10"));
   if (!secondPastor || !secondPastor.innerText.includes("Dana Pastor")) throw Error("Missing second pastor assignment");
   secondPastor.click();
   if (document.activeElement.id !== "event-role-row-9") throw Error("Wrong second pastor target");
