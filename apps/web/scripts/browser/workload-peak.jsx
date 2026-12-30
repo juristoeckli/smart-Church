@@ -161,6 +161,23 @@ if (!(await blob.text()).includes("Share of events with matching roles (n=7)")) 
 click("Reset filters");
 await tick();
 if (!header(7).textContent.includes("n=8")) throw Error("Basis not reset");
+root.render(<VolunteerWorkload key="details" events={[
+  { ...events[0], startTime: "23:15:00", endTime: "01:30:00", room: "<Studio>" },
+  { ...events[1], isAllDay: true },
+]} history={events} today="2027-01-01" contacts={contacts} matchesCategory={() => true}
+  onOpenEvent={() => {}} onNotice={() => {}} />);
+await tick();
+click("Export workload");
+const detailedCsv = await blob.text();
+if (!["Time", "Location", "Room", "23:15–01:30 (+1)", "West", "<Studio>", "Chapel"].every(value => detailedCsv.includes(value))
+    || detailedCsv.includes("10:00")) throw Error("Detailed CSV scheduling fields");
+click("Print workload");
+const detailed = new DOMParser().parseFromString(report, "text/html");
+const rowsByRoom = [...detailed.querySelectorAll("tbody tr")];
+const studio = rowsByRoom.find(row => row.cells[9]?.textContent === "<Studio>");
+const chapel = rowsByRoom.find(row => row.cells[9]?.textContent === "Chapel");
+if (studio?.cells[7].textContent !== "23:15–01:30 (+1)" || studio.cells[8].textContent !== "West" ||
+    !chapel?.cells[7].textContent || chapel.cells[7].textContent.includes("10:00")) throw Error("Detailed print scheduling fields");
 const history = [1, 31].map((day, i) => ({ ...events[0], id: "past" + i, title: "Prior " + i,
   eventDate: "2026-12-" + String(day).padStart(2, "0"),
   positions: [{ name: "Audio", contactId: contacts[i].id, responseStatus: "accepted" }] }));
@@ -202,7 +219,8 @@ days.dispatchEvent(new Event("input", { bubbles: true }));
 await tick();
 click("Export previous volunteers");
 const previous = await blob.text();
-if (!previous.includes("Lee Example") || previous.includes("Pat Example") || !previous.includes("2026-12-01")) throw Error("Previous volunteer export");
+if (!previous.includes("Lee Example") || previous.includes("Pat Example") || !previous.includes("2026-12-01") ||
+    !["10:00–11:00", "West", "Studio"].every(value => previous.includes(value))) throw Error("Previous volunteer export");
 const vacancies = [...document.querySelectorAll("summary")].find(el => el.textContent.includes("Review matching open roles"));
 vacancies.click();
 await waitForChecks(vacancies.parentElement, 1, "Recorded absence · Overlapping duty");
@@ -221,7 +239,7 @@ hide.click();
 await tick();
 vacancies.parentElement.querySelector("button").click();
 if (opened.join() !== "open,0,Lee") throw Error("Wrong vacancy or volunteer");
-click("Prior 0");
+click("Prior 0 · West · Studio");
 if (opened !== "past0") throw Error("Wrong previous duty");
 click("Reset filters");
 await tick();

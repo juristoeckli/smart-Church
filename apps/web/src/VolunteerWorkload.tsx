@@ -47,6 +47,17 @@ const labels = {
   },
 };
 const statuses = ["Confirmed", "Requested", "Declined", "Assigned"] as const;
+function serviceTime(event: ServiceEvent) {
+  if (event.isAllDay) return translate("events.allDay");
+  const start = event.startTime?.slice(0, 5);
+  const end = event.endTime?.slice(0, 5);
+  return start && end ? start + "–" + end + (end < start ? " (+1)" : "") : start || "";
+}
+
+function serviceDetails(event: ServiceEvent) {
+  return [serviceTime(event), event.location ?? "", event.room ?? ""];
+}
+
 function serviceLabel(event: ServiceEvent) {
   return [event.title, event.location, event.room].filter(Boolean).join(" · ");
 }
@@ -259,7 +270,11 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
     fr: ["Confirmé (h:mm)", "En attente hors temps confirmé (h:mm)", "Les heures non confirmées excluent le temps déjà confirmé."],
     it: ["Confermato (h:mm)", "Ore aggiuntive non confermate (h:mm)", "Le ore non confermate escludono il tempo già confermato."],
   }[getActiveLanguage()];
-  const columns = summary ? [t.columns[0], dateLabel, eventLabel, peakLabel, weeksLabel, hoursLabel, unknownLabel, shareLabel + " (n=" + eventCount + ")", t.Confirmed, t.Requested, t.Assigned, t.Declined, peakWeekLabel, linkTitle, confirmedHours, extraHours, consecutiveLabel, ...(reviewLimit ? [flaggedWeeks] : [])] : [...t.columns, linkTitle];
+  const serviceColumns = {
+    en: ["Time", "Location", "Room"], de: ["Zeit", "Ort", "Raum"],
+    fr: ["Horaire", "Lieu", "Salle"], it: ["Orario", "Luogo", "Sala"],
+  }[getActiveLanguage()];
+  const columns = summary ? [t.columns[0], dateLabel, eventLabel, peakLabel, weeksLabel, hoursLabel, unknownLabel, shareLabel + " (n=" + eventCount + ")", t.Confirmed, t.Requested, t.Assigned, t.Declined, peakWeekLabel, linkTitle, confirmedHours, extraHours, consecutiveLabel, ...(reviewLimit ? [flaggedWeeks] : [])] : [...t.columns, linkTitle, ...serviceColumns];
   type Person = typeof people[number];
   function summaryValues(person: Person) {
     return [person.name, person.dutyDates, person.dutyEvents, person.peak, person.stretch.count,
@@ -297,7 +312,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
           const snapshot = event.positions?.[index];
           onOpenEvent(event, snapshot ? { role, roleNumber: index + 1, snapshot } : undefined, e.currentTarget);
         }}>{serviceLabel(event)}</button>
-        <span>{formatUserDate(event.eventDate)}{(metric === "hours" || metric === "confirmedHours" || metric === "extraHours") && " · " + event.startTime.slice(0, 5) + "–" + event.endTime?.slice(0, 5)} · <span data-no-translate>{category && category + " · "}{role}</span> · {t[status]}</span>
+        <span>{formatUserDate(event.eventDate)}{" "}{serviceTime(event)} · <span data-no-translate>{category && category + " · "}{role}</span> · {t[status]}</span>
       </li>)}</ul>;
   }
   function metricCell(person: Person, metric: Metric, count: number) {
@@ -319,14 +334,14 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
       return values.map(String);
     });
     return people.flatMap(person => person.rows.map(({event, role, category, status}) =>
-      [person.name, print ? formatUserDate(event.eventDate) : event.eventDate, event.title, category, role, t[status], links[person.link]]));
+      [person.name, print ? formatUserDate(event.eventDate) : event.eventDate, event.title, category, role, t[status], links[person.link], ...serviceDetails(event)]));
   }
 
   function exportPreviousVolunteers() {
     downloadCsv("previous-volunteers.csv", [
-      [...t.columns.slice(0, 5), daysLabel],
+      [...t.columns.slice(0, 5), daysLabel, ...serviceColumns],
       ...previous.map(({ name, last, daysSince }) =>
-        [name, last.event.eventDate, last.event.title, last.category, last.role, String(daysSince)]),
+        [name, last.event.eventDate, last.event.title, last.category, last.role, String(daysSince), ...serviceDetails(last.event)]),
     ]);
   }
   const [weeklyTitle, weeklyCsv, weeklyPrint, mondayLabel, sundayLabel, timedLabel] = {
@@ -415,7 +430,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
         <summary>{includedLabel} ({eventCount})</summary>
         <ul>{countedEvents.map(event => <li key={event.id}>
           <button type="button" className="staffing-person-link" onClick={e => onOpenEvent(event, undefined, e.currentTarget)}>
-            {formatUserDate(event.eventDate)} {event.isAllDay ? "" : event.startTime} · <span data-no-translate>{serviceLabel(event)}</span>
+            {formatUserDate(event.eventDate)} {serviceTime(event)} · <span data-no-translate>{serviceLabel(event)}</span>
           </button>
         </li>)}</ul>
       </details>
@@ -463,7 +478,7 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
       <ul>{conflicts.map(({ contactId, first, second }) => <li key={contactId + ":" + first.id + ":" + second.id}>
         <strong data-no-translate>{names.get(contactId)}</strong>
         {[first, second].map(item => <div key={item.id}>
-          <span data-no-translate>{formatUserDate(item.eventDate)} · {item.isAllDay ? translate("events.allDay") : [item.startTime, item.endTime].filter(Boolean).join("–")} · {serviceLabel(item)}</span>
+          <span data-no-translate>{formatUserDate(item.eventDate)} · {serviceTime(item)} · {serviceLabel(item)}</span>
           {visibleDutySlots(item).filter(slot => slot.contactId === contactId && slot.role).map(slot =>
             <button key={slot.roleNumber} type="button" className="button button-secondary"
               data-no-translate onClick={e => onOpenEvent(item, slot, e.currentTarget)}>
@@ -486,9 +501,9 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
       <ul>{previous.map(({ id, name, last, daysSince, vacancies }) => <li key={id}>
         <strong data-no-translate>{name}</strong>
         <span>{daysLabel} · {daysSince}</span>
-        <span>{formatUserDate(last.event.eventDate)} {last.event.isAllDay ? "" : last.event.startTime} · <span data-no-translate>{last.role}</span></span>
+        <span>{formatUserDate(last.event.eventDate)} {serviceTime(last.event)} · <span data-no-translate>{last.role}</span></span>
         {openPerson && <button type="button" className="button button-secondary" onClick={() => openPerson(id)}>{t.profile}</button>}
-        <button type="button" className="button button-secondary" data-no-translate onClick={e => onOpenEvent(last.event, { contactId: id, role: last.role, roleNumber: last.index + 1 }, e.currentTarget)}>{last.event.title}</button>
+        <button type="button" className="button button-secondary" data-no-translate onClick={e => onOpenEvent(last.event, { contactId: id, role: last.role, roleNumber: last.index + 1 }, e.currentTarget)}>{serviceLabel(last.event)}</button>
         {onReviewVacancy && vacancies.length > 0 && <details open={reviewing === id}>
           <summary onClick={event => { event.preventDefault(); setEventLimit(5); setReviewing(current => current === id ? "" : id); }}>{({ en: "Review matching open roles", de: "Passende offene Dienste prüfen", fr: "Examiner les rôles disponibles", it: "Verifica ruoli disponibili" })[getActiveLanguage()]} ({vacancies.length})</summary>
           {reviewing === id && <>
@@ -510,14 +525,14 @@ export function VolunteerWorkload({ meetsRequirements, departmentId, onReviewVac
               hideOverlaps={hideOverlaps} hideAbsences={hideAbsences}>
             {group.map(({ index, needsCheck }) => <button key={index} type="button"
             className="button button-secondary" data-no-translate onClick={() => onReviewVacancy(event, index, id)}>
-            {formatUserDate(event.eventDate)} {event.isAllDay ? "" : event.startTime} · {serviceLabel(event)} · {event.positions?.[index]?.name} #{index + 1}
+            {formatUserDate(event.eventDate)} {serviceTime(event)} · {serviceLabel(event)} · {event.positions?.[index]?.name} #{index + 1}
             {needsCheck && <strong> · {({ en: "Qualification unconfirmed for this date", de: "Qualifikation für dieses Datum unbestätigt", fr: "Qualification non confirmée pour cette date", it: "Qualifica non confermata per questa data" })[getActiveLanguage()]}</strong>}
           </button>)}
             {overlaps.length > 0 && <div>
               <strong>{conflictTitle}</strong>
               {overlaps.map(({ event: other, slot }) => <button type="button" className="staffing-person-link" data-no-translate
                 key={other.id + ":" + slot.roleNumber} onClick={e => onOpenEvent(other, slot, e.currentTarget)}>
-                {formatUserDate(other.eventDate)} {other.isAllDay ? "" : other.startTime} · {serviceLabel(other)} · {slot.role}
+                {formatUserDate(other.eventDate)} {serviceTime(other)} · {serviceLabel(other)} · {slot.role}
               </button>)}
             </div>}
           </VacancyAvailability>;
