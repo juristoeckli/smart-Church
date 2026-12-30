@@ -1023,6 +1023,39 @@ try {
   for (const id of ["93001","93002","93003","93004"]) assert.equal(identities.filter(row => row.source_id === id).length,1);
   assert.deepEqual(await linkedMembers(), membersBefore);
   console.log("PASS duplicate person links roll back and shared email addresses do not merge volunteers");
+  const reviewedPerson = randomUUID(), otherChurch = randomUUID();
+  await query(`INSERT INTO contacts(id,department_id,source_system,source_id,first_name) VALUES
+    ($1,$3,null,null,'Local pastor'),($2,$3,'churchtools','95000','Different church')`,[reviewedPerson,otherChurch,dept]);
+  await query(`INSERT INTO churchtools_migration_person_provenance(department_id,instance_url,source_person_id,contact_id)
+    VALUES ($1,$2,'94000',$3),($1,'https://another.example.org','95000',$4)`,[dept,instance,reviewedPerson,otherChurch]);
+  const verifiedFeed = globalThis.fetch;
+  let foreignConflict = false;
+  globalThis.fetch = async url => {
+    const {pathname,searchParams} = new URL(url);
+    if (pathname === "/api/persons") {
+      const payload = await (await verifiedFeed(url)).json();
+      payload.data.push({id:94000,firstName:"Remote pastor"});
+      if (foreignConflict) payload.data.push({id:95000,firstName:"Unrelated person"});
+      return Response.json(payload);
+    }
+    if (pathname === "/api/groups/32/members" && searchParams.get("page") === "2")
+      return Response.json({data:[{personId:94000}],meta:{pagination:{currentPage:2,total:2,perPage:1}}});
+    return verifiedFeed(url);
+  };
+  fresh.eventServices[0].personId = 94000;
+  await runRoster();
+  await runRoster();
+  assert.equal((await roster(newId))[0].contactId,reviewedPerson);
+  assert.ok((await linkedMembers()).some(row => row.contact_id === reviewedPerson));
+  assert.equal((await query("SELECT id FROM contacts WHERE source_id='94000'")).rowCount,0);
+  assert.deepEqual((await query("SELECT first_name,source_system FROM contacts WHERE id=$1",[reviewedPerson])).rows,
+    [{first_name:"Local pastor",source_system:null}]);
+  assert.equal((await query("SELECT first_name FROM contacts WHERE id=$1",[otherChurch])).rows[0]?.first_name,"Different church");
+  foreignConflict = true;
+  const foreignRun = await app.inject({method:"POST",url:"/api/modules/sync/churchtools/run",headers:{admin:"yes",csrf:"yes"}});
+  assert.equal(foreignRun.statusCode,400);
+  assert.equal((await query("SELECT first_name FROM contacts WHERE id=$1",[otherChurch])).rows[0]?.first_name,"Different church");
+  console.log("PASS reviewed native volunteer reused for duties and membership, unrelated source protected");
   console.log("PASS concealed pastor cleared during incomplete sync without changing Band");
   console.log("PASS partial roster cancellation, restoration, local override and idempotent audit");
   console.log("PASS contradictory roster retry, preservation, independent event progress and genuine empty roster");

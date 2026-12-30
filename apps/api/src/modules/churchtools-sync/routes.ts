@@ -1878,9 +1878,31 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           const connection = await db.query("SELECT 1 FROM churchtools_sync_settings WHERE department_id=$1 AND instance_url=$2 AND encrypted_login_token=$3 AND enabled FOR SHARE",
             [departmentId, config.instance_url, config.encrypted_login_token]);
           if (!connection.rowCount) throw new Error("The ChurchTools connection changed during sync. Run the sync again.");
+          // Match staffingContacts' instance-scoped identity before considering legacy IDs or email.
+          const proofs = people.length ? (await db.query<{
+            source_person_id: string; instance_url: string; contact_id: string;
+            archived: boolean; direct_id: string | null;
+          }>(`SELECT proof.source_person_id, proof.instance_url, proof.contact_id, person.archived_at IS NOT NULL AS archived,
+              CASE WHEN person.source_system='churchtools' THEN person.source_id END AS direct_id
+            FROM churchtools_migration_person_provenance proof
+            JOIN contacts person ON person.department_id=proof.department_id AND person.id=proof.contact_id
+            WHERE proof.department_id=$1 AND (proof.instance_url=$2 OR person.source_system='churchtools')
+            ORDER BY person.id FOR SHARE OF proof, person`, [departmentId, config.instance_url])).rows : [];
+          const reviewed = new Map(proofs.filter(row => row.instance_url === config.instance_url)
+            .map(row => [row.source_person_id, row]));
+          const unrelated = new Set(proofs.filter(row => row.direct_id &&
+            (row.instance_url !== config.instance_url || row.direct_id !== row.source_person_id)).map(row => row.direct_id));
           for (const person of people) {
             const sourceId = idOf(person);
             if (!sourceId) continue;
+            const proof = reviewed.get(sourceId);
+            if (proof && proof.direct_id !== sourceId) {
+              if (!proof.archived) personMap.set(sourceId, proof.contact_id);
+              continue;
+            }
+            if (unrelated.has(sourceId)) {
+              throw new Error("A contact is linked to a different ChurchTools source. Review the connection and person links before syncing.");
+            }
             const first = firstText(person.firstName, person.first_name, person.firstname, person.givenName) || "ChurchTools";
             const last = firstText(person.lastName, person.last_name, person.lastname, person.familyName) || ("Person " + sourceId);
             const email = firstText(person.email, person.emailAddress) || null;
@@ -1914,6 +1936,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             personMap.set(sourceId, localId);
           }
           if (people.length) await db.query(`DELETE FROM contacts person WHERE department_id=$1 AND source_system='churchtools' AND source_id<>ALL($2::text[])
+            AND NOT EXISTS (SELECT 1 FROM churchtools_migration_person_provenance proof WHERE proof.contact_id=person.id)
             AND NOT EXISTS (SELECT 1 FROM churchtools_migration_membership_details membership WHERE membership.department_id=$1 AND membership.contact_id=person.id)`, [departmentId, people.map(idOf).filter(Boolean)]);
           const archivedGroups = await db.query<{ group_id: string }>(
             "SELECT DISTINCT group_id FROM churchtools_migration_membership_details WHERE department_id=$1", [departmentId],

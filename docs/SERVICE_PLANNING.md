@@ -48,7 +48,7 @@ Managers can choose **Marked run sheets with visible team notes CSV / PDF** for 
 
 ### Check contact matches before syncing
 
-Direct sync uses an existing ChurchTools person ID first. It can link a local contact by email only when the address occurs once in the incoming directory and matches one eligible active local contact. Local contacts with reviewed migration links are excluded from email matching. Shared addresses can therefore result in separate imported records.
+Direct sync checks reviewed person links for the connected ChurchTools instance before using legacy IDs. A reviewed local contact keeps its local profile and is reused for memberships and staffing. Archived contacts remain excluded. A conflicting direct ID proven to belong to another instance stops the run. It can link a local contact by email only when the address occurs once in the incoming directory and matches one eligible active local contact. Local contacts with reviewed migration links are excluded from email matching. Shared addresses can therefore result in separate imported records.
 
 If the sync reports multiple active contacts with the same ChurchTools person ID, review the contacts and their current duties in the affected location. Confirm which record belongs to the person before correcting duplicate links. Retry the sync after the duplicate is resolved. The failed run rolls back its directory, membership and roster changes.
 
