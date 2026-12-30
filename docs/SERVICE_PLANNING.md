@@ -357,6 +357,8 @@ Calendar and attachment changes take effect immediately, even if you cancel the 
 
 ### Compare attendance with recorded facts
 
+If recorded facts, custom fields or the monthly comparison fail to load, use the retry button beside the error. Retrying custom fields or the comparison leaves your unsaved visitor and collection entries in place. A retry only reads data and never submits the form.
+
 The monthly attendance table shows how many eligible events have recorded counts. For example, 2 / 3 means one event still lacks counts. Check that coverage before comparing totals with last year. An empty count differs from a recorded zero.
 
 Use **Use attendance total as visitors** only when your church counts visitors the same way as attendance. It fills an empty draft and requires a separate save. For the date-range or marked-event CSV, enable **Include attendance columns**. Include events without recorded facts as well to capture services with attendance alone.

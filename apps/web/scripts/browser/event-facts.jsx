@@ -126,6 +126,27 @@ async function check() {
   const saved = await waitFor(".event-facts-attendance");
   if (saved.querySelector("button") || document.querySelector('#event-detail-facts fieldset input[type="number"]').value !== "0")
     throw Error("Recorded visitors must take priority over attendance");
+  const standardFetch = window.fetch;
+  const reads = { facts:0, definitions:0, summary:0 };
+  window.fetch = async (url, options) => {
+    const part = url.endsWith("/recorded-facts") ? "facts" : url.endsWith("/recorded-fact-definitions") ? "definitions"
+      : url.includes("/recorded-facts-summary?") ? "summary" : null;
+    if (part && ++reads[part] === 1) return part === "summary"
+      ? Response.json({ periods:[{period:"2026-11"}] }) : Response.json({error:"Unavailable"}, {status:503});
+    return standardFetch(url, options);
+  };
+  root.render(<ServiceEventFactsPanel key="retry" departmentId="a" csrfToken="b" eventId="editable" eventDate="2026-11-29" />);
+  (await waitFor("#event-detail-facts:not([open]) > summary")).click();
+  (await waitFor('[data-retry="facts"]')).click();
+  const visitor = await waitFor('#event-detail-facts > form > fieldset input[type="number"]');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(visitor,"42");
+  visitor.dispatchEvent(new Event("input",{bubbles:true}));
+  (await waitFor('[data-retry="definitions"]')).click();
+  await waitFor('#event-detail-facts > form > fieldset select');
+  (await waitFor('[data-retry="summary"]')).click();
+  await waitFor(".event-facts-summary tbody tr");
+  if (document.querySelector('[data-retry]') || document.querySelector('#event-detail-facts > form > fieldset input[type="number"]').value !== "42"
+      || Object.values(reads).some(count => count !== 2)) throw Error("Retry changed draft or reloaded other data " + JSON.stringify(reads));
   document.body.textContent = "PASS event facts";
 }
 check().catch(error => { document.body.textContent = String(error); });

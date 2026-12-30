@@ -273,6 +273,13 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
   const [open, setOpen] = useState(false);
   const [definitions, setDefinitions] = useState<ServiceEventFactDefinition[]>([]);
   const [definitionError, setDefinitionError] = useState("");
+  const [entryRevision, setEntryRevision] = useState(0);
+  const [retryFacts, retryDefinitions, retrySummary] = {
+    en: ["Retry loading facts", "Retry loading custom fields", "Retry monthly comparison"],
+    de: ["Fakten erneut laden", "Eigene Felder erneut laden", "Monatsvergleich erneut laden"],
+    fr: ["Recharger les données", "Recharger les champs personnalisés", "Recharger la comparaison mensuelle"],
+    it: ["Ricarica i dati", "Ricarica i campi personalizzati", "Ricarica il confronto mensile"],
+  }[getActiveLanguage()];
   const [definitionRevision, setDefinitionRevision] = useState(0);
   const [custom, setCustom] = useState<Record<string, string | null>>({});
   const [entry, setEntry] = useState<SavedFacts>();
@@ -284,7 +291,7 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
     if (!open) return;
     const controller = new AbortController();
     setCalendars([]);
-    setCalendarIds([]);
+    setCalendarIds(current => current.length ? [] : current);
     void fetch("/api/modules/church-calendar/calendars", { headers: { "x-department-id": departmentId }, signal: controller.signal })
       .then(response => response.ok ? response.json() as Promise<{ id: string; name: string }[]> : [])
       .then(rows => { if (!controller.signal.aborted && Array.isArray(rows)) setCalendars(rows); })
@@ -320,12 +327,18 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
       .then((response) => response.ok ? response.json() as Promise<{ facts: ChurchToolsFact[] }> : undefined)
       .then((value) => { if (!controller.signal.aborted) setImportedFacts(Array.isArray(value?.facts) ? value.facts : null); })
       .catch(() => { if (!controller.signal.aborted) setImportedFacts(null); });
+    return () => controller.abort();
+  }, [departmentId, eventId, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
     void fetch(endpoint, { headers: { "x-department-id": departmentId }, signal: controller.signal })
       .then(readSavedFacts).then((value) => {
         if (!controller.signal.aborted) { setEntry(value); setDraft(toDraft(value.facts)); setCustom({}); setError(""); }
       }).catch((failure: Error) => { if (!controller.signal.aborted) { setEntry(undefined); setError(failure.message); } });
     return () => controller.abort();
-  }, [departmentId, endpoint, eventId, open]);
+  }, [departmentId, endpoint, eventId, open, entryRevision]);
 
   useEffect(() => {
     setSummary(undefined);
@@ -337,7 +350,11 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
     void fetch("/api/events/recorded-facts-summary?" + query,
       { headers: { "x-department-id": departmentId }, signal: controller.signal })
       .then(readJson<{ periods: ServiceEventFactsPeriod[] }>).then((value) => {
-        if (!Array.isArray(value?.periods) || value.periods.some(row => !row || typeof row !== "object"))
+        if (!Array.isArray(value?.periods) || value.periods.some(row =>
+          !row || typeof row.period !== "string" || !Array.isArray(row.collections) ||
+          row.collections.some(item => !item || typeof item.currency !== "string") ||
+          (row.custom != null && (!Array.isArray(row.custom) || row.custom.some(item =>
+            !item || typeof item !== "object" || (!("total" in item) && !Array.isArray(item.counts)))))))
           throw new Error("Event facts summary is unavailable.");
         if (!controller.signal.aborted) setSummary(value.periods);
       }).catch((failure: Error) => { if (!controller.signal.aborted) setSummaryError(failure.message); });
@@ -458,7 +475,8 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
           </div>)}
         </dl>
       </section>}
-      {definitionError && <p role="alert">{definitionError}</p>}
+      {definitionError && <div role="alert">{definitionError} <button type="button" className="button button-secondary"
+        data-retry="definitions" onClick={() => { setDefinitionError(""); setDefinitionRevision(value => value + 1); }}>{retryDefinitions}</button></div>}
       <ManageFactDefinitions departmentId={departmentId} csrfToken={csrfToken} definitions={definitions} onChanged={(field) => {
         const prior = definitions.find(definition => definition.id === field.id);
         setDefinitions(current => prior ? current.map(item => item.id === field.id ? field : item) : [...current, field]);
@@ -473,10 +491,12 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
         });
       }} />
       {status && <p role="status">{status}</p>}
-      {error && <p role="alert">{error}</p>}
+      {error && <div role="alert">{error} {!entry && <button type="button" className="button button-secondary"
+        data-retry="facts" onClick={() => { setError(""); setEntryRevision(value => value + 1); }}>{retryFacts}</button>}</div>}
       <label>Compare month<input type="month" min="1910-01" max="2999-12" value={period} onChange={(event) => setPeriod(event.target.value)} /></label>
       <FactCalendars calendars={calendars} calendarIds={calendarIds} setCalendarIds={setCalendarIds} />
-      {summaryError && <p role="alert">{summaryError}</p>}
+      {summaryError && <div role="alert">{summaryError} <button type="button" className="button button-secondary"
+        data-retry="summary" onClick={() => setRevision(value => value + 1)}>{retrySummary}</button></div>}
       {period && summary && <div className="event-facts-scroll" tabIndex={0}><table className="event-facts-summary"><caption>Recorded facts compared with the same month last year</caption>
         <thead><tr><th scope="col">Month</th><th scope="col">Visitors</th><th scope="col">First-time visitors</th><th scope="col">Collection</th></tr></thead>
         <tbody>{summary.map((row) => <tr key={row.period}><th scope="row">{row.period} <MonthDownload departmentId={departmentId} period={row.period} calendarIds={calendarIds} /></th><td>{row.visitors ?? "—"}</td><td>{row.firstTimeVisitors ?? "—"}</td>
