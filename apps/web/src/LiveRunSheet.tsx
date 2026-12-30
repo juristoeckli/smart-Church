@@ -53,6 +53,11 @@ function localMinutesFromEventDate(clock: Intl.DateTimeFormat, date: Date, event
   return (local - serviceDay) / 60_000 + Number(parts.hour) * 60 + Number(parts.minute);
 }
 
+function cueDuration(item: NonNullable<ServiceEvent["timePlan"]>[number], slot?: ReturnType<typeof timedRunSheet>[number]) {
+  if (!slot || slot.item === item) return item.durationMinutes;
+  return { en: "Shared slot", de: "Gemeinsamer Zeitblock", fr: "Créneau partagé", it: "Tempo condiviso" }[getActiveLanguage()];
+}
+
 function scheduledLabel(entry: ReturnType<typeof timedRunSheet>[number]) {
   if (!entry.derived) {
     const day = Math.floor(entry.start / 1440);
@@ -146,7 +151,7 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone,
       const songDetails = song && servicePlanSongDetails(song, arrangement, version, getActiveLanguage());
       return {
         notes: item.notes?.trim(), song, songDetails, links: rehearsalLinks(song, arrangement), version: arrangement?.id ?? version,
-        index, date, event: name, time: slot ? scheduledLabel(slot) : untimed,
+        index, date, event: name, time: slot ? scheduledLabel(slot) : untimed, duration: cueDuration(item, slot),
         title: [sections.get(item), item.title].filter(Boolean).join(" · "),
         roles: scope ? labels.get(scope)! : [...labels.values()].join(", "),
       };
@@ -169,7 +174,7 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone,
           <span data-no-translate>{[date, name].join(" · ")}</span>
         </button>
         <ul>{rows.map(row => {
-          const label = <>{row.time} · <span data-no-translate>{[row.title, row.roles].filter(Boolean).join(" · ")}</span></>;
+          const label = <>{row.time}{row.duration != null && <> · {typeof row.duration === "number" ? row.duration + " min" : row.duration}</>} · <span data-no-translate>{[row.title, row.roles].filter(Boolean).join(" · ")}</span></>;
           return <li key={row.index}>{onCue
             ? <button type="button" className="staffing-person-link" onClick={e => onCue(event, row.index, e.currentTarget)}>#{row.index + 1} · {label}</button>
             : label}
@@ -346,9 +351,7 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
             event.positions ?? [], contacts).map(name => staffingPlaceholder(name) ?? name);
           return {
             time: slot ? scheduledLabel(slot) : noTime,
-            duration: slot && slot.item !== item
-              ? { en: "Shared slot", de: "Gemeinsamer Zeitblock", fr: "Créneau partagé", it: "Tempo condiviso" }[getActiveLanguage()]
-              : item.durationMinutes,
+            duration: cueDuration(item, slot),
             title: [sections.get(item), item.title, song && servicePlanSongDetails(song, planArrangement(song, version), version, getActiveLanguage())].filter(Boolean).join("\n"),
             responsibility: [...cueTeamLines(item, event.positions ?? [], contacts),
               servicePlanResponsibilityText(item, roleNames, event.positions)].filter(Boolean).join(" · "),

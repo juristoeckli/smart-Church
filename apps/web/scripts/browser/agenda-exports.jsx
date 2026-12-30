@@ -562,6 +562,7 @@ async function check() {
   const scheduleButton = name => [...document.querySelectorAll(".personal-run-sheets button")].find(el => el.textContent === name);
   scheduleButton("CSV").click();
   const scheduleCsv = await blob.text();
+  if(!scheduleCsv.includes('"Read","5"') || !groups[1].textContent.includes("5 min"))throw Error("Missing personal duration "+scheduleCsv);
   scheduleButton("Print my duties").click();
   for (const output of [scheduleCsv, printed]) {
     if (!output.includes("Direct only") || !output.includes("Read") || !output.includes("2099-01-01") ||
@@ -651,6 +652,15 @@ async function check() {
     events={[{...musicService,timePlan:[{...musicService.timePlan[0],notes:"Updated cue"}]}]} onOpen={()=>{}} />);
   await waitFor(()=>document.querySelector(".personal-cue-notes")?.textContent==="Updated cue");
   if(document.querySelector(".include-cue-notes").checked)throw Error("Changed schedule inherited export consent");
+  root.render(<PersonalRunSheets key="repeated" timeZone="UTC" formatDate={date=>date}
+    events={[{...musicService,timePlan:[
+      {title:"Music block",startTime:"10:00",durationMinutes:12},
+      {...musicService.timePlan[0],startTime:undefined,durationMinutes:0}
+    ]}]} onOpen={()=>{}} />);
+  await waitFor(()=>document.querySelector(".personal-run-sheets li")?.textContent.includes("Shared slot"));
+  scheduleButton("CSV").click();
+  const sharedCsv=await blob.text();
+  if(!sharedCsv.includes("Shared slot") || sharedCsv.includes('"12"'))throw Error("Shared song duplicated block duration");
   const shortSong = { ...timedSong, arrangements: [{ ...timedSong.arrangements[0], durationSeconds: 121 }] };
   const missing = { ...cue, title: "Medley", durationMinutes: undefined };
   const shared = [cue, { title: "Part", isSectionHeading: true }, missing, cue,

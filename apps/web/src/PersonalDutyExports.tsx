@@ -10,7 +10,7 @@ const labels = {
 };
 
 type DutyRow = { time: string; duration?: number | string; title: string; responsibility: string; notes: string; teamNotes: string[] };
-type ScheduleRow = { eventId: string; index: number; notes?: string; date: string; time: string; event: string; roles: string; title: string };
+type ScheduleRow = { duration?: number | string; eventId: string; index: number; notes?: string; date: string; time: string; event: string; roles: string; title: string };
 
 export function PersonalDutyExports({ title, context, team, rows = [], schedule }: {
   title: string;
@@ -25,7 +25,7 @@ export function PersonalDutyExports({ title, context, team, rows = [], schedule 
   const [item, notes, includeLabel, printLabel, blocked, failed] = labels[getActiveLanguage()];
   const [includedSchedule, setIncludedSchedule] = useState<string>();
   const scheduleKey = schedule?.some(row => row.notes)
-    ? JSON.stringify(schedule.map(({ eventId, index, date, time, title, roles, notes }) => [eventId, index, date, time, title, roles, notes]))
+    ? JSON.stringify(schedule.map(({ eventId, index, date, time, duration, title, roles, notes }) => [eventId, index, date, time, duration, title, roles, notes]))
     : undefined;
   useEffect(() => setIncludedSchedule(undefined), [scheduleKey]);
   const withCueNotes = Boolean(scheduleKey && includedSchedule === scheduleKey);
@@ -40,7 +40,7 @@ export function PersonalDutyExports({ title, context, team, rows = [], schedule 
     const output = document.createElement("table");
     const header = output.createTHead().insertRow();
     const roles = { en: "Roles", de: "Dienste", fr: "Rôles", it: "Ruoli" }[getActiveLanguage()];
-    const headings = schedule ? [translate("events.date"), translate("events.time"), translate("events.gathering"), roles, item, ...(withCueNotes ? [notes] : [])]
+    const headings = schedule ? [translate("events.date"), translate("events.time"), translate("events.gathering"), roles, item, translate("events.durationInMinutes"), ...(withCueNotes ? [notes] : [])]
       : [translate("events.time"), translate("events.durationInMinutes"), item, translate("events.responsiblePeople"), notes];
     for (const label of headings) {
       const cell = document.createElement("th");
@@ -51,7 +51,7 @@ export function PersonalDutyExports({ title, context, team, rows = [], schedule 
     if (schedule) {
       for (const row of schedule) {
         const line = body.insertRow();
-        for (const value of [row.date, row.time, row.event, row.roles, row.title, ...(withCueNotes ? [row.notes ?? ""] : [])]) line.insertCell().textContent = value;
+        for (const value of [row.date, row.time, row.event, row.roles, row.title, String(row.duration ?? ""), ...(withCueNotes ? [row.notes ?? ""] : [])]) line.insertCell().textContent = value;
       }
       return output;
     }
