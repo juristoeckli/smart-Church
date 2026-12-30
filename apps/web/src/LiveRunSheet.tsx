@@ -87,7 +87,9 @@ function slotMap(rows: ReturnType<typeof timedRunSheet>, groups: ReturnType<type
   return schedule;
 }
 
-export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone, matchesPosition, pendingOnly, confirmedOnly, catalog, openSong }: {
+export function PersonalRunSheets({ contacts = [], openPerson, events, formatDate, onOpen, onCue, timeZone, matchesPosition, pendingOnly, confirmedOnly, catalog, openSong }: {
+  contacts?: Contact[];
+  openPerson?: (id: string) => void;
   catalog?: ReadonlyMap<string, WorshipSong>;
   openSong?: (eventId: string, songId: string, version: string | null | undefined, trigger: HTMLButtonElement) => void;
   matchesPosition?: (position: ServicePosition) => boolean;
@@ -105,6 +107,11 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone,
     de: ["Meine Einsätze im Ablaufplan", "Ohne feste Uhrzeit"],
     fr: ["Mes interventions au programme", "Sans heure fixe"],
     it: ["I miei incarichi in scaletta", "Senza orario fisso"],
+  }[getActiveLanguage()];
+  const [showTeam, setShowTeam] = useState(false);
+  const teamLabel = {
+    en: "Show cue team", de: "Team pro Ablaufpunkt anzeigen",
+    fr: "Afficher l’équipe de chaque intervention", it: "Mostra la squadra per ogni voce"
   }[getActiveLanguage()];
   const [serviceId, setServiceId] = useState("");
   const [scope, setScope] = useState("");
@@ -182,6 +189,8 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone,
       </select>
     </label>}
     {expanded && !groups.length && <p role="status">{empty}</p>}
+    {groups.length > 0 && <label><input type="checkbox" className="personal-show-team" checked={showTeam}
+      onChange={event => setShowTeam(event.target.checked)} />{teamLabel}</label>}
     {groups.length > 0 && <PersonalDutyExports title={title} context={timeZone} schedule={groups.flatMap(group => group.rows.map(row => ({ ...row, eventId: group.event.id, title: [row.title, row.songDetails].filter(Boolean).join("\n") })))} />}
     {groups.map(({ event, date, name, rows }) => {
       return <section key={event.id}>
@@ -193,6 +202,8 @@ export function PersonalRunSheets({ events, formatDate, onOpen, onCue, timeZone,
           return <li key={row.index}>{onCue
             ? <button type="button" className="staffing-person-link" onClick={e => onCue(event, row.index, e.currentTarget)}>#{row.index + 1} · {label}</button>
             : label}
+            {showTeam && event.timePlan?.[row.index] && <CueRoleAssignments item={event.timePlan[row.index]}
+              positions={event.positions ?? []} contacts={contacts} openPerson={openPerson} />}
             {row.notes && <div className="personal-cue-notes" data-no-translate style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{row.notes}</div>}
             {row.song && row.songDetails && <div className="event-song-links" data-no-translate>
               {openSong ? <button type="button" className="staffing-person-link"

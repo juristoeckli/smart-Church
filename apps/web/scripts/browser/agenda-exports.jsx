@@ -634,7 +634,11 @@ async function check() {
   await waitFor(() => document.querySelectorAll(".personal-run-sheets li button").length === 2);
   document.querySelectorAll(".personal-run-sheets li button")[1].click();
   if (chosenIndex !== 2) throw Error("Lost repeated cue index");
+  let cueProfile;
   const mixedService = { ...assignment, positions: [
+    { name:"Band",contactId:"private",sourceAssigneeName:"Name hidden in ChurchTools" },
+    { name:"Band",sourceAssigneeName:"Declined musician",responseStatus:"declined" },
+    { name:"Band",contactId:"musician",responseStatus:"accepted" },
     { name: "Audio", canRespond: true, sourceResponseStatus: "pending" },
     { name: "Band", canRespond: true, responseStatus: "accepted" },
     { name: "Camera", canRespond: true, responseStatus: "pending" },
@@ -645,10 +649,24 @@ async function check() {
     assignment.timePlan[0],
   ] };
   root.render(<PersonalRunSheets key="repeated" timeZone="UTC" formatDate={date => date}
-    events={[mixedService]} pendingOnly matchesPosition={position => position.name !== "Camera"} onOpen={() => {}} />);
+    contacts={[{id:"private",firstName:"Concealed",lastName:"Person"},{id:"musician",firstName:"Jo",lastName:"Player"}]}
+    openPerson={id=>cueProfile=id} events={[mixedService]} pendingOnly matchesPosition={position => position.name !== "Camera"} onOpen={() => {}} />);
   await waitFor(() => document.querySelector(".personal-run-sheets li")?.textContent.includes("Soundcheck"));
   scheduleButton("CSV").click();
   const pendingCsv = await blob.text();
+  const showCueTeam=document.querySelector(".personal-show-team");
+  if(showCueTeam.checked || document.querySelector(".personal-run-sheets .cue-role-assignment"))throw Error("Team unexpectedly shown");
+  showCueTeam.click();
+  await waitFor(()=>document.querySelector(".personal-run-sheets .cue-role-assignment button"));
+  const teamList=document.querySelector(".personal-run-sheets li");
+  if(!teamList.textContent.includes("Jo Player") || /Concealed|Declined musician|Camera/.test(teamList.textContent))
+    throw Error("Wrong personal team "+teamList.textContent);
+  teamList.querySelector(".cue-role-assignment button").click();
+  if(cueProfile!=="musician")throw Error("Wrong cue profile");
+  scheduleButton("CSV").click();
+  scheduleButton("Print my duties").click();
+  if((await blob.text())!==pendingCsv || /Jo Player|Concealed|Declined musician/.test(printed))throw Error("Team included in personal export");
+  showCueTeam.click();
   if (!pendingCsv.includes("Audio") || /Band|Camera|Confirmed music|Other team|Read|Direct assignment/.test(pendingCsv))
     throw Error("Incorrect pending assignment CSV " + pendingCsv);
   const musicService = { ...assignment, timePlan: [

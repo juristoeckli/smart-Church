@@ -307,6 +307,8 @@ Use the service selector in personal run sheets to limit your cues and exports t
 
 Personal run sheets and exports show cue durations in minutes. **Shared slot** means the song is included in a scheduled block and has no separate time allocation.
 
+Choose **Show cue team** to see the other visible assignments for each of your cues. Open a linked name to view the profile when permitted. The team display does not add names to personal exports.
+
 Personal run sheets show cue notes for your assigned items. Select **Include cue notes in exports** to add them to CSV, PDF and print. Changes to the displayed duties or notes reset this selection.
 
 In personal run sheets, use the chart or audio link beside a song to open the scheduled arrangement in a separate tab. These links stay out of printed and CSV duty lists.

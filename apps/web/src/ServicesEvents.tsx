@@ -3624,7 +3624,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
 
 
         {scheduleView === "list" && !isLoading && !loadError && eventsDepartmentId === departmentId &&
-          <PersonalRunSheets key={departmentId} catalog={searchSongs}
+          <PersonalRunSheets key={departmentId} catalog={searchSongs} contacts={contacts} openPerson={onOpenStaffProfile}
             openSong={(eventId, songId, arrangementId, trigger) => openServiceSong(eventId, songId, arrangementId, false, trigger)}
             matchesPosition={dutyPositionMatches} confirmedOnly={showMyConfirmed} pendingOnly={showMyRequests} events={showMyDuties ? personalPlanEvents : dutyRosterEvents} formatDate={formatEventDate} timeZone={departmentTimeZone}
             onCue={openListCue}
