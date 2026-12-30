@@ -24,9 +24,19 @@ export function TeamRunSheetCsv({ departmentId, scope, sheets }: {
   const [progress, setProgress] = useState("");
   const [failed, setFailed] = useState(false);
   const pending = useRef<AbortController | null>(null);
+  const [choices, setChoices] = useState<Map<string, { label: string; count: number }>>();
+  const [selected, setSelected] = useState<string[]>([]);
+  const [choose, save, cancel, empty] = {
+    en: ["Choose team notes by number of services. General notes and names remain in the CSV.", "Download selected columns", "Cancel", "No visible team notes."],
+    de: ["Teamnotizen nach Anzahl Anlässe wählen. Allgemeine Notizen und Namen bleiben in der CSV.", "Gewählte Spalten herunterladen", "Abbrechen", "Keine sichtbaren Teamnotizen."],
+    fr: ["Choisissez les notes par nombre de services. Le CSV conserve les notes générales et les noms.", "Télécharger les colonnes choisies", "Annuler", "Aucune note d’équipe visible."],
+    it: ["Scegli le note per numero di servizi. Il CSV mantiene le note generali e i nomi.", "Scarica le colonne selezionate", "Annulla", "Nessuna nota di gruppo visibile."],
+  }[getActiveLanguage()];
   useLayoutEffect(() => {
     setProgress("");
     setFailed(false);
+    setChoices(undefined);
+    setSelected([]);
     return () => { pending.current?.abort(); pending.current = null; };
   }, [scope, departmentId]);
   const [label, failure] = {
@@ -70,7 +80,27 @@ export function TeamRunSheetCsv({ departmentId, scope, sheets }: {
         for (const item of data.importedNotes ?? []) append("import:" + item.category, "ChurchTools · " + item.category, item);
         teams.push(columns);
       }
-      if (plans.length) downloadServiceCsv("team-run-sheets-" + plans[0].eventDate + ".csv", servicePlanCsvRows(plans, teams));
+      const available = new Map<string, { label: string; count: number }>();
+      for (const columns of teams) for (const [key, { label }] of columns) {
+        const previous = available.get(key);
+        if (previous && previous.label !== label) throw Error();
+        available.set(key, { label, count: (previous?.count ?? 0) + 1 });
+      }
+      if (!choices) {
+        setChoices(available);
+        setSelected([]);
+        return;
+      }
+      if (!selected.length || selected.some(key => !available.has(key) ||
+          available.get(key)?.label !== choices.get(key)?.label || available.get(key)?.count !== choices.get(key)?.count)) {
+        setChoices(available);
+        setSelected([]);
+        throw Error();
+      }
+      const filtered = teams.map(columns => new Map([...columns].filter(([key]) => selected.includes(key))));
+      if (plans.length) downloadServiceCsv("team-run-sheets-" + plans[0].eventDate + ".csv", servicePlanCsvRows(plans, filtered));
+      setChoices(undefined);
+      setSelected([]);
     } catch {
       if (!controller.signal.aborted) setFailed(true);
     } finally {
@@ -78,8 +108,27 @@ export function TeamRunSheetCsv({ departmentId, scope, sheets }: {
     }
   }
   return <>
-    <button type="button" className="button button-secondary team-run-sheet-csv" disabled={!!progress}
-      onClick={() => void download()}>{label} CSV {progress}</button>
+    {!choices ? <button type="button" className="button button-secondary team-run-sheet-csv" disabled={!!progress}
+      onClick={() => void download()}>{label} CSV {progress}</button> :
+      <fieldset className="team-run-sheet-columns" disabled={!!progress}>
+        <legend>{choices.size ? choose : empty}</legend>
+        {[...choices].map(([key, option]) => <label key={key}>
+          <input type="checkbox" checked={selected.includes(key)} onChange={event => {
+            const checked = event.currentTarget.checked;
+            setSelected(current => checked ? [...current, key] : current.filter(id => id !== key));
+          }} /><span data-no-translate>{option.label} ({option.count})</span>
+        </label>)}
+        {!!choices.size && <button type="button" className="button button-secondary" disabled={!selected.length}
+          onClick={() => void download()}>{save} CSV ({selected.length}) {progress}</button>}
+      </fieldset>}
+    {(choices || progress) && <button type="button" className="button button-secondary" onClick={() => {
+      pending.current?.abort();
+      pending.current = null;
+      setChoices(undefined);
+      setSelected([]);
+      setProgress("");
+      setFailed(false);
+    }}>{cancel}</button>}
     {failed && <span role="alert">{failure}</span>}
   </>;
 }

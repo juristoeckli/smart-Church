@@ -142,12 +142,42 @@ async function check() {
   await waitFor(() => document.querySelector('[role="alert"]'));
   if (blob) throw Error("Exported partial or changed agenda");
   wrongOwner = false;
-  document.querySelector(".team-run-sheet-csv").click();
+  async function selectTeams() {
+    document.querySelector(".team-run-sheet-csv").click();
+    await waitFor(() => document.querySelector(".team-run-sheet-columns"));
+    const panel = document.querySelector(".team-run-sheet-columns");
+    if (blob || !panel.querySelector("button").disabled || !panel.textContent.includes("Team · Audio (2)")
+        || !panel.textContent.includes("ChurchTools · Audio (1)") || panel.querySelectorAll("input").length !== 2)
+      throw Error("Incorrect team choices");
+    return panel;
+  }
+  const allTeams = await selectTeams();
+  for (const box of allTeams.querySelectorAll("input")) box.click();
+  await waitFor(() => !allTeams.querySelector("button").disabled);
+  allTeams.querySelector("button").click();
   await waitFor(() => blob);
   const teamRows = (await blob.text()).split("\r\n");
   if (!teamRows[0].endsWith('"Team · Audio","ChurchTools · Audio"') || !teamRows[1].endsWith("\"'=Test\",\"Monitor\"")
       || !teamRows[3].endsWith('"Unmute",""') || /Private|Hidden/.test(teamRows.join())) throw Error("Team export scope");
   blob = undefined;
+  await waitFor(() => document.querySelector(".team-run-sheet-csv"));
+  const oneTeam = await selectTeams();
+  oneTeam.querySelector("input").click();
+  await waitFor(() => !oneTeam.querySelector("button").disabled);
+  oneTeam.querySelector("button").click();
+  await waitFor(() => blob);
+  const selectedCsv = await blob.text();
+  if (/Monitor|ChurchTools · Audio/.test(selectedCsv) || !selectedCsv.includes("Unmute"))
+    throw Error("Unselected team notes in CSV");
+  blob = undefined;
+  await waitFor(() => document.querySelector(".team-run-sheet-csv"));
+  const revoked = await selectTeams();
+  revoked.querySelector("input").click();
+  await waitFor(() => !revoked.querySelector("button").disabled);
+  window.fetch = async () => Response.json({}, { status: 403 });
+  revoked.querySelector("button").click();
+  await waitFor(() => document.querySelector('[role="alert"]'));
+  if (blob) throw Error("Downloaded after note access changed");
   window.fetch = savedNotesFetch;
   root.render(<EventSongSequence plan={[{ ...cue, title: "Opening", position: "Audio", durationMinutes: 5 },
     { ...cue, arrangementId:"alternate", responsiblePositions: ["Band", "band", "Video"] }, { ...cue, position: "Private", songRestricted: true }]}
