@@ -47,6 +47,7 @@ import { StaffingRoleSlotCounts } from "../../StaffingRoleSlotCounts";
 import { isPastorServiceRole, applyServiceRoleSlotCounts, eventDescriptionPlainText, type CalendarTemplateCreationSettings, type EventDescriptionReference, type PublicRegistrationEvent, type ServiceEvent, type ServicePosition, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
 import { restrictedStaffingRoleIds, useStaffingRoleCandidates } from "../../staffing-role-candidates";
 import { getActiveLanguage, translate, translateFor } from "../../i18n";
+import { personalRoleKeys, roleKey } from "../../service-plan-responsibility-ui";
 import { scheduledRoleCues } from "../../RunSheetStaffing";
 import { eventPreachers, withVisiblePastors, eventSearchTerms, matchesTeamStaffing, staffingLabel } from "../../staffing-directory";
 import { staffingPlaceholder } from "../../StaffingPerson";
@@ -260,7 +261,11 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   const [pastorLabel, preachingLabel] = {
     en: ["Pastor", "Preaching"], de: ["Pastor", "Predigt"], fr: ["Pasteur", "Prédication"], it: ["Pastore", "Predicazione"],
   }[getActiveLanguage()];
-  const [directCues, setDirectCues] = useState<{ label: string; agendaItemId?: string }[]>([]);
+  type PersonalCue = { index: number; label: string; agendaItemId?: string; direct: boolean; roles: string[] };
+  const [personalCues, setPersonalCues] = useState<PersonalCue[]>([]);
+  const personalTitle = {
+    en: "My run sheet", de: "Mein Ablauf", fr: "Mon déroulement", it: "La mia scaletta"
+  }[getActiveLanguage()];
   const [positions, setPositions] = useState<(ServicePosition & { slot: number; cues: { index: number; label: string; agendaItemId?: string }[] })[] | null>();
   useEffect(() => {
     if (!open) return;
@@ -297,7 +302,20 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
         pastors: withVisiblePastors(event, directory, isPastorServiceRole).pastorNames ?? [],
         preachers: eventPreachers(event, directory),
       } : undefined);
-      setDirectCues(cues?.() ?? []);
+      const mine = new Map<number, PersonalCue>();
+      if (cues && event) {
+        for (const cue of cues()) mine.set(cue.index, { ...cue, direct: true, roles: [] });
+        const roles = personalRoleKeys(event.positions ?? []);
+        for (const position of event.positions ?? []) {
+          if (!roles.delete(roleKey(position.name))) continue;
+          for (const cue of cues(position.name)) {
+            const entry: PersonalCue = mine.get(cue.index) ?? { ...cue, direct: false, roles: [] };
+            entry.roles.push(position.name);
+            mine.set(cue.index, entry);
+          }
+        }
+      }
+      setPersonalCues([...mine.values()].sort((a, b) => a.index - b.index));
       setPositions(event ? (event.positions ?? []).map((position,slot) => ({
         cues: cues?.(position.name) ?? [],
         ...position, slot, canClaim: canClaimServiceDuty(event,position), canRespond: !!position.canRespond && !event.importedFrom && !event.cancelledAt,
@@ -361,11 +379,12 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
         {speakers.pastors.length > 0 && <div>{pastorLabel} · <strong data-no-translate>{speakers.pastors.join(", ")}</strong></div>}
         {speakers.preachers.length > 0 && <div>{preachingLabel} · <strong data-no-translate>{speakers.preachers.join(", ")}</strong></div>}
       </div>}
-    {open && positions && directCues.length > 0 && <details className="calendar-direct-cues">
-      <summary>{labels.directCues} ({directCues.length})</summary>
-      <ul>{directCues.map(({ label, agendaItemId }) => <li key={label} data-no-translate>
+    {open && positions && personalCues.length > 0 && <details className="calendar-direct-cues">
+      <summary>{personalCues.some(cue => cue.roles.length) ? personalTitle : labels.directCues} ({personalCues.length})</summary>
+      <ul>{personalCues.map(({ index, label, agendaItemId, direct, roles }) => <li key={index} data-no-translate>
         {onOpenEventCue ? <button type="button" className="calendar-open-cue staffing-person-link"
-          onClick={() => onOpenEventCue(eventId, { label, agendaItemId })}>{label}</button> : label}
+          onClick={() => onOpenEventCue(eventId, { label, agendaItemId, role: direct ? undefined : roles[0] })}>{label}</button> : label}
+        {roles.length > 0 && <div>{[direct && labels.directCues, ...roles].filter(Boolean).join(" · ")}</div>}
       </li>)}</ul>
     </details>}
     {open && claimNotice && <div role="status">{claimNotice}</div>}

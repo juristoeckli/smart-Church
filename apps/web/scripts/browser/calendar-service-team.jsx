@@ -19,7 +19,7 @@ async function test() {
   const decisions = [];
   let swapStatus = "pending", incoming = false, swapped = false;
   const calls = [];
-  let personal = false, directOnly = false, reassigned = false;
+  let combined = false, personal = false, directOnly = false, reassigned = false;
   window.fetch = async (url, options) => {
     if (url === "/api/event-position-swaps/offer" && options.method === "PUT") {
       decisions.push(JSON.parse(options.body).decision);
@@ -43,6 +43,16 @@ async function test() {
     calls.push(url);
     if (options.headers["x-department-id"] !== "site")
       return Response.json({}, { status: 404 });
+    if (combined) return Response.json([{ id:"linked", title:"Service", kind:"service", eventDate:"2099-01-01",
+      startTime:"10:00", endTime:"11:00", viewerAgendaContactId:"me",
+      positions:[{name:"Band", canRespond:true, responseStatus:"accepted"}, {name:"Band", canRespond:true},
+        {name:"Video",canRespond:true,sourceResponseStatus:"declined"}, {name:"Host",canRespond:true}],
+      timePlan:[
+        {title:"Opening",agendaItemId:"first",startTime:"10:00",position:"Host"},
+        {title:"Shared",agendaItemId:"shared",startTime:"10:10",responsiblePositions:["Band","Host"],responsibleContactIds:["me"]},
+        {title:"Skip",position:"Video"}, {title:"Private",position:"Band",songRestricted:true},
+        {title:"Direct",agendaItemId:"last",startTime:"10:30",position:"Video",responsibleContactIds:["me"]}
+      ] }]);
     if (personal) return Response.json([{ id: "linked", title: "Service", kind: "service", eventDate: "2099-01-01",
       startTime: "10:00", endTime: "11:00", location: "Hall", assetIds: [], positions: [
       { name: "Guitar", staffingRoleId: "instrument", canClaim: true },
@@ -208,9 +218,25 @@ async function test() {
   reassigned = true;
   jump(7, cueNavigation.cueTarget);
   await waitFor(() => document.activeElement.id === "event-detail-agenda");
+  combined = true;
+  root.render(<CalendarStaffing key="combined" eventId="linked" headers={{"x-department-id":"site"}} csrfToken=""
+    onOpenEventCue={(id, cueTarget) => { cueNavigation = { id, cueTarget }; }} onSaved={()=>{}} />);
+  await waitFor(()=>document.querySelector("summary.church-calendar-signup-link"));
+  document.querySelector("summary.church-calendar-signup-link").click();
+  await waitFor(()=>document.querySelector(".calendar-direct-cues summary")?.textContent==="My run sheet (3)");
+  const ownCues = [...document.querySelectorAll(".calendar-direct-cues li")];
+  if (ownCues.length!==3 || !ownCues[0].textContent.includes("Opening") ||
+      !ownCues[1].textContent.includes("Shared") || !ownCues[1].textContent.includes("Band · Host") ||
+      !ownCues[2].textContent.includes("Direct") || ownCues[2].textContent.includes("Video")) throw Error("Personal timeline mismatch");
+  ownCues[0].querySelector("button").click();
+  if (cueNavigation.cueTarget.role!=="Host") throw Error("Personal role link lost role");
+  ownCues[1].querySelector("button").click();
+  if (cueNavigation.cueTarget.role || cueNavigation.cueTarget.agendaItemId!=="shared") throw Error("Shared cue lost direct link");
+  const previousSummary = document.querySelector("summary.church-calendar-signup-link");
+  combined = false;
   personal = true;
   root.render(<CalendarStaffing key="personal" eventId="linked" headers={{ "x-department-id": "site" }} csrfToken="test" onSaved={() => {}} />);
-  await waitFor(() => document.querySelector("summary.church-calendar-signup-link"));
+  await waitFor(() => !previousSummary.isConnected && document.querySelector("summary.church-calendar-signup-link"));
   document.querySelector("summary.church-calendar-signup-link").click();
   const filter = text => [...document.querySelectorAll("button")].find(b => b.textContent === text);
   await waitFor(() => filter("Duties I can take (1)"));
