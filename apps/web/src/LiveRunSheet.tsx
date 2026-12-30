@@ -320,6 +320,7 @@ export function LiveRunSheetDialog({ onClose, ...props }: LiveRunSheetProps & { 
 
 export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = [], contacts, timeZone, departmentId, csrfToken, canManage, expanded = false }: LiveRunSheetProps & { expanded?: boolean }) {
   const [open, setOpen] = useState(false);
+  const [songScope, setSongScope] = useState("");
   const [songReview, setSongReview] = useState("");
   const [showSongs, setShowSongs] = useState(false);
   const [showCues, setShowCues] = useState(false);
@@ -431,7 +432,23 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
       if (seconds) for (let i = start; i < end; i++) excess.set(i, seconds);
     }
   }
-  const songRows = indexedSongs.map(row => {
+  const [scopeLabel, mineLabel, unassignedLabel] = {
+    en: ["Song assignments", "My songs", "No assigned role or person"],
+    de: ["Liedzuordnung", "Meine Lieder", "Ohne zugewiesenen Dienst oder Person"],
+    fr: ["Affectations des chants", "Mes chants", "Sans rôle ni personne affectée"],
+    it: ["Incarichi dei canti", "I miei canti", "Senza ruolo o persona assegnata"]
+  }[getActiveLanguage()];
+  const personalItems = new Set(personal);
+  const songScopes = new Map([["mine", mineLabel], ["unassigned", unassignedLabel]]);
+  const scopedSongs = indexedSongs.filter(({ item }) => {
+    const roles = effectiveServicePlanRoles(item);
+    for (const role of roles) songScopes.set("role:" + roleKey(role), role);
+    if (!songScope) return true;
+    if (songScope === "mine") return personalItems.has(item);
+    if (songScope === "unassigned") return !roles.length && !item.responsibleContactIds?.length && !item.responsibilityText?.trim();
+    return roles.some(role => "role:" + roleKey(role) === songScope);
+  });
+  const songRows = scopedSongs.map(row => {
     const over = excess.get(row.index);
     const unscheduled = missingMinutes.has(row.index);
     const timing = [formatArrangementDuration(row.seconds),
@@ -553,9 +570,16 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
               <option key={key} value={key}>{label} ({songRows.filter(row => row.gaps.includes(key)).length})</option>)}
           </select>
         </label>
+        <label>{scopeLabel}
+          <select className="set-list-scope" value={songScope} onChange={e => setSongScope(e.target.value)}>
+            <option value="">{allSongs}</option>
+            {songScope && !songScopes.has(songScope) && <option value={songScope} disabled>{noMatches}</option>}
+            {[...songScopes].map(([key, label]) => <option key={key} value={key} data-no-translate>{label}</option>)}
+          </select>
+        </label>
         {reviewedSongs.length > 0 && <p role="status">{playingTime}</p>}
-        {!reviewedSongs.length ? <p role="status">{noMatches}</p> : <PersonalDutyExports setList key={JSON.stringify([teamNotes.active, songReview])}
-          title={[event.title, setListLabel, songChecks[songReview]].filter(Boolean).join(" · ")}
+        {!reviewedSongs.length ? <p role="status">{noMatches}</p> : <PersonalDutyExports setList key={JSON.stringify([teamNotes.active, songReview, songScope])}
+          title={[event.title, setListLabel, songScopes.get(songScope), songChecks[songReview]].filter(Boolean).join(" · ")}
           context={[event.eventDate, timeZone, event.location, event.room, playingTime].filter(Boolean).join(" · ")}
           team={teamNotes.label} rows={reviewedSongs.map(({item, song, version, arrangement, timing}) => {
             const slot = schedule.get(item);

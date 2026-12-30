@@ -497,7 +497,7 @@ async function check() {
       { title: "Hidden", agendaItemId: "private", songRestricted: true, position: "Band" },
       { title: "Declined", position: "Audio" },
       { title: "Private song", startTime:"10:15", durationMinutes:2, songId:song.id, songRestricted:true },
-      { title: "Closing music", startTime:"10:17", durationMinutes:5, songId:song.id, arrangementId:"alternate" },
+      { title: "Closing music", responsiblePositions:["Audio","Camera"], startTime:"10:17", durationMinutes:5, songId:song.id, arrangementId:"alternate" },
       { ...cue, title:"Final reprise" },
     ] }} noteView={{ focus: "" }} songs={liveCatalog} contacts={[]} timeZone="UTC" departmentId="demo" csrfToken="" canManage={false} />);
   await waitFor(() => document.querySelector(".personal-run-sheet"));
@@ -579,6 +579,20 @@ async function check() {
   let selected;
   if (!setList.textContent.includes("Known playing time 5:30") || !setList.textContent.includes("Duration unknown (1)"))
     throw Error("Incomplete arrangement timing was not disclosed");
+  const songScope = setList.querySelector(".set-list-scope");
+  for (const [scope, title] of [["mine","Reprise"],["role:camera","Closing music"],["unassigned","Final reprise"]]) {
+    songScope.value = scope;
+    songScope.dispatchEvent(new Event("change",{bubbles:true}));
+    await waitFor(()=>setList.querySelectorAll("ol > li").length===1 &&
+      setList.querySelector("ol > li strong").textContent===title);
+    songExport("CSV").click();
+    const scopedCsv = await blob.text();
+    if (!scopedCsv.includes(title) || (scope==="mine" && /Closing music|Final reprise/.test(scopedCsv)))
+      throw Error("Wrong scoped song export " + scope);
+  }
+  songScope.value = "";
+  songScope.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>setList.querySelectorAll("ol > li").length===3);
   const musicFilter = setList.querySelector("select");
   for (const [value,count] of [["chart",2],["audio",1],["duration",1],["version",0]]) {
     musicFilter.value = value;
@@ -604,11 +618,11 @@ async function check() {
       nextSongCues:[{index:3,title:"Closing reprise"}]
     } : null});
   };
-  root.render(<LiveRunSheet key="switch" expanded event={{id:"switch",title:"Switch",eventDate:"2099-01-02",startTime:"10:00",
+  root.render(<LiveRunSheet key="switch" expanded event={{id:"switch",viewerAgendaContactId:"self",title:"Switch",eventDate:"2099-01-02",startTime:"10:00",
     positions:[],timePlan:[
       { title:"Welcome",startTime:"10:00",durationMinutes:5 },
       { title:"Reading",startTime:"10:05",durationMinutes:5 },
-      { title:"Closing song",startTime:"10:10",durationMinutes:3,songId:song.id },
+      { title:"Closing song",responsibleContactIds:["self"],startTime:"10:10",durationMinutes:3,songId:song.id },
       { ...cue,title:"Closing reprise" },
       { ...cue,title:"Withdrawn version",startTime:"10:15",durationMinutes:3,arrangementUnavailable:true }
     ]}} noteView={{focus:""}} songs={[timedSong]} contacts={[]} timeZone="UTC" departmentId="demo" csrfToken="" canManage />);
@@ -628,6 +642,16 @@ async function check() {
   const timingCsv = await blob.text();
   if (timingCsv.split("Slot overrun +2:30").length!==3 || timingCsv.includes("Withdrawn version"))
     throw Error("Incorrect overrun export");
+  const assignedScope = versions.querySelector(".set-list-scope");
+  assignedScope.value = "mine";
+  assignedScope.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>versions.querySelectorAll("ol > li").length===1);
+  if (!versions.querySelector("ol").textContent.includes("Closing song") ||
+      !versions.querySelector("ol").textContent.includes("Slot overrun +2:30") ||
+      !versions.textContent.includes("Known playing time 2:45")) throw Error("Personal scope lost shared slot timing");
+  assignedScope.value = "";
+  assignedScope.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>versions.querySelectorAll("ol > li").length===2);
   versionSelect.value = "version";
   versionSelect.dispatchEvent(new Event("change",{bubbles:true}));
   await waitFor(()=>versions.querySelectorAll("ol > li").length===1);
