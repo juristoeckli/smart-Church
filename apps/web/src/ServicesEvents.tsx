@@ -2261,10 +2261,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const ownDutyRows = (scheduleView === "list" || scheduleView === "month") && showMyDuties && !isLoading && !loadError && eventsDepartmentId === departmentId
     ? buildOwnDutyRows(scheduleView === "month" ? calendarEvents : dutyRosterEvents, dutyPositionMatches, showMyRequests, eventTimeLabel, !showMyConfirmed)
     : [];
-  const songScope = conflictMode ? calendarEvents : vacancyFilter || showMyConfirmed || showMyRequests || activeRole || roleCategoryFilter ? dutyRosterEvents : matchingResponsibleEvents;
+  const personalPlanEvents = conflictMode ? calendarEvents : vacancyFilter || showMyConfirmed || showMyRequests || activeRole || roleCategoryFilter ? dutyRosterEvents : matchingResponsibleEvents;
   const personalSongs = showMyDuties && !isLoading && !loadError && eventsDepartmentId === departmentId && <MarkedServiceSongs noteView={noteView} contacts={contacts} openPerson={onOpenStaffProfile} departmentId={departmentId}
     personal={{ matches: dutyPositionMatches, pending: showMyRequests, confirmed: showMyConfirmed }}
-    events={songScope.filter(event => !event.cancelledAt && (scheduleView !== "month" || event.eventDate.startsWith(calendarMonth)))}
+    events={personalPlanEvents.filter(event => !event.cancelledAt && (scheduleView !== "month" || event.eventDate.startsWith(calendarMonth)))}
     localFiles={Boolean(worshipFileAccess)} importedFiles={canViewChurchToolsArrangementFiles}
     catalog={searchSongs} openEvent={openScheduleEvent} openCue={openSongCue}
     eventLabel={event => [formatEventDate(event.eventDate), eventTimeLabel(event), event.title].join(" · ")}
@@ -3016,14 +3016,14 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     en: "Marked events", de: "Markierte Anlässe", fr: "Événements sélectionnés", it: "Eventi selezionati",
   }[getActiveLanguage()] + " (" + markedReportEvents.length + "/" + markedScheduleEvents.length + ")";
   function reportAssignments(event: ServiceEvent) {
-    if (reviewRoster && hasEmptyChurchToolsRoster(event)) return [{ category: "", role: ({
+    if (reviewRoster && hasEmptyChurchToolsRoster(event)) return [{ slot: "", category: "", role: ({
       en: "No saved positions", de: "Keine gespeicherten Dienste", fr: "Aucun poste enregistré", it: "Nessun ruolo salvato"
     })[getActiveLanguage()], assignee: "", response: "" }];
-    if (eventOnlyStaffing(event)) return [{ category: "", role: "", assignee: "", response: "" }];
+    if (eventOnlyStaffing(event)) return [{ slot: "", category: "", role: "", assignee: "", response: "" }];
     return orderStaffingPositions(event.positions ?? []).filter(({ position }) => dutyPositionMatches(position))
-      .map(({ position }) => {
+      .map(({ position, index }) => {
         const { assignee, status } = staffingAssignment(position, staffNames);
-        return { category: position.category?.trim() ?? "", role: position.name,
+        return { slot: String(index + 1), category: position.category?.trim() ?? "", role: position.name,
           assignee: staffingPlaceholder(assignee) ?? assignee, response: status };
       });
   }
@@ -3031,10 +3031,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   function downloadStaffingReport(scope: "visible" | "marked" = "visible") {
     const reportEvents = scope === "marked" ? markedReportEvents : staffingReportEvents;
     const rows = [
-      ["Date", "Event", "Type", "Start", "Location", "Responsible person", "Role category", "Role", "Assigned person", "Response", "Room", "Event status", "Pastor", "Preaching", ...(reviewRoster ? ["Staffing review"] : [])],
-      ...reportEvents.flatMap((event) => reportAssignments(event).map(({ category, role, assignee, response }) => {
+      ["Date", "Event", "Type", "Start", "Location", "Responsible person", "Role category", "Role", "Assigned person", "Response", "Room", "Event status", "Pastor", "Preaching", ...(reviewRoster ? ["Staffing review"] : []), "Position number"],
+      ...reportEvents.flatMap((event) => reportAssignments(event).map(({ slot, category, role, assignee, response }) => {
         return [event.eventDate, event.title, eventKindLabel(event.kind), event.isAllDay ? "All day" : event.startTime, event.location, responsibleName(event), category, role, assignee, response, event.room ?? "", event.cancelledAt ? "Cancelled" : "", event.pastorNames?.join(", ") ?? "", preachingNames(event),
-          ...(reviewRoster ? [matchesChurchToolsRoster(event, staffingFilter, staffNames, isPastorServiceRole) ? reviewLabel : ""] : [])];
+          ...(reviewRoster ? [matchesChurchToolsRoster(event, staffingFilter, staffNames, isPastorServiceRole) ? reviewLabel : ""] : []), slot];
       })),
     ];
     const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
@@ -3149,8 +3149,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
 
   function printStaffingReport(scope: "visible" | "marked" = "visible") {
     const reportEvents = scope === "marked" ? markedReportEvents : staffingReportEvents;
-    const rows = reportEvents.flatMap((event) => reportAssignments(event).map(({ category, role, assignee, response }) => {
-      return `<tr><td>${printHtml(formatEventDate(event.eventDate))}</td><td>${printHtml(event.title)}${event.cancelledAt ? " <strong class=\"cancelled\">Cancelled</strong>" : ""}</td><td>${printHtml(event.isAllDay ? "All day" : event.startTime)}</td><td>${printHtml(event.location)}${event.room ? ` · ${printHtml(event.room)}` : ""}</td><td>${printHtml(responsibleName(event))}</td><td>${printHtml(category)}</td><td>${printHtml(role)}</td><td>${printHtml(assignee)}</td><td>${printHtml(response)}</td><td>${printHtml(event.pastorNames?.join(", ") ?? "")}</td><td>${printHtml(preachingNames(event))}</td></tr>`;
+    const rows = reportEvents.flatMap((event) => reportAssignments(event).map(({ slot, category, role, assignee, response }) => {
+      return `<tr><td>${printHtml(formatEventDate(event.eventDate))}</td><td>${printHtml(event.title)}${event.cancelledAt ? " <strong class=\"cancelled\">Cancelled</strong>" : ""}</td><td>${printHtml(event.isAllDay ? "All day" : event.startTime)}</td><td>${printHtml(event.location)}${event.room ? ` · ${printHtml(event.room)}` : ""}</td><td>${printHtml(responsibleName(event))}</td><td>${printHtml(category)}</td><td>${printHtml(role)}</td><td>${printHtml(assignee)}</td><td>${printHtml(response)}</td><td>${printHtml(event.pastorNames?.join(", ") ?? "")}</td><td>${printHtml(preachingNames(event))}</td><td>${slot}</td></tr>`;
     }));
     if (rows.length === 0) return;
     const popup = window.open("", "_blank", "width=1000,height=750");
@@ -3162,7 +3162,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     popup.document.open();
     popup.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Event staffing roster</title><style>
       @page{size:auto;margin:14mm}body{font:12px/1.4 Arial,sans-serif;color:#17211a;margin:0}h1{font-size:21px;margin:0 0 4px}p{margin:0 0 16px;color:#526057;font-size:11px}table{width:100%;border-collapse:collapse}thead{display:table-header-group}tr{break-inside:avoid}th,td{padding:7px 6px;border:1px solid #cfd6d0;text-align:left;vertical-align:top}th{background:#edf2ed;font-weight:700}.cancelled{color:#a32626;font-size:10px}.print-actions{margin:0 0 14px}@media print{.print-actions{display:none}}
-      </style></head><body><div class="print-actions"><button type="button" onclick="window.print()">Print roster</button></div><h1>Event staffing roster${scope === "marked" ? " · " + printHtml(markedReportLabel) : scheduleView === "month" ? " · " + printHtml(calendarMonth) : ""}</h1><p>${printHtml(roleCategoryFilter ? roleCategoryFilter === UNCATEGORIZED_ROLE_FILTER ? "Uncategorized roles" : staffingCategories.get(roleCategoryFilter)?.name ?? assignedCategoryNames.get(roleCategoryFilter) ?? roleCategoryFilter : "All role categories")}${activeRole ? " · " + printHtml(roleGroups.get(activeRole)?.label ?? roleOptions.get(activeRole)!) : ""}${reviewRoster && scope === "visible" ? " · " + printHtml(reviewLabel) : teamFilter ? " · " + printHtml(staffingFilterLabels[teamFilter]) : showMyRequests ? " · My pending requests" : showMyConfirmed ? " · My confirmed duties" : showMyDuties ? " · My assignments" : ""} · ${printHtml(new Date().toLocaleString())}</p><table><thead><tr><th>Date</th><th>Event</th><th>Start</th><th>Location</th><th>Responsible person</th><th>Role category</th><th>Role</th><th>Assigned person</th><th>Response</th><th>Pastor</th><th>Preaching</th></tr></thead><tbody>${rows.join("")}</tbody></table><script>window.addEventListener("load",()=>window.print(),{once:true});</script></body></html>`);
+      </style></head><body><div class="print-actions"><button type="button" onclick="window.print()">Print roster</button></div><h1>Event staffing roster${scope === "marked" ? " · " + printHtml(markedReportLabel) : scheduleView === "month" ? " · " + printHtml(calendarMonth) : ""}</h1><p>${printHtml(roleCategoryFilter ? roleCategoryFilter === UNCATEGORIZED_ROLE_FILTER ? "Uncategorized roles" : staffingCategories.get(roleCategoryFilter)?.name ?? assignedCategoryNames.get(roleCategoryFilter) ?? roleCategoryFilter : "All role categories")}${activeRole ? " · " + printHtml(roleGroups.get(activeRole)?.label ?? roleOptions.get(activeRole)!) : ""}${reviewRoster && scope === "visible" ? " · " + printHtml(reviewLabel) : teamFilter ? " · " + printHtml(staffingFilterLabels[teamFilter]) : showMyRequests ? " · My pending requests" : showMyConfirmed ? " · My confirmed duties" : showMyDuties ? " · My assignments" : ""} · ${printHtml(new Date().toLocaleString())}</p><table><thead><tr><th>Date</th><th>Event</th><th>Start</th><th>Location</th><th>Responsible person</th><th>Role category</th><th>Role</th><th>Assigned person</th><th>Response</th><th>Pastor</th><th>Preaching</th><th>Position number</th></tr></thead><tbody>${rows.join("")}</tbody></table><script>window.addEventListener("load",()=>window.print(),{once:true});</script></body></html>`);
     popup.document.close();
   }
 
@@ -3624,8 +3624,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         {scheduleView === "list" && !isLoading && !loadError && eventsDepartmentId === departmentId &&
           <PersonalRunSheets key={departmentId} catalog={searchSongs}
             openSong={(eventId, songId, arrangementId, trigger) => openServiceSong(eventId, songId, arrangementId, false, trigger)}
-            matchesPosition={dutyPositionMatches} confirmedOnly={showMyConfirmed} pendingOnly={showMyRequests} events={staffingFilter === "mine" && !activeRole && !roleCategoryFilter
-            ? matchingResponsibleEvents : dutyRosterEvents} formatDate={formatEventDate} timeZone={departmentTimeZone}
+            matchesPosition={dutyPositionMatches} confirmedOnly={showMyConfirmed} pendingOnly={showMyRequests} events={showMyDuties ? personalPlanEvents : dutyRosterEvents} formatDate={formatEventDate} timeZone={departmentTimeZone}
             onCue={openListCue}
             onOpen={event => hasLiveRunSheet(event) ? openLiveRunSheet(event) : setDetailsEvent(event)} />}
         {scheduleView === "roster" && canManage ? (!staffingMatrix || isLoading || loadError ? <p className="empty-state">{loadError ? translate("events.scheduleLoadFailed") : translate("events.loading")}</p> : <>

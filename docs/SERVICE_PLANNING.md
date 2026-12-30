@@ -287,6 +287,10 @@ The cancellation preview shows active registrations for each date in the chosen 
 
 ### Find personal duties where the team needs help
 
+In the list and month views, **Export staffing** and **Print staffing** include the position number from event details. Two Audio duties keep their original numbers even when filtering hides one of them. Event summaries without positions leave the number blank.
+
+The **Only events with unfilled roles** filter also applies to **My songs** and personal run sheets. Clear it to include fully staffed services again.
+
 Managers can select their own duties, requests or confirmations and check **Only events with unfilled roles**. A vacancy anywhere in the event qualifies, even outside the manager’s role category. Hidden names and unresolved ChurchTools assignments do not count as vacancies. Personal exports still contain only the manager’s matching duties. Save the combination in staffing filters to reuse it.
 
 ### Check bulk coverage before assigning
