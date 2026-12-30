@@ -644,6 +644,18 @@ async function check() {
   const overlapCsv=await blob.text();
   if(!overlapCsv.includes("Welcome") || !overlapCsv.includes("Closing") || /Adjacent|Private/.test(overlapCsv))
     throw Error("Incorrect overlap export");
+  const windowLabel="2099-01-02 · 00:05–00:10 · 5 min";
+  if(!overlapPanel.querySelector(".personal-cue-conflict").textContent.includes(windowLabel) ||
+      overlapCsv.split(windowLabel).length!==3)throw Error("Missing overlap interval");
+  const latePicker=overlapPanel.querySelector(".personal-service-filter");
+  latePicker.value="late";
+  latePicker.dispatchEvent(new Event("change",{bubbles:true}));
+  await waitFor(()=>overlapPanel.querySelectorAll("li").length===1);
+  scheduleButton("CSV").click();
+  scheduleButton("Print my duties").click();
+  for(const report of [await blob.text(),printed]){
+    if(!report.includes(windowLabel) || /Early service|Welcome|Private/.test(report))throw Error("Wrong filtered overlap window");
+  }
   let chosenIndex;
   const repeated = { ...assignment, id: "repeated", timePlan: [assignment.timePlan[0],
     { ...assignment.timePlan[0], songRestricted: true }, assignment.timePlan[0]] };

@@ -8,6 +8,7 @@ import { visiblePlanTitle, personalPlanMatcher, personalRoleKeys, roleKey, effec
 import { PersonalDutyExports } from "./PersonalDutyExports";
 import { LiveRunSheetSession } from "./LiveRunSheetSession";
 import { nextTeamCue, scheduledTeamCue, runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } from "./live-run-sheet-schedule";
+import { overlapTimeLabel } from "./staffing-directory";
 import { serviceLabels } from "./service-labels";
 import { useLiveTeamNotes } from "./use-live-team-notes";
 import { AgendaTeamPicker, AgendaTeamPreference, unavailableTeam } from "./AgendaTeamPreference";
@@ -177,10 +178,12 @@ export function PersonalRunSheets({ contacts = [], openPerson, events, formatDat
       ? [{ row, group, start: midnight + row.slot.start, end: midnight + row.slot.end }] : []);
   }).sort((a, b) => a.start - b.start);
   type Interval = typeof intervals[number];
-  const overlaps = new Map<Interval["row"], Interval[]>();
+  const overlaps = new Map<Interval["row"], { other: Interval; windowLabel: string }[]>();
   function recordOverlap(source: Interval, target: Interval) {
     const list = overlaps.get(source.row) ?? [];
-    list.push(target);
+    const date = new Date(Math.max(source.start, target.start) * 60000).toISOString().slice(0, 10);
+    const windowLabel = formatDate(date) + " · " + overlapTimeLabel(source.start, source.end, target.start, target.end);
+    list.push({ other: target, windowLabel });
     overlaps.set(source.row, list);
   }
   let active: Interval[] = [];
@@ -199,6 +202,11 @@ export function PersonalRunSheets({ contacts = [], openPerson, events, formatDat
     fr: ["Interventions simultanées uniquement", "Chevauchement avec"],
     it: ["Solo incarichi sovrapposti", "Si sovrappone a"]
   }[getActiveLanguage()];
+  const conflictLabel = { en: "Overlap", de: "Überschneidung", fr: "Chevauchement", it: "Sovrapposizione" }[getActiveLanguage()];
+  function exportCueTitle(row: Interval["row"]) {
+    const windows = new Set(overlaps.get(row)?.map(entry => entry.windowLabel));
+    return [row.title, row.songDetails, ...Array.from(windows, time => conflictLabel + " · " + time)].filter(Boolean).join("\n");
+  }
   const selected = serviceId ? available.filter(group => group.event.id === serviceId) : available;
   const normalize = (text: string) => text.normalize("NFC").toLocaleLowerCase(getActiveLanguage());
   const terms = normalize(cueSearch).split(/\s+/).filter(Boolean);
@@ -242,7 +250,7 @@ export function PersonalRunSheets({ contacts = [], openPerson, events, formatDat
     {expanded && !groups.length && <p role="status">{empty}</p>}
     {groups.length > 0 && <label><input type="checkbox" className="personal-show-team" checked={showTeam}
       onChange={event => setShowTeam(event.target.checked)} />{teamLabel}</label>}
-    {groups.length > 0 && <PersonalDutyExports title={title} context={timeZone} schedule={groups.flatMap(group => group.rows.map(row => ({ ...row, eventId: group.event.id, title: [row.title, row.songDetails].filter(Boolean).join("\n") })))} />}
+    {groups.length > 0 && <PersonalDutyExports title={title} context={timeZone} schedule={groups.flatMap(group => group.rows.map(row => ({ ...row, eventId: group.event.id, title: exportCueTitle(row) })))} />}
     {groups.map(({ event, date, name, rows }) => {
       return <section key={event.id}>
         <button type="button" className="staffing-person-link" onClick={() => onOpen(event)}>
@@ -253,12 +261,13 @@ export function PersonalRunSheets({ contacts = [], openPerson, events, formatDat
           return <li key={row.index}>{onCue
             ? <button type="button" className="staffing-person-link" onClick={e => onCue(event, row.index, e.currentTarget)}>#{row.index + 1} · {label}</button>
             : label}
-            {overlaps.get(row)?.map(other => {
+            {overlaps.get(row)?.map(({ other, windowLabel }) => {
               const text = [other.group.date, other.group.name, other.row.time, "#" + (other.row.index + 1), other.row.title].join(" · ");
               return <div className="personal-cue-conflict" key={other.group.event.id + ":" + other.row.index}>
                 {overlapLabel} {onCue ? <button type="button" className="staffing-person-link" data-no-translate
                   onClick={e => onCue(other.group.event, other.row.index, e.currentTarget)}>{text}</button>
                   : <span data-no-translate>{text}</span>}
+                <div data-no-translate>{windowLabel}</div>
               </div>;
             })}
             {showTeam && event.timePlan?.[row.index] && <CueRoleAssignments item={event.timePlan[row.index]}

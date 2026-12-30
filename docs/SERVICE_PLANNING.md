@@ -303,7 +303,7 @@ The cancellation preview shows active registrations for each date in the chosen 
 
 In the list and month views, **Export staffing** and **Print staffing** include the position number from event details. Two Audio duties keep their original numbers even when filtering hides one of them. Event summaries without positions leave the number blank. Printed times use the department time zone. (+1) means the service ends the next day. The CSV includes the end date, end time and time zone. All-day services and services without a recorded finish leave both end fields blank.
 
-**Overlapping cues only** compares timed assignments across services in the current schedule and responsibility filter. Select the conflicting cue to open it. Back-to-back cues and songs sharing a block within one service do not conflict. The individual service selector and cue search narrow the results without hiding warnings about the other service.
+**Overlapping cues only** compares timed assignments across services in the current schedule and responsibility filter. Select the conflicting cue to open it. The warning and personal exports include the overlap date, time range and duration. A filtered export keeps the time window without adding the other service’s details. Back-to-back cues and songs sharing a block within one service do not conflict. The individual service selector and cue search narrow the results without hiding warnings about the other service.
 
 Use **Search my cues** to find assignments by service, date, exact cue number (such as **#2**), section, title, role, notes or song details. Every word must match the same cue and its service. Exports use only matching cues. Searching a note does not include it in exports.
 

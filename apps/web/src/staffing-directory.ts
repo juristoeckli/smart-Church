@@ -274,6 +274,10 @@ export function dutyOverlapTime(first: ServiceEvent, second: ServiceEvent) {
   if (!hasDutyDuration(first) || !hasDutyDuration(second)) return "";
   const [a, b] = eventWindow(first);
   const [c, d] = eventWindow(second);
+  return overlapTimeLabel(a, b, c, d);
+}
+
+export function overlapTimeLabel(a: number, b: number, c: number, d: number) {
   const start = Math.max(a, c);
   const end = Math.min(b, d);
   if (!(start < end)) return "";
