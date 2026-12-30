@@ -125,6 +125,18 @@ async function checkSchedule() {
     if (document.activeElement !== duty.querySelector("button")) throw Error("Lost workload focus " + role);
   }
   flushSync(() => month().click());
+  const toggle = document.querySelector(".calendar-roster-toggle input");
+  flushSync(() => toggle.click());
+  const team = name => [...document.querySelectorAll(".calendar-roster-team")].find(row => row.querySelector("bdi").textContent === name);
+  if (!team("Sound")?.innerText.includes("Audio #1") || !team("Stream")?.innerText.includes("Audio #3"))
+    throw Error("Month did not distinguish the two Audio teams");
+  team("Sound").querySelector("summary").click();
+  if (team("Sound").open || !team("Stream").open) throw Error("Calendar teams did not collapse independently");
+  flushSync(() => team("Stream").querySelector("button").click());
+  await new Promise(resolve => setTimeout(resolve, 80));
+  if (document.activeElement.id !== "event-role-row-2") throw Error("Month opened the wrong Audio duty");
+  flushSync(() => [...document.querySelector(".event-details-modal").querySelectorAll("button")].find(button => button.textContent === "Close").click());
+  flushSync(() => toggle.click());
   if (!calendarHas("Today service") || (yesterday.startsWith(today.slice(0, 7)) && !calendarHas("Yesterday service"))) throw Error("Month omitted gatherings earlier this month");
   flushSync(() => document.querySelector('.schedule-calendar-toolbar button[aria-label="Previous month"]').click());
   if (!calendarHas("Previous month service")) throw Error("Previous month omitted past gatherings");

@@ -2,6 +2,7 @@ import type { ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { getActiveLanguage, translate } from "./i18n";
 import { staffingAssignment, matchesTeamStaffing } from "./staffing-directory";
 import { personalRoleLabel } from "./OwnDutyExports";
+import { orderStaffingPositions } from "./staffing-role-display";
 import "./calendar-staffing.css";
 
 const labels = {
@@ -33,8 +34,15 @@ export function CalendarRosterSlots({ event, matches, directory, open }: {
   open: (event: ServiceEvent, index: number) => void;
 }) {
   if (event.cancelledAt) return null;
-  return <>{event.positions?.map((position, index) => {
-    if (!position.name.trim() || !matches(position)) return null;
+  const teams = new Map<string, ReturnType<typeof orderStaffingPositions>>();
+  for (const slot of orderStaffingPositions(event.positions ?? [])) {
+    if (!slot.position.name.trim() || !matches(slot.position)) continue;
+    const key = slot.position.category?.trim().normalize("NFC").toLowerCase() ?? "";
+    const team = teams.get(key);
+    if (team) team.push(slot);
+    else teams.set(key, [slot]);
+  }
+  function renderSlot({ position, index }: { position: ServicePosition; index: number }) {
     const { status, assignee } = staffingAssignment(position, directory);
     const label = status === "Confirmed" ? translate("events.accepted") : status === "Declined" ? translate("events.declined")
       : status === "Unfilled" ? translate("events.unassigned") : status === "Requested" ? translate("events.awaitingResponse") : "";
@@ -45,6 +53,17 @@ export function CalendarRosterSlots({ event, matches, directory, open }: {
       {assignee && <span data-no-translate>{assignee}</span>}
       {label && <span>{label}</span>}
     </button>;
+  }
+  return <>{[...teams].map(([key, slots]) => {
+    const name = slots[0].position.category?.trim();
+    if (!name) return <div key={key}>{slots.map(renderSlot)}</div>;
+    const gaps = slots.filter(slot => matchesTeamStaffing(slot.position, "cover")).length;
+    return <details key={key} className="calendar-roster-team" open>
+      <summary><bdi data-no-translate>{name}</bdi> ({slots.length})
+        {gaps > 0 && <span> · {labels[getActiveLanguage()][0]} {gaps}</span>}
+      </summary>
+      {slots.map(renderSlot)}
+    </details>;
   })}</>;
 }
 
