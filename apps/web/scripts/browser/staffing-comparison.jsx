@@ -1,7 +1,7 @@
 import "./text-download.mjs";
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { EventStaffingRefresh } from "../../src/modules/churchtools-sync/EventStaffingRefresh";
+import { EventStaffingRefresh, refreshEventStaffing } from "../../src/modules/churchtools-sync/EventStaffingRefresh";
 
 import { MarkedStaffingRefresh } from "../../src/modules/churchtools-sync/MarkedStaffingRefresh";
 
@@ -241,6 +241,13 @@ async function check() {
   };
   requireButton("Refresh staffing");
   await tick();
+  if (!document.body.innerText.includes("integration account")) throw Error("No guidance after empty refresh");
+  const batchFetch = window.fetch;
+  window.fetch = async () => Response.json({ imported: 0 });
+  const unknown = await refreshEventStaffing("a","site","demo",s=>s);
+  if (!unknown.needsReview || unknown.noVisibleStaffing || !unknown.messages.join().includes("did not confirm"))
+    throw Error("Unconfirmed roster counted as checked or empty");
+  window.fetch = batchFetch;
   requireButton("Recheck events needing review (1)");
   await tick();
   const status = document.querySelector("select");

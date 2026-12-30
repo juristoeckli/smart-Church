@@ -32,6 +32,15 @@ function shorterRoster({ managedBefore, sourcePositions }: Pick<StaffingRefreshR
   })[getActiveLanguage()];
 }
 
+function staffingAccessAdvice() {
+  return ({
+  en: "Check the event’s duty roster and the integration account’s access in ChurchTools.",
+  de: "Prüfe den Dienstplan des Anlasses und die Zugriffsrechte des Integrationskontos in ChurchTools.",
+  fr: "Vérifiez le planning de l’événement et les droits du compte d’intégration dans ChurchTools.",
+  it: "Verifica i turni dell’evento e i permessi dell’account di integrazione in ChurchTools."
+})[getActiveLanguage()];
+}
+
 export async function refreshEventStaffing(eventId: string, departmentId: string, csrfToken: string, t: (key: string) => string, revision?: string) {
   const response = await fetch("/api/modules/sync/churchtools/events/" + encodeURIComponent(eventId) + (revision ? "/staffing/reviewed" : "/staffing"), {
     method: "POST",
@@ -74,8 +83,18 @@ export async function refreshEventStaffing(eventId: string, departmentId: string
     updates.push(t("ChurchTools returned an incomplete role catalog. Some positions may be missing details."));
   }
   if (!noVisibleStaffing && result.status === "current" && !updates.length) updates.push(t("All visible ChurchTools staffing positions are already represented."));
-  if (noVisibleStaffing || !result.status && result.sourcePositions == null && !added && !filled && !result.contactsLinked && !result.reopened && !result.responsesUpdated) {
-    updates.push(t("ChurchTools returned no visible staffing positions for this event."));
+  const unknown = !result.status && result.sourcePositions == null && !added && !filled && !redacted
+    && !result.contactsLinked && !result.reopened && !result.responsesUpdated;
+  if (unknown) {
+    updates.push({
+      en: "The refresh did not confirm whether positions are visible. Compare staffing to verify the roster.",
+      de: "Die Aktualisierung hat die Sichtbarkeit der Dienste nicht bestätigt. Vergleiche den Dienstplan.",
+      fr: "La mise à jour n’a pas confirmé la visibilité des services. Comparez le planning.",
+      it: "L’aggiornamento non ha confermato la visibilità degli incarichi. Confronta i turni."
+    }[getActiveLanguage()]);
+  }
+  if (noVisibleStaffing) {
+    updates.push(t("ChurchTools returned no visible staffing positions for this event."), staffingAccessAdvice());
   }
   if (typeof result.sourcePositions === "number" && typeof result.savedPositions === "number") {
     updates.push(staffingPositionCounts(result.sourcePositions, result.savedPositions));
@@ -83,7 +102,7 @@ export async function refreshEventStaffing(eventId: string, departmentId: string
   return {
     messages: updates, noVisibleStaffing,
     needsReview: Boolean(warning || result.roleShortages?.length) || review > 0 || result.catalog === "limited" || result.status === "review_required"
-      || noVisibleStaffing,
+      || noVisibleStaffing || unknown,
   };
 }
 
@@ -326,12 +345,7 @@ export function StaffingComparison({ comparison, t, eventLabel, positions, onPos
   return <section>
     <p role="status">{t("Staffing preview. No changes saved.")}</p>
     {shorterRoster(comparison) && <p role="alert">{shorterRoster(comparison)}</p>}
-    {comparison.sourcePositions === 0 && <p role="alert">{t("ChurchTools returned no visible staffing positions for this event.")} {({
-      en: "Check the event’s duty roster and the integration account’s access in ChurchTools.",
-      de: "Prüfe den Dienstplan des Anlasses und die Zugriffsrechte des Integrationskontos in ChurchTools.",
-      fr: "Vérifiez le planning de l’événement et les droits du compte d’intégration dans ChurchTools.",
-      it: "Verifica i turni dell’evento e i permessi dell’account di integrazione in ChurchTools."
-    })[getActiveLanguage()]}</p>}
+    {comparison.sourcePositions === 0 && <p role="alert">{t("ChurchTools returned no visible staffing positions for this event.")} {staffingAccessAdvice()}</p>}
     {comparison.catalog === "limited" && <p>{t("Some ChurchTools role definitions are unavailable.")}</p>}
     {comparison.roles.length > 0 && <label>
       {{en: "Find role or category", de: "Dienst oder Kategorie suchen", fr: "Rechercher un rôle ou une catégorie",
