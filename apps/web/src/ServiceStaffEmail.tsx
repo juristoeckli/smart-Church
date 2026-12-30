@@ -395,14 +395,14 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     fr: ["Lien vers le programme inclus", "Sans lien vers le programme", "Lien vers les pièces jointes inclus", "Sans lien vers les pièces jointes"],
     it: ["Link alla scaletta incluso", "Nessun link alla scaletta", "Link agli allegati incluso", "Nessun link agli allegati"],
   }[getActiveLanguage()];
+  const dutyStatus = {
+    en: ["Response link included", "No response link"], de: ["Antwortlink enthalten", "Kein Antwortlink"],
+    fr: ["Lien de réponse inclus", "Sans lien de réponse"], it: ["Link di risposta incluso", "Nessun link di risposta"],
+  }[getActiveLanguage()];
   function linkSummary(row: NonNullable<Preview["staffDeliveries"]>[number] | undefined, eventId: string) {
     const links = row?.eventLinks?.find(entry => entry.eventId === eventId);
     if (!links) return null;
     const songs = { en: "Songs", de: "Lieder", fr: "Chants", it: "Canti" }[getActiveLanguage()];
-    const dutyStatus = {
-      en: ["Response link included", "No response link"], de: ["Antwortlink enthalten", "Kein Antwortlink"],
-      fr: ["Lien de réponse inclus", "Sans lien de réponse"], it: ["Link di risposta incluso", "Nessun link di risposta"],
-    }[getActiveLanguage()];
     const text = [includeDutyLinks && dutyStatus[links.duties ? 0 : 1], includeAgendaLinks && (links.agenda ? agendaYes : agendaNo),
       includeAttachmentLinks && (links.attachments ? filesYes : filesNo),
       includeSongList && links.songCount !== undefined && songs + " (" + links.songCount + ")"].filter(Boolean).join(" · ");
@@ -415,13 +415,14 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     it: ["Controlla contenuto", "Tutte le email previste", "Nessun brano elencato", "Vedi anteprima", "Questa vista non modifica i destinatari."],
   }[getActiveLanguage()];
   const linkChecks = [
+    { key: "duties", label: dutyStatus[1], enabled: includeDutyLinks },
     { key: "agenda", label: agendaNo, enabled: includeAgendaLinks },
     { key: "attachments", label: filesNo, enabled: includeAttachmentLinks },
     { key: "songs", label: noSongs, enabled: includeSongList },
   ].filter(check => check.enabled).map(check => ({
     ...check,
     rows: deliveries?.filter(row => row.eventLinks?.some(link =>
-      check.key === "agenda" ? link.agenda === false : check.key === "attachments" ? link.attachments === false : link.songCount === 0)) ?? [],
+      check.key === "duties" ? !link.duties : check.key === "agenda" ? link.agenda === false : check.key === "attachments" ? link.attachments === false : link.songCount === 0)) ?? [],
   })).filter(check => check.rows.length);
   const selectedCheck = linkChecks.find(check => check.key === linkFilter);
   const reviewedEmails = selectedCheck?.rows ?? deliveries ?? [];

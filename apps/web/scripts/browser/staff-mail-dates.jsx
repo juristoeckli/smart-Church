@@ -19,7 +19,7 @@ window.fetch = async (url, options) => {
     previewLifetimeMs, emailConfigured:true, emailEligibleCount:2, previewToken:"review", sampleContactId:requests.at(-1).eventStaff.sampleContactId ?? "Pat",
     sampleEmail:{subject:"Ready",text:"Preview"},
     staffDeliveries:["Lee","Pat"].map((contactId,index)=>({contactId,eventIds:["Second"],eventLinks:[{
-      eventId:"Second",agenda:index===0,attachments:index===1,songCount:index
+      eventId:"Second",agenda:index===0,attachments:index===1,songCount:index, ...(index===0 ? {duties:true} : {})
     }],agendaLinkCount:1-index,attachmentLinkCount:index,songListCount:index}))
   });
   return Response.json({ emailConfigured: true, emailEligibleCount: 1,
@@ -173,7 +173,8 @@ async function check() {
   const checkLinks=document.querySelector('section[aria-label="Email preview"] option[value="attachments"]').parentElement;
   const review=checkLinks.closest("details");
   review.open=true;
-  for(const [key,person] of [["agenda","Pat"],["songs","Lee"],["attachments","Lee"]]){
+  for(const [key,person] of [["duties","Pat"],["agenda","Pat"],["songs","Lee"],["attachments","Lee"]]){
+    if (!checkLinks.querySelector('option[value="' + key + '"]')) throw Error("Missing preview filter " + key);
     checkLinks.value=key;
     checkLinks.dispatchEvent(new Event("change",{bubbles:true}));
     await tick();
