@@ -150,6 +150,18 @@ async function check() {
   await waitFor(() => document.querySelector("ol li")?.value === 1 && document.querySelectorAll("ol li").length === 1);
   chooseField("meter","");
   await waitFor(() => document.querySelectorAll("ol li").length === 2);
+  chooseField("bpm","range");
+  await waitFor(() => document.querySelector('[data-song-field="bpm-min"]'));
+  chooseField("bpm-min","120");
+  await waitFor(() => document.querySelectorAll("ol li").length === 1 && document.querySelector("ol li").value === 2);
+  if (!document.querySelector('[data-song-field="bpm-max"] option[value="119"]').disabled) throw Error("Inverted tempo range allowed");
+  button("Print song list").click();
+  if (!printed.includes("≥ 120 BPM") || printed.includes("Opening")) throw Error("Missing printed tempo scope");
+  chooseField("bpm-max","120");
+  button("Export songs").click();
+  if ((await blob.text()).includes("Opening")) throw Error("Wrong tempo range export");
+  chooseField("bpm","");
+  await waitFor(() => document.querySelectorAll("ol li").length === 2);
   const search = document.querySelector("#event-detail-songs input[type=search]");
   function filterSongs(value) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(search, value);

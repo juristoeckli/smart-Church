@@ -710,6 +710,15 @@ async function test() {
   exact("meter","");
   exact("bpm","");
   await waitFor(() => versions.querySelectorAll(".staffing-person-link").length === 3);
+  exact("bpm","range");
+  await waitFor(() => versions.querySelectorAll(".staffing-person-link").length === 2);
+  exact("bpm-max","90");
+  await waitFor(() => versions.querySelectorAll(".staffing-person-link").length === 1);
+  versions.querySelector(".rehearsal-export").click();
+  if (!blob.content.includes("Acoustic") || /Organ|Unavailable arrangement/.test(blob.content))
+    throw Error("Unexpected arrangement in tempo range");
+  exact("bpm","");
+  await waitFor(() => versions.querySelectorAll(".staffing-person-link").length === 3);
   const music = versions.querySelector(".song-details-filter");
   const changeMusic = value => {
     music.value = value;
