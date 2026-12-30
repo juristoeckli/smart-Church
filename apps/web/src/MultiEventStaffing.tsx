@@ -503,7 +503,7 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
   const filteredPeople = availablePeople.filter(person => groupCandidates.allowed(person.id) && (person.id === contactId || (labels.get(person.id) ?? personName(person)).toLocaleLowerCase()
     .includes(contactSearch.toLocaleLowerCase().trim())));
   const [exclude, restore, excludedLabel] = exclusionLabels[getActiveLanguage()];
-  const [excluded, setExcluded] = useState<PreviewRow[]>([]);
+  const [excluded, setExcluded] = useState<(PreviewRow & { deferredRole?: string })[]>([]);
   const loadedIds = eventIds.filter(id => rolesByEvent.has(id));
   const included = loadedIds.filter(id => !excluded.some(row => row.eventId === id));
   const [selectedOnly, setSelectedOnly] = useState(false);
@@ -638,9 +638,18 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
     fr: ["Exclure les exceptions et les échanges en attente", "Exclure les dates avec échanges en attente"],
     it: ["Escludi eccezioni e scambi in sospeso", "Escludi date con scambi in sospeso"],
   }[getActiveLanguage()];
+  function deferred(row: PreviewRow) {
+    return !coverageRoleId && review?.key === key && (row.status === "ineligible" || row.status === "choose-slot" || row.status === "occupied" || row.pendingSwaps)
+      ? { ...row, deferredRole: staffingRoleId } : row;
+  }
+  const deferredDates = excluded.filter(row => {
+    const event = currentEvents.get(row.eventId);
+    return row.deferredRole === staffingRoleId && event && !event.cancelledAt && !event.importedFrom &&
+      loadedIds.includes(event.id) && hasRole(event.id, staffingRoleId);
+  });
   function excludeReviewed(rows: PreviewRow[]) {
     if (busy || review?.key !== key || rows.length >= included.length) return;
-    setExcluded(current => [...current, ...rows]);
+    setExcluded(current => [...current, ...rows.map(deferred)]);
     setIssueFilter("");
     setReview(undefined);
     setError("");
@@ -803,7 +812,7 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
       else if (kind === "apply" && "applied" in result) {
         setReview(undefined);
         setSlots({});
-        if (keepSelection && selectedOnly && !coverageRoleId) {
+        if (keepSelection && (selectedOnly || deferredDates.length > 0) && !coverageRoleId) {
           // Keep the reviewed dates for another role, without reusing the previous volunteer.
           setContactId("");
           setContactSearch("");
@@ -948,6 +957,20 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
         <button className="button button-secondary" type="submit" disabled={!canReview || Boolean(busy)}>{translate("events.multiStaffPreview")}</button>
       </form>
       {error && <p role="alert" className="user-access-feedback user-access-feedback-error">{error}</p>}
+      {deferredDates.length > 0 && <button type="button" className="button button-secondary staffing-revisit"
+        disabled={Boolean(busy)} onClick={() => {
+          chooseDates(deferredDates.map(row => row.eventId), batchSource);
+          setSelectedOnly(true);
+          setSlots({});
+          setContactId("");
+          setContactSearch("");
+          setConfirm(false);
+          setOccupied("skip");
+          setIssueFilter("");
+        }}>
+        {{en:"Choose another volunteer for excluded exceptions", de:"Andere Person für ausgeschlossene Ausnahmen wählen",
+          fr:"Choisir un autre bénévole pour les exceptions exclues", it:"Scegli un altro volontario per le eccezioni escluse"}[getActiveLanguage()]} ({deferredDates.length})
+      </button>}
       {excluded.length > 0 && <details className="staffing-excluded-dates" open={excluded.length <= 10}>
         <summary>{excludedLabel} ({excluded.length})</summary>
         <ul>{excluded.map(row => <li key={row.eventId}>
@@ -1067,7 +1090,7 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
                 {row.reasons?.length === 1 && <button type="button" className="button button-quiet" disabled={Boolean(busy)}
                   onClick={() => {
                     setReview(undefined);
-                    setExcluded(current => [...current, ...previewRows.filter(other => row.overlappingEventIds?.includes(other.eventId))]);
+                    setExcluded(current => [...current, ...previewRows.filter(other => row.overlappingEventIds?.includes(other.eventId)).map(deferred)]);
                   }}>
                   {({ en: "Exclude conflicting dates", de: "Überschneidende Termine ausschließen", fr: "Exclure les dates en conflit", it: "Escludi date in conflitto" })[getActiveLanguage()]}
                 </button>}
@@ -1079,7 +1102,7 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
                 aria-label={[exclude, row.title, eventDetails(row)].join(" · ")}
                 onClick={() => {
                   setReview(current => current && { ...current, key: "" });
-                  setExcluded(current => [...current, row]);
+                  setExcluded(current => [...current, deferred(row)]);
                 }}>{exclude}</button>}</td>
           </tr>)}</tbody>
         </table></div>

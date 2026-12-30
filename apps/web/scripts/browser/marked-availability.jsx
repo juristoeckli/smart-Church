@@ -1,3 +1,4 @@
+import "./text-download.mjs";
 import { duplicateVolunteerLabels, ServiceVolunteerOptions } from "../../src/ServiceVolunteerOptions";
 import { EventStaffingSuggestions } from "../../src/EventStaffingSuggestions";
 import { MultiEventStaffing } from "../../src/MultiEventStaffing";
@@ -466,6 +467,26 @@ async function check() {
   if (appliedInput.expectedRevision !== "1" || appliedInput.eventIds.join() !== "1,2" ||
       checkedDates().join() !== "1,2" || !scope.checked || volunteer.value !== "")
     throw Error("Applying changed rotation or retained the previous volunteer");
+  const revisit = await until(()=>bulk.querySelector(".staffing-revisit"));
+  if (!revisit.textContent.includes("(1)")) throw Error("Unexpected number of excluded exceptions");
+  revisit.click();
+  await until(()=>checkedDates().join()==="0");
+  if (bulk.querySelector(".staffing-revisit") || volunteer.value || bulk.querySelector("tbody") ||
+      bulk.querySelector('option[value="skip"]').closest("select").value !== "skip" ||
+      bulk.querySelector('option[value="requested"]').closest("select").value !== "requested" ||
+      bulk.querySelector(".event-staffing-dates select").value || previews.length!==8)
+    throw Error("Revisiting exceptions carried over an assignment or submitted a preview");
+  volunteer.value = "zoe";
+  volunteer.dispatchEvent(new Event("change",{bubbles:true}));
+  await delay(10);
+  bulk.querySelector("form").requestSubmit();
+  await until(()=>previews.length===9 && bulk.querySelector("tbody") && !volunteer.matches(":disabled"));
+  const replacement = inputs.at(-1);
+  if (replacement.contactId!=="zoe" || replacement.eventIds.join()!=="0" || replacement.slotChoices.length ||
+      replacement.confirm || replacement.occupied!=="skip" || appliedInput.contactId!=="lee")
+    throw Error("Wrong replacement preview " + JSON.stringify(replacement));
+  bulk.querySelector(".event-staffing-dates [data-staffing-date]").click();
+  await delay(10);
   const role = bulk.querySelector('option[value="audio"]').closest("select");
   for (const value of ["", "audio"]) {
     role.value = value;

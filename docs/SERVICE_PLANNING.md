@@ -211,6 +211,8 @@ When comparing volunteers, suggested dates cover as many compatible services as 
 
 ### Check bulk coverage before assigning
 
+In the marked-event planner, exclude exceptions from the preview and apply the remaining dates with the selection retained. **Choose another volunteer for excluded exceptions** reopens only the excluded conflicts for the same role. It clears the previous volunteer and slot choices, skips occupied slots and requests confirmation by default. Select a replacement and preview again before applying. Manually unchecked dates stay out of this selection.
+
 When a role has both open positions and declined assignments on different dates, **Add vacancies only** selects one open position per eligible event for that role. **Add one per event** also includes dates where only a declined assignment is available. Its count shows how many declines it would add. Both actions preserve your existing selections. Review the selection before assigning.
 
 In the roster coverage report, expand **Needs cover** for a role that appears at two or more events. If an event has several matching positions, check the slot number. The planner prefers an open slot over a declined assignment. Only positions visible in that report are offered.
