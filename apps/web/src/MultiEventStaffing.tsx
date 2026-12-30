@@ -476,7 +476,7 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
   const [contactSearch, setContactSearch] = useState("");
   const [occupied, setOccupied] = useState<OccupiedMode>(coverageRoleId ? "cover" : "skip");
   const [confirm, setConfirm] = useState(false);
-  const [receipt, setReceipt] = useState<{ id: string; saved: boolean }[]>([]);
+  const [receipt, setReceipt] = useState<Pick<PreviewRow, "eventId" | "eventDate" | "status" | "reasons">[]>([]);
   const [skippedIds, setSkippedIds] = useState<string[]>([]);
   const [keepSelection, setKeepSelection] = useState(true);
   const [manualSlots, setSlots] = useState<Record<string, number>>({});
@@ -719,10 +719,24 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
       if (!printAgendaView(table, printLabel, context)) window.alert(blockedLabel);
       return;
     }
+    downloadRows(rows, filteredReview ? "staffing-exceptions.csv" : "staffing-preview.csv");
+  }
+  const resultRows = receipt.flatMap(({eventId, eventDate, status, reasons}) => {
+    const event = currentEvents.get(eventId);
+    if (!event || event.eventDate !== eventDate || !retryable(eventId)) return [];
+    const saved = status === "ready";
+    const label = (saved ? {en:"Saved",de:"Gespeichert",fr:"Enregistré",it:"Salvato"}
+      : {en:"Skipped",de:"Übersprungen",fr:"Ignoré",it:"Saltato"})[getActiveLanguage()];
+    const detail = reasons?.filter(reason => Object.hasOwn(reasonKey, reason))
+      .map(reason => translate(reasonKey[reason as keyof typeof reasonKey])).join(" · ");
+    return [{eventId, saved, label, title:event.title, date:eventDetails({...event, allDay:event.isAllDay}),
+      reason:saved ? "" : detail || translate(statusKey[status])}];
+  });
+  function downloadRows(rows: (string | number)[][], filename: string) {
     const csv = "\uFEFF" + rows.map(row => row.map(csvCell).join(",")).join("\r\n");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    link.download = filteredReview ? "staffing-exceptions.csv" : "staffing-preview.csv";
+    link.download = filename;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
@@ -836,7 +850,7 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
             (result.appliedEventIds?.length === result.applied && result.skippedEventIds?.length === result.skipped &&
               previewRows.every(row => (row.status === "ready" ? result.appliedEventIds : result.skippedEventIds)?.includes(row.eventId))));
         const retain = keepSelection && !coverageRoleId && matches;
-        setReceipt(retain ? previewRows.map(row => ({ id: row.eventId, saved: row.status === "ready" })) : []);
+        setReceipt(retain ? previewRows.map(({eventId, eventDate, status, reasons}) => ({eventId, eventDate, status, reasons})) : []);
         const retry = retain
           ? skipped.filter(row => row.status === "ineligible" || row.status === "choose-slot" || row.status === "occupied")
             .map(row => row.eventId) : [];
@@ -986,16 +1000,16 @@ export function MultiEventStaffing({ openProfile, qualifications = [], schedule,
         <button className="button button-secondary" type="submit" disabled={!canReview || Boolean(busy)}>{translate("events.multiStaffPreview")}</button>
       </form>
       {error && <p role="alert" className="user-access-feedback user-access-feedback-error">{error}</p>}
-      {receipt.some(row => retryable(row.id)) && <details className="staffing-receipt">
+      {resultRows.length > 0 && <details className="staffing-receipt">
         <summary>{{en:"Last assignment by date", de:"Letzte Einteilung nach Datum", fr:"Dernière affectation par date", it:"Ultima assegnazione per data"}[getActiveLanguage()]}</summary>
-        <ul>{receipt.filter(row => retryable(row.id)).map(({id, saved}) => {
-          const event = currentEvents.get(id)!;
-          return <li key={id} data-saved={saved}>
-            <strong>{(saved ? {en:"Saved",de:"Gespeichert",fr:"Enregistré",it:"Salvato"}
-              : {en:"Skipped",de:"Übersprungen",fr:"Ignoré",it:"Saltato"})[getActiveLanguage()]}</strong>
-            {" · "}<span data-no-translate>{event.title} · {eventDetails({...event, allDay:event.isAllDay})}</span>
-          </li>;
-        })}</ul>
+        <button type="button" className="button button-secondary" onClick={() => downloadRows([
+          [translate("events.gathering"), detailsLabel, translate("events.multiStaffRole"), translate("events.multiStaffResult"), reasonsLabel],
+          ...resultRows.map(row => [row.title, row.date, roleOptions.find(role => role.id === staffingRoleId)?.name ?? "", row.label, row.reason]),
+        ], "staffing-results.csv")}>CSV ({resultRows.length})</button>
+        <ul>{resultRows.map(row => <li key={row.eventId} data-saved={row.saved}>
+          <strong>{row.label}</strong>{" · "}<span data-no-translate>{row.title} · {row.date}</span>
+          {row.reason && <div>{row.reason}</div>}
+        </li>)}</ul>
       </details>}
       {skippedDates.length > 0 && <button type="button" className="button button-secondary staffing-retry-skipped"
         disabled={Boolean(busy)} onClick={() => {

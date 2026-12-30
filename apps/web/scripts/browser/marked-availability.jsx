@@ -470,9 +470,29 @@ async function check() {
     throw Error("Applying changed rotation or retained the previous volunteer");
   if (!bulk.querySelector('.staffing-receipt [data-saved="true"]') || !bulk.querySelector('.staffing-receipt [data-saved="false"]'))
     throw Error("Missing saved or skipped date");
+  const resultCsv = async () => {
+    try {
+      HTMLAnchorElement.prototype.click = function () { download = this.download; };
+      URL.createObjectURL = blob => { file = blob; return originalUrl.call(URL, blob); };
+      bulk.querySelector(".staffing-receipt button").click();
+      if (download !== "staffing-results.csv") throw Error("Missing staffing results download");
+      return await file.text();
+    } finally {
+      HTMLAnchorElement.prototype.click = originalClick;
+      URL.createObjectURL = originalUrl;
+    }
+  };
+  const results = await resultCsv();
+  if (!bulk.querySelector(".staffing-receipt").textContent.includes("Required qualifications are missing") ||
+      !results.includes("Required qualifications are missing") || !results.includes("Service 2") ||
+      /Service 0|Lee Example|Former volunteer/.test(results)) throw Error("Wrong results " + results);
   refreshPlanner(dates.map(row => row.id==="1" ? {...row, positions:row.positions.map(slot=>({...slot,canEditAssignment:false}))} : row));
   if (bulk.querySelector('.staffing-receipt [data-saved="false"]') || bulk.querySelector(".staffing-retry-skipped") || !bulk.querySelector(".staffing-revisit"))
     throw Error("Retry ignored current roster access");
+  if ((await resultCsv()).includes("Service 1")) throw Error("Export included restricted date");
+  refreshPlanner(dates.map(row => row.id==="2" ? {...row,eventDate:"2027-05-01"} : row));
+  if (bulk.querySelector('.staffing-receipt [data-saved="true"]') || (await resultCsv()).includes("Service 2"))
+    throw Error("Reported a saved assignment against a different date");
   refreshPlanner(dates.map(row => ({...row,rosterRevision:"2"})));
   const skippedButton = await until(()=>bulk.querySelector(".staffing-retry-skipped"));
   if (!skippedButton.textContent.includes("(1)")) throw Error("Skipped assignment scope");
