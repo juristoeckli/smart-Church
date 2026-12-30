@@ -23,9 +23,9 @@ window.fetch = async (url, options) => {
   if (url.startsWith("/api/events/recorded-facts-review?")) {
     if (new URL(url, location.href).searchParams.get("eventIds") !== "current,other") throw Error("Wrong review selection");
     if (++countReads === 1) return Response.json({ events: [null] });
-    if (countReads === 3) return Response.json({ events: [{id:"current", visitors:7, attendance:7}] });
+    if (countReads === 3) return Response.json({ events: [{id:"current", visitors:7, attendance:7, adults:5, children:2}] });
     return Response.json({ events: [
-      {id:"other", visitors:null, attendance:0}, {id:"current", visitors:0, attendance:7},
+      {id:"other", visitors:null, attendance:0, adults:0, children:0}, {id:"current", visitors:0, attendance:7, adults:5, children:2},
     ] });
   }
   if (url.startsWith("/api/events/recorded-facts-export?")) {
@@ -594,6 +594,34 @@ async function test() {
   unavailableFilter.dispatchEvent(new Event("change", { bubbles:true }));
   await waitFor(() => countsPanel.querySelector("tbody button")?.disabled);
   if (!countsPanel.querySelector("tbody").textContent.includes("Next gathering")) throw Error("Unavailable service lost");
+  unavailableFilter.value = "all";
+  unavailableFilter.dispatchEvent(new Event("change",{bubbles:true}));
+  const directEdit = await waitFor(() => countsPanel.querySelector(".review-edit-attendance"));
+  if (countsPanel.querySelectorAll(".review-edit-attendance").length !== 1) throw Error("Unavailable attendance editable");
+  const reviewFetch = window.fetch;
+  let correction;
+  window.fetch = async (url, options) => {
+    if (url === "/api/events/current/attendance") {
+      correction = JSON.parse(options.body);
+      return Response.json({attendanceAdults:6, attendanceChildren:2, attendanceRecordedAt:today+"T14:00:00Z"});
+    }
+    if (url.startsWith("/api/events/recorded-facts-review?")) return Response.json({events:[
+      {id:"current", visitors:7, attendance:8, adults:6, children:2}
+    ]});
+    return reviewFetch(url, options);
+  };
+  directEdit.click();
+  const correctForm = await waitFor(() => document.querySelector(".attendance-modal form"));
+  const [adultField, childField] = correctForm.querySelectorAll("input");
+  if (adultField.value !== "5" || childField.value !== "2") throw Error("Used stale schedule counts");
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(adultField,"6");
+  adultField.dispatchEvent(new Event("input",{bubbles:true}));
+  await waitFor(() => adultField.value === "6");
+  correctForm.requestSubmit();
+  await waitFor(() => countsPanel.querySelector("tbody td:nth-child(3)")?.textContent === "8");
+  if (correction.expected.adults !== 5 || correction.expected.children !== 2 || correction.adults !== 6)
+    throw Error("Wrong comparison snapshot");
+  window.fetch = reviewFetch;
   countsPanel.open = false;
 
   const [exportMarked, printMarked] = document.querySelectorAll(".marked-roster-report button");

@@ -1,6 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { ServiceEventFactsPanel } from "../../src/ServiceEventFactsPanel";
+import { MarkedFactsDownload, ServiceEventFactsPanel } from "../../src/ServiceEventFactsPanel";
 
 import { HomeRecordedEventFacts } from "../../src/HomeRecordedEventFacts";
 
@@ -210,6 +210,20 @@ async function check() {
   panel.open = true;
   await waitFor("#event-detail-facts > form > fieldset");
   if (entryReads !== 2 || writes.length !== 2) throw Error("Clean panel did not refresh independently");
+  let edits = [];
+  window.fetch = async () => Response.json({events:[
+    {id:"local", visitors:0, attendance:null, adults:null, children:null},
+    {id:"import", visitors:1, attendance:1, adults:1, children:0},
+    {id:"zero", visitors:0, attendance:0, adults:0, children:0},
+  ]});
+  root.render(<MarkedFactsDownload departmentId="site" events={["local","import","zero"].map(id => ({
+    id, eventDate:"2027-01-01", title:id, importedFrom:id === "import" ? "churchtools" : undefined,
+  }))} editCounts={(event, counts) => edits.push([event.id,counts])} openEvent={() => {}} />);
+  (await waitFor(".marked-count-review")).open = true;
+  await waitFor(".review-edit-attendance");
+  for (const action of document.querySelectorAll(".review-edit-attendance")) action.click();
+  if (JSON.stringify(edits) !== JSON.stringify([["local",null],["zero",{adults:0,children:0}]]))
+    throw Error("Imported attendance editable or first entry indistinguishable from zero");
   document.body.textContent = "PASS event facts";
 }
 check().catch(error => { document.body.textContent = String(error); });

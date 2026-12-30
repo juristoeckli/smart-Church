@@ -108,8 +108,8 @@ try {
     assert.equal(review.statusCode, 200);
     assert.equal(review.headers["cache-control"], "no-store");
     assert.deepEqual(review.json().events.sort((a,b) => a.id.localeCompare(b.id)), [
-      { id: ids[2], visitors: 3, attendance: adults ? adults + 7 : 0 },
-      { id: empty, visitors: null, attendance: null },
+      { id: ids[2], visitors: 3, attendance: adults ? adults + 7 : 0, adults, children: adults ? 7 : 0 },
+      { id: empty, visitors: null, attendance: null, adults: null, children: null },
     ].sort((a,b) => a.id.localeCompare(b.id)));
     const result = await app.inject(attendanceUrl);
     assert.equal(result.statusCode, 200, result.body);

@@ -2923,12 +2923,13 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     }
   }
 
-  function openAttendance(event: ServiceEvent) {
+  function openAttendance(event: ServiceEvent, counts: Headcount | null = event.attendanceRecordedAt
+    ? { adults: event.attendanceAdults ?? 0, children: event.attendanceChildren ?? 0 } : null) {
     setAttendanceEvent(event);
     setCountConflict(undefined);
-    setExpectedAttendance(event.attendanceRecordedAt ? { adults: event.attendanceAdults ?? 0, children: event.attendanceChildren ?? 0 } : null);
-    setAttendanceAdults(String(event.attendanceAdults ?? 0));
-    setAttendanceChildren(String(event.attendanceChildren ?? 0));
+    setExpectedAttendance(counts);
+    setAttendanceAdults(String(counts?.adults ?? 0));
+    setAttendanceChildren(String(counts?.children ?? 0));
   }
 
   async function saveAttendance(formEvent: FormEvent<HTMLFormElement>) {
@@ -3487,7 +3488,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                     {markedAttendanceLabel}
                   </button>}
                 {canManage && !isLoading && !loadError && markedScheduleEvents.length > 0 &&
-                  <MarkedFactsDownload openEvent={openScheduleEvent} editing={Boolean(detailsEvent || attendanceEvent)} key={departmentId + markedStaffingEventIds.join(",")} departmentId={departmentId} events={markedScheduleEvents} />}
+                  <MarkedFactsDownload editCounts={openAttendance} openEvent={openScheduleEvent} editing={Boolean(detailsEvent || attendanceEvent)} key={departmentId + markedStaffingEventIds.join(",")} departmentId={departmentId} events={markedScheduleEvents} />}
                 {markedRunSheets.length > 0 && <>
                   <MarkedServiceSongs noteView={noteView} contacts={contacts} openPerson={onOpenStaffProfile} departmentId={departmentId} localFiles={Boolean(worshipFileAccess)} importedFiles={canViewChurchToolsArrangementFiles}
                     events={markedRunSheets} onPendingDraft={canEmailStaff ? preparePendingDraft : undefined} openSlot={openRosterSlot} catalog={searchSongs} openEvent={openScheduleEvent} openCue={openSongCue}

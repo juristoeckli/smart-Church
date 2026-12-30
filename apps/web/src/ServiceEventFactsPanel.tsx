@@ -217,9 +217,11 @@ async function downloadEventFacts(departmentId: string, from: string, to: string
 }
 
 type ReviewEvent = import("@smart-church/contracts").ServiceEvent;
-type ReviewCounts = { id: string; visitors: number | null; attendance: number | null };
+type ReviewCounts = { id: string; visitors: number | null; attendance: number | null; adults: number | null; children: number | null };
+type CountEditor = (event: ReviewEvent, counts: { adults: number; children: number } | null) => void;
 
-function MarkedCountReview({ events, departmentId, openEvent, editing }: {
+function MarkedCountReview({ events, departmentId, openEvent, editCounts, editing }: {
+  editCounts: CountEditor;
   events: ReviewEvent[]; departmentId: string; openEvent: (event: ReviewEvent) => void; editing: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -245,7 +247,9 @@ function MarkedCountReview({ events, departmentId, openEvent, editing }: {
         const result = await response.json() as { events: ReviewCounts[] };
         const valid = (n: number | null) => n === null || (Number.isSafeInteger(n) && n >= 0);
         if (!Array.isArray(result.events) || !result.events.every(row => typeof row.id === "string" &&
-          valid(row.visitors) && valid(row.attendance))) throw Error();
+          valid(row.visitors) && valid(row.attendance) && valid(row.adults) && valid(row.children) &&
+          (row.attendance === null ? row.adults === null && row.children === null :
+            row.adults !== null && row.children !== null && row.adults + row.children === row.attendance))) throw Error();
         if (!controller.signal.aborted) setCounts(new Map(result.events.map(row => [row.id, row])));
       } catch { if (!controller.signal.aborted) setCounts(null); }
     })();
@@ -271,7 +275,12 @@ function MarkedCountReview({ events, departmentId, openEvent, editing }: {
           <thead><tr><th>{title}</th><th>{builtInEventFactLabel("visitors")}</th><th>{attendance}</th><th>{difference}</th></tr></thead>
           <tbody>{shown.map(({ event, row, delta }) => <tr key={event.id}>
             <th scope="row"><button type="button" className="staffing-person-link" disabled={!row} data-no-translate
-              onClick={() => openEvent(event)}>{[event.eventDate, event.startTime, event.title].filter(Boolean).join(" · ")}</button></th>
+              onClick={() => openEvent(event)}>{[event.eventDate, event.startTime, event.title].filter(Boolean).join(" · ")}</button>
+              {row && !event.importedFrom && <button type="button" className="button button-quiet review-edit-attendance"
+                aria-label={[translate("events.recordAttendance"), event.eventDate, event.startTime, event.title].filter(Boolean).join(" · ")}
+                onClick={() => editCounts(event, row.adults === null || row.children === null ? null :
+                  { adults: row.adults, children: row.children })}>{translate("events.recordAttendance")}</button>}
+            </th>
             {row ? <><td>{row.visitors ?? "—"}</td><td>{row.attendance ?? "—"}</td><td>{delta ?? "—"}</td></>
               : <td colSpan={3}>{unavailable}</td>}
           </tr>)}</tbody>
@@ -281,7 +290,8 @@ function MarkedCountReview({ events, departmentId, openEvent, editing }: {
   </details>;
 }
 
-export function MarkedFactsDownload({ departmentId, events, openEvent, editing }: {
+export function MarkedFactsDownload({ departmentId, events, openEvent, editCounts, editing }: {
+  editCounts: CountEditor;
   departmentId: string; events: ReviewEvent[]; openEvent: (event: ReviewEvent) => void; editing: boolean;
 }) {
   const [busy, setBusy] = useState(false);
@@ -317,7 +327,7 @@ export function MarkedFactsDownload({ departmentId, events, openEvent, editing }
       {busy ? "…" : label} · CSV ({selected.length})
     </button>
     {selected.length > 100 ? <small>{limit}</small> :
-      <MarkedCountReview key={selected.map(e => e.id).join(",")} events={selected} departmentId={departmentId} openEvent={openEvent} editing={editing} />}
+      <MarkedCountReview key={selected.map(e => e.id).join(",")} events={selected} departmentId={departmentId} openEvent={openEvent} editCounts={editCounts} editing={editing} />}
     {error && <span role="alert">{error}</span>}
   </>;
 }

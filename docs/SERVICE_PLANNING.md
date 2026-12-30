@@ -90,7 +90,7 @@ The attendance API accepts an optional `expected` object containing `adults` and
 
 Mark up to 100 active events and open **Review marked attendance**. The table compares recorded visitors with the sum of adults and children. A dash means a count is missing. A recorded zero remains zero. **Different counts** shows only events with both figures recorded, with the difference calculated as visitors minus attendance. A difference may reflect different counting practices.
 
-Select an event to check the underlying figures. Returning from event details refreshes the comparison. **Counts unavailable** identifies services that are no longer returned for your selection. Reviewing the figures does not change them.
+Select an event to check the underlying figures. For a local event, choose **Record attendance headcount** in the review table to enter or correct the adult and child counts. The editor opens with the latest figures from the review. Imported events are read-only. Returning from event details refreshes the comparison. **Counts unavailable** identifies services that are no longer returned for your selection. Reviewing the figures does not change them.
 
 ## Review marked availability conflicts
 

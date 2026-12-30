@@ -338,7 +338,9 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
     if (!departmentId) return reply;
     const result = await pool!.query(
       `SELECT id, recorded_facts->'visitors' AS visitors,
-         CASE WHEN attendance_recorded_at IS NOT NULL THEN attendance_adults + attendance_children END AS attendance
+         CASE WHEN attendance_recorded_at IS NOT NULL THEN attendance_adults + attendance_children END AS attendance,
+         CASE WHEN attendance_recorded_at IS NOT NULL THEN attendance_adults END AS adults,
+         CASE WHEN attendance_recorded_at IS NOT NULL THEN attendance_children END AS children
        FROM service_events
        WHERE department_id=$1 AND cancelled_at IS NULL AND id=ANY($2::uuid[])
        ORDER BY event_date,id`, [departmentId, request.query.eventIds.split(",")]);
