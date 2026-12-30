@@ -3,7 +3,19 @@ import { getActiveLanguage } from "../../i18n";
 import { staffingPositionCounts, staffingReviewReasons, staffingReasonKeys, staffingReasonLabels } from "./staffing-review";
 import { useState, useEffect } from "react";
 
+type ServiceDates = { sourceDate: string; savedDate: string };
+
+function dateWarning({ sourceDate, savedDate }: ServiceDates) {
+  return {
+    en: `ChurchTools lists this service on ${sourceDate}. Smart-Church lists it on ${savedDate}. Compare the roster before refreshing. Refreshing only updates staffing.`,
+    de: `ChurchTools führt den Anlass am ${sourceDate}, Smart-Church am ${savedDate}. Vergleiche zuerst den Dienstplan. Nur die Dienste werden aktualisiert.`,
+    fr: `La date est le ${sourceDate} dans ChurchTools et le ${savedDate} dans Smart-Church. Comparez le planning avant de mettre à jour les affectations. La date restera inchangée.`,
+    it: `La data è ${sourceDate} in ChurchTools e ${savedDate} in Smart-Church. Confronta i turni prima di aggiornare gli incarichi. La data rimarrà invariata.`
+  }[getActiveLanguage()];
+}
+
 type StaffingRefreshResult = {
+  dateMismatch?: ServiceDates;
   managedBefore?: number;
   roleShortages?: { category: string; role: string; count: number }[];
   sourcePositions?: number;
@@ -48,6 +60,7 @@ export async function refreshEventStaffing(eventId: string, departmentId: string
   });
   const result = await response.json().catch(() => null) as StaffingRefreshResult | null;
   if (!response.ok || !result) {
+    if (result?.code === "staffing_date_changed" && result.dateMismatch) throw new Error(dateWarning(result.dateMismatch));
     if (result?.code === "staffing_changed") throw new Error({
       en: "The roster changed. Compare again before refreshing.",
       de: "Der Dienstplan wurde geändert. Vor dem Aktualisieren erneut vergleichen.",
@@ -144,7 +157,7 @@ export type Comparison = {
     reviewReasons?: Record<string, number>;
     coverage?: Record<"source" | "saved" | "proposed", Coverage> }[];
   managedBefore?: number;
-  sourceEventId?: string; sourcePositions: number; savedPositions: number; proposedPositions: number; catalog: string;
+  dateMismatch?: ServiceDates; sourceEventId?: string; sourcePositions: number; savedPositions: number; proposedPositions: number; catalog: string;
   filled: number; imported: number; reviewRequired: number; contactsLinked: number; responsesUpdated: number; redacted: number;
 };
 
@@ -364,6 +377,7 @@ export function StaffingComparison({ comparison, t, eventLabel, positions, onPos
     <p role="status">{t("Staffing preview. No changes saved.")}</p>
     {shorterRoster(comparison) && <p role="alert">{shorterRoster(comparison)}</p>}
     {sourceEventLabel(comparison.sourceEventId) && <p>{sourceEventLabel(comparison.sourceEventId)}</p>}
+    {comparison.dateMismatch && <p role="alert">{dateWarning(comparison.dateMismatch)}</p>}
     {comparison.sourcePositions === 0 && <p role="alert">{t("ChurchTools returned no visible staffing positions for this event.")} {staffingAccessAdvice()}</p>}
     {comparison.catalog === "limited" && <p>{t("Some ChurchTools role definitions are unavailable.")}</p>}
     {comparison.roles.length > 0 && <label>

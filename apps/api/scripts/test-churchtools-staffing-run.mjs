@@ -103,7 +103,7 @@ try {
     await db.query("INSERT INTO service_events(id, department_id, title, event_date, start_time, positions) VALUES($1,$2,$3,CURRENT_DATE,'10:00',$4)", [id, dept, "Service " + sourceId, JSON.stringify(roster)]);
     await db.query("INSERT INTO churchtools_service_event_provenance VALUES($1,$2,$3,$4)", [dept, id, sourceId, instance]);
   }
-  const events = [101,102].map(id => ({ id, startDate: new Date().toISOString(), name: "Service " + id, eventServices: [
+  const events = [101,102].map(id => ({ id, startDate: new Date().toISOString().slice(0,10) + "T10:00:00Z", name: "Service " + id, eventServices: [
     { id: 41, serviceId: 1, name: "Test Pastor", isAccepted: false, isValid: true },
     { id: 42, serviceId: 2, person: { domainType: "person", domainAttributes: { first_name: "Test", last_name: "Tech" } }, isValid: true },
   ] }));

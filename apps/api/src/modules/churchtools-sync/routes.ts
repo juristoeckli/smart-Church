@@ -4324,9 +4324,11 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       if (!config) return reply.code(404).send({ error: "ChurchTools is not configured for this location." });
       const eventId = request.params.id;
       type StaffingEvent = {
+        event_date: string; time_zone: string;
         source_id: string | null; source_system: string | null; verified_provenance: boolean; positions: StoredChurchToolsStaffingPosition[] | null;
       };
-      const eventSql = `SELECT COALESCE(provenance.source_event_id, CASE WHEN event.source_system='churchtools' THEN event.source_id END) AS source_id,
+      const eventSql = `SELECT event.event_date::text AS event_date, (SELECT time_zone FROM departments WHERE id=event.department_id) AS time_zone,
+            COALESCE(provenance.source_event_id, CASE WHEN event.source_system='churchtools' THEN event.source_id END) AS source_id,
             event.source_system, event.positions, provenance.source_event_id IS NOT NULL AS verified_provenance
            FROM service_events event
            LEFT JOIN churchtools_service_event_provenance provenance ON provenance.department_id=event.department_id
@@ -4339,6 +4341,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         return reply.code(404).send({ error: "This event has no verified ChurchTools link." });
       }
       let catalog: "complete" | "limited";
+      let sourceStart: unknown;
       let catalogUnavailable: boolean;
       let candidates: Array<{ ref?: string; concealed: boolean; position?: ReturnType<typeof mapChurchToolsEventPositions>[number] }>;
       try {
@@ -4349,6 +4352,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const detail = await readChurchToolsEventDetails(config, token, event.source_id, Math.max(1, managedSlots));
         if (!detail) return reply.code(502).send({ code: "roster_omitted", sourceEventId: event.source_id, error: "ChurchTools omitted the event roster. Check the integration's event permissions." });
         const { data, assignments } = detail;
+        sourceStart = data.startDate ?? data.start ?? data.startDateTime ?? data.date;
         if (data.isCanceled === true) return reply.code(409).send({ error: "This event was cancelled in ChurchTools." });
         const { roles, groups, limited, missingReferences, unavailable } = await churchToolsEventRoles(config, token, [{ eventServices: assignments }], true);
         catalogUnavailable = unavailable;
@@ -4384,6 +4388,14 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           await db.query("ROLLBACK");
           return reply.code(409).send({ error: "The event changed. Reopen it to see the current roster." });
         }
+        const sourceDate = parseChurchToolsEventDateTime(sourceStart, undefined, undefined, current.time_zone ?? "Europe/Zurich")?.date;
+        const dateMismatch = sourceDate && sourceDate !== current.event_date
+          ? { sourceDate, savedDate: current.event_date } : undefined;
+        if (dateMismatch && !compare && !reviewed) {
+          await db.query("ROLLBACK");
+          return reply.code(409).send({ code: "staffing_date_changed", dateMismatch,
+            error: "The service dates differ. Compare ChurchTools staffing before refreshing." });
+        }
         const personIds = [...new Set(candidates.flatMap(({ position }) => position?.personId ? [position.personId] : []))];
         const contactIds = await staffingContacts(db, dept, config.instance_url, personIds);
         const incoming = candidates.map(({ ref, concealed, position }): ChurchToolsStaffingCandidate => {
@@ -4412,7 +4424,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const expected = request.headers["x-staffing-revision"];
         const revision = compare || expected !== undefined ? createHash("sha256").update(JSON.stringify([
           dept, eventId, config.instance_url, config.encrypted_login_token, current.source_id, current.source_system,
-          current.verified_provenance, catalog, previous, incoming, result.positions, result.reviewReasons,
+          current.verified_provenance, current.event_date, sourceDate, catalog, previous, incoming, result.positions, result.reviewReasons,
         ])).digest("hex") : undefined;
         if (!compare && expected !== undefined && expected !== revision) {
           await db.query("ROLLBACK");
@@ -4426,7 +4438,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             uncategorized[reason] = (uncategorized[reason] ?? 0) + 1;
           }
           await db.query("ROLLBACK");
-          return { ...shortRoster, sourceEventId: event.source_id, revision, roles, uncategorized, positionsChanged, reopened: result.reopened, sourcePositions: candidates.length, savedPositions: previous.length,
+          return { ...shortRoster, dateMismatch, sourceEventId: event.source_id, revision, roles, uncategorized, positionsChanged, reopened: result.reopened, sourcePositions: candidates.length, savedPositions: previous.length,
             proposedPositions: result.positions.length, catalog, imported, filled, reviewRequired,
             redacted: result.redacted, contactsLinked: result.contactsLinked, responsesUpdated: result.responsesUpdated };
         }

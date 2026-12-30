@@ -262,7 +262,7 @@ async function check() {
   await tick();
   if (requests.join() !== "POST,POST,GET,GET") throw Error("Empty roster comparison wrote changes");
   window.fetch = async () => Response.json({
-    sourceEventId: "123", revision: "f".repeat(64), roles: [], sourcePositions: 2, savedPositions: 0, proposedPositions: 0,
+    dateMismatch: {sourceDate:"2026-11-30",savedDate:"2026-11-29"}, sourceEventId: "123", revision: "f".repeat(64), roles: [], sourcePositions: 2, savedPositions: 0, proposedPositions: 0,
     reviewRequired: 2, uncategorized: { missingRole: 2 }, catalog: "limited"
   });
   const missingRoles = window.fetch;
@@ -279,6 +279,8 @@ async function check() {
   requireButton("Compare ChurchTools staffing");
   await tick();
   if (!document.body.innerText.includes("ChurchTools event #123")) throw Error("Missing source event");
+  if (!document.body.innerText.includes("2026-11-30") || !document.body.innerText.includes("2026-11-29"))
+    throw Error("Missing service date warning");
   const missing = exportRows("Export visible roles");
   if (missing.length !== 1 || !missing[0].includes("Missing role details (2)") ||
       document.body.innerText.includes("returned no visible staffing positions"))

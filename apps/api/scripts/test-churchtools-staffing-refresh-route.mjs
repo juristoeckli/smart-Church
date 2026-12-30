@@ -28,7 +28,8 @@ await db.connect();
 try {
   await db.query(`
     SET search_path TO pg_temp;
-    CREATE TEMP TABLE service_events(id uuid, department_id uuid, source_system text, source_id text, positions jsonb, cancelled_at timestamptz, updated_at timestamptz);
+    CREATE TEMP TABLE service_events(id uuid, department_id uuid, source_system text, source_id text, positions jsonb, cancelled_at timestamptz, updated_at timestamptz, event_date date DEFAULT CURRENT_DATE+2);
+    CREATE TEMP TABLE departments(id uuid,time_zone text);
     CREATE TEMP TABLE churchtools_service_event_provenance(department_id uuid, event_id uuid, source_event_id text, instance_url text);
     CREATE TEMP TABLE churchtools_sync_settings(department_id uuid, instance_url text, encrypted_login_token text, enabled bool, sync_interval_minutes int);
     CREATE TEMP TABLE churchtools_migration_person_provenance(department_id uuid, instance_url text, source_person_id text, contact_id uuid);
@@ -43,6 +44,7 @@ try {
   await db.query("INSERT INTO churchtools_service_event_provenance VALUES($1,$2,'123',$3)", [dept, event, instance]);
   await db.query("INSERT INTO contacts VALUES($1,$2,'churchtools','42')", [person, dept]);
   let detailReads = 0;
+  let startDate;
   let omitRoster = false;
   let omitGuestOnce = false;
   globalThis.fetch = async url => {
@@ -56,7 +58,7 @@ try {
       }
     }
     const responses = {
-      "/api/events/123": { id: 123, eventServices },
+      "/api/events/123": { id: 123, eventServices, startDate },
       "/api/services": services,
       "/api/servicegroups": [{ id: 1, name: "Team" }],
     };
@@ -134,13 +136,12 @@ try {
   assert.ok(serviceRef);
   const role = randomUUID(), subscriber = randomUUID(), restricted = randomUUID();
   await db.query(`
-    ALTER TABLE service_events ADD event_date date DEFAULT CURRENT_DATE+2, ADD is_all_day boolean DEFAULT false, ADD start_time time DEFAULT '10:00';
+    ALTER TABLE service_events ADD is_all_day boolean DEFAULT false, ADD start_time time DEFAULT '10:00';
     CREATE TEMP TABLE churchtools_event_staffing_role_mappings(department_id uuid,instance_url text,source_service_ref text,staffing_role_id uuid);
     CREATE TEMP TABLE service_staffing_roles(department_id uuid,id uuid,category text,archived_at timestamptz);
     CREATE TEMP TABLE service_staffing_role_subscriptions(department_id uuid,user_id uuid,staffing_role_id uuid,mode text);
     CREATE TEMP TABLE service_staffing_role_watch_jobs(department_id uuid,user_id uuid,staffing_role_id uuid,event_id uuid,
       category_key text,source_service_ref text,mode text,due_at timestamptz);
-    CREATE TEMP TABLE departments(id uuid,time_zone text);
     CREATE TEMP TABLE service_staffing_categories(department_id uuid,category_key text,member_visible boolean);
     CREATE TEMP TABLE department_memberships(department_id uuid,user_id uuid,role text,permissions text[]);
     CREATE TEMP TABLE app_users(id uuid,is_enabled boolean,is_service_user boolean,must_change_password boolean,can_change_password boolean);
@@ -222,6 +223,27 @@ try {
   await refresh();
   assert.deepEqual(await roster(), complete);
   assert.equal((await refresh()).managedBefore, undefined, "local slot does not trigger shortage");
+  const savedDay = (await query("SELECT event_date::text AS day FROM service_events")).rows[0].day;
+  await query("UPDATE service_events SET event_date='2026-11-29'");
+  const path = "/api/modules/sync/churchtools/events/"+event+"/staffing";
+  const previewDate = async () => (await app.inject({method:"GET",url:path+"/comparison",headers:{admin:"yes"}})).json();
+  startDate = "2026-11-28T23:30:00Z";
+  assert.equal((await previewDate()).dateMismatch, undefined);
+  startDate = "2026-11-29T23:30:00Z";
+  const moved = await previewDate();
+  assert.deepEqual(moved.dateMismatch, {sourceDate:"2026-11-30",savedDate:"2026-11-29"});
+  assert.equal((await refresh(undefined,409)).code,"staffing_date_changed");
+  const apply = () => app.inject({method:"POST",url:path+"/reviewed",headers:{admin:"yes",csrf:"yes","x-staffing-revision":moved.revision}});
+  startDate = "2026-12-01T10:00:00Z";
+  assert.equal((await apply()).statusCode,409);
+  startDate = "2026-11-29T23:30:00Z";
+  await query("UPDATE service_events SET event_date='2026-11-28'");
+  assert.equal((await apply()).statusCode,409);
+  await query("UPDATE service_events SET event_date='2026-11-29'");
+  assert.equal((await apply()).statusCode,200);
+  assert.deepEqual(await roster(),complete);
+  await query("UPDATE service_events SET event_date=$1",[savedDay]);
+  startDate = undefined;
   const removedSlot = eventServices.pop();
   const shortPreview = await app.inject({method:"GET",url:"/api/modules/sync/churchtools/events/"+event+"/staffing/comparison",headers:{admin:"yes"}});
   assert.equal(shortPreview.statusCode, 200, shortPreview.body);
