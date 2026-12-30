@@ -2,7 +2,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { servicePlanLinkFromHash } from "../../src/service-plan-link";
 import { ArrangementRepair } from "../../src/ArrangementRepair";
-import { ArrangementImpact, PlanArrangementPicker } from "../../src/WorshipPlanning";
+import { ArrangementImpact, PlanArrangementPicker, PlanSongPicker } from "../../src/WorshipPlanning";
 
 const song = { id: "song", title: "Fixture", active: true, defaultArrangementId: "band", arrangements: [
   { id: "band", name: "Band", active: true, durationSeconds: 181, key: "C", bpm: 90, chartUrl: "https://example.org/chart", audioUrl: "http://example.org/unsafe" },
@@ -16,6 +16,28 @@ const render = async item => {
   await new Promise(resolve => setTimeout(resolve, 70));
 };
 async function check() {
+  const catalog = [song, { ...song, id: "other", authors: "Lee Example", ccliNumber: "12345" },
+    { ...song, id: "archived", title: "Archived entry", active: false }];
+  let chosen;
+  const pick = async item => {
+    root.render(<PlanSongPicker item={item} songs={catalog} onChoose={choice => { chosen = choice; }} />);
+    await new Promise(resolve => setTimeout(resolve, 70));
+    return document.querySelector("select");
+  };
+  const choices = await pick({songId: "song"});
+  const input = document.querySelector("input[type=search]");
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "lee 12345 90 BPM");
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  await new Promise(resolve => setTimeout(resolve, 70));
+  if (choices.value !== "song" || !choices.selectedOptions[0].disabled || choices.options.length !== 3 ||
+      !choices.options[2].textContent.includes("Lee Example · CCLI #12345") || chosen) throw Error("Song filter changed link");
+  choices.value = "other";
+  choices.dispatchEvent(new Event("change", { bubbles: true }));
+  await new Promise(resolve => setTimeout(resolve, 70));
+  if (chosen?.id !== "other" || input.value) throw Error("Duplicate song selection");
+  if (!(await pick({songId:"missing"})).selectedOptions[0].disabled) throw Error("Missing song hidden");
+  const hidden = await pick({songId:"song",songRestricted:true});
+  if (!hidden.disabled || hidden.textContent.includes("Fixture") || document.querySelector("input")) throw Error("Restricted song visible");
   const versions = { ...song, timeSignature: "6/8", arrangements: [...song.arrangements,
     { id: "short", active: true, name: "Short", durationSeconds: 119, key: "D", bpm: 110, timeSignature: "4/4" }] };
   root.render(<PlanArrangementPicker item={{ durationMinutes: 5, arrangementId: "short" }} song={versions}

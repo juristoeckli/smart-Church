@@ -281,6 +281,53 @@ function editSongDraft(song: WorshipSong): SongDraft {
         isDefault: arrangement.id === defaultArrangementId || undefined })) };
 }
 
+export function PlanSongPicker({ item, songs, id, onChoose }: {
+  item: ServicePlanItem; songs: readonly WorshipSong[]; id?: string; onChoose: (song?: WorshipSong) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [search, missing, restricted] = {
+    en: ["Find song", "Song unavailable", "Restricted song"],
+    de: ["Lied suchen", "Lied nicht verfügbar", "Geschütztes Lied"],
+    fr: ["Chercher un chant", "Chant indisponible", "Chant protégé"],
+    it: ["Cerca canto", "Canto non disponibile", "Canto riservato"],
+  }[getActiveLanguage()];
+  const label = translate("events.chooseSong");
+  if (item.songRestricted) return <select id={id} aria-label={label} disabled><option>{restricted}</option></select>;
+  const current = item.songId && songs.find(song => song.id === item.songId);
+  const describe = (song: WorshipSong) => [song.title, song.authors, song.ccliNumber && "CCLI #" + song.ccliNumber,
+    arrangementMetadata(song, planArrangement(song), true)].filter(Boolean).join(" · ");
+  const terms = songFilterKey(query).split(/\s+/).filter(Boolean);
+  const matches = songs.filter(song => {
+    if (!song.active) return false;
+    if (!terms.length) return true;
+    const text = songFilterKey(describe(song));
+    return terms.every(term => text.includes(term));
+  });
+  return <div className="template-arrangement">
+    <label>{label}
+      <select id={id} aria-label={label} value={item.songId ?? ""} onChange={event => {
+        const value = event.currentTarget.value;
+        const choice = matches.find(song => song.id === value);
+        if (value && !choice) return;
+        setQuery("");
+        onChoose(choice);
+      }}>
+        <option value="">{translate("events.noSong")}</option>
+        {item.songId && (!current || !matches.includes(current)) && <option disabled value={item.songId}>
+          {current ? describe(current) + (current.active ? "" : " · " + translate("events.songArchivedStatus")) : missing}
+        </option>}
+        {matches.map(song => <option key={song.id} data-no-translate value={song.id}>{describe(song)}</option>)}
+      </select>
+    </label>
+    <details><summary>{search}{terms.length > 0 && " (" + matches.length + ")"}</summary>
+      <input type="search" aria-label={search} placeholder={search} value={query}
+        onChange={event => setQuery(event.currentTarget.value)} onKeyDown={event => {
+          if (event.key === "Enter") event.preventDefault();
+        }} />
+    </details>
+  </div>;
+}
+
 export function PlanArrangementPicker({ item, song, onChange }: {
   item: ServicePlanItem; song?: WorshipSong; onChange: (patch: Partial<ServicePlanItem>) => void;
 }) {
@@ -1308,7 +1355,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
               {item.isSectionHeading
                 ? <ServicePlanHeadingEditor item={item} duration={planHeadingDurations.get(index) ?? 0} onChange={patch => updatePlanItem(index, patch)} />
                 : <><label>Section (optional)<input maxLength={80} value={item.section ?? ""} onChange={(event) => updatePlanItem(index, { section: event.target.value })} /></label>
-              <div className="form-row"><label>{translate("events.chooseSong")}<select id={"template-song-" + index} value={item.songId ?? ""} disabled={item.songRestricted} onChange={(event) => { const song = songs.find((candidate) => candidate.id === event.target.value); updatePlanItem(index, servicePlanSongPatch(item, song)); }}><option value="">{translate("events.noSong")}</option>{songs.filter((song) => song.active).map((song) => <option key={song.id} value={song.id}>{song.title}</option>)}</select></label>{selectedSong && <PlanArrangementPicker item={item} song={selectedSong} onChange={patch => updatePlanItem(index, patch)} />}</div>
+              <div className="form-row"><PlanSongPicker id={"template-song-" + index} item={item} songs={songs} onChoose={song => updatePlanItem(index, servicePlanSongPatch(item, song))} />{selectedSong && <PlanArrangementPicker item={item} song={selectedSong} onChange={patch => updatePlanItem(index, patch)} />}</div>
               <div className="form-row"><label>{translate("events.planItems")}<input required maxLength={160} readOnly={item.songRestricted} value={item.title} onChange={(event) => updatePlanItem(index, { title: event.target.value })} /></label><label>{translate("events.startTime")}<input type="time" value={item.startTime ?? ""} onChange={(event) => updatePlanItem(index, { startTime: event.target.value || undefined })} /></label><label>{translate("events.minutes")}<input type="number" min={item.songId || item.songRestricted ? 0 : 1} max="1440" value={item.durationMinutes ?? ""} onChange={(event) => updatePlanItem(index, { durationMinutes: event.target.value ? Number(event.target.value) : undefined })} /></label></div>
               <UseArrangementDuration item={item} songs={songs} onUse={durationMinutes => updatePlanItem(index, { durationMinutes })} />
               <label>{translate("events.itemNotes")}<input maxLength={500} readOnly={item.songRestricted} value={item.notes ?? ""} onChange={(event) => updatePlanItem(index, { notes: event.target.value })} /></label><ServicePlanResponsibilityEditor item={item} contacts={contacts} roles={planDraft.positions} onChange={(patch) => updatePlanItem(index, patch)} /></>}
