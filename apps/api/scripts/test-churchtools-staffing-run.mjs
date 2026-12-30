@@ -247,6 +247,7 @@ try {
   assert.equal((await settings()).unmatchedPositions,1,"overlapping local Audio still needs review");
   const afterAddition = await settings();
   assert.equal(afterAddition.appendedRefs,undefined);
+  assert.deepEqual(afterAddition.appendedEvents[0].roleDetails,[{name:"Video",category:"Production"}]);
   assert.deepEqual(afterAddition.appendedEvents.map(({id,title,roles})=>({id,title,roles})),
     [{id:second,title:"Current title",roles:["Video"]}]);
   const storedAdditions = (await query("SELECT last_staffing_summary FROM churchtools_sync_settings")).rows[0].last_staffing_summary;
@@ -264,6 +265,7 @@ try {
     name: "Second camera", is_valid: true, is_accepted: true});
   const expandedSync = await repeatRoleSync();
   assert.equal(expandedSync.statusCode,200,expandedSync.body);
+  assert.deepEqual(expandedSync.json().staffing.appendedEvents[0].roleDetails,[{name:"Video",category:"Production"}]);
   const expandedRoster = await roster(second);
   assert.deepEqual(expandedRoster.slice(0,3), scheduledRoster);
   assert.equal(expandedRoster.length,4);

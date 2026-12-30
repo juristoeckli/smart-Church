@@ -450,8 +450,10 @@ async function check() {
     dateMismatch:{sourceDate:"2026-11-30",savedDate:"2026-11-29"}
   } : {configured:true,enabled:true,staffing:{positions:1,eventsWithPositions:1,eventsChecked:1,
     appendedEvents:[
-      {id:"morning",title:"Morning service",date:"2026-11-29",time:"10:00",roles:["Video","VIDEO ","Band"]},
-      {id:"evening",title:"Evening service",date:"2026-11-29",time:"18:00",roles:["Band"]}],
+      {id:"morning",title:"Morning service",date:"2026-11-29",time:"10:00",roles:["Video","VIDEO ","Band"],
+        roleDetails:[{name:"Video",category:"Production"},{name:"VIDEO ",category:"production"},{name:"Band",category:"Music"}]},
+      {id:"evening",title:"Evening service",date:"2026-11-29",time:"18:00",roles:["Band","Video"],roleDetails:[{name:"Band",category:"Music"},{name:"Video",category:"Kids"}]},
+      {id:"legacy",title:"Legacy",date:"2026-11-30",time:"10:00",roles:["Sound"]}],
     movedEvents:[{id:"moved",title:"Moved worship",date:"2026-11-29",time:"10:00"}]}});
   let openedService;
   root.render(<SyncModule departmentId="site" csrfToken="demo" settingsPanel onOpenEvent={id => { openedService = id; }} />);
@@ -462,9 +464,10 @@ async function check() {
   const additions = document.querySelector(".churchtools-added-roles");
   additions.open = true;
   const roleSelect = additions.querySelector("select");
-  if (!additions.querySelector("summary").textContent.includes("(4)") || !roleSelect.textContent.includes("Video (2)") ||
-      additions.querySelectorAll("li").length !== 2) throw Error("Wrong additions summary");
-  roleSelect.value = "video";
+  if (!additions.querySelector("summary").textContent.includes("(6)") || !roleSelect.textContent.includes("Production · Video (2)") ||
+      !roleSelect.textContent.includes("Kids · Video (1)") || !roleSelect.textContent.includes("Sound (1)") ||
+      additions.querySelectorAll("li").length !== 3) throw Error("Wrong additions summary");
+  roleSelect.value = [...roleSelect.options].find(option => option.textContent.includes("Production · Video")).value;
   roleSelect.dispatchEvent(new Event("change",{bubbles:true}));
   await tick();
   const addedRows = additions.querySelectorAll("li");

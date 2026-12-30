@@ -46,7 +46,8 @@ const emptyRosterWarnings = {
   fr: "Événements ignorés après deux tentatives. Le planning était absent ou vide malgré les affectations indiquées. Vérifiez les droits et relancez la synchronisation.",
   it: "Eventi saltati dopo due tentativi. Il piano dei turni mancava o era vuoto nonostante gli incarichi in elenco. Controlla le autorizzazioni e sincronizza di nuovo.",
 };
-type StaffingSyncSummary = { movedEvents?: ReviewService[]; missingServiceEvents?: ReviewService[]; missingServiceCount?: number; appendedEvents?: (ReviewService & { roles: string[] })[]; emptyRosterEvents?: ReviewService[]; emptyRosterConflicts?: number; positions: number; eventsWithPositions: number; eventsChecked: number; skippedAmbiguousRoster?: number; unmatchedPositions?: number; mixedEventsForReview?: number;
+type AddedRosterEvent = ReviewService & { roles: string[]; roleDetails?: { name: string; category: string }[] };
+type StaffingSyncSummary = { movedEvents?: ReviewService[]; missingServiceEvents?: ReviewService[]; missingServiceCount?: number; appendedEvents?: AddedRosterEvent[]; emptyRosterEvents?: ReviewService[]; emptyRosterConflicts?: number; positions: number; eventsWithPositions: number; eventsChecked: number; skippedAmbiguousRoster?: number; unmatchedPositions?: number; mixedEventsForReview?: number;
   breakdown?: { conflicts?: number; named: number; idOnly: number; hidden: number; vacant: number; accepted: number; pending: number };
   reviewEvents?: ReviewEvent[]; reviewTotal?: number };
 type ChurchToolsMigrationPreview = { omittedEnds?: OmittedEventEnd[]; previewAt?: string; personStatuses?: PersonStatuses; personLocations?: {addresses:number; pins:number; invalid:number}; complete: boolean; total: number; create: number; update: number; review: number; invalid: number; unmappedFields: number; startDate: string; endDate: string; bookingHistory?: { series: number; occurrences: number; anonymized: number } | null; songCatalog?: { songs: number; arrangements: number; conflicts: number } | null; eventAgendas?: { available: number; missing: number; forbidden: number; skipped: number; songSelections: number } | null; agendaGroupNotes?: { eligible: number; skipped: number } | null; groupMemberships?: { members: number; concealed: number; unknownRoles: number; withRestrictedDetails: number; eligibleCustomFields: number; excludedCustomFields: number } | null; sample: Array<{ area: string; name: string; email?: string | null; date?: string; action: string; relationshipsCount?: number; personStatusName?: string; personStatusTarget?: StatusTarget; locationAddressAvailable?: boolean; locationPinAvailable?: boolean; locationInvalid?: boolean; unmappedFields?: string[] }> };
@@ -56,7 +57,7 @@ function shiftUtcYear(years: number) {
 }
 
 function AddedRosterRoles({ events, onOpenEvent }: {
-  events: (ReviewService & { roles: string[] })[]; onOpenEvent?: (id: string) => void;
+  events: AddedRosterEvent[]; onOpenEvent?: (id: string) => void;
 }) {
   const [selection, setSelection] = useState("");
   const [title, filter, all] = {
@@ -69,11 +70,12 @@ function AddedRosterRoles({ events, onOpenEvent }: {
   let total = 0;
   const rows = events.map(event => {
     const counts = new Map<string, number>();
-    for (const role of event.roles) {
-      const name = role.trim();
+    for (const role of event.roleDetails ?? event.roles.map(name => ({ name, category: "" }))) {
+      const name = role.name.trim();
+      const category = role.category.trim();
       if (!name) continue;
-      const key = name.normalize("NFC").toLowerCase();
-      const group = totals.get(key) ?? { name, count: 0 };
+      const key = JSON.stringify([category, name].map(value => value.normalize("NFC").toLowerCase()));
+      const group = totals.get(key) ?? { name: [category, name].filter(Boolean).join(" · "), count: 0 };
       group.count++;
       total++;
       totals.set(key, group);

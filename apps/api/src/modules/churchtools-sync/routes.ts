@@ -1859,7 +1859,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         let skippedAmbiguousRoster = 0;
         let unmatchedPositions = 0;
         const appendedRefs: { id: string; refs: string[] }[] = [];
-        const appendedEvents: { id: string; title: string; date: string; time: string; roles: string[] }[] = [];
+        const appendedEvents: { id: string; title: string; date: string; time: string; roles: string[]; roleDetails: { name: string; category: string }[] }[] = [];
         let staffing;
         let mixedEventsForReview = 0;
         const reviewEvents: { id: string; title: string; date: string; time: string; unmatched: number; roles?: { name: string; count: number }[] }[] = [];
@@ -2123,7 +2123,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                 if (added.length) {
                   appendedRefs.push({ id: migrated.id, refs: added.map(position => position.churchToolsStaffingRef!) });
                   appendedEvents.push({ id: migrated.id, title: migrated.title, date: migrated.date, time: migrated.time,
-                    roles: added.map(position => position.name) });
+                    roles: added.map(position => position.name),
+                    roleDetails: added.map(position => ({ name: position.name, category: position.category ?? "" })) });
                 }
                 if (mixed.unmatched && !event.cancelled) {
                   unmatchedPositions += mixed.unmatched;
@@ -4358,7 +4359,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           staffing.appendedEvents = (await pool!.query(`
             SELECT e.id,e.title,e.event_date::text AS date,
               CASE WHEN e.is_all_day THEN '' ELSE to_char(e.start_time,'HH24:MI') END AS time,
-              array_agg(slot->>'name' ORDER BY ordinal) AS roles
+              array_agg(slot->>'name' ORDER BY ordinal) AS roles,
+              jsonb_agg(jsonb_build_object('name',slot->>'name','category',coalesce(slot->>'category','')) ORDER BY ordinal) AS "roleDetails"
             FROM jsonb_to_recordset($2::jsonb) AS item(id uuid, refs text[])
             JOIN service_events e ON e.id=item.id AND e.department_id=$1
             CROSS JOIN LATERAL jsonb_array_elements(e.positions) WITH ORDINALITY AS slots(slot,ordinal)
