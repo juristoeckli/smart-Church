@@ -103,6 +103,11 @@ async function test() {
     throw Error("Search could submit the appointment editor");
   if (team().includes("Restricted heading") || team().includes("Restricted cue") || document.querySelectorAll(".calendar-role-cues").length !== 5)
     throw Error("Wrong visible run-sheet items");
+  const timeline = () => [...document.querySelectorAll(".calendar-team-timeline li")];
+  const sharedCue = timeline().find(row => row.textContent.includes("Opening"));
+  if (timeline().length !== 5 || !sharedCue || !["Band · #2","Stage · Video · #4","Média · Video · #5"]
+      .every(role => sharedCue.textContent.includes(role)) || !timeline()[0].textContent.includes("Welcome") ||
+      !timeline()[4].textContent.includes("Closing")) throw Error("Wrong shared calendar timeline");
   const statusPicker = document.querySelector(".calendar-team-status");
   for (const [status, expected, role] of [["unfilled",2,"Video"],["declined",1,"Moderation"],["awaiting",1,"Band"],["confirmed",2,"Predigt"],["all",6,"Video"]]) {
     statusPicker.value = status;
@@ -141,11 +146,16 @@ async function test() {
   if (!document.querySelector(".church-calendar-event-link").textContent.includes("Média · Video #5") ||
       !statusPicker.querySelector("option[value=unfilled]").textContent.includes("(1)") ||
       team().includes("Moderation")) throw Error("Calendar category filter ignored");
+  if (timeline().length!==2 || timeline().some(row=>/Band|Stage/.test(row.textContent))) throw Error("Unfiltered cue timeline");
+  timeline()[1].querySelector("button").click();
+  if (cueNavigation.id!=="linked" || cueNavigation.cueTarget.role!=="Video" || cueNavigation.cueTarget.agendaItemId!=="camera-change")
+    throw Error("Wrong filtered timeline link");
+  cueNavigation = undefined;
   find("media #5");
   await waitFor(() => document.querySelectorAll(".church-calendar-event-link").length === 1);
   if (calls.length !== 2 || team().includes("Moderation")) throw Error("Filter scope or unexpected fetch");
   document.querySelector(".calendar-role-cues").open = true;
-  const cues = document.querySelectorAll(".calendar-open-cue");
+  const cues = document.querySelectorAll(".calendar-role-cues .calendar-open-cue");
   cues[1].click();
   if (cueNavigation.id !== "linked" || cueNavigation.cueTarget.agendaItemId !== "camera-change") throw Error("Wrong agenda target");
   document.querySelector('button[aria-label$="Video #5"]').click();

@@ -261,7 +261,7 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
     en: ["Pastor", "Preaching"], de: ["Pastor", "Predigt"], fr: ["Pasteur", "Prédication"], it: ["Pastore", "Predicazione"],
   }[getActiveLanguage()];
   const [directCues, setDirectCues] = useState<{ label: string; agendaItemId?: string }[]>([]);
-  const [positions, setPositions] = useState<(ServicePosition & { slot: number; cues: { label: string; agendaItemId?: string }[] })[] | null>();
+  const [positions, setPositions] = useState<(ServicePosition & { slot: number; cues: { index: number; label: string; agendaItemId?: string }[] })[] | null>();
   useEffect(() => {
     if (!open) return;
     let timer: number | undefined;
@@ -338,6 +338,18 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
     assigned: matching.filter(row => matchesTeamStaffing(row, "assigned"))
   };
   const shown = filteredTeams[teamFilter];
+  const timelineLabel = {
+    en: "Run sheet for shown positions", de: "Ablauf für angezeigte Dienste",
+    fr: "Déroulement des postes affichés", it: "Scaletta per gli incarichi visualizzati"
+  }[getActiveLanguage()];
+  const timeline = new Map<number, { label: string; agendaItemId?: string; role: string; slots: string[] }>();
+  for (const position of shown) {
+    for (const cue of position.cues) {
+      const entry = timeline.get(cue.index) ?? { label: cue.label, agendaItemId: cue.agendaItemId, role: position.name, slots: [] as string[] };
+      entry.slots.push([position.category, position.name, "#" + (position.slot + 1)].filter(Boolean).join(" · "));
+      timeline.set(cue.index, entry);
+    }
+  }
   return <details onToggle={event => {
     setOpen(event.currentTarget.open);
     if (!event.currentTarget.open) setPositions(undefined);
@@ -395,6 +407,15 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
             </button>;
           })}
           <button type="button" onClick={() => setRetry(value => value+1)}>{labels.refresh}</button>
+          {timeline.size > 0 && <details className="calendar-team-timeline">
+            <summary>{timelineLabel} ({timeline.size})</summary>
+            <ol>{[...timeline].sort(([a], [b]) => a - b).map(([index, { label, agendaItemId, role, slots }]) =>
+              <li key={index} data-no-translate>
+                {onOpenEventCue ? <button type="button" className="calendar-open-cue staffing-person-link"
+                  onClick={() => onOpenEventCue(eventId, { label, agendaItemId, role })}>{label}</button> : label}
+                <div>{slots.join(" / ")}</div>
+              </li>)}</ol>
+          </details>}
           {!shown.length && <p role="status">{terms.length || teamFilter !== "attention" ? labels.teamNoResults : labels.done}</p>}
         </div>
         {shown.map(position => {

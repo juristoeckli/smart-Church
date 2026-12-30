@@ -470,6 +470,8 @@ If the editor receives a newer revision while the preview is open, **Apply templ
 
 Expand **Service team** on a linked appointment. Choose **Role category** to narrow the list to one team when a role name is reused. If the category changes before you open a duty, the event opens at the roster overview. Use **Service assignments** to show unassigned, pending, accepted, declined or assigned positions. Assigned covers named assignments without a recorded reply or pending request. Search by role, name, category, cue or position number to narrow the counts. **Show all positions** clears the status filter and keeps the search text.
 
+Expand **Run sheet for shown positions** to see the matching cues in service order. Shared cues appear once with their matching category, role and slot numbers. Cue assignments use role names, so the same role in two categories can match the same cue. Select a cue to open it in the event.
+
 When creating a linked service from a new appointment or a recurring date, the calendar checks the selected service template again before saving. If another planner changed it, choose **Review current template** after the calendar refreshes. This clears the previous slot counts and, for recurring services, volunteer selections. Check the duties and run sheet before trying again. If a template is no longer available, select a replacement to create a service. A template conflict leaves the appointment and service unchanged.
 
 ### Download event files together
