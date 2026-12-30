@@ -3,7 +3,7 @@ import type { ServiceEvent } from "@smart-church/contracts";
 import { getActiveLanguage } from "../../i18n";
 import { formatUserDate } from "../../date-format";
 import { staffingReasonLabels } from "./staffing-review";
-import { staffingRoleMatcher, responseChangeLabels, staffingGapCount, staffingGapKinds, compareStaffing, StaffingCsv, StaffingComparison, type Comparison, refreshEventStaffing, type StaffingRefreshReport } from "./EventStaffingRefresh";
+import { staffingRoleMatcher, responseChangeLabels, staffingGapCount, staffingGapKinds, compareStaffing, comparisonError, StaffingCsv, StaffingComparison, type Comparison, refreshEventStaffing, type StaffingRefreshReport } from "./EventStaffingRefresh";
 
 const resultLabels = {
   en: ["Staffing results", "All events", "Needs review", "Not checked", "Checked", "Recheck events needing review"],
@@ -151,7 +151,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
           }
         } catch (error) {
           failed = true;
-          messages = [compare ? t("Could not compare ChurchTools staffing.") : error instanceof Error ? error.message : t("Could not refresh ChurchTools staffing.")];
+          messages = [compare ? comparisonError(error, t) : error instanceof Error ? error.message : t("Could not refresh ChurchTools staffing.")];
         }
         if (controller.signal.aborted) return;
         if (selected.current.has(event.id)) {

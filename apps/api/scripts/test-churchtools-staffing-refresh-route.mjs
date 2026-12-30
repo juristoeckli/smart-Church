@@ -43,11 +43,13 @@ try {
   await db.query("INSERT INTO churchtools_service_event_provenance VALUES($1,$2,'123',$3)", [dept, event, instance]);
   await db.query("INSERT INTO contacts VALUES($1,$2,'churchtools','42')", [person, dept]);
   let detailReads = 0;
+  let omitRoster = false;
   let omitGuestOnce = false;
   globalThis.fetch = async url => {
     calls++;
     if (new URL(url).pathname === "/api/events/123") {
       detailReads++;
+      if (omitRoster) return Response.json({ data: { id: 123 } });
       if (omitGuestOnce) {
         omitGuestOnce = false;
         return Response.json({ data: { id: 123, eventServices: eventServices.filter(slot => slot.id !== 100) } });
@@ -223,6 +225,13 @@ try {
   const removedSlot = eventServices.pop();
   const shortPreview = await app.inject({method:"GET",url:"/api/modules/sync/churchtools/events/"+event+"/staffing/comparison",headers:{admin:"yes"}});
   assert.equal(shortPreview.statusCode, 200, shortPreview.body);
+  assert.equal(shortPreview.json().sourceEventId, "123");
+  omitRoster = true;
+  const omitted = await app.inject({method:"GET",url:"/api/modules/sync/churchtools/events/"+event+"/staffing/comparison",headers:{admin:"yes"}});
+  omitRoster = false;
+  assert.equal(omitted.statusCode, 502);
+  assert.equal(omitted.json().code, "roster_omitted");
+  assert.equal(omitted.json().sourceEventId, "123");
   assert.equal(shortPreview.json().managedBefore, team.length);
   assert.equal(shortPreview.json().sourcePositions, team.length - 1);
   const shortRefresh = await refresh();

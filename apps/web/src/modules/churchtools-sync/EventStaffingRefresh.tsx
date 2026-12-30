@@ -144,7 +144,7 @@ export type Comparison = {
     reviewReasons?: Record<string, number>;
     coverage?: Record<"source" | "saved" | "proposed", Coverage> }[];
   managedBefore?: number;
-  sourcePositions: number; savedPositions: number; proposedPositions: number; catalog: string;
+  sourceEventId?: string; sourcePositions: number; savedPositions: number; proposedPositions: number; catalog: string;
   filled: number; imported: number; reviewRequired: number; contactsLinked: number; responsesUpdated: number; redacted: number;
 };
 
@@ -177,8 +177,8 @@ function ScopedStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, 
       try {
         const result = await compareStaffing(eventId, departmentId, controller.signal);
         if (!controller.signal.aborted) setComparison(result);
-      } catch {
-        if (!controller.signal.aborted) setError("Could not compare ChurchTools staffing.");
+      } catch (error) {
+        if (!controller.signal.aborted) setError(comparisonError(error, key => key));
       } finally {
         if (!controller.signal.aborted) setComparing(false);
       }
@@ -227,11 +227,29 @@ function ScopedStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, 
   </div>;
 }
 
+function sourceEventLabel(id?: string) {
+  if (typeof id !== "string" || !/^[1-9][0-9]{0,15}$/.test(id)) return "";
+  return { en: "ChurchTools event", de: "ChurchTools-Termin", fr: "Événement ChurchTools", it: "Evento ChurchTools" }[getActiveLanguage()] + " #" + id;
+}
+
+class ComparisonFailure extends Error {}
+
+export function comparisonError(error: unknown, t: (key: string) => string) {
+  return error instanceof ComparisonFailure ? error.message : t("Could not compare ChurchTools staffing.");
+}
+
 export async function compareStaffing(eventId: string, departmentId: string, signal: AbortSignal): Promise<Comparison> {
   const response = await fetch("/api/modules/sync/churchtools/events/" + encodeURIComponent(eventId) + "/staffing/comparison", {
     headers: { "x-department-id": departmentId }, cache: "no-store", signal,
   });
   const result = await response.json();
+  if (!response.ok && result?.code === "roster_omitted") {
+    const omitted = { en: "ChurchTools omitted the roster.", de: "ChurchTools hat keinen Dienstplan übermittelt.",
+      fr: "ChurchTools n’a pas transmis le planning.", it: "ChurchTools non ha inviato i turni." }[getActiveLanguage()];
+    throw new ComparisonFailure([sourceEventLabel(result.sourceEventId), omitted, staffingAccessAdvice()].filter(Boolean).join(" "));
+  }
+  if (!response.ok && result?.code === "role_catalog_unavailable") throw new ComparisonFailure(
+    "The ChurchTools role catalog is unavailable. Check the integration account’s service permissions.");
   if (!response.ok || !Array.isArray(result?.roles)) throw new Error();
   return result;
 }
@@ -345,6 +363,7 @@ export function StaffingComparison({ comparison, t, eventLabel, positions, onPos
   return <section>
     <p role="status">{t("Staffing preview. No changes saved.")}</p>
     {shorterRoster(comparison) && <p role="alert">{shorterRoster(comparison)}</p>}
+    {sourceEventLabel(comparison.sourceEventId) && <p>{sourceEventLabel(comparison.sourceEventId)}</p>}
     {comparison.sourcePositions === 0 && <p role="alert">{t("ChurchTools returned no visible staffing positions for this event.")} {staffingAccessAdvice()}</p>}
     {comparison.catalog === "limited" && <p>{t("Some ChurchTools role definitions are unavailable.")}</p>}
     {comparison.roles.length > 0 && <label>

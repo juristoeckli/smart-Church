@@ -4347,7 +4347,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const managedSlots = (event.positions ?? []).filter(slot =>
           event.source_system === "churchtools" || slot.churchToolsManaged === true).length;
         const detail = await readChurchToolsEventDetails(config, token, event.source_id, Math.max(1, managedSlots));
-        if (!detail) return reply.code(502).send({ error: "ChurchTools omitted the event roster. Check the integration's event permissions." });
+        if (!detail) return reply.code(502).send({ code: "roster_omitted", sourceEventId: event.source_id, error: "ChurchTools omitted the event roster. Check the integration's event permissions." });
         const { data, assignments } = detail;
         if (data.isCanceled === true) return reply.code(409).send({ error: "This event was cancelled in ChurchTools." });
         const { roles, groups, limited, missingReferences, unavailable } = await churchToolsEventRoles(config, token, [{ eventServices: assignments }], true);
@@ -4426,7 +4426,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             uncategorized[reason] = (uncategorized[reason] ?? 0) + 1;
           }
           await db.query("ROLLBACK");
-          return { ...shortRoster, revision, roles, uncategorized, positionsChanged, reopened: result.reopened, sourcePositions: candidates.length, savedPositions: previous.length,
+          return { ...shortRoster, sourceEventId: event.source_id, revision, roles, uncategorized, positionsChanged, reopened: result.reopened, sourcePositions: candidates.length, savedPositions: previous.length,
             proposedPositions: result.positions.length, catalog, imported, filled, reviewRequired,
             redacted: result.redacted, contactsLinked: result.contactsLinked, responsesUpdated: result.responsesUpdated };
         }

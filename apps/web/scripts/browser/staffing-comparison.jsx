@@ -262,13 +262,23 @@ async function check() {
   await tick();
   if (requests.join() !== "POST,POST,GET,GET") throw Error("Empty roster comparison wrote changes");
   window.fetch = async () => Response.json({
-    revision: "f".repeat(64), roles: [], sourcePositions: 2, savedPositions: 0, proposedPositions: 0,
+    sourceEventId: "123", revision: "f".repeat(64), roles: [], sourcePositions: 2, savedPositions: 0, proposedPositions: 0,
     reviewRequired: 2, uncategorized: { missingRole: 2 }, catalog: "limited"
   });
+  const missingRoles = window.fetch;
+  window.fetch = async () => Response.json({code:"roster_omitted", sourceEventId:"123", error:"Private details"}, {status:502});
+  render("omitted");
+  await tick();
+  requireButton("Compare ChurchTools staffing");
+  await tick();
+  if (!document.body.innerText.includes("ChurchTools event #123") || !document.body.innerText.includes("integration account")
+      || document.body.innerText.includes("Private details")) throw Error("Missing safe roster guidance");
+  window.fetch = missingRoles;
   render("missing");
   await tick();
   requireButton("Compare ChurchTools staffing");
   await tick();
+  if (!document.body.innerText.includes("ChurchTools event #123")) throw Error("Missing source event");
   const missing = exportRows("Export visible roles");
   if (missing.length !== 1 || !missing[0].includes("Missing role details (2)") ||
       document.body.innerText.includes("returned no visible staffing positions"))
