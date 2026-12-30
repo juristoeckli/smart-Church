@@ -1071,9 +1071,12 @@ async function listChurchToolsBookingHistory(config: Settings, token: string, re
   });
   return normalizeChurchToolsBookingHistory(payloads, new Set(resourceIds));
 }
-function rows(payload: JsonObject): JsonObject[] {
+function sourceRows(payload: JsonObject): unknown[] | undefined {
   const options = [payload.data, payload.data?.data, payload.persons, payload.groups, payload.events, payload.appointments, payload.resources, payload.members, payload.data?.persons, payload.data?.groups, payload.data?.events, payload.data?.resources, payload.data?.appointments, payload.data?.members, payload.items];
-  return (options.find(Array.isArray) ?? []).filter((value: unknown) => value && typeof value === "object");
+  return options.find(Array.isArray);
+}
+function rows(payload: JsonObject): JsonObject[] {
+  return (sourceRows(payload) ?? []).filter((value): value is JsonObject => Boolean(value && typeof value === "object"));
 }
 function sanitizeChurchToolsProfile(value: unknown): unknown {
   if (value === null || typeof value !== "object") return value;
@@ -1188,27 +1191,27 @@ function resourceCategory(row: JsonObject): "room" | "vehicle" | "equipment" | "
   return "other";
 }
 async function list(base: string, token: string, endpoint: string) {
-  const result: JsonObject[] = [];
-  for (let page = 1; page <= 100; page += 1) {
-    const payload = await get(base, token, endpoint + (endpoint.includes("?") ? "&" : "?") + "limit=200&page=" + page);
-    const entries = rows(payload);
-    result.push(...entries);
-    const meta = payload.meta?.pagination ?? payload.meta ?? payload.data?.meta?.pagination ?? {};
-    const last = Number(meta.lastPage ?? meta.last_page ?? meta.totalPages ?? 0);
-    if (last > 0 ? page >= last : entries.length < 200) break;
-  }
-  return result;
+  // Direct sync reconciles deleted contacts and memberships against the returned snapshot.
+  const result = await listComplete(base, token, endpoint);
+  if (!result.complete) throw new Error("ChurchTools returned an incomplete " +
+    (endpoint === "persons" ? "people" : endpoint === "groups" ? "group" : "group member") + " list. Retry the sync.");
+  return result.items;
 }
 async function listComplete(base: string, token: string, endpoint: string) {
   const items: JsonObject[] = [];
   const staffingCatalog = endpoint === "services" || endpoint === "servicegroups";
+  const directory = endpoint === "persons" || endpoint === "groups";
+  const memberships = endpoint.startsWith("groups/") && endpoint.endsWith("/members");
   const seen = new Set<string>();
   let expected: number | undefined;
   let pages: number | undefined;
   for (let page = 1; page <= 100; page += 1) {
     const payload = await get(base, token, endpoint + (endpoint.includes("?") ? "&" : "?") + "limit=200&page=" + page);
     const entries = rows(payload);
-    if (staffingCatalog) {
+    if (staffingCatalog || directory || memberships) {
+      if ((directory || memberships) && (entries.length !== sourceRows(payload)?.length || entries.some(Array.isArray))) {
+        return { items, complete: false };
+      }
       // ChurchTools can cap the requested limit and report only a total and page size.
       const paging = payload.meta?.pagination ?? payload.data?.meta?.pagination ?? payload.meta ?? {};
       const total = paging.total ?? paging.totalCount ?? paging.total_count;
@@ -1225,9 +1228,16 @@ async function listComplete(base: string, token: string, endpoint: string) {
         if (!Number.isSafeInteger(last) || last < page || (pages !== undefined && pages !== last)) return { items, complete: false };
         pages = last;
       }
-      const ids = entries.map(idOf).filter(Boolean);
-      if (ids.some(id => seen.has(id))) return { items, complete: false };
-      for (const id of ids) seen.add(id);
+      if (!memberships) for (const entry of entries) {
+        const id = idOf(entry);
+        if (directory) {
+          const rawId = entry.id ?? (endpoint === "persons" ? entry.personId : entry.groupId);
+          if (!(typeof rawId === "string" && rawId.trim() && rawId === id) &&
+              !(Number.isSafeInteger(rawId) && rawId > 0 && String(rawId) === id)) return { items, complete: false };
+        }
+        if (id && seen.has(id)) return { items, complete: false };
+        if (id) seen.add(id);
+      }
       items.push(...entries);
       const done = pages !== undefined ? page === pages : expected !== undefined
         ? items.length >= expected : entries.length < (Number.isSafeInteger(size) && size > 0 ? size : 200);
@@ -1870,7 +1880,13 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             const last = firstText(person.lastName, person.last_name, person.lastname, person.familyName) || ("Person " + sourceId);
             const email = firstText(person.email, person.emailAddress) || null;
             const phone = firstText(person.mobile, person.phonePrivate, person.phoneWork, person.phone) || null;
-            const found = await db.query<{ id: string }>("SELECT id FROM contacts WHERE department_id=$1 AND ((source_system='churchtools' AND source_id=$2) OR (source_system IS NULL AND $3::text IS NOT NULL AND lower(email)=lower($3))) ORDER BY CASE WHEN source_system='churchtools' THEN 0 ELSE 1 END LIMIT 1 FOR UPDATE", [departmentId, sourceId, email]);
+            const found = await db.query<{ id: string; archived: boolean }>(`SELECT id, archived_at IS NOT NULL AS archived
+              FROM contacts WHERE department_id=$1 AND ((source_system='churchtools' AND source_id=$2)
+                OR (source_system IS NULL AND $3::text IS NOT NULL AND lower(email)=lower($3)))
+              ORDER BY CASE WHEN source_system='churchtools' THEN 0 ELSE 1 END, archived_at IS NOT NULL, id
+              LIMIT 1 FOR UPDATE`, [departmentId, sourceId, email]);
+            // Never use an archived record for membership or responsibility links.
+            if (found.rows[0]?.archived) continue;
             let localId: string;
             if (found.rowCount) {
               localId = found.rows[0].id;

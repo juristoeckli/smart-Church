@@ -939,6 +939,62 @@ try {
   assert.ok(repeated.statusCode >= 400, repeated.body);
   assert.deepEqual(await roster(newId), pagedRoster);
   console.log("PASS later service and group catalog pages, repeated-page protection");
+  await query(`ALTER TABLE contacts ADD first_name text, ADD last_name text, ADD email text, ADD phone text,
+    ADD status text, ADD updated_at timestamptz;
+    ALTER TABLE churchtools_migration_membership_details ADD contact_id uuid`);
+  let directoryCase = "complete";
+  globalThis.fetch = async url => {
+    const {pathname,searchParams} = new URL(url);
+    if (pathname !== "/api/persons") return fullDirectSource(url);
+    const page = Number(searchParams.get("page"));
+    const data = page === 1 ? [{id:92399,firstName:"Member"}] :
+      directoryCase === "missing" ? [] : directoryCase === "duplicate" ? [{id:92399}] :
+      directoryCase === "malformed" ? [{}] : [{id:92401,firstName:"Pastor"}];
+    return Response.json({data, meta:{pagination:{perPage:1,currentPage:page,total:2}}});
+  };
+  await runRoster();
+  const savedDirectory = async () => (await query("SELECT id,first_name FROM contacts WHERE department_id=$1 ORDER BY id",[dept])).rows;
+  const completeDirectory = await savedDirectory();
+  assert.ok(completeDirectory.some(person => person.id === recoveredContact && person.first_name === "Pastor"), "Missing second-page pastor");
+  assert.equal(completeDirectory.find(person => person.id === duplicateContact)?.first_name, null);
+  const linkedRoster = await roster(newId);
+  assert.equal(linkedRoster[0].contactId, recoveredContact);
+  for (directoryCase of ["missing","duplicate","malformed"]) {
+    const failed = await app.inject({method:"POST",url:"/api/modules/sync/churchtools/run",headers:{admin:"yes",csrf:"yes"}});
+    assert.ok(failed.statusCode >= 400, directoryCase);
+    assert.deepEqual(await savedDirectory(), completeDirectory);
+    assert.deepEqual(await roster(newId), linkedRoster);
+  }
+  console.log("PASS capped people pages and no cleanup on incomplete directories");
+  directoryCase = "complete";
+  const peopleSource = globalThis.fetch;
+  await query(`ALTER TABLE church_groups ADD name text, ADD description text, ADD group_type text,
+    ADD visibility text, ADD visibility_local_override boolean DEFAULT false, ADD created_at timestamptz, ADD updated_at timestamptz;
+    CREATE TEMP TABLE group_members (group_id uuid, contact_id uuid, PRIMARY KEY(group_id,contact_id))`);
+  let omitPage = "";
+  globalThis.fetch = async url => {
+    const {pathname,searchParams} = new URL(url);
+    const groups = pathname === "/api/groups";
+    if (!groups && pathname !== "/api/groups/32/members") return peopleSource(url);
+    const page = Number(searchParams.get("page"));
+    const source = groups ? [{id:31,name:"Welcome",members:[]},{id:32,name:"Speakers"}] : [{personId:92399},{personId:92401}];
+    const data = omitPage === pathname && page === 2 ? [] : [source[page-1]];
+    return Response.json({data,meta:{pagination:{current_page:page,total_count:2,per_page:1}}});
+  };
+  await runRoster();
+  const linkedMembers = async () => (await query(`SELECT grp.source_id, member.contact_id
+    FROM church_groups grp LEFT JOIN group_members member ON member.group_id=grp.id
+    WHERE grp.department_id=$1 ORDER BY grp.source_id,member.contact_id`,[dept])).rows;
+  const membersBefore = await linkedMembers();
+  assert.equal(membersBefore.length,3);
+  assert.ok(membersBefore.some(member => member.source_id === "32" && member.contact_id === recoveredContact));
+  for (omitPage of ["/api/groups","/api/groups/32/members"]) {
+    const failed = await app.inject({method:"POST",url:"/api/modules/sync/churchtools/run",headers:{admin:"yes",csrf:"yes"}});
+    assert.ok(failed.statusCode >= 400, omitPage);
+    assert.deepEqual(await linkedMembers(), membersBefore);
+    assert.deepEqual(await savedDirectory(), completeDirectory);
+  }
+  console.log("PASS incomplete groups and member pages preserve linked volunteers");
   console.log("PASS concealed pastor cleared during incomplete sync without changing Band");
   console.log("PASS partial roster cancellation, restoration, local override and idempotent audit");
   console.log("PASS contradictory roster retry, preservation, independent event progress and genuine empty roster");
