@@ -289,6 +289,12 @@ async function check() {
   const fewerRows = exportRows("Export visible roles");
   if (fewerRows.length !== 1 || !fewerRows[0].includes("Pastor") || !fewerRows[0].includes("Fewer positions in ChurchTools (1)"))
     throw Error("Role shortage export incorrect");
+  window.fetch = async () => Response.json({sourcePositions:2, savedPositions:3, imported:1, status:"updated",
+    roleShortages:[{category:"Team",role:"Pastor",count:1}]});
+  requireButton("Refresh ChurchTools staffing");
+  await tick();
+  if (!document.body.innerText.includes("Fewer positions in ChurchTools — Team · Pastor (1)"))
+    throw Error("Role shortage lost after reviewed refresh");
   document.body.textContent = "PASS staffing comparison";
 }
 check().catch(error => { document.body.textContent = String(error); });

@@ -228,6 +228,7 @@ try {
   const shortRefresh = await refresh();
   assert.equal(shortRefresh.managedBefore, team.length);
   assert.equal(shortRefresh.status, "review_required");
+  assert.deepEqual(shortRefresh.roleShortages, [{ category:"Team", role:team.at(-1), count:1 }]);
   assert.deepEqual(await roster(), complete);
   eventServices.push(removedSlot);
   console.log("PASS nested ChurchTools names for pastor, band, audio, video and moderation survive repeated refresh");

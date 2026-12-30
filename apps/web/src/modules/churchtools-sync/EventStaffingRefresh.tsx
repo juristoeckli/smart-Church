@@ -5,6 +5,7 @@ import { useState, useEffect } from "react";
 
 type StaffingRefreshResult = {
   managedBefore?: number;
+  roleShortages?: { category: string; role: string; count: number }[];
   sourcePositions?: number;
   savedPositions?: number;
   imported?: number;
@@ -56,6 +57,11 @@ export async function refreshEventStaffing(eventId: string, departmentId: string
   const review = result.reviewRequired ?? 0;
   const warning = shorterRoster(result);
   const updates: string[] = warning ? [warning] : [];
+  if (result.roleShortages?.length) {
+    const roles = result.roleShortages.map(({ category, role, count }) =>
+      [category, role].filter(Boolean).join(" · ") + " (" + count + ")");
+    updates.push([staffingReasonLabels().fewerSource, ...roles].join(" — "));
+  }
   if (added) updates.push(t("Added {count} ChurchTools staffing positions.").replace("{count}", String(added)));
   if (filled) updates.push(t("Filled {count} existing ChurchTools staffing positions.").replace("{count}", String(filled)));
   if (result.contactsLinked) updates.push(t("Linked {count} ChurchTools assignments to local contacts.").replace("{count}", String(result.contactsLinked)));
@@ -76,7 +82,7 @@ export async function refreshEventStaffing(eventId: string, departmentId: string
   }
   return {
     messages: updates, noVisibleStaffing,
-    needsReview: Boolean(warning) || review > 0 || result.catalog === "limited" || result.status === "review_required"
+    needsReview: Boolean(warning || result.roleShortages?.length) || review > 0 || result.catalog === "limited" || result.status === "review_required"
       || noVisibleStaffing,
   };
 }

@@ -4403,8 +4403,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           return reply.code(409).send({ code: "staffing_changed",
             error: "The roster changed. Compare ChurchTools staffing again before refreshing." });
         }
+        const roles = compareStaffingRoles(incoming, previous, result.positions, issues, responseChanges, current.source_system === "churchtools");
         if (compare) {
-          const roles = compareStaffingRoles(incoming, previous, result.positions, issues, responseChanges, current.source_system === "churchtools");
           const uncategorized: Record<string, number> = {};
           for (const [candidate, reason] of issues) if (!candidate.position) {
             uncategorized[reason] = (uncategorized[reason] ?? 0) + 1;
@@ -4414,6 +4414,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             proposedPositions: result.positions.length, catalog, imported, filled, reviewRequired,
             redacted: result.redacted, contactsLinked: result.contactsLinked, responsesUpdated: result.responsesUpdated };
         }
+        const roleShortages = roles.flatMap(({ category, role, reviewReasons }) =>
+          reviewReasons.fewerSource ? [{ category, role, count: reviewReasons.fewerSource }] : []);
         let redacted = result.redacted;
         if (concealedIndexes.length) {
           const stale = await db.query<{ position_index: number; contact_id: string }>(`
@@ -4435,9 +4437,9 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         }
         await db.query("COMMIT");
         const status = imported || filled || redacted || result.contactsLinked || result.reopened || result.responsesUpdated ? "updated"
-          : reviewRequired || (candidates.length > 0 && candidates.length < managedBefore) ? "review_required"
+          : reviewRequired || (candidates.length > 0 && roleShortages.length > 0) ? "review_required"
           : candidates.length ? "current" : "no_visible_staffing";
-        return { ...shortRoster, sourcePositions: candidates.length, savedPositions: result.positions.length,
+        return { ...shortRoster, ...(roleShortages.length ? { roleShortages } : {}), sourcePositions: candidates.length, savedPositions: result.positions.length,
           imported, filled, redacted, ...(result.contactsLinked ? { contactsLinked: result.contactsLinked } : {}), ...(result.reopened ? { reopened: result.reopened } : {}), ...(result.responsesUpdated ? { responsesUpdated: result.responsesUpdated } : {}), reviewRequired, ...(reviewRequired ? { reviewReasons: result.reviewReasons } : {}), catalog, status };
       } catch (error) {
         await db.query("ROLLBACK");
