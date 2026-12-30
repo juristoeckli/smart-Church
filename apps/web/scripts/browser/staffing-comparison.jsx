@@ -293,6 +293,32 @@ async function check() {
       positionsChanged:true, reviewRequired:0, roles:[{role:"Audio",category:"Tech",source:1,saved:1,proposed:1}],
       dateMismatch:id==="a" ? {savedDate:"2026-11-29",sourceDate:"2026-11-30"} : undefined });
   };
+  const withDateConflict = window.fetch;
+  window.fetch = async (url, options) => {
+    const result = await withDateConflict(url, options);
+    return Response.json({...await result.json(),dateMismatch:undefined});
+  };
+  root.render(<MarkedStaffingRefresh key="selective" events={events.slice(0,2)} departmentId="site" csrfToken="demo" t={s=>s} />);
+  await tick();
+  document.querySelector("summary").click();
+  requireButton("Compare ChurchTools staffing (2)");
+  await tick();
+  const includeBoxes = () => document.querySelectorAll(".staffing-refresh-include");
+  includeBoxes()[0].click();
+  await tick();
+  if (!button("Apply compared rosters (1)") || exportRows("Export matching roles").length !== 2)
+    throw Error("Deferral changed comparison scope");
+  requireButton("Apply compared rosters (1)");
+  await tick();
+  if (appliedIds.join() !== "b" || button("Apply compared rosters") || includeBoxes().length !== 1 || includeBoxes()[0].checked)
+    throw Error("Did not retain excluded roster");
+  includeBoxes()[0].click();
+  await tick();
+  requireButton("Apply compared rosters (1)");
+  await tick();
+  if (appliedIds.join() !== "b,a") throw Error("Could not apply deferred roster independently");
+  appliedIds.length = 0;
+  window.fetch = withDateConflict;
   root.render(<MarkedStaffingRefresh key="moved" events={events.slice(0,2)} departmentId="site" csrfToken="demo" t={s=>s} />);
   await tick();
   document.querySelector("summary").click();

@@ -32,6 +32,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   const searching = Boolean(query.trim());
   const matches = staffingRoleMatcher(query);
   const [gap, setGap] = useState("");
+  const [heldIds, setHeldIds] = useState(new Set<string>());
   const [reviewed, setReviewed] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number }>();
   const [filter, setFilter] = useState<"all" | "review" | "failed" | "pending" | "checked" | "empty" | "changed" | "unchanged" | "moved">("all");
@@ -48,6 +49,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     // never continue a queued batch after its selection has changed.
     const ids = new Set<string>(JSON.parse(selection));
     selected.current = ids;
+    setHeldIds(previous => new Set([...previous].filter(id => ids.has(id))));
     if (running.current) stop.current = true;
     setFilter("all");
     setGap("");
@@ -122,6 +124,13 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
       if (selected.current.has(event.id)) setReports(previous => ({ ...previous, [event.id]: { ...report, failed: false } }));
     }, index);
   }
+  const included = applicable.filter(event => !heldIds.has(event.id));
+  const [includeLabel, heldLabel] = {
+    en: ["Include in refresh", "Left out of this refresh"],
+    de: ["Bei Aktualisierung berücksichtigen", "Von dieser Aktualisierung ausgenommen"],
+    fr: ["Inclure dans l’actualisation", "Exclus de cette actualisation"],
+    it: ["Includi nell’aggiornamento", "Esclusi da questo aggiornamento"],
+  }[getActiveLanguage()];
   const applyLabel = { en: "Apply compared rosters", de: "Verglichene Dienstpläne übernehmen",
     fr: "Appliquer les plannings comparés", it: "Applica i turni confrontati" }[getActiveLanguage()];
   async function run(batch: T[], restart = false, compare = reviewed) {
@@ -209,6 +218,19 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     {searching && <p role="status">{results} ({visible.length})</p>}
     <ol aria-live="polite">{visible.map(event => <li key={event.id}>
       {formatUserDate(event.eventDate)} · {event.startTime} · <span data-no-translate>{event.title}</span>
+      {reviewed && !progress && applicable.includes(event) && <label>
+        <input type="checkbox" className="staffing-refresh-include" disabled={disabled}
+          aria-label={includeLabel + " · " + eventLabel(event)} checked={!heldIds.has(event.id)}
+          onChange={e => {
+            const include = e.currentTarget.checked;
+            setHeldIds(previous => {
+              const next = new Set(previous);
+              if (include) next.delete(event.id);
+              else next.add(event.id);
+              return next;
+            });
+          }} /> {includeLabel}
+      </label>}
       {reports[event.id]?.comparison?.positionsChanged !== undefined &&
         <strong> · {reports[event.id].comparison?.positionsChanged ? changed : unchanged}</strong>}
       {reports[event.id]?.comparison && <StaffingComparison eventLabel={eventLabel(event)} comparison={reports[event.id].comparison!} t={t}
@@ -230,8 +252,9 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
       {!gap && !searching && active === "all" && <button type="button" className="button button-secondary" disabled={disabled}
         onClick={() => void run(targets, true, true)}>{t("Compare ChurchTools staffing")} ({targets.length})</button>}
       {ready.length > applicable.length && <p role="status">{moved} ({ready.length - applicable.length}) · {held}</p>}
-      {reviewed && applicable.length > 0 && <button type="button" className="button button-secondary" disabled={disabled}
-        onClick={() => void run(applicable, false, false)}>{applyLabel} ({applicable.length})</button>}
+      {applicable.length > included.length && <p role="status">{heldLabel} ({applicable.length - included.length})</p>}
+      {reviewed && included.length > 0 && <button type="button" className="button button-secondary" disabled={disabled}
+        onClick={() => void run(included, false, false)}>{applyLabel} ({included.length})</button>}
       {!searching && !reviewed && active === "all" && <button type="button" className="button button-secondary" disabled={disabled} onClick={() => void run(targets, true)}>{start}</button>}
       {!gap && !searching && (active === "all" || active === "failed") && failedEvents.length > 0 && <button type="button" className="button button-secondary"
         disabled={disabled} onClick={() => void run(failedEvents)}>{retry} ({failedEvents.length})</button>}
