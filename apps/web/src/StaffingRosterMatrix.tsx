@@ -143,8 +143,31 @@ function volunteerSchedule(matrix: StaffingMatrix, query: string, selected: stri
   return matrix.rows.flatMap(({ event, time, location, roles }) =>
     [...roles.values()].flat().filter(role => matchesVolunteer(role, query, selected))
       .sort((a, b) => a.index - b.index)
-      .map(role => [event.eventDate, time, event.title, location, event.cancelledAt ? "Cancelled" : "",
-        String(role.index + 1), event.positions?.[role.index]?.category ?? "", role.name, role.assignee, role.status]));
+      .map(role => ({ key: volunteerKey(role), cells: [event.eventDate, time, event.title, location, event.cancelledAt ? "Cancelled" : "",
+        String(role.index + 1), event.positions?.[role.index]?.category ?? "", role.name, role.assignee, role.status] })));
+}
+
+function schedulePrintHtml(duties: ReturnType<typeof volunteerSchedule>, unlinked: string) {
+  const pages = new Map<string, string[][]>();
+  for (const { key, cells } of duties) {
+    if (!pages.has(key)) pages.set(key, []);
+    pages.get(key)!.push(cells);
+  }
+  const sections = [...pages].map(([key, rows]) => {
+    const title = printHtml(rows[0]![8]!) + (key.startsWith("name:") ? " · " + printHtml(unlinked) : "");
+    const body = rows.map(([date, time, event, place, cancelled, slot, category, role, , status]) =>
+      "<tr>" + [[date, time], [event, place], [category, "#" + slot + " · " + role], [cancelled || status]]
+        .map(parts => "<td>" + parts.filter(Boolean).map(value => printHtml(value!)).join("<br>") + "</td>").join("") + "</tr>"
+    ).join("");
+    return `<section><table><thead><tr><th colspan="4"><h1>${title}</h1></th></tr>
+      <tr><th>Date and time</th><th>Service and location</th><th>Duty</th><th>Status</th></tr></thead>
+      <tbody>${body}</tbody></table></section>`;
+  });
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Volunteer schedules</title>
+    <style>body{font:14px/1.5 sans-serif;color:#17211a}table{width:100%;table-layout:fixed;border-collapse:collapse}
+    th,td{padding:8px;text-align:left;vertical-align:top;overflow-wrap:anywhere;border-bottom:1px solid #aaa}
+    tr{break-inside:avoid}h1{font-size:21px;margin:12px 0}section+section{break-before:page}
+    @media print{button{display:none}}</style></head><body><button id="print-roster">Print</button>${sections.join("")}</body></html>`;
 }
 
 export function staffingMatrixCsv(matrix: StaffingMatrix, compact = false) {
@@ -403,7 +426,7 @@ export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
-  function print() {
+  function print(html: string) {
     const popup = window.open("", "_blank", "width=1100,height=760");
     if (!popup) {
       onNotice("Allow pop-ups to print the staffing roster matrix.");
@@ -411,7 +434,7 @@ export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft
     }
     popup.opener = null;
     popup.document.open();
-    popup.document.write(staffingMatrixPrintHtml(displayMatrix, location, compact));
+    popup.document.write(html);
     popup.document.close();
     popup.document.getElementById("print-roster")?.addEventListener("click", () => popup.print());
   }
@@ -431,8 +454,12 @@ export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft
       </label>}
       {matchingDuties.length > 0 && <button type="button" className="button button-secondary" onClick={() => {
         const header = ["Date", "Time", "Event", "Location", "Event status", "Slot", "Category", "Role", "Volunteer", "Duty status"];
-        download("\uFEFF" + [header, ...matchingDuties].map(row => row.map(csvCell).join(",")).join("\r\n"), "matching-duties.csv");
+        download("\uFEFF" + [header, ...matchingDuties.map(duty => duty.cells)].map(row => row.map(csvCell).join(",")).join("\r\n"), "matching-duties.csv");
       }}><Download size={15} />{exportMatches} ({matchingDuties.length})</button>}
+      {matchingDuties.length > 0 && <button type="button" className="button button-secondary"
+        onClick={() => print(schedulePrintHtml(matchingDuties, unlinked))}><Printer size={15} />
+        {{ en: "Print matching duties", de: "Passende Dienste drucken", fr: "Imprimer les services correspondants",
+          it: "Stampa i servizi corrispondenti" }[getActiveLanguage()]}</button>}
       {personQuery && <span role="status">{matrix.rows.length} / {sourceMatrix.rows.length}</span>}
       <label className="event-registration-toggle"><input type="checkbox" checked={showOverlaps}
         onChange={event => setShowOverlaps(event.currentTarget.checked)} />{checkLabel}</label>
@@ -440,7 +467,7 @@ export function StaffingRosterMatrix({ onVisibleDates, onOpenCue, onPendingDraft
         onChange={event => setConfirmedOnly(event.currentTarget.checked)} />{bothConfirmed}</label>}
       {overlaps?.pairs.length === 0 && <span role="status">{none}</span>}
       <button className="button button-secondary" type="button" disabled={noColumns || !displayMatrix.rows.length} onClick={() => download(staffingMatrixCsv(displayMatrix, compact), compact ? "event-staffing-counts.csv" : "event-staffing-matrix.csv")}><Download size={15} />Export matrix</button>
-      <button className="button button-secondary" type="button" disabled={noColumns || !displayMatrix.rows.length} onClick={print}><Printer size={15} />Print matrix</button>
+      <button className="button button-secondary" type="button" disabled={noColumns || !displayMatrix.rows.length} onClick={() => print(staffingMatrixPrintHtml(displayMatrix, location, compact))}><Printer size={15} />Print matrix</button>
       <label className="event-registration-toggle"><input type="checkbox" checked={byRole}
         onChange={event => setByRole(event.currentTarget.checked)} />{roleColumnLabel}</label>
       <label className="event-registration-toggle"><input type="checkbox" checked={compact}
