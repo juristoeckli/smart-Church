@@ -16,7 +16,7 @@ export type StaffingPreset = {
   relative?: Period;
   period: "upcoming" | "all" | "past" | "range";
   from: string; to: string; category: string; role: string; responsible: string;
-  status: string; staffing: "all" | "mine" | "requested" | "myConfirmed" | "myAssigned" | ChurchToolsRosterFilter | TeamStaffingFilter | RosterReadiness;
+  status: string; staffing: "all" | "mine" | "requested" | "myConfirmed" | "myAssigned" | "myDeclined" | ChurchToolsRosterFilter | TeamStaffingFilter | RosterReadiness;
   showHidden: boolean;
   onlyWithVacancies?: boolean;
 };
@@ -36,7 +36,7 @@ function valid(row: Saved) {
     && [row.from, row.to, row.category, row.role, row.responsible, row.staffing].every(value => typeof value === "string")
     && ["upcoming", "all", "past", "range"].includes(row.period) && ["", "scheduled", "cancelled"].includes(row.status)
     && date(row.from) && date(row.to) && (!row.from || !row.to || row.to >= row.from)
-    && (isChurchToolsRosterFilter(row.staffing) || ["all", "mine", "requested", "myConfirmed", "myAssigned", ...Object.keys(teamStaffingFilters), ...rosterReadiness].includes(row.staffing))
+    && (isChurchToolsRosterFilter(row.staffing) || ["all", "mine", "requested", "myConfirmed", "myAssigned", "myDeclined", ...Object.keys(teamStaffingFilters), ...rosterReadiness].includes(row.staffing))
     && (row.relative === undefined || periods.includes(row.relative))
     && (row.onlyWithVacancies === undefined || typeof row.onlyWithVacancies === "boolean")
     && typeof row.showHidden === "boolean";

@@ -525,3 +525,7 @@ Export matching duties downloads one CSV row per matching assignment in the disp
 ### My duties without a request
 
 Choose this personal filter to find your linked ChurchTools duties without a recorded response or pending request. Cancelled services are excluded. Save the filter or use the personal CSV, calendar and print actions. Personal run sheets and songs follow the selected roles and exclude unrelated direct agenda assignments.
+
+### My declined duties
+
+Use this filter to review declined roles on services that have not been cancelled. The list and month views support CSV and print. Declined roles are excluded from active calendar downloads and personal run sheets and song lists.

@@ -77,7 +77,7 @@ window.fetch = async (url, options) => {
     { ...event, title: "Empty roster", id: "empty", eventDate: "2099-11-29", startTime: "23:00", endTime: "00:15", positions: [] },
     { ...event, id: "partial", title: "Missing preacher", eventDate: "2099-11-28", positions: [...event.positions.slice(1).map((p,i)=>i===0 ? {...p, contactId:"sam", canRespond:true, churchToolsManaged:true} : p),
       { name: "Predigt", sourceAssigneeName: "Name hidden in ChurchTools", contactId: "private" },
-      { name: "Predigt", sourceAssigneeName: "Declined Example", sourceResponseStatus: "declined" },
+      { name: "Predigt", sourceAssigneeName: "Declined Example", sourceResponseStatus: "declined", contactId:"sam", canRespond:true },
       { name: "Predigt" }, { name: "Predigt", sourceAssigneeName: "Assigned in ChurchTools (name unavailable)" }, { category:"Technik", name:"Audio" }] },
     { ...event, title: "Covered roster", positions: event.positions.map((p,i) => i < 2 ? {...p, sourceResponseStatus:"pending"} : i === 2 ? {...p, contactId:"alex", sourceResponseStatus:"accepted"} : p).concat({ name:"Video", category:"Technik", contactId:"second", sourceAssigneeName:"Second Example", sourceResponseStatus:"pending" }), id: "covered", eventDate: "2099-11-30" }]);
   if (url === "/api/events/service") return Response.json(saved);
@@ -406,6 +406,14 @@ async function check() {
   button("Export my duties").click();
   if(!csv.includes("Missing preacher") || !csv.includes("Audio") || !csv.includes("Assigned") ||
     /Video|Covered roster|Empty roster|Moderation/.test(csv)) throw Error("Wrong personal assigned scope "+csv);
+  csv="";
+  filter.value = "myDeclined";
+  filter.dispatchEvent(new Event("change", { bubbles:true }));
+  await tick();
+  button("Export my duties").click();
+  if(!csv.includes("Missing preacher") || !csv.includes("Predigt") || !csv.includes("Declined") ||
+    /Video|Covered roster|Audio|Moderation/.test(csv) || !button("Active duties (.ics)").disabled)
+    throw Error("Wrong personal declined scope "+csv);
   csv="";
   filter.value = "coverTeam";
   filter.dispatchEvent(new Event("change", { bubbles:true }));
