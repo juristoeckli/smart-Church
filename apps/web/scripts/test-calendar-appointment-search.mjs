@@ -16,6 +16,11 @@ for (const [filter,query,expected] of [
 assert.equal(dutyText(appointment,"declined"),"");
 assert.equal(dutyText({title:"Empty",tags:[]},"open"),"");
 for (const labels of Object.values(dutyLabels)) {
+  const imported = {...appointment,myDuties:[...appointment.myDuties,{name:"Host",status:"assigned"}]};
+  assert.ok(labels.filters.assigned && labels.status.assigned);
+  assert.equal(dutyText(imported,"assigned",labels.status),"Host (" + labels.status.assigned + ")");
+  assert.equal(matchesAppointment(imported,"Host","pending",tags,labels.status),false);
+  assert.equal(matchesAppointment(imported,"Host","mine",tags,labels.status),true);
   assert.deepEqual(Object.keys(labels.filters),Object.keys(dutyLabels.en.filters));
   assert.equal(dutyText(appointment,"pending",labels.status),"Video (" + labels.status.pending + ")");
   assert.equal(matchesAppointment(appointment,labels.status.accepted,"accepted",tags,labels.status),true);

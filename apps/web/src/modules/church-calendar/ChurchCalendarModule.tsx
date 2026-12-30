@@ -99,7 +99,7 @@ type Appointment = {
   resourceWindow?: { startsAt: string; endsAt: string } | null;
   serviceTiming?: { date: string; start: string | null; end: string | null; timeZone: string; mismatch: "date" | "time" | null };
   openRoles?: string[];
-  myDuties?: { name: string; status: "pending" | "accepted" | "declined" }[];
+  myDuties?: { name: string; status: "pending" | "accepted" | "declined" | "assigned" }[];
   linkedEventCancelled?: boolean; eventRegistration?: EventRegistration | null;
   imageUrl?: string | null; signupGroupId?: string | null; signupGroupName?: string | null; signupToken?: string | null;
   signupGenerationUnavailable?: CalendarSignupGenerationReason | null;

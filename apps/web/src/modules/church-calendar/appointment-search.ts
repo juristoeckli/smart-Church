@@ -1,11 +1,11 @@
 type SearchableAppointment = {
   title: string; displayTitle?: string; subtitle?: string; place?: string; calendarName?: string;
   tags: string[]; resourceBookings?: { name: string }[]; openRoles?: string[];
-  myDuties?: { name: string; status: "pending" | "accepted" | "declined" }[];
+  myDuties?: { name: string; status: "pending" | "accepted" | "declined" | "assigned" }[];
 };
 
 export type DutyFilter = keyof typeof import("./duty-labels").dutyLabels.en.filters;
-type StatusLabels = Record<"pending" | "accepted" | "declined", string>;
+type StatusLabels = Record<"pending" | "accepted" | "declined" | "assigned", string>;
 export function dutyText(item: SearchableAppointment, filter: DutyFilter, labels?: StatusLabels) {
   if (filter === "open") return item.openRoles?.join(" · ") ?? "";
   return item.myDuties?.filter(role => filter === "all" || filter === "mine" || role.status === filter)

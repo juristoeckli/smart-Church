@@ -133,11 +133,12 @@ try {
     {name:"Unknown",contactId:me,churchToolsUnresolvedAssignee:true}
   ])]);
   await db.query("INSERT INTO event_position_responses VALUES ($1,1,$2,'accepted'),($1,3,$3,'declined')",[event,other,me]);
+  await db.query("ALTER TABLE service_events ADD source_system text");
   const duties = async user => (await db.query(`SELECT ${myServiceDutiesSql} AS duties FROM service_events event WHERE event.department_id=$1 AND event.id=$2`,[dept,event,user,...staffingPrivacyLabels])).rows[0].duties;
   assert.deepEqual(await duties(viewer),[{name:"Video",status:"pending"},{name:"Band",status:"accepted"},{name:"Audio",status:"declined"}]);
   assert.deepEqual(await duties(randomUUID()),[]);
   await db.query(`
-    ALTER TABLE service_events ADD end_time time, ADD is_all_day boolean DEFAULT false, ADD room text, ADD source_system text;
+    ALTER TABLE service_events ADD end_time time, ADD is_all_day boolean DEFAULT false, ADD room text;
     ALTER TABLE contacts ADD first_name text DEFAULT 'Test', ADD last_name text DEFAULT 'Volunteer';
     CREATE TEMP TABLE app_users(id uuid,is_enabled boolean DEFAULT true,is_service_user boolean DEFAULT false,
       must_change_password boolean DEFAULT false,can_change_password boolean DEFAULT true,support_managed boolean DEFAULT false);
@@ -176,9 +177,12 @@ try {
     const importedHome = async () => (await app.inject({url:"/api/events/my-upcoming-duties"})).json().events[0].positions;
     const importedRoles = [{name:"Video",responseStatus:"assigned"},{name:"Band",responseStatus:"accepted"}];
     assert.deepEqual(await importedHome(), importedRoles);
+    const calendarRoles = [{name:"Video",status:"assigned"},{name:"Band",status:"accepted"},{name:"Audio",status:"declined"}];
+    assert.deepEqual(await duties(viewer),calendarRoles);
     await db.query("UPDATE service_events SET source_system=null, positions=jsonb_set(positions,'{1,churchToolsManaged}','true') WHERE id=$1",[event]);
     assert.deepEqual(await importedHome(), importedRoles);
     assert.match(await readFeed(), /Video — Assigned/);
+    assert.deepEqual(await duties(viewer),calendarRoles);
     await db.query("UPDATE service_events SET positions=positions #- '{1,churchToolsManaged}' WHERE id=$1",[event]);
     await db.query("UPDATE service_events SET source_system=null WHERE id=$1",[event]);
     feedContext.webOrigin = "https://church.example/?secret=not-allowed";

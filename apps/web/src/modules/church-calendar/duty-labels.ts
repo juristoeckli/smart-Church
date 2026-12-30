@@ -4,11 +4,13 @@ export const dutyLabels = {
       "all": "All appointments",
       "open": "Open roles for me",
       "mine": "My service assignments",
+      "assigned": "My assignments without a reported response",
       "pending": "My pending responses",
       "accepted": "My accepted assignments",
       "declined": "My declined assignments"
     },
     "status": {
+      "assigned": "assigned",
       "pending": "pending",
       "accepted": "accepted",
       "declined": "declined"
@@ -47,11 +49,13 @@ export const dutyLabels = {
       "all": "Alle Termine",
       "open": "Offene Dienste für mich",
       "mine": "Meine Dienste",
+      "assigned": "Meine Dienste ohne gemeldete Antwort",
       "pending": "Meine ausstehenden Antworten",
       "accepted": "Meine Zusagen",
       "declined": "Meine Absagen"
     },
     "status": {
+      "assigned": "eingeteilt",
       "pending": "ausstehend",
       "accepted": "zugesagt",
       "declined": "abgesagt"
@@ -90,11 +94,13 @@ export const dutyLabels = {
       "all": "Tous les rendez-vous",
       "open": "Services disponibles pour moi",
       "mine": "Mes services",
+      "assigned": "Mes services sans réponse signalée",
       "pending": "Mes réponses en attente",
       "accepted": "Mes services acceptés",
       "declined": "Mes services refusés"
     },
     "status": {
+      "assigned": "affecté",
       "pending": "en attente",
       "accepted": "accepté",
       "declined": "refusé"
@@ -133,11 +139,13 @@ export const dutyLabels = {
       "all": "Tutti gli appuntamenti",
       "open": "Ruoli disponibili per me",
       "mine": "I miei servizi",
+      "assigned": "I miei incarichi senza risposta registrata",
       "pending": "Le mie risposte in sospeso",
       "accepted": "I miei servizi accettati",
       "declined": "I miei servizi rifiutati"
     },
     "status": {
+      "assigned": "assegnato",
       "pending": "in sospeso",
       "accepted": "accettato",
       "declined": "rifiutato"

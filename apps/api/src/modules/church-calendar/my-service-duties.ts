@@ -1,4 +1,4 @@
-import { identifiableAssignmentSql } from "../churchtools-sync/visible-staffing.js";
+import { dutyFeedStatusSql, identifiableAssignmentSql } from "../churchtools-sync/visible-staffing.js";
 export { staffingPrivacyLabels } from "../churchtools-sync/visible-staffing.js";
 import { appointmentWallTime } from "../../calendar-time.js";
 
@@ -27,13 +27,13 @@ export function linkedServiceTiming(event: LinkedServiceTiming, occurrence: stri
   };
 }
 
-export type CalendarDuty = { name: string; status: "accepted" | "declined" | "pending" };
+export type CalendarDuty = { name: string; status: "accepted" | "declined" | "pending" | "assigned" };
 
 // Correlated with the linked event, scoped to the signed-in department member.
 export const myServiceDutiesSql = `(
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
     'name',trim(slot.item->>'name'),
-    'status',COALESCE(response.status,slot.item->>'sourceResponseStatus','pending')
+    'status',${dutyFeedStatusSql("slot.item")}
   ) ORDER BY slot.ordinal),'[]'::jsonb)
   FROM department_memberships viewer
   JOIN contacts person ON person.id=viewer.contact_id AND person.department_id=viewer.department_id AND person.archived_at IS NULL
