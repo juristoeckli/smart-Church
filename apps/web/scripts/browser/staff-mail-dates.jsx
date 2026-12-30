@@ -471,6 +471,21 @@ async function check() {
       combined.recipientEvents[0].eventIds.slice().sort().join() !== "First,Second" ||
       combined.pendingDuties.map(item => item.eventId + "/" + item.name).sort().join() !== "First/Audio,Second/Band")
     throw Error("Cross-date selection included unrelated people or roles " + JSON.stringify(combined));
+  button("Remove matching duties (1)").click();
+  await tick();
+  if (button("Queue email") || button("Remove matching duties")) throw Error("Retained stale cross-date selection");
+  document.querySelector('button[type="submit"]').click();
+  await tick();
+  const reduced = requests.at(-1).eventStaff;
+  if (reduced.recipientEvents.length !== 1 || reduced.recipientEvents[0].eventIds.join() !== "First" ||
+      reduced.pendingDuties.length !== 1 || reduced.pendingDuties[0].name !== "Audio")
+    throw Error("Removing Band did not keep the first event's Audio duty");
+  input(combineSearch,"First");
+  await tick();
+  button("Remove matching duties (1)").click();
+  await tick();
+  if (!document.querySelector('button[type="submit"]').disabled || button("Queue email"))
+    throw Error("Removing final duty left a recipient selected");
   root.render(<ServiceStaffEmail key="confirmed" event={confirmed} events={[confirmed]} contacts={contacts}
     dutyScope="accepted" initialEventIds={["Second"]} rosterMatches={(_, item, index) => index < 2}
     departmentId="site" csrfToken="" />);
@@ -535,6 +550,11 @@ async function check() {
   await tick();
   if (requests.at(-1).eventStaff.pendingDuties.map(slot => slot.name).join() !== "Audio,Band")
     throw Error("Missing mixed response selection");
+  button("Remove matching duties (1)").click();
+  await tick();
+  const remainingDuties = await dutyReport();
+  if (button("Queue email") || remainingDuties.length !== 1 || !remainingDuties[0].includes("Audio"))
+    throw Error("Removing Band also removed Audio on the same date");
   const revised = { ...confirmed, positions: confirmed.positions.map((role,index) => index === 1 ? {...role,name:"Piano"} : role) };
   root.render(<ServiceStaffEmail key="mixed" event={revised} events={[revised]} contacts={contacts}
     dutyScope="mixed" initialEventIds={["Second"]} rosterMatches={(_, item, index) => index < 2}

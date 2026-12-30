@@ -360,6 +360,43 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     setDateChoices(dates);
     setExcludedSlots(excluded);
   }
+  const selectedMatches = scopedDuties ? assignments.filter(slot =>
+    eventChoices.get(slot.contactId)?.includes(slot.event.id) && included(slot) &&
+    matchingSlots.has(slotKey(slot.event, slot.index))) : [];
+  function removeMatchingDuties() {
+    if (busy || reviewRoster || !selectedMatches.length) return;
+    const excluded = new Set(excludedSlots);
+    const dates = new Map(dateChoices);
+    const people = new Set(personIds);
+    const affected = new Set<string>();
+    for (const slot of selectedMatches) {
+      affected.add(dateKey(slot.contactId, slot.event.id));
+      excluded.add(slotKey(slot.event, slot.index));
+    }
+    for (const [id, chosen] of eventChoices) {
+      const keep = chosen.filter(date => {
+        const key = dateKey(id, date);
+        if (!affected.has(key)) return true;
+        const slots = pendingByDate.get(key) ?? [];
+        if (slots.some(slot => !excluded.has(slotKey(slot.event, slot.index)))) return true;
+        // Drop the empty date without leaving every slot unchecked if it is selected again.
+        for (const slot of slots) excluded.delete(slotKey(slot.event, slot.index));
+        return false;
+      });
+      if (keep.length === chosen.length) continue;
+      if (keep.length) dates.set(id, keep);
+      else {
+        dates.delete(id);
+        people.delete(id);
+      }
+    }
+    setSelected([...people]);
+    setDateChoices(dates);
+    setExcludedSlots(excluded);
+    setPreview(undefined);
+    setError("");
+    setStatus("");
+  }
   function selectMatchingDuties() {
     if (busy || selectionWouldExceedLimit || !canNarrowDuties) return;
     selectMatchingDates();
@@ -885,6 +922,11 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
               en: "Add matching duties to selection", de: "Passende Dienste zur Auswahl hinzufügen",
               fr: "Ajouter les services correspondants à la sélection", it: "Aggiungi gli incarichi corrispondenti alla selezione"
             }[getActiveLanguage()]}</button>}
+          {selectedMatches.length > 0 && (recipientQuery.trim() || effectiveCategory || effectiveRole || responseFilter) &&
+            <button className="button button-secondary" type="button" disabled={busy || reviewRoster} onClick={removeMatchingDuties}>{{
+              en: "Remove matching duties", de: "Passende Dienste entfernen",
+              fr: "Retirer les services correspondants", it: "Rimuovi gli incarichi corrispondenti"
+            }[getActiveLanguage()]} ({selectedMatches.length})</button>}
           {canNarrowDuties && <>
             <button className="button button-secondary" type="button" disabled={busy || selectionWouldExceedLimit}
               onClick={selectMatchingDuties}>{{
