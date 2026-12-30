@@ -10,7 +10,7 @@ import type { Contact, ServicePlanItem, ServicePosition, WorshipSong } from "@sm
 import { downloadAgendaView, printAgendaView } from "./print-agenda-view";
 import { getActiveLanguage, translate } from "./i18n";
 import { runSheetSections, songSegmentOverruns, songsWithoutScheduledMinutes, missingSlotLabels } from "./live-run-sheet-schedule";
-import { missingDurationLabels, rehearsalSeconds, planSongFields, planArrangement, rehearsalLinks, servicePlanSongDetails } from "./service-plan-song-details";
+import { songReviewLabels as reviewLabels, missingDurationLabels, rehearsalSeconds, planSongFields, planArrangement, rehearsalLinks, servicePlanSongDetails } from "./service-plan-song-details";
 
 const overrunLabels = {
   en: "Over scheduled time by", de: "Geplante Dauer überschritten um",
@@ -65,12 +65,7 @@ export function RehearsalMaterials({ song, arrangement, departmentId, localFiles
   </>;
 }
 
-const reviewLabels = {
-  en: ["Song checks", "Missing key", "Missing tempo", "Missing time signature", "Unavailable arrangement", "Over scheduled time"],
-  de: ["Liedprüfung", "Tonart fehlt", "Tempo fehlt", "Taktart fehlt", "Arrangement nicht verfügbar", "Zeitüberschreitung"],
-  fr: ["Vérification des chants", "Tonalité manquante", "Tempo manquant", "Mesure manquante", "Arrangement indisponible", "Dépassement de durée"],
-  it: ["Controllo brani", "Tonalità mancante", "Tempo mancante", "Metro mancante", "Arrangiamento non disponibile", "Durata superata"],
-};
+
 const checks = ["key", "tempo", "meter", "unavailable", "overrun", "duration", "unscheduled"] as const;
 const reviewFilters = [...checks, "flagged", "clear"] as const;
 type SongCheck = typeof reviewFilters[number];

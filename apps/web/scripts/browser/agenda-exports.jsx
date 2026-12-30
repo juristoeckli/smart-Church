@@ -624,14 +624,34 @@ async function check() {
       { title:"Reading",startTime:"10:05",durationMinutes:5 },
       { title:"Closing song",responsibleContactIds:["self"],startTime:"10:10",durationMinutes:3,songId:song.id },
       { ...cue,title:"Closing reprise" },
-      { ...cue,title:"Withdrawn version",startTime:"10:15",durationMinutes:3,arrangementUnavailable:true }
-    ]}} noteView={{focus:""}} songs={[timedSong]} contacts={[]} timeZone="UTC" departmentId="demo" csrfToken="" canManage />);
+      { ...cue,title:"Withdrawn version",startTime:"10:15",durationMinutes:3,arrangementUnavailable:true },
+      { title:"Incomplete", songId:"incomplete", startTime:"10:18", durationMinutes:4 },
+      { title:"No key", songId:"nokey", startTime:"10:22", durationMinutes:4 }
+    ]}} noteView={{focus:""}} songs={[timedSong,
+      {...timedSong,id:"incomplete", bpm:undefined, timeSignature:undefined},
+      {...timedSong,id:"nokey",defaultKey:undefined} ]} contacts={[]} timeZone="UTC" departmentId="demo" csrfToken="" canManage />);
   const scheduledPreview = () => document.querySelector('section[aria-label="Next song block"]')?.textContent;
   await waitFor(()=>button("Start live run sheet") && !button("Start live run sheet").disabled);
   if(!scheduledPreview()?.includes("Closing reprise")) throw Error("No scheduled preview");
   const versions = document.querySelector(".live-set-list");
   versions.open = true;
   const versionSelect = await waitFor(()=>versions.querySelector("select"));
+  for (const [key, count] of [["metadata",2],["key",1],["tempo",1],["meter",1]]) {
+    const priorExport = versions.querySelector("button");
+    versionSelect.value = key;
+    versionSelect.dispatchEvent(new Event("change",{bubbles:true}));
+    await waitFor(()=>!priorExport.isConnected && versions.querySelector("ol")?.children.length===count);
+    const list = versions.querySelector("ol");
+    if (list.children.length!==count || list.textContent.includes("Withdrawn version") ||
+        list.textContent.includes("No key") !== (key==="key" || key==="metadata") ||
+        list.textContent.includes("Incomplete") !== (key!=="key")) throw Error("Song metadata filter " + key);
+    if (key==="metadata") {
+      [...versions.querySelectorAll("button")].find(el=>el.textContent==="CSV").click();
+      const output = await blob.text();
+      if (!["Missing key","Missing tempo","Missing time signature"].every(value=>output.includes(value)) ||
+          output.includes("Withdrawn version")) throw Error("Incomplete song CSV");
+    }
+  }
   versionSelect.value = "overrun";
   versionSelect.dispatchEvent(new Event("change",{bubbles:true}));
   await waitFor(()=>versions.querySelectorAll("ol > li").length===2);

@@ -25,6 +25,13 @@ export function planArrangement(song?: WorshipSong, selectedId?: string | null) 
   return id ? song?.arrangements.find(candidate => candidate.id === id && (Boolean(selectedId) || candidate.active)) : undefined;
 }
 
+export const songReviewLabels = {
+  en: ["Song checks", "Missing key", "Missing tempo", "Missing time signature", "Unavailable arrangement", "Over scheduled time"],
+  de: ["Liedprüfung", "Tonart fehlt", "Tempo fehlt", "Taktart fehlt", "Arrangement nicht verfügbar", "Zeitüberschreitung"],
+  fr: ["Vérification des chants", "Tonalité manquante", "Tempo manquant", "Mesure manquante", "Arrangement indisponible", "Dépassement de durée"],
+  it: ["Controllo brani", "Tonalità mancante", "Tempo mancante", "Metro mancante", "Arrangiamento non disponibile", "Durata superata"],
+};
+
 export const missingDurationLabels = {
   en: "Missing arrangement duration", de: "Dauer des Arrangements fehlt",
   fr: "Durée de l’arrangement manquante", it: "Durata dell’arrangiamento mancante",

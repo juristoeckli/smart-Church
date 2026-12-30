@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Clock3, X } from "lucide-react";
-import { planArrangement, rehearsalLinks, rehearsalSeconds, missingDurationLabels, servicePlanSongDetails } from "./service-plan-song-details";
+import { songReviewLabels, planSongFields, planArrangement, rehearsalLinks, rehearsalSeconds, missingDurationLabels, servicePlanSongDetails } from "./service-plan-song-details";
 import type { Contact, ServiceEvent, ServicePosition, WorshipSong, LiveRunSheetStatus } from "@smart-church/contracts";
 import { staffingPlaceholder } from "./StaffingPerson";
 import { CueRoleAssignments, cueTeamLines } from "./ServicePlanPeople";
@@ -411,7 +411,12 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
   const overrunLabel = {
     en: "Slot overrun", de: "Zeitüberschreitung", fr: "Dépassement du créneau", it: "Durata in eccesso"
   }[getActiveLanguage()];
-  const songChecks: Record<string, string> = { overrun: overrunLabel, unscheduled: missingSlotLabels[getActiveLanguage()], version: missingVersion, chart: noChart, audio: noAudio, duration: missingDurationLabels[getActiveLanguage()] };
+  const [, keyLabel, tempoLabel, meterLabel] = songReviewLabels[getActiveLanguage()];
+  const metadataLabel = {
+    en: "Incomplete song details", de: "Unvollständige Liedangaben",
+    fr: "Informations musicales incomplètes", it: "Dati musicali incompleti"
+  }[getActiveLanguage()];
+  const songChecks: Record<string, string> = { metadata: metadataLabel, key: keyLabel, tempo: tempoLabel, meter: meterLabel, overrun: overrunLabel, unscheduled: missingSlotLabels[getActiveLanguage()], version: missingVersion, chart: noChart, audio: noAudio, duration: missingDurationLabels[getActiveLanguage()] };
   const indexedSongs = showSongs ? event.timePlan.flatMap((item, index) => {
     if (!item.songId || item.songRestricted || item.isSectionHeading) return [];
     const song = songs.find(candidate => candidate.id === item.songId);
@@ -420,7 +425,11 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
     const links = rehearsalLinks(song, arrangement);
     const available = song?.active && arrangement?.active;
     const gaps = available ? [!links.chart && "chart", !links.audio && "audio", !rehearsalSeconds(arrangement) && "duration"] : ["version"];
-    return [{ item, index, song, arrangement, version, gaps, seconds: available ? rehearsalSeconds(arrangement) : undefined }];
+    const fields = song && available ? planSongFields(song, arrangement, version) : undefined;
+    const missing = fields ? [!fields.key?.trim() && "key", !fields.bpm && "tempo", !fields.meter?.trim() && "meter"]
+      .filter((key): key is string => Boolean(key)) : [];
+    if (missing.length) gaps.push("metadata", ...missing);
+    return [{ item, index, song, arrangement, version, gaps, missing, seconds: available ? rehearsalSeconds(arrangement) : undefined }];
   }) : [];
   const excess = new Map<number, number>();
   const missingMinutes = showSongs ? songsWithoutScheduledMinutes(event.timePlan) : new Set<number>();
@@ -451,7 +460,7 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
   const songRows = scopedSongs.map(row => {
     const over = excess.get(row.index);
     const unscheduled = missingMinutes.has(row.index);
-    const timing = [formatArrangementDuration(row.seconds),
+    const timing = [formatArrangementDuration(row.seconds), ...row.missing.map(key => songChecks[key]),
       over && overrunLabel + " +" + formatArrangementDuration(over), unscheduled && songChecks.unscheduled].filter(Boolean).join(" · ");
     return { ...row, timing, gaps: [...row.gaps, over && "overrun", unscheduled && "unscheduled"] };
   });
