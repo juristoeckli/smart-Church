@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useState, type FormEvent } from "react";
+import { useEventDraft, type EventDraftRef } from "./use-event-draft";
+import { useEffect, useState, type FormEvent } from "react";
 import { serviceEventBuiltInFactKeys, type ServiceEventFactSelection, type ServiceEventFactDefinition, type ServiceEventFacts, type ServiceEventFactsPeriod } from "@smart-church/contracts";
 import { builtInEventFactLabel } from "./EventFactSelectionFields";
 import { changeLabels, factChange, previousYearMonth } from "./event-fact-change";
@@ -323,7 +324,7 @@ function ExportEventFacts({ departmentId, eventDate, churchToolsAvailable, calen
   </form>;
 }
 export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, eventDate, attendance, draftState }: {
-  draftState?: { current: "saving" | "unsaved" | undefined };
+  draftState?: EventDraftRef;
   attendance?: Pick<import("@smart-church/contracts").ServiceEvent, "attendanceRecordedAt" | "attendanceAdults" | "attendanceChildren">;
   departmentId: string; csrfToken: string; eventId: string; eventDate: string;
 }) {
@@ -352,19 +353,7 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
   // Native details hides the form. Keep its state and revision intact during an edit.
   const keepDraft = dirty || Boolean(conflict) || saving;
   const open = expanded || keepDraft;
-  useLayoutEffect(() => {
-    if (!keepDraft) return;
-    if (draftState) draftState.current = saving ? "saving" : "unsaved";
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => {
-      if (draftState) draftState.current = undefined;
-      window.removeEventListener("beforeunload", warn);
-    };
-  }, [draftState, keepDraft, saving]);
+  useEventDraft(draftState, keepDraft, saving);
   useEffect(() => {
     if (!open) {
       setEntry(undefined);

@@ -824,9 +824,11 @@ async function check() {
     fromCue.value = importedSource.value;
     fromCue.dispatchEvent(new Event("change", { bubbles:true }));
     await waitFor(() => editor.value === "Imported mic");
+    if (window.dispatchEvent(new Event("beforeunload", { cancelable:true }))) throw Error("Unprotected copied note");
     if (document.activeElement !== editor || fromCue.isConnected) throw Error("Cue reuse did not focus draft");
     [...editor.closest("form").querySelectorAll("button")].find(b=>b.textContent==="Cancel").click();
     await waitFor(()=>!editor.isConnected);
+    if (!window.dispatchEvent(new Event("beforeunload", { cancelable:true }))) throw Error("Cancelled note still blocks unload");
     partial.querySelector("input").click();
     await waitFor(()=>document.querySelectorAll("tr[data-cue-index]").length === 3);
   }

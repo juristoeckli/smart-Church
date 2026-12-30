@@ -1,3 +1,4 @@
+import { useEventDraft, type EventDraftRef } from "./use-event-draft";
 import { downloadServiceCsv } from "./service-exports";
 import { AgendaTeamPicker, AgendaTeamPreference, unavailableTeam } from "./AgendaTeamPreference";
 import { teamSelection, noteChoices, viewLabels, type NoteView } from "./agenda-note-view";
@@ -38,8 +39,9 @@ const noteKey = (id: string, key: string) => id + ":" + key;
 
 export type AgendaNavigator = { show: (index: number, trigger: HTMLButtonElement | undefined, origin?: "staffing" | "song" | "link" | "timing") => void };
 
-export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, departmentId, csrfToken, rows, t, title, context, noteView }: {
+export function EventAgendaGroupNotes({ draftState, reminders, navigatorRef, eventId, departmentId, csrfToken, rows, t, title, context, noteView }: {
   reminders?: { positions: readonly { name: string; contactId?: string }[]; eligible: Set<number>; prepare: (slots: Set<number>) => void };
+  draftState?: EventDraftRef;
   navigatorRef?: Ref<AgendaNavigator>;
   noteView: NoteView;
   title: string; context: string;
@@ -179,6 +181,8 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     if (!draftChanged) setReviewColumns(false);
   }, [draftChanged]);
   const working = busy || loading;
+  const noteChanged = Boolean(edit && (edit.review || edit.value.trim() !== (edit.baseNote ?? "")));
+  useEventDraft(draftState, busy || draftChanged || noteChanged, busy);
   useEffect(() => {
     if (edit && !rows.some(row => row.itemId === edit.itemId && !row.isHeading && !row.restricted)) {
       setEdit(undefined);

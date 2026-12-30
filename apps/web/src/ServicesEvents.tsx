@@ -1814,11 +1814,19 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   }, [detailsEvent]);
 
   const factDraft = useRef<"saving" | "unsaved" | undefined>(undefined);
+  const teamDraft = useRef<"saving" | "unsaved" | undefined>(undefined);
   function allowEventClose() {
+    if (teamDraft.current === "saving") {
+      window.alert(({ en: "Please wait for the run sheet to finish saving.", de: "Bitte warten, bis der Ablaufplan gespeichert ist.",
+        fr: "Veuillez attendre la fin de l’enregistrement du déroulé.", it: "Attendi il salvataggio della scaletta." })[getActiveLanguage()]);
+      return false;
+    }
     if (factDraft.current === "saving") {
       window.alert(translate("events.waitForFacts"));
       return false;
     }
+    if (teamDraft.current && !window.confirm(({ en: "Discard unsaved team notes or column changes?", de: "Ungespeicherte Teamnotizen oder Spaltenänderungen verwerfen?",
+      fr: "Abandonner les notes d’équipe ou les modifications de colonnes non enregistrées ?", it: "Scartare le note della squadra o le modifiche alle colonne non salvate?" })[getActiveLanguage()])) return false;
     return !factDraft.current || window.confirm(translate("events.discardFacts"));
   }
 
@@ -3933,7 +3941,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
         departmentId={departmentId} csrfToken={csrfToken} canManage={canManage} />}
       {Boolean(detailsEvent.timePlan?.length) && <RunSheetTimingReview event={detailsEvent}
         show={(index, trigger) => agendaNavigator.current?.show(index, trigger, "timing")} />}
-      {Boolean(detailsEvent.timePlan?.length) && <EventAgendaGroupNotes
+      {Boolean(detailsEvent.timePlan?.length) && <EventAgendaGroupNotes draftState={teamDraft}
         reminders={canManage && canEmailStaff && !rosterMail && !detailsEvent.cancelledAt && eventsDepartmentId === departmentId
           ? { positions: detailsEvent.positions ?? [], eligible: pendingStaffIndexes(detailsEvent, contacts), prepare: slots => reminderComposer.current?.(slots) } : undefined}
         navigatorRef={agendaNavigator} noteView={noteView(detailsEvent)} key={`${departmentId}:${detailsEvent.id}:${detailsEvent.sharedAgendaSourceId ?? ""}:${detailsEvent.cancelledAt ?? ""}:${detailsEvent.agendaStatus?.locked ? "locked" : "draft"}`}
