@@ -1464,6 +1464,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const { index: calendarIndex, failed: calendarIndexFailed } = useEventCalendarIndex(departmentId, Boolean(onOpenCalendarAppointment), calendarRefresh);
   const [staffingComparison, setStaffingComparison] = useState({ marked: new Set<string>(), onlyMarked: false });
   const [responsibleFilter, setResponsibleFilter] = useState("");
+  const [onlyWithVacancies, setOnlyWithVacancies] = useState(false);
   const [staffingFilter, setStaffingFilter] = useState<"all" | "mine" | "requested" | "myConfirmed" | ChurchToolsRosterFilter | TeamStaffingFilter | RosterReadiness>("all");
   const [chosenView, setChosenView] = useState<ScheduleView>(() => readScheduleView(accountId, departmentId, canManage));
   const scheduleView = allowedScheduleView(chosenView, canManage);
@@ -2061,6 +2062,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     setFilter(row.period);
     if (row.period === "range") setCustomRange({ from: row.from, to: row.to });
     setCalendarMonth((row.period === "range" ? row.from || row.to || today : today).slice(0, 7));
+    setOnlyWithVacancies(row.onlyWithVacancies === true);
     setStaffingFilter(row.staffing);
     setEventStatus(row.status);
     setExactRole(row.role);
@@ -2106,6 +2108,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     setRoleCategoryFilter("");
     setExactRole("");
     setResponsibleFilter("");
+    setOnlyWithVacancies(false);
     setStaffingFilter("all");
     setStaffingComparison(current => ({ ...current, onlyMarked: false }));
   }
@@ -2136,12 +2139,16 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       return { marked, onlyMarked: marked.size > 0 && current.onlyMarked };
     });
   }
+  const vacancyFilter = canManage && showMyDuties && onlyWithVacancies;
   const dutyRosterEvents = reviewRoster ? matchingResponsibleEvents.filter(event =>
     matchesChurchToolsRoster(event, staffingFilter, staffNames, isPastorServiceRole))
     : teamFilter === "allFilled" || teamFilter === "allConfirmed" || teamFilter === "allNamed"
     ? matchingResponsibleEvents.filter(event => !event.cancelledAt && matchesRosterReadiness((event.positions ?? []).filter(matchesRole), teamFilter, staffNames))
     : activeRole || roleCategoryFilter || teamFilter || showMyDuties
-    ? matchingResponsibleEvents.filter((event) => (!(teamFilter || showMyRequests || showMyConfirmed) || !event.cancelledAt) && event.positions?.some(dutyPositionMatches))
+    ? matchingResponsibleEvents.filter(event =>
+        (!(teamFilter || showMyRequests || showMyConfirmed || vacancyFilter) || !event.cancelledAt) &&
+        event.positions?.some(dutyPositionMatches) &&
+        (!vacancyFilter || event.positions.some(slot => slot.name.trim() && matchesTeamStaffing(slot, "unfilled"))))
     : matchingResponsibleEvents;
   const calendarEvents = scheduleView === "month" ? dutyRosterEvents.filter(event => event.eventDate.startsWith(calendarMonth)) : [];
   const calendarEventCount = calendarEvents.length;
@@ -3342,6 +3349,12 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
             <div className="search-field"><Search size={17} /><input aria-label={translate("events.searchLabel")} placeholder={translate("events.searchPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)} /></div>
             {scheduleView !== "attendance" && scheduleView !== "workload" && <div className="event-duty-quick-filters" role="group" aria-label={scheduleUi.personal}>
               {(["all", "mine", "requested", "myConfirmed"] as const).map(mode => <button key={mode} type="button" className="button button-secondary" aria-pressed={staffingFilter === mode} onClick={() => setStaffingFilter(mode)}>{scheduleUi[mode]}</button>)}
+              {canManage && showMyDuties && <label>
+                <input className="personal-duty-vacancies" type="checkbox" checked={onlyWithVacancies}
+                  onChange={e => setOnlyWithVacancies(e.currentTarget.checked)} />
+                {{en:"Only events with unfilled roles",de:"Nur Anlässe mit offenen Diensten",
+                  fr:"Uniquement les événements avec des postes vacants",it:"Solo eventi con ruoli vacanti"}[getActiveLanguage()]}
+              </label>}
             </div>}
           </div>
           <div className="event-toolbar-disclosures">
@@ -3388,7 +3401,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
                   <StaffingFilterPresets today={today} key={presetKey} storageKey={presetKey} available={presetAvailable} apply={applyPreset}
                     current={{ period: filter, from: filter === "range" ? range.from : "", to: filter === "range" ? range.to : "",
                       role: activeRole, category: roleCategoryFilter, responsible: responsibleFilter, status: activeStatus,
-                      staffing: isChurchToolsRosterFilter(staffingFilter) && !allowRosterReview ? "all" : staffingFilter, showHidden: showHiddenStaffingColumns }} />}
+                      staffing: isChurchToolsRosterFilter(staffingFilter) && !allowRosterReview ? "all" : staffingFilter, showHidden: showHiddenStaffingColumns, onlyWithVacancies: vacancyFilter }} />}
               </div>
             </details>
             {reviewRoster && staffingFilter !== "emptyChurchTools" && visibleRosterIds.length > 0 &&

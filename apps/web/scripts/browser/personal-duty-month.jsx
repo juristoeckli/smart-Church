@@ -349,6 +349,42 @@ async function test() {
       !report.includes("23:55") || !report.includes("00:05") || !report.includes("2026-01-01") ||
       !report.includes("Reprise") || report.includes("Hidden")) throw Error("Incorrect occurrence report " + report);
   let openedPerson;
+  const originalDutyFetch = window.fetch;
+  window.fetch = async (url, options) => url === "/api/events" ? Response.json([
+    { ...event, positions:[audio, {name:"Video"}] },
+    { ...event, id:"unknown", title:"Unresolved", positions:[audio, {name:"Band",assigneeName:"Assigned in ChurchTools (name unavailable)"}, {name:"Audio",assigneeName:"Name hidden in ChurchTools"}] },
+    { ...event, id:"full", title:"Filled", positions:[audio] },
+    { ...event, id:"empty", title:"No personal duty", positions:[{name:"Video"}] },
+  ]) : originalDutyFetch(url, options);
+  root.render(<ServicesEvents key="vacancies" departmentId="site" canManage accountId="manager"
+    departmentTimeZone="UTC" contacts={[]} csrfToken="" onNotice={() => {}} />);
+  await waitFor(() => document.querySelector(".schedule-view-toggle button")).then(button => button.click());
+  const vacancyModes = await waitFor(() => document.querySelectorAll(".event-toolbar-main .event-duty-quick-filters button")[2]);
+  vacancyModes.click();
+  const visibleDuties = () => [...document.querySelectorAll(".event-clickable-row .event-name-trigger")].map(row => row.textContent);
+  await waitFor(() => visibleDuties().length === 3);
+  document.querySelector(".personal-duty-vacancies").click();
+  await waitFor(() => visibleDuties().length === 1);
+  if (!visibleDuties()[0].includes("Gathering")) throw Error("False vacancy for an unresolved ChurchTools role");
+  const vacancyPreset = document.querySelector(".event-staffing-presets");
+  vacancyPreset.open = true;
+  const vacancyName = vacancyPreset.querySelector("input");
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(vacancyName,"Requests with vacancies");
+  vacancyName.dispatchEvent(new Event("input",{bubbles:true}));
+  await waitFor(() => !vacancyPreset.querySelector("form button").disabled);
+  vacancyPreset.querySelector("form button").click();
+  const restoreVacancies = await waitFor(() => vacancyPreset.querySelector("strong + button"));
+  document.querySelector(".personal-duty-vacancies").click();
+  await waitFor(() => visibleDuties().length === 3);
+  restoreVacancies.click();
+  await waitFor(() => visibleDuties().length === 1 && document.querySelector(".personal-duty-vacancies").checked);
+  [...document.querySelectorAll("button")].find(el => el.textContent.includes("Export my duties")).click();
+  if (filename !== "my-pending-duties.csv" || !blob.content.includes("Gathering") || /Unresolved|Filled|Video/.test(blob.content))
+    throw Error("Unexpected personal vacancy export " + blob.content);
+
+  root.render(null);
+  await waitFor(() => !document.querySelector(".schedule-view-toggle"));
+  window.fetch = originalDutyFetch;
   root.render(<ServicesEvents key="planner" onOpenCalendarAppointment={() => {}} onOpenStaffProfile={id => { openedPerson = id; }} departmentId="site" departmentLocation="Hall" departmentTimeZone="UTC"
     canManage canEmailStaff worshipFileAccess={{ canUpload: false }} accountId="planner" contacts={[{ id: "me", firstName: "Jo", lastName: "Lee" }, { id: "singer", firstName: "Kim", lastName: "Song" }]} csrfToken="" onNotice={() => {}} />);
   await waitFor(() => document.querySelector(".schedule-view-toggle"));

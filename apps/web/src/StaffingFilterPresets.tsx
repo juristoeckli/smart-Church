@@ -17,6 +17,7 @@ export type StaffingPreset = {
   from: string; to: string; category: string; role: string; responsible: string;
   status: string; staffing: "all" | "mine" | "requested" | "myConfirmed" | ChurchToolsRosterFilter | TeamStaffingFilter | RosterReadiness;
   showHidden: boolean;
+  onlyWithVacancies?: boolean;
 };
 type Saved = StaffingPreset & { name: string };
 
@@ -36,6 +37,7 @@ function valid(row: Saved) {
     && date(row.from) && date(row.to) && (!row.from || !row.to || row.to >= row.from)
     && (isChurchToolsRosterFilter(row.staffing) || ["all", "mine", "requested", "myConfirmed", ...Object.keys(teamStaffingFilters), ...rosterReadiness].includes(row.staffing))
     && (row.relative === undefined || periods.includes(row.relative))
+    && (row.onlyWithVacancies === undefined || typeof row.onlyWithVacancies === "boolean")
     && typeof row.showHidden === "boolean";
 }
 

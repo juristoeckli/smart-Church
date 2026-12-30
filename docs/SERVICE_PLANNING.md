@@ -215,6 +215,10 @@ The volunteer comparison shows scheduled hours for the checked services before p
 
 When comparing volunteers, suggested dates cover as many compatible services as possible. If two schedules cover the same number, the suggestion favors the one with fewer declined assignments to replace. Services can start when the previous one ends. For an overlapping service, review the dates and slot numbers listed beside it. **Select this service and uncheck** replaces just those conflicts in the proposed schedule. Other checked dates stay selected. **Restore suggested dates** returns to the automatic selection. Review the selected positions before applying.
 
+### Find personal duties where the team needs help
+
+Managers can select their own duties, requests or confirmations and check **Only events with unfilled roles**. A vacancy anywhere in the event qualifies, even outside the manager’s role category. Hidden names and unresolved ChurchTools assignments do not count as vacancies. Personal exports still contain only the manager’s matching duties. Save the combination in staffing filters to reuse it.
+
 ### Check bulk coverage before assigning
 
 When you keep marked dates after applying a staffing change, expand **Last assignment by date** to see which events were saved or skipped. The list shows why dates were skipped. Use **CSV** or **Print results** to share the results without volunteer names. All three views omit events moved to another date or no longer editable for the selected role. To cover the remaining dates with another volunteer, choose **Review dates skipped during assignment**, select the volunteer and preview again.
