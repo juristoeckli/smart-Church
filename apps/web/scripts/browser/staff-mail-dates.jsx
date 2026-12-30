@@ -194,6 +194,19 @@ async function check() {
   await tick();
   if(requests.at(-1).eventStaff.sampleContactId!=="Lee" || requests.at(-1).personIds.length!==2 ||
       !document.body.textContent.includes("Sample for Lee")) throw Error("Wrong sample or changed recipients");
+  const beforeCorrection = requests.length;
+  const removeDate = review.querySelectorAll(".staff-preview-remove-date");
+  if (removeDate.length !== 1 || !removeDate[0].getAttribute("aria-label").includes("Second"))
+    throw Error("Preview correction offered an unrelated service");
+  removeDate[0].click();
+  await tick();
+  if (requests.length !== beforeCorrection || button("Queue email") || !pickOne(0,"Remove for this event · Lee") ||
+      !pickOne(1,"Add for this event · Lee") || !pickOne(1,"Remove for this event · Pat"))
+    throw Error("Preview correction affected another recipient, retained preview or sent mail");
+  pickOne(1,"Add for this event · Lee").click();
+  await tick();
+  document.querySelector('button[type="submit"]').click();
+  await tick();
   const previousRequests = requests.length;
   input(search,"Pat");
   await tick();
@@ -323,6 +336,12 @@ async function check() {
   await tick();
   if (requests.at(-1).personIds.join() !== "Lee" || !button("Queue email"))
     throw Error("Review did not preserve the remaining hidden recipient");
+  const lastPreviewCount = requests.length;
+  document.querySelector(".staff-preview-remove-date").click();
+  await tick();
+  if (button("Queue email") || requests.length !== lastPreviewCount ||
+      !document.querySelector('button[type="submit"]').disabled || document.querySelector(".event-staff-email-recipients input:checked"))
+    throw Error("Removing the final delivery left a sendable draft");
   async function refreshDates(schedule) {
     root.render(<ServiceStaffEmail key="lostDate" event={events[1]} events={schedule} contacts={contacts}
       initialEventIds={["Second","First"]} departmentId="site" csrfToken="" />);

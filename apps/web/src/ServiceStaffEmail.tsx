@@ -535,6 +535,10 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   useEffect(() => {
     if (coverageFilter && !hasCoverage) setCoverageFilter("");
   }, [coverageFilter, hasCoverage]);
+  const omitDate = {
+    en: "Exclude this date from email", de: "Diesen Termin aus der E-Mail entfernen",
+    fr: "Retirer cette date du courriel", it: "Escludi questa data dall’email",
+  }[getActiveLanguage()];
   const [notSelected, addOne, removeOne] = {
     en: ["Matching staff not selected", "Add for this event", "Remove for this event"],
     de: ["Passende, nicht ausgewählte Mitarbeitende", "Für diesen Anlass hinzufügen", "Für diesen Anlass entfernen"],
@@ -1201,7 +1205,18 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
               if (selectedCheck && (!link || !missingContent(selectedCheck.key, link))) return null;
               return <div key={id}><button type="button" className="staffing-person-link" disabled={busy} data-no-translate
                 aria-label={[review, recipientName(row.contactId), eventLabel(selectedEvent)].join(" · ")}
-                onClick={() => focusRecipientDate(dateKey(row.contactId, id))}>{eventLabel(selectedEvent)}</button>{linkSummary(row, id)}</div>;
+                onClick={() => focusRecipientDate(dateKey(row.contactId, id))}>{eventLabel(selectedEvent)}</button>{linkSummary(row, id)}
+                {eventChoices.get(row.contactId)?.includes(id) && <button type="button" className="button button-quiet staff-preview-remove-date"
+                  disabled={busy} aria-label={[omitDate, recipientName(row.contactId), eventLabel(selectedEvent)].join(" · ")}
+                  onClick={event => {
+                    const previewButton = event.currentTarget.form?.querySelector<HTMLButtonElement>('button[type="submit"]');
+                    changeEventRecipients(id, [row.contactId], false);
+                    requestAnimationFrame(() => {
+                      if (previewButton?.isConnected && !previewButton.disabled) previewButton.focus();
+                      else composer.current?.querySelector<HTMLElement>("summary")?.focus();
+                    });
+                  }}>{omitDate}</button>}
+              </div>;
             })}
             {includeAgendaLinks && <span> · Run sheets ({row.agendaLinkCount})</span>}
             {includeAttachmentLinks && <span> · Attachment links ({row.attachmentLinkCount})</span>}
