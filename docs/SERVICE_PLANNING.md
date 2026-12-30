@@ -342,7 +342,9 @@ To check the calculation, assign two simultaneous one-hour duties to one volunte
 
 ## Staffing slot counts
 
-In the duty roster, open **Upcoming assignments needing qualification review** and select **Only unfilled positions with unavailable requirements** to find open slots that need attention. Search by team, role or event and select a result to open the exact position. For an editable event, check the requirements in the event editor. Select replacements and explicitly remove unavailable requirements before saving. If the qualification list fails to load, retry before changing requirements.
+In the duty roster, open **Upcoming assignments needing qualification review** and select **Only unfilled positions with unavailable requirements** to find open slots that need attention. Search by team, role or event and select a result to open the exact position. Choose **Export filtered review** to download all matching positions, including those beyond the first 20 shown. Each CSV row includes the event date and time, team, role, slot number, volunteer and issues. The report can contain personal information, so share it only with authorized planners.
+
+For an editable event, check the requirements in the event editor. Select replacements and explicitly remove unavailable requirements before saving. If the qualification list fails to load, retry before changing requirements.
 
 When merging a template into an existing roster, check the preview for additional positions. An existing position must cover all qualifications required by the template and disable swaps if the template does. Otherwise Smart-Church keeps the existing assignment and adds an open position with the required settings. Applying the same template again reuses matching positions.
 

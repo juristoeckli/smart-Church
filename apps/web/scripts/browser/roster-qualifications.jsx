@@ -62,6 +62,13 @@ async function test() {
       rows()[0].textContent.includes("Safety") || rows()[0].querySelectorAll("button").length !== 1) throw Error("Invalid open slot review");
   rows()[0].querySelector("button").click();
   if (opened?.join() !== "service,7") throw Error("Wrong open slot");
+  let qualificationCsv;
+  const originalCreate = URL.createObjectURL, originalClick = HTMLAnchorElement.prototype.click;
+  URL.createObjectURL = blob => { qualificationCsv = blob.content; return "blob:review"; };
+  HTMLAnchorElement.prototype.click = () => {};
+  document.querySelector(".qualification-review-export").click();
+  if (qualificationCsv.split("\r\n").length !== 2 || !qualificationCsv.includes('"Stream","Audio","8","Unfilled","Requirement unavailable"') ||
+      /Hidden|unknown|Mixer|Safety|Lee/.test(qualificationCsv)) throw Error("Wrong open review export " + qualificationCsv);
   openFilter.click();
   await tick();
   const input = document.querySelector("input");
@@ -69,6 +76,21 @@ async function test() {
   input.dispatchEvent(new Event("input", { bubbles: true }));
   await tick();
   if (rows().length !== 1) throw Error("Qualification filter did not narrow the review");
+  document.querySelector(".qualification-review-export").click();
+  if (qualificationCsv.split("\r\n").length !== 2 || !qualificationCsv.includes("Safety · Verification required") ||
+      !qualificationCsv.includes("Mixer · Expired") || /Band|Stream|Hidden/.test(qualificationCsv)) throw Error("Wrong filtered review export " + qualificationCsv);
+  const many = Array.from({ length: 23 }, (_, i) => ({ ...service, title: i === 22 ? "=Last" : "Review " + i, id: "event-" + i }));
+  root.render(<RosterQualificationReview matrix={buildStaffingMatrix(many, [{ id:"lee", firstName:"Lee" }],
+    position => position.name !== "Hidden", date => date, event => event.startTime)}
+    qualifications={qualifications} today="2027-05-31" onOpenSlot={() => {}} />);
+  await tick();
+  document.querySelector(".qualification-review-export").click();
+  if (rows().length !== 20 || qualificationCsv.split("\r\n").length !== 24 || !qualificationCsv.includes("\"'=Last\""))
+    throw Error("Review export missed a later match or failed to escape an event title");
+  render(qualifications);
+  await tick();
+  URL.createObjectURL = originalCreate;
+  HTMLAnchorElement.prototype.click = originalClick;
   rows()[0].querySelector("button").click();
   if (opened?.join() !== "service,1") throw Error("Wrong assignment");
   render([...qualifications.map(item => ({ ...item, ...base, requiresVerification: false, expirations: {} })), { ...base, id: "unknown" }]);

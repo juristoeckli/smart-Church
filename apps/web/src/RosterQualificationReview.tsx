@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { downloadServiceCsv } from "./service-exports";
 import type { ServiceEvent } from "@smart-church/contracts";
 import type { StaffingMatrix } from "./StaffingRosterMatrix";
 import { qualificationIssue, type VolunteerQualification } from "./VolunteerQualificationReview";
@@ -23,6 +24,12 @@ export function RosterQualificationReview({ matrix, qualifications, today, onOpe
 }) {
   const [search, setSearch] = useState("");
   const [openOnly, setOpenOnly] = useState(false);
+  const [exportLabel, ...columns] = {
+    en: ["Export filtered review", "Date", "Time", "Event", "Team", "Position", "Slot", "Volunteer", "Qualification issues"],
+    de: ["Gefilterte Prüfung exportieren", "Datum", "Zeit", "Veranstaltung", "Team", "Dienst", "Platz", "Person", "Qualifikationsprobleme"],
+    fr: ["Exporter la sélection", "Date", "Heure", "Événement", "Équipe", "Rôle", "Poste", "Bénévole", "Qualifications à vérifier"],
+    it: ["Esporta risultati filtrati", "Data", "Ora", "Evento", "Squadra", "Ruolo", "Posto", "Volontario", "Qualifiche da verificare"],
+  }[getActiveLanguage()];
   const [openLabel, openFilter] = {
     en: ["Unfilled", "Only unfilled positions with unavailable requirements"],
     de: ["Unbesetzt", "Nur unbesetzte Dienste mit nicht verfügbaren Anforderungen"],
@@ -47,8 +54,10 @@ export function RosterQualificationReview({ matrix, qualifications, today, onOpe
         const target = contactId && item?.active ? { qualificationId: id, contactId, verify: issue === "verification" } : undefined;
         return [{ text, target }];
       });
-      const label = [date, time, event.title, event.positions?.[index]?.category, name + " #" + (index + 1), open ? openLabel : assignee].filter(Boolean).join(" · ");
-      return problems.length ? [{ event, index, label, problems, open }] : [];
+      const team = event.positions?.[index]?.category ?? "";
+      const volunteer = open ? openLabel : assignee;
+      const label = [date, time, event.title, team, name + " #" + (index + 1), volunteer].filter(Boolean).join(" · ");
+      return problems.length ? [{ event, index, label, problems, open, team, name, volunteer, time }] : [];
     });
   }).sort((a, b) => a.event.eventDate.localeCompare(b.event.eventDate) || a.event.startTime.localeCompare(b.event.startTime));
   if (!assignments.length) return null;
@@ -60,6 +69,12 @@ export function RosterQualificationReview({ matrix, qualifications, today, onOpe
     <label>{find}<input type="search" value={search} onChange={e => { setSearch(e.currentTarget.value); setLimit(20); }} /></label>
     {(openCount > 0 || openOnly) && <label><input type="checkbox" checked={openOnly}
       onChange={event => { setOpenOnly(event.currentTarget.checked); setLimit(20); }} /> {openFilter} ({openCount})</label>}
+    <button type="button" className="button button-secondary qualification-review-export" disabled={!matches.length}
+      onClick={() => downloadServiceCsv("roster-qualification-review.csv", [columns,
+        ...matches.map(({ event, time, team, name, index, volunteer, problems }) => [
+          event.eventDate, time, event.title, team, name, index + 1, volunteer, problems.map(problem => problem.text).join(" / "),
+        ]),
+      ])}>{exportLabel} · CSV ({matches.length})</button>
     {!matches.length && <p role="status">{empty}</p>}
     <ul className="qualification-review-list">
       {matches.slice(0, limit).map(({ event, index, label, problems }) => <li key={event.id + ":" + index}>
