@@ -39,6 +39,23 @@ async function check() {
   if (!(await pick({songId:"missing"})).selectedOptions[0].disabled) throw Error("Missing song hidden");
   const hidden = await pick({songId:"song",songRestricted:true});
   if (!hidden.disabled || hidden.textContent.includes("Fixture") || document.querySelector("input")) throw Error("Restricted song visible");
+  const linkedCue = { title: "Closing reprise", songId: song.id, durationMinutes: 7 };
+  const replacement = { ...song, id: "replacement", title: "Another song" };
+  if (servicePlanSongPatch({ ...linkedCue, title: song.title }, replacement, "band", song).title !== replacement.title)
+    throw Error("Catalog title failed to follow replacement");
+  let changed;
+  root.render(<PlanSongPicker item={linkedCue} songs={[song, replacement]} onChoose={(choice, id, keep) => {
+    changed = { ...linkedCue, ...servicePlanSongPatch(linkedCue, choice, id, song, keep) };
+  }} />);
+  await new Promise(resolve => setTimeout(resolve, 70));
+  const changeSong = document.querySelector("select");
+  document.querySelector("input[type=checkbox]").click();
+  await new Promise(resolve => setTimeout(resolve, 70));
+  changeSong.value = "replacement";
+  changeSong.dispatchEvent(new Event("change", { bubbles: true }));
+  await new Promise(resolve => setTimeout(resolve, 70));
+  if (changed.songId !== "replacement" || changed.title !== "Closing reprise" || changed.durationMinutes !== 7 ||
+      document.querySelector("input[type=checkbox]").checked) throw Error("Replacement lost cue settings");
   const versions = { ...song, timeSignature: "6/8", arrangements: [...song.arrangements,
     { id: "short", active: true, name: "Short", durationSeconds: 119, key: "D", bpm: 110, timeSignature: "4/4" }] };
   let patch;
@@ -79,6 +96,16 @@ async function check() {
   if (labels.length !== 3 || !labels.slice(0, 2).every(label =>
       ["Band", "C", "90 BPM", "6/8", "3:01", "5 → 4 min"].every(value => label.includes(value))) ||
       !labels[2].includes("Short · D · 110 BPM · 4/4") || labels[2].includes("→")) throw Error("Arrangement comparison " + labels);
+  await render({ ...linkedCue, arrangementUnavailable: true });
+  const keepTime = document.querySelector("input[type=checkbox]");
+  keepTime.click();
+  await new Promise(resolve => setTimeout(resolve, 70));
+  const changeVersion = document.querySelector("select");
+  if (changeVersion.textContent.includes("→")) throw Error("Incorrect timing preview");
+  changeVersion.value = "band";
+  changeVersion.dispatchEvent(new Event("change", { bubbles: true }));
+  await new Promise(resolve => setTimeout(resolve, 70));
+  if (saved.durationMinutes !== 7 || saved.arrangementId !== "band" || keepTime.checked) throw Error("Timing not retained");
   for (const item of [{ arrangementId: "missing" }, { arrangementId: "old" }, { arrangementUnavailable: true }]) {
     await render(item);
     const select = document.querySelector("select");

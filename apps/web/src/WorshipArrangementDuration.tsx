@@ -45,22 +45,23 @@ function arrangementDuration(song: WorshipSong | undefined, arrangementId: strin
   return { seconds, minutes: Math.ceil(seconds / 60) };
 }
 
-export function servicePlanArrangementPatch(item: ServicePlanItem, song: WorshipSong | undefined, arrangementId: string | undefined): Partial<ServicePlanItem> {
+export function servicePlanArrangementPatch(item: ServicePlanItem, song: WorshipSong | undefined, arrangementId: string | undefined, keepMinutes = false): Partial<ServicePlanItem> {
   if (item.songRestricted) return {};
   const duration = arrangementDuration(song, arrangementId ?? activeDefaultArrangementId(song));
   return {
     arrangementId,
     ...(item.arrangementUnavailable ? { arrangementUnavailable: undefined } : {}),
-    ...(duration && item.durationMinutes !== 0 && duration.minutes !== item.durationMinutes ? { durationMinutes: duration.minutes } : {}),
+    ...(!keepMinutes && duration && item.durationMinutes !== 0 && duration.minutes !== item.durationMinutes ? { durationMinutes: duration.minutes } : {}),
   };
 }
 
-export function servicePlanSongPatch(item: ServicePlanItem, song: WorshipSong | undefined, arrangementId = activeDefaultArrangementId(song)): Partial<ServicePlanItem> {
+export function servicePlanSongPatch(item: ServicePlanItem, song: WorshipSong | undefined, arrangementId = activeDefaultArrangementId(song),
+  previous?: WorshipSong, keepMinutes = false): Partial<ServicePlanItem> {
   if (item.songRestricted) return {};
   return {
     songId: song?.id,
-    title: song?.title ?? item.title,
-    ...servicePlanArrangementPatch(item, song, arrangementId),
+    title: item.songId && item.title?.trim() && item.title !== previous?.title ? item.title : song?.title ?? item.title,
+    ...servicePlanArrangementPatch(item, song, arrangementId, keepMinutes),
     ...(!song && item.durationMinutes === 0 ? { durationMinutes: undefined } : {}),
   };
 }
