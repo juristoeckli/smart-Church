@@ -222,7 +222,11 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   labels?: typeof dutyLabels.en; csrfToken: string; onSaved: () => void;
   eventId: string; headers: Record<string,string>; realtime?: ModuleContext["realtime"];
 }) {
-  const [teamFilter, setTeamFilter] = useState<"all" | "attention" | "claimable" | "requests">("all");
+  const statusOptions = {
+    unfilled: labels.unassigned, awaiting: labels.status.pending, confirmed: labels.status.accepted,
+    declined: labels.status.declined, assigned: labels.assigned
+  };
+  const [teamFilter, setTeamFilter] = useState<"all" | "attention" | "claimable" | "requests" | keyof typeof statusOptions>("all");
   const [claimNotice,setClaimNotice] = useState("");
   const [claiming,setClaiming] = useState<number>();
   const claimPending = useRef(false);
@@ -315,7 +319,14 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
   const attention = matching.filter(row => matchesTeamStaffing(row, "cover") || matchesTeamStaffing(row, "awaiting"));
   const claimable = matching.filter(row => row.canClaim);
   const requests = matching.filter(row => row.canRespond && !row.churchToolsManaged && (row.responseStatus ?? "pending") === "pending");
-  const filteredTeams = { all: matching, attention, claimable, requests };
+  const filteredTeams = {
+    all: matching, attention, claimable, requests,
+    unfilled: matching.filter(row => matchesTeamStaffing(row, "unfilled")),
+    awaiting: matching.filter(row => matchesTeamStaffing(row, "awaiting")),
+    confirmed: matching.filter(row => matchesTeamStaffing(row, "confirmed")),
+    declined: matching.filter(row => matchesTeamStaffing(row, "declined")),
+    assigned: matching.filter(row => matchesTeamStaffing(row, "assigned"))
+  };
   const shown = filteredTeams[teamFilter];
   return <details onToggle={event => {
     setOpen(event.currentTarget.open);
@@ -351,6 +362,14 @@ export function CalendarStaffing({ staffProfileIds, onNavigateEntity, onOpenEven
                 setTeamSearch("");
               }
             }} />
+          <select className="calendar-team-status" aria-label={labels.assignments}
+            value={teamFilter} onChange={event => setTeamFilter(event.target.value as typeof teamFilter)}>
+            <option value="all">{labels.show} ({matching.length})</option>
+            {(Object.keys(statusOptions) as (keyof typeof statusOptions)[]).map(status =>
+              <option key={status} value={status}>{statusOptions[status]} ({filteredTeams[status].length})</option>)}
+            {(teamFilter === "attention" || teamFilter === "claimable" || teamFilter === "requests") &&
+              <option value={teamFilter}>{labels[teamFilter]} ({shown.length})</option>}
+          </select>
           {(["attention", "claimable", "requests"] as const).map(filter => {
             const active = teamFilter === filter;
             if (filter !== "attention" && !active && (!csrfToken || !positions.some(row => filter === "claimable" ? row.canClaim : row.canRespond && !row.churchToolsManaged))) return null;

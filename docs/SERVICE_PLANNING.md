@@ -468,6 +468,8 @@ If the editor receives a newer revision while the preview is open, **Apply templ
 
 ### Calendar links and files
 
+Expand **Service team** on a linked appointment. Use **Service assignments** to show unassigned, pending, accepted, declined or assigned positions. Assigned covers named assignments without a recorded reply or pending request. Search by role, name, category, cue or position number to narrow the counts. **Show all positions** clears the status filter and keeps the search text.
+
 When creating a linked service from a new appointment or a recurring date, the calendar checks the selected service template again before saving. If another planner changed it, choose **Review current template** after the calendar refreshes. This clears the previous slot counts and, for recurring services, volunteer selections. Check the duties and run sheet before trying again. If a template is no longer available, select a replacement to create a service. A template conflict leaves the appointment and service unchanged.
 
 ### Download event files together

@@ -103,6 +103,14 @@ async function test() {
     throw Error("Search could submit the appointment editor");
   if (team().includes("Restricted heading") || team().includes("Restricted cue") || document.querySelectorAll(".calendar-role-cues").length !== 5)
     throw Error("Wrong visible run-sheet items");
+  const statusPicker = document.querySelector(".calendar-team-status");
+  for (const [status, expected, role] of [["unfilled",2,"Video"],["declined",1,"Moderation"],["awaiting",1,"Band"],["confirmed",2,"Predigt"],["all",6,"Video"]]) {
+    statusPicker.value = status;
+    statusPicker.dispatchEvent(new Event("change",{bubbles:true}));
+    await waitFor(()=>document.querySelectorAll(".church-calendar-event-link").length===expected &&
+      [...document.querySelectorAll(".church-calendar-event-link")].some(el=>el.textContent.includes(role)));
+    if(team().includes("Private person")) throw Error("Status filter exposed concealed person");
+  }
   find("band soundcheck");
   await waitFor(() => document.querySelectorAll(".church-calendar-event-link").length === 1);
   if (document.querySelector(".staffing-role-description")?.textContent !== "Bring cables\nSoundcheck at 09:00" ||
