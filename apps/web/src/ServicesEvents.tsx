@@ -2798,7 +2798,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     if (!csrfToken || !canClaimServiceDuty(event,position)) return null;
     const key = event.id + ":" + index;
     const busy = claimingPositions.has(key);
-    return <button className="button button-secondary" type="button" disabled={busy}
+    const claimInProgress = busy || [...claimingPositions].some(slot => slot.startsWith(event.id + ":"));
+    return <button className="button button-secondary" type="button" disabled={claimInProgress}
       aria-label={translate("events.selfClaimRole").replace("{position}", () => position.name)}
       onClick={() => void claimPosition(event, position, index, key)}>
       {translate(busy ? "events.selfClaimPending" : "events.selfClaimAction")}
@@ -2806,27 +2807,31 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   }
 
   async function claimPosition(event: ServiceEvent, position: ServicePosition, index: number, key: string) {
-    if (pendingClaims.current.has(key)) return;
+    if (pendingClaims.current.has(event.id)) return;
     const controller = new AbortController();
-    pendingClaims.current.set(key, controller);
+    pendingClaims.current.set(event.id, controller);
     setClaimingPositions(current => new Set([...current, key]));
     try {
       const response = await claimServiceDuty(event.id,index,position,departmentId,csrfToken,controller.signal);
       if (controller.signal.aborted) return;
       const result = await response.json().catch(() => null) as { status?: string; error?: string } | null;
       if (controller.signal.aborted) return;
-      if (response.status === 201 && result?.status === "accepted") {
+      const accepted = response.status === 201 && result?.status === "accepted";
+      const refreshClaim = [403, 404, 409].includes(response.status);
+      if (accepted || refreshClaim) {
         const clearClaim = (item: ServiceEvent) => item.id === event.id ? { ...item,
-          positions: item.positions?.map((current, positionIndex) => positionIndex === index
-            && current.staffingRoleId === position.staffingRoleId && current.name === position.name
+          // An accepted claim makes every other opening in this service ineligible for this user.
+          positions: item.positions?.map((current, positionIndex) => current.canClaim && (accepted || (positionIndex === index
+            && current.staffingRoleId === position.staffingRoleId && current.name === position.name))
             ? { ...current, canClaim: undefined } : current),
         } : item;
         setEvents(current => current.map(clearClaim));
         setDetailsEvent(current => current ? clearClaim(current) : null);
         await loadEvents(controller.signal);
+      }
+      if (accepted) {
         if (!controller.signal.aborted) onNotice(translate("events.selfClaimDone"));
       } else {
-        if (response.status === 409) await loadEvents(controller.signal);
         if (!controller.signal.aborted) onNotice(result?.error
           ?? translate(response.status === 409 ? "events.selfClaimConflict" : "events.selfClaimFailed"));
       }
@@ -2834,7 +2839,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       if (!controller.signal.aborted) onNotice(translate("events.selfClaimFailed"));
     } finally {
       if (!controller.signal.aborted) {
-        pendingClaims.current.delete(key);
+        pendingClaims.current.delete(event.id);
         setClaimingPositions(current => {
           const next = new Set(current);
           next.delete(key);

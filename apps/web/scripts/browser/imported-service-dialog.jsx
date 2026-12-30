@@ -1016,6 +1016,41 @@ async function check() {
   await tick();
   customDraft.click();
   if (chosen.length!==1 || chosen[0].index!==0)throw Error("Wrong custom duty draft");
+  const previousFetch = window.fetch;
+  const outcomes = [403,404,409,201];
+  let reads=0, claims=0, notice="";
+  window.fetch = async (url, options) => {
+    if(url==="/api/events") {
+      reads++;
+      return Response.json(outcomes.slice(claims).map(status=>({...local,id:"claim-"+status,title:"Service "+status,
+        positions:[{name:"Filled",contactId:"someone"},{name:"Role "+status,canClaim:true,staffingRoleId:"role-"+status},
+          {name:"Backup "+status,canClaim:true,staffingRoleId:"backup"}]})));
+    }
+    if(url.endsWith("/claim")) {
+      const status=outcomes[claims++];
+      const payload=JSON.parse(options.body);
+      if(url!=="/api/events/claim-"+status+"/positions/1/claim" || options.method!=="POST" ||
+        payload.expectedPositionName!=="Role "+status || payload.staffingRoleId!=="role-"+status ||
+        options.headers["x-csrf-token"]!=="test" || options.headers["x-department-id"]!=="site") throw Error("Wrong slot");
+      return Response.json(status===201 ? {status:"accepted"} : {error:"Claim "+status},{status});
+    }
+    return previousFetch(url,options);
+  };
+  root.render(<ServicesEvents accountId="member" departmentId="site" departmentLocation="Hall" departmentTimeZone="Europe/Zurich"
+    contacts={[]} canManage={false} csrfToken="test" onNotice={text=>{notice=text;}} />);
+  (await waitFor(()=>[...document.querySelectorAll("button")].find(b=>b.textContent==="List"))).click();
+  (await waitFor(()=>button("Open roles for me"))).click();
+  for(const status of outcomes) {
+    const claim = await waitFor(()=>document.querySelector('button[aria-label="Claim duty · Role '+status+'"]'));
+    const before = reads;
+    const backup = document.querySelector('button[aria-label="Claim duty · Backup '+status+'"]');
+    claim.click();
+    claim.click();
+    backup.click();
+    await waitFor(()=>notice===(status===201?"Duty claimed and confirmed.":"Claim "+status));
+    if(reads!==before+1 || claims!==outcomes.indexOf(status)+1 || claim.isConnected)
+      throw Error("Claim did not refresh exactly once "+status);
+  }
   document.body.textContent = "PASS imported service dialog";
 }
 check().catch(error => { document.body.textContent = String(error); });
