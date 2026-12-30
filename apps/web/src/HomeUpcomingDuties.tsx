@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { formatUserDate } from "./date-format";
-import { translate } from "./i18n";
+import { getActiveLanguage, translate } from "./i18n";
 
 type Duty = {
   id: string;
@@ -11,7 +11,7 @@ type Duty = {
   startTime: string;
   endTime?: string;
   location: string;
-  positions: Array<{ name: string; responseStatus: "pending" | "accepted" }>;
+  positions: Array<{ name: string; responseStatus: "pending" | "accepted" | "assigned" }>;
 };
 type DutyResult = { events: Duty[]; hasMore: boolean };
 
@@ -58,7 +58,9 @@ export function HomeUpcomingDuties({ departmentId, revision, onOpenEvent, onOpen
           <small>{event.isAllDay ? translate("overview.allDay") : event.startTime + (event.endTime ? "–" + event.endTime : "")}
             {event.location && " · " + event.location}</small>
           {event.positions.map((position, index) => <small key={index}>{position.name} · {
-            translate(position.responseStatus === "accepted" ? "events.accepted" : "events.awaitingResponse")
+            position.responseStatus === "assigned"
+              ? { en: "Assigned", de: "Eingeteilt", fr: "Affecté", it: "Assegnato" }[getActiveLanguage()]
+              : translate(position.responseStatus === "accepted" ? "events.accepted" : "events.awaitingResponse")
           }</small>)}
         </div>
       </button>)}

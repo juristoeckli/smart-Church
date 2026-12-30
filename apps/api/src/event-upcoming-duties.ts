@@ -1,4 +1,4 @@
-import { identifiableAssignmentSql, staffingPrivacyLabels } from "./modules/churchtools-sync/visible-staffing.js";
+import { dutyFeedStatusSql, identifiableAssignmentSql, staffingPrivacyLabels } from "./modules/churchtools-sync/visible-staffing.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 
@@ -16,7 +16,7 @@ type UpcomingDutyEvent = {
   startTime: string;
   endTime: string | null;
   location: string;
-  positions: Array<{ name: string; responseStatus: "pending" | "accepted" }>;
+  positions: Array<{ name: string; responseStatus: "pending" | "accepted" | "assigned" }>;
 };
 
 const eventLimit = 6;
@@ -51,7 +51,7 @@ export function registerUpcomingDuties(app: FastifyInstance, context: Context) {
         SELECT jsonb_agg(jsonb_build_object('name',assigned.name,'responseStatus',assigned.status) ORDER BY assigned.ordinal) AS positions
         FROM (
           SELECT btrim(slot.item->>'name') AS name,slot.ordinal,
-            COALESCE(response.status,NULLIF(slot.item->>'sourceResponseStatus',''),'pending') AS status
+            ${dutyFeedStatusSql("slot.item")} AS status
           FROM jsonb_array_elements(CASE WHEN jsonb_typeof(event.positions)='array' THEN event.positions ELSE '[]'::jsonb END)
             WITH ORDINALITY slot(item,ordinal)
           LEFT JOIN event_position_responses response ON response.event_id=event.id AND response.position_index=slot.ordinal-1
@@ -59,7 +59,7 @@ export function registerUpcomingDuties(app: FastifyInstance, context: Context) {
           WHERE lower(slot.item->>'contactId')=member.contact_id::text
             AND ${identifiableAssignmentSql("slot.item", "$4", "$5")}
         ) assigned
-        WHERE assigned.name<>'' AND assigned.status IN ('pending','accepted')
+        WHERE assigned.name<>'' AND assigned.status IN ('pending','accepted','assigned')
       ) duties ON duties.positions IS NOT NULL
       WHERE event.department_id=$1 AND event.cancelled_at IS NULL
         AND event.event_date>=member.local_now::date

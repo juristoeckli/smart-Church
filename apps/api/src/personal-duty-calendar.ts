@@ -1,4 +1,4 @@
-import { identifiableAssignmentSql, staffingPrivacyLabels } from "./modules/churchtools-sync/visible-staffing.js";
+import { dutyFeedStatusSql, identifiableAssignmentSql, staffingPrivacyLabels } from "./modules/churchtools-sync/visible-staffing.js";
 import { eventStaffMailOrigin } from "./modules/notifications/event-staff-mail.js";
 import { randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -128,7 +128,7 @@ export function registerPersonalDutyCalendar(app: FastifyInstance, context: Cont
            FROM (
              SELECT position.item->>'name' AS name, position.ordinal,
                event.source_system IS NULL AND COALESCE(position.item->>'churchToolsManaged','false')='false' AS local_duty,
-               COALESCE(response.status,NULLIF(position.item->>'sourceResponseStatus',''),'pending') AS status
+               ${dutyFeedStatusSql("position.item")} AS status
              FROM jsonb_array_elements(CASE WHEN jsonb_typeof(event.positions)='array' THEN event.positions ELSE '[]'::jsonb END)
                WITH ORDINALITY position(item,ordinal)
              LEFT JOIN event_position_responses response ON response.event_id=event.id
@@ -136,7 +136,7 @@ export function registerPersonalDutyCalendar(app: FastifyInstance, context: Cont
              WHERE lower(position.item->>'contactId')=subscription.contact_id::text
                AND NULLIF(trim(position.item->>'name'),'') IS NOT NULL
                AND ${identifiableAssignmentSql("position.item", "$2", "$3")}
-           ) assignment WHERE assignment.status IN ('pending','accepted')
+           ) assignment WHERE assignment.status IN ('pending','accepted','assigned')
          ) roles ON roles.entries IS NOT NULL
          WHERE event.department_id=subscription.department_id AND event.cancelled_at IS NULL
            AND event.event_date BETWEEN (now() AT TIME ZONE tz.name)::date AND (now() AT TIME ZONE tz.name)::date+366
@@ -156,7 +156,7 @@ export function registerPersonalDutyCalendar(app: FastifyInstance, context: Cont
       if (!event.id) continue;
       const dateType = event.all_day ? ";VALUE=DATE" : "";
       const place = event.room ? `${event.location} · ${event.room}` : event.location;
-      const roleDetails = event.roles.map(({ name, status }) => `${name} — ${status === "accepted" ? "Confirmed" : "Awaiting response"}`).join("\n");
+      const roleDetails = event.roles.map(({ name, status }) => `${name} — ${status === "accepted" ? "Confirmed" : status === "assigned" ? "Assigned" : "Awaiting response"}`).join("\n");
       lines.push("BEGIN:VEVENT", `UID:duty-${event.id}@smart-church`, `DTSTAMP:${stamp}`,
         `DTSTART${dateType}:${event.starts}`);
       if (event.ends) lines.push(`DTEND${dateType}:${event.ends}`);
