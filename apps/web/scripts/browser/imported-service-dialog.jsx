@@ -393,6 +393,13 @@ async function check() {
   let csv = "";
   URL.createObjectURL = blob => { csv = blob.content; return "blob:mock"; };
   HTMLAnchorElement.prototype.click = () => {};
+  filter.value = "sourceNameOnly";
+  filter.dispatchEvent(new Event("change", { bubbles:true }));
+  await tick();
+  button("Export staffing").click();
+  if (!csv.includes("Alex Example") || !csv.includes("Sam Example") || !csv.includes("Jo Example") ||
+      /Name hidden in ChurchTools|Assigned in ChurchTools|Empty roster/.test(csv))
+    throw Error("Incorrect named ChurchTools filter " + csv.slice(-240));
   filter.value = "missingPreacher";
   filter.dispatchEvent(new Event("change", { bubbles:true }));
   await tick();

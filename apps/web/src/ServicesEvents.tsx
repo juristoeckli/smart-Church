@@ -2030,6 +2030,12 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       en: teamStaffingFilters.concealed, de: "Von ChurchTools verborgene Namen",
       fr: "Noms masqués par ChurchTools", it: "Nomi nascosti da ChurchTools",
     }[getActiveLanguage()],
+    sourceNameOnly: {
+      en: teamStaffingFilters.sourceNameOnly,
+      de: "ChurchTools-Namen ohne sichtbare Kontaktverknüpfung",
+      fr: "Noms ChurchTools sans lien visible vers un contact",
+      it: "Nomi ChurchTools senza collegamento visibile a un contatto",
+    }[getActiveLanguage()],
     unresolved: {
       en: teamStaffingFilters.unresolved,
       de: "ChurchTools-Einsätze mit fehlenden Namen",

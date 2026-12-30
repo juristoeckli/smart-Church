@@ -449,6 +449,7 @@ export const teamStaffingFilters = {
   confirmed: "Confirmed roles",
   assigned: "Assigned without a request",
   unresolved: "ChurchTools assignments with missing names",
+  sourceNameOnly: "ChurchTools names without a visible contact link",
 };
 export type TeamStaffingFilter = keyof typeof teamStaffingFilters;
 
@@ -590,6 +591,11 @@ export function matchesTeamStaffing(position: ServicePosition, filter: TeamStaff
     case "confirmed": return status === "Confirmed";
     case "assigned": return status === "Assigned";
     case "concealed": return staffingLabel(position) === "Name hidden in ChurchTools";
+    case "sourceNameOnly": {
+      const name = staffingLabel(position);
+      return Boolean(!position.contactId && !position.guestAssigneeName?.trim() && name && !isStaffingPlaceholder(name)
+        && (position.churchToolsManaged || position.sourceAssigneeName?.trim() || position.sourcePastorName?.trim()));
+    }
     case "unresolved": return staffingLabel(position) === "Assigned in ChurchTools (name unavailable)";
   }
 }
