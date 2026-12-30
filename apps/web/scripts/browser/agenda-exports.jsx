@@ -1029,6 +1029,32 @@ async function check() {
   await waitFor(() => saves.length === 4 && !button("Discard column changes"));
   if (JSON.stringify(saves[3].columns) !== '["audio"]') throw Error("Cleanup lost a valid category");
   }
+  return root;
 }
-check().then(() => { document.body.textContent = "PASS agenda exports"; })
+async function checkSections(root) {
+  window.fetch = async () => Response.json({ownerId:"service",canManage:true,columnOptions:columns,columns,columnSelection:null,
+    notes:[{itemId:"item1",category:"Audio",categoryKey:"audio",note:"Local mic"}],importedNotes:[]});
+  const heading = {title:"Music",isHeading:true};
+  const sectionNavigator = React.createRef();
+  root.render(<EventAgendaGroupNotes navigatorRef={sectionNavigator} key="sections" eventId="service" departmentId="demo" title="Sunday"
+    csrfToken="" t={text=>text} rows={[rows[0],heading,rows[1],heading,rows[2],{...heading,title:"Private",restricted:true}]}
+    noteView={{focus:"",setFocus:()=>{}}} />);
+  const picker = await waitFor(()=>document.querySelector(".agenda-section-filter"));
+  await waitFor(()=>document.querySelector(".event-agenda-table")?.innerText.includes("Local mic"));
+  if (picker.options.length !== 4 || picker.textContent.includes("Private")) throw Error("Incorrect section options");
+  for (const [choice, expected, excluded] of [[2,"Solo",/Finale|Intro/],[3,"Finale",/Intro|Solo|Local mic/],[1,"Intro",/Solo|Finale|Local mic/]]) {
+    picker.selectedIndex=choice;
+    picker.dispatchEvent(new Event("change",{bubbles:true}));
+    const table = await waitFor(()=>document.querySelector(".event-agenda-table tbody")?.querySelectorAll("tr[data-cue-index]").length===1 &&
+      document.querySelector(".event-agenda-table").innerText.includes(expected) && document.querySelector(".event-agenda-table"));
+    button("Export my view (CSV)").click();
+    for (const out of [table.innerText,await blob.text(),JSON.stringify(agendaPdfRows(table,"Notes"))])
+      if (!out.includes(expected) || excluded.test(out)) throw Error("Wrong section " + out);
+  }
+  sectionNavigator.current.show(4,undefined,"link");
+  await waitFor(()=>picker.value==="" && document.activeElement.dataset.cueIndex==="4");
+  button("Back to run sheet").click();
+  await waitFor(()=>picker.selectedIndex===1 && !document.querySelector(".event-agenda-table").innerText.includes("Finale"));
+}
+check().then(checkSections).then(() => { document.body.textContent = "PASS agenda exports"; })
   .catch(error => { document.body.textContent = "FAIL " + error; });

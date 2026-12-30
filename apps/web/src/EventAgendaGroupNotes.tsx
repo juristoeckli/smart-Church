@@ -70,9 +70,10 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     it: ["Cerca nella scaletta e nelle note visibili", "Risultati della ricerca"],
   }[getActiveLanguage()];
   const [assignment, setAssignment] = useState("");
+  const [sectionFilter, setSectionFilter] = useState("");
   const [songsOnly, setSongsOnly] = useState(false);
   const songsLabel = { en: "Song items only", de: "Nur Lieder", fr: "Chants uniquement", it: "Solo brani" }[getActiveLanguage()];
-  const [jump, setJump] = useState<{ index: number; trigger: HTMLButtonElement | undefined; origin: "staffing" | "song" | "link" | "timing"; restore?: { query: string; songsOnly: boolean; notesOnly: typeof notesOnly; assignment: string } }>();
+  const [jump, setJump] = useState<{ index: number; trigger: HTMLButtonElement | undefined; origin: "staffing" | "song" | "link" | "timing"; restore?: { sectionFilter: string; query: string; songsOnly: boolean; notesOnly: typeof notesOnly; assignment: string } }>();
   useLayoutEffect(() => {
     if (!jump) return;
     const row = table.current?.querySelector<HTMLTableRowElement>(`tr[data-cue-index="${jump.index}"]`);
@@ -84,6 +85,7 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
       setQuery(jump.restore.query);
       setNotesOnly(jump.restore.notesOnly);
       setAssignment(jump.restore.assignment);
+      setSectionFilter(jump.restore.sectionFilter);
       setSongsOnly(jump.restore.songsOnly);
     }
     setJump(undefined);
@@ -280,8 +282,24 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
   const gapsToFill: { itemId: string; key: string }[] = [];
   const [advance, setAdvance] = useState<{owner: string; path: string; department: string; team?: string}>();
   const filterNotes = Boolean(notesOnly) && choicesForView.length > 0;
-  const filtered = songsOnly || filterNotes || Boolean(assignment) || terms.length > 0;
-  const scope = [selection.label || all, songsOnly && songsLabel, assignments.get(assignment) ?? personOptions.get(assignment) ?? issueOptions.get(assignment), filterNotes && (notesOnly === "complete" ? completeLabel : notesOnly === "partial" ? partialLabel : notesOnly === "with" ? withNotes : withoutNotes), terms.length > 0 && filteredLabel].filter(Boolean).join(" · ");
+  const [sectionLabel, allSections, introductory] = {
+    en: ["Run-sheet section", "All sections", "Before first section"],
+    de: ["Ablaufabschnitt", "Alle Abschnitte", "Vor dem ersten Abschnitt"],
+    fr: ["Section du déroulé", "Toutes les sections", "Avant la première section"],
+    it: ["Sezione della scaletta", "Tutte le sezioni", "Prima della prima sezione"]
+  }[getActiveLanguage()];
+  const sections = new Map<string, string>();
+  let currentSection = "intro";
+  const sectionKeys = rows.map((row, index) => {
+    if (row.isHeading || row.section) {
+      const name = row.isHeading ? row.title : row.section;
+      currentSection = !row.restricted && name ? JSON.stringify([index, row.itemId, name]) : "";
+      if (currentSection) sections.set(currentSection, "#" + (index + 1) + " · " + name);
+    } else if (currentSection === "intro" && !row.restricted) sections.set("intro", introductory);
+    return currentSection;
+  });
+  const filtered = Boolean(sectionFilter) || songsOnly || filterNotes || Boolean(assignment) || terms.length > 0;
+  const scope = [selection.label || all, sections.get(sectionFilter), songsOnly && songsLabel, assignments.get(assignment) ?? personOptions.get(assignment) ?? issueOptions.get(assignment), filterNotes && (notesOnly === "complete" ? completeLabel : notesOnly === "partial" ? partialLabel : notesOnly === "with" ? withNotes : withoutNotes), terms.length > 0 && filteredLabel].filter(Boolean).join(" · ");
   const visible = new Set<number>();
   const pendingSlots = new Set<number>();
   const sectionTitles = new Map<number, string>();
@@ -296,7 +314,11 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
       continue;
     }
     // Older plans attach the section label to the first item, which may be filtered out.
-    if (row.section) sectionName = section = row.section;
+    if (row.section) {
+      sectionName = section = row.restricted ? "" : row.section;
+      heading = undefined;
+    }
+    if (sectionFilter && (sectionKeys[index] !== sectionFilter || row.restricted)) continue;
     if (terms.length) {
       if (row.restricted) continue;
       const text = eventSearchTerms([sectionName, row.title, row.time, row.duration, row.searchDetails, ...(row.roles ?? []),
@@ -440,11 +462,12 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
     show(index, trigger, origin = "song") {
       if (!rows[index] || rows[index].isHeading) return;
       const hidden = filtered && !visible.has(index);
-      setJump({ index, trigger, origin, restore: jump?.restore ?? (hidden ? { query, notesOnly, assignment, songsOnly } : undefined) });
+      setJump({ index, trigger, origin, restore: jump?.restore ?? (hidden ? { query, notesOnly, assignment, songsOnly, sectionFilter } : undefined) });
       if (hidden) {
         setQuery("");
         setNotesOnly("");
         setAssignment("");
+        setSectionFilter("");
         setSongsOnly(false);
       }
     },
@@ -629,6 +652,14 @@ export function EventAgendaGroupNotes({ reminders, navigatorRef, eventId, depart
       <label><input type="checkbox" checked={notesOnly === "without"} disabled={managingColumns}
         onChange={event => { setJump(undefined); setNotesOnly(event.target.checked ? "without" : ""); }} />{withoutNotes}</label>
       </>}
+      {(sectionFilter || sections.size > 1) && <label>{sectionLabel}
+        <select className="agenda-section-filter" value={sectionFilter} disabled={managingColumns}
+          onChange={event => { setJump(undefined); setSectionFilter(event.currentTarget.value); }}>
+          <option value="">{allSections}</option>
+          {sectionFilter && !sections.has(sectionFilter) && <option disabled value={sectionFilter}>{none}</option>}
+          {Array.from(sections, ([key, label]) => <option key={key} value={key} data-no-translate>{label}</option>)}
+        </select>
+      </label>}
       <button className="button button-secondary" type="button"
         disabled={loading || managingColumns || draftChanged || missing || Boolean(error) || (filtered && !visible.size)}
         onClick={() => {
