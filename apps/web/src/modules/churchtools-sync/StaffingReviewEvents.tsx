@@ -3,7 +3,8 @@ import { EventStaffingRefresh } from "./EventStaffingRefresh";
 import { formatUserDate } from "../../date-format";
 import { getActiveLanguage } from "../../i18n";
 
-export type ReviewEvent = { id: string; title: string; date: string; time: string; unmatched: number; roles?: { name: string; count: number }[] | null };
+type RoleCount = { name: string; category?: string; count: number };
+export type ReviewEvent = { id: string; title: string; date: string; time: string; unmatched: number; roles?: RoleCount[] | null };
 export type ReviewService = Pick<ReviewEvent, "id" | "date" | "time" | "title">;
 
 export function ReviewServiceLink({ event, onOpenEvent, children }: {
@@ -20,7 +21,7 @@ const reviewLabels = {
   fr: { total: "Affectations sans nom", top: "Rôles les plus fréquents (20 maximum)", exact: "Rôle exact" },
   it: { total: "Incarichi senza nome", top: "Ruoli più frequenti (fino a 20)", exact: "Ruolo esatto" },
 };
-type Page = { reviewSlots?: number; reviewRoles?: { name: string; count: number }[]; reviewEvents?: ReviewEvent[]; reviewTotal?: number };
+type Page = { reviewSlots?: number; reviewRoles?: RoleCount[]; reviewEvents?: ReviewEvent[]; reviewTotal?: number };
 export const staffingListLabels = {
   en: { title: "Title", date: "Date", search: "Search", clear: "Clear", empty: "No matching events.", previous: "Previous", next: "Next", error: "Could not load events. Try again.", events: "Events" },
   de: { title: "Titel", date: "Datum", search: "Suchen", clear: "Zurücksetzen", empty: "Keine passenden Veranstaltungen.", previous: "Zurück", next: "Weiter", error: "Veranstaltungen konnten nicht geladen werden. Bitte erneut versuchen.", events: "Veranstaltungen" },
@@ -42,6 +43,12 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
   const review = reviewLabels[getActiveLanguage()];
   const [exact, setExact] = useState(false);
   const [role, setRole] = useState("");
+  const [team, setTeam] = useState<string | null>("");
+  const [teamLabel, noTeam] = {
+    en: ["Exact team", "No team"], de: ["Exaktes Team", "Ohne Team"],
+    fr: ["Équipe exacte", "Sans équipe"], it: ["Squadra esatta", "Senza squadra"],
+  }[getActiveLanguage()];
+  const roleText = (item: RoleCount) => [item.category, item.name].filter(Boolean).join(" · ");
   const [date, setDate] = useState("");
   const [applied, setApplied] = useState("");
   const [outcomes, setOutcomes] = useState<Map<string, string[]>>(new Map());
@@ -94,36 +101,44 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
       const params = new URLSearchParams();
       if (title.trim()) params.set("reviewTitle", title.trim());
       if (role.trim()) params.set("reviewRole", role.trim());
+      if (unresolved && (team === null || team.trim())) params.set("reviewTeam", team?.trim() ?? "");
       if (exact && role.trim()) params.set("reviewExactRole", "true");
       if (date) params.set("reviewDate", date);
       void move(1, params.size ? "&" + params.toString() : "");
     }}>
       <label>{t.title}<input type="search" maxLength={200} value={title} onChange={event => setTitle(event.target.value)} /></label>
       <label>{roleLabels[getActiveLanguage()]}<input type="search" maxLength={160} value={role} onChange={event => setRole(event.target.value)} /></label>
+      {unresolved && <>
+        <label>{teamLabel}<input type="search" maxLength={80} value={team ?? ""} disabled={team === null}
+          onChange={event => setTeam(event.target.value)} /></label>
+        <label><input type="checkbox" checked={team === null} onChange={event => setTeam(event.target.checked ? null : "")} />{noTeam}</label>
+      </>}
       <label><input type="checkbox" checked={exact} onChange={event => setExact(event.target.checked)} />{review.exact}</label>
       {!unresolved && <small>{{ en: "Role search covers verified service names from the last sync.", de: "Die Suche berücksichtigt bestätigte Dienstnamen der letzten Synchronisierung.", fr: "La recherche porte sur les noms de services vérifiés lors de la dernière synchronisation.", it: "La ricerca include i nomi dei servizi verificati durante l’ultima sincronizzazione." }[getActiveLanguage()]}</small>}
       <label>{t.date}<input type="date" value={date} onChange={event => setDate(event.target.value)} /></label>
       <button type="submit" className="button button-secondary" disabled={loading || repairing}>{t.search}</button>
       <button type="button" className="button button-secondary" disabled={loading || repairing} onClick={() => {
-        setTitle(""); setRole(""); setExact(false); setDate(""); setApplied(""); setCurrent(undefined); setFailed(false);
+        setTitle(""); setRole(""); setTeam(""); setExact(false); setDate(""); setApplied(""); setCurrent(undefined); setFailed(false);
         if (unresolved) void move(1,"");
       }}>{t.clear}</button>
     </form>
     {unresolved && data.reviewSlots !== undefined && <p role="status">{review.total} · {data.reviewSlots}</p>}
     {unresolved && !!data.reviewRoles?.length && <fieldset disabled={loading || repairing}>
       <legend>{review.top}</legend>
-      <div className="form-actions">{data.reviewRoles.map(item => <button key={item.name} type="button"
+      <div className="form-actions">{data.reviewRoles.map(item => <button key={JSON.stringify([item.category, item.name])} type="button"
         className="button button-secondary" data-no-translate disabled={item.name.length > 160}
         onClick={() => {
           const params = new URLSearchParams(applied.replace(/^&/, ""));
           params.set("reviewRole", item.name);
+          params.set("reviewTeam", item.category ?? "");
+          setTeam(item.category ?? null);
           params.set("reviewExactRole", "true");
           setTitle(params.get("reviewTitle") ?? "");
           setDate(params.get("reviewDate") ?? "");
           setRole(item.name);
           setExact(true);
           void move(1, "&" + params.toString());
-        }}>{item.name} × {item.count}</button>)}</div>
+        }}>{roleText(item)} × {item.count}</button>)}</div>
     </fieldset>}
     {!events.length && !loading && !failed && <p role="status">{t.empty}</p>}
     {(page > 1 || total > 50) && <div className="form-actions">
@@ -135,7 +150,7 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
       {notice.messages.map(message => <p key={message}>{message}</p>)}</div>}
     <ul aria-busy={loading || repairing}>{events.map(event => {
       return <li key={event.id}><ReviewServiceLink event={event} onOpenEvent={onOpenEvent}> ({event.unmatched})
-        {event.roles?.length ? <small> · {event.roles.map(item => item.count > 1 ? item.name + " × " + item.count : item.name).join(", ")}</small> : null}
+        {event.roles?.length ? <small> · {event.roles.map(item => item.count > 1 ? roleText(item) + " × " + item.count : roleText(item)).join(", ")}</small> : null}
       </ReviewServiceLink>
         {repair?.csrfToken && <EventStaffingRefresh eventId={event.id} departmentId={departmentId}
           csrfToken={repair.csrfToken} t={repair.t} disabled={loading || repairing}

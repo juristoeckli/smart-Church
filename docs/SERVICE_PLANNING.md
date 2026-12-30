@@ -68,6 +68,8 @@ Use an event manager account with access to the ChurchTools integration. This ch
 
 ## Compare staffing before refreshing
 
+Under **Events with unresolved assignees**, use **Exact team** with a role or select **No team** for uncategorized assignments. Selecting a frequent role applies its exact role and team across all result pages.
+
 In ChurchTools sync settings, expand **Roles added to mixed rosters** after a sync. **Filter added roles** counts positions across services by team and role. For example, **Production · Video × 2** means two Video positions were added to the Production team for that service. A Video position on another team appears separately. Select the service to review its roster.
 
 For migrated events with local and imported positions, scheduled sync can update a ChurchTools-managed duty using its older assignment ID. The instance and event must match the verified migration record. Duplicate references are left for review. An additional assignment for the same role, such as a second camera operator, can be appended when all existing slots for that role match verified ChurchTools assignments in the same service and category. A same-named role on a different team can also be added when both the service identifiers and team names are distinct. Local or unmatched slots and conflicting team information require review.

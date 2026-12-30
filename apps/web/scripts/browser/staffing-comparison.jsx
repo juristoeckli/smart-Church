@@ -1,4 +1,5 @@
 import "./text-download.mjs";
+import { StaffingReviewEvents } from "../../src/modules/churchtools-sync/StaffingReviewEvents";
 import { SyncModule } from "../../src/modules/churchtools-sync/ChurchToolsSyncSettings";
 import React from "react";
 import { createRoot } from "react-dom/client";
@@ -478,6 +479,26 @@ async function check() {
   requireButton("Compare ChurchTools staffing");
   await tick();
   if (!document.body.innerText.includes("2026-11-30")) throw Error("Missing source date in sync settings");
+  let requested;
+  window.fetch = async url => {
+    requested = new URL(url, location.href).searchParams;
+    const roles = [{name:"Audio",category:"Kids",count:2},{name:"Audio",count:1}];
+    return Response.json({staffing:{reviewSlots:3,reviewRoles:roles,reviewTotal:1,
+      reviewEvents:[{id:"m",date:"2026-11-29",time:"10:00",title:"Review",unmatched:3,roles}]}});
+  };
+  root.render(<StaffingReviewEvents departmentId="site" initial={{}} unresolved reload={async () => {}} />);
+  await tick();
+  document.querySelector("summary").click();
+  await tick();
+  if (!document.querySelector("li").textContent.includes("Kids · Audio × 2")) throw Error("Missing review team");
+  requireButton("Kids · Audio × 2");
+  await tick();
+  if (requested.get("reviewTeam") !== "Kids" || requested.get("reviewRole") !== "Audio" ||
+      requested.get("reviewExactRole") !== "true") throw Error("Incorrect team shortcut");
+  requireButton("Audio × 1");
+  await tick();
+  if (requested.get("reviewTeam") !== "" || !document.querySelector("input[maxlength='80']").disabled)
+    throw Error("Uncategorized shortcut included other teams");
   document.body.textContent = "PASS staffing comparison";
 }
 check().catch(error => { document.body.textContent = String(error); });
