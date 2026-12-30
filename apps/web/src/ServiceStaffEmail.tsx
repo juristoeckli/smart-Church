@@ -91,6 +91,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   const [dateChoices, setDateChoices] = useState(new Map<string, string[]>());
   const [selected, setSelected] = useState<string[]>([]);
   const labels = filterLabels[getActiveLanguage()];
+  const [serviceFilter, setServiceFilter] = useState("");
   const [recipientQuery, setRecipientQuery] = useState("");
   const [linkFilter, setLinkFilter] = useState("");
   const [coverageFilter, setCoverageFilter] = useState("");
@@ -124,6 +125,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     const selectedEvent = availableEvents.find((candidate) => candidate.id === id);
     return selectedEvent ? [selectedEvent] : [];
   });
+  const activeService = selectedEvents.length > 1 && selectedEvents.some(item => item.id === serviceFilter) ? serviceFilter : "";
   const [limitToRoster, setLimitToRoster] = useState(true);
   const slotKey = (item: ServiceEvent, index: number) => {
     const position = item.positions![index];
@@ -173,7 +175,8 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     list.push([role.category, role.name, statusLabel].filter(Boolean).join(" · "));
     byEvent.set(role.event.id, list);
     duties.set(person.id, byEvent);
-    if ((effectiveCategory && categoryKey(role.category) !== effectiveCategory)
+    if ((activeService && role.event.id !== activeService)
+      || (effectiveCategory && categoryKey(role.category) !== effectiveCategory)
       || (effectiveRole && categoryKey(role.name.trim()) !== effectiveRole)
       || (responseFilter && role.response !== responseFilter)) continue;
     const text = eventSearchTerms([volunteerLabels.get(person.id) ?? [person.firstName, person.lastName].join(" "), role.name, role.category,
@@ -650,6 +653,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
   function changeEvents(next: string[]) {
     const bounded = [...new Set([event.id, ...next])].slice(0, 10);
     setSelectedEventIds(bounded);
+    setServiceFilter(current => bounded.includes(current) ? current : "");
     setDateChoices(current => new Map([...current].map(([id, dates]) =>
       [id, dates.filter(date => bounded.includes(date))] as const)));
     const nextEvents = bounded.flatMap((id) => {
@@ -798,7 +802,8 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
     setExcludedSlots(new Set());
     previousDates.current = new Map();
     setReminder(previous => previous ? { ...previous, slots } : { slots, selected, dates: dateChoices, includeDuties,
-      filters: [recipientQuery, roleCategory, roleFilter, responseFilter] });
+      filters: [recipientQuery, roleCategory, roleFilter, responseFilter, activeService] });
+    setServiceFilter("");
     setRecipientQuery(""); setRoleCategory(""); setRoleFilter(""); setResponseFilter("");
     setSelected([...ids]); setDateChoices(new Map()); setIncludeDuties(true);
     setPreview(undefined); setStatus(""); setError("");
@@ -858,7 +863,8 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
         </div>
         <small>{selectedEventIds.length} of 10 events selected. Recipients are assigned, non-declined staff on these events.</small>
         {reminder && <button type="button" className="button button-secondary" onClick={() => {
-          const [query, category, role, response] = reminder.filters;
+          const [query, category, role, response, service] = reminder.filters;
+          setServiceFilter(service ?? "");
           setRecipientQuery(query); setRoleCategory(category); setRoleFilter(role); setResponseFilter(response);
           setSelected(reminder.selected);
           previousDates.current = new Map();
@@ -875,6 +881,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
             setLimitToRoster(change.target.checked);
             setDateChoices(new Map()); setSelected([]);
             setPreview(undefined);
+            setServiceFilter("");
             setRecipientQuery("");
             setRoleFilter("");
             setRoleCategory("");
@@ -888,6 +895,15 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
           })[getActiveLanguage()]}
         </label>}
         {recipients.length > 0 && <div className="form-row">
+          {selectedEvents.length > 1 && <label>
+            {{ en: "Filter staff by service", de: "Mitarbeitende nach Anlass filtern", fr: "Filtrer par événement", it: "Filtra per evento" }[getActiveLanguage()]}
+            <select className="staff-mail-service-filter" value={activeService} onChange={e => setServiceFilter(e.currentTarget.value)}>
+              <option value="">{allDates}</option>
+              {selectedEvents.map((item, index) => <option key={item.id} value={item.id} data-no-translate>
+                {["#" + (index + 1), eventLabel(item), item.location, item.room].filter(Boolean).join(" · ")}
+              </option>)}
+            </select>
+          </label>}
           <label>{labels[0]}<input type="search" value={recipientQuery}
             onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }} onChange={e => setRecipientQuery(e.target.value)} /></label>
           <label>{labels[1]}<select value={responseFilter} onChange={e => setResponseFilter(e.target.value)}>
@@ -895,8 +911,8 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
             <option value="accepted">{labels[3]}</option>
             <option value="pending">{labels[4]}</option>
           </select></label>
-          <button className="button button-secondary" type="button" disabled={!recipientQuery && !responseFilter && !effectiveCategory && !effectiveRole}
-            onClick={() => { setRecipientQuery(""); setRoleCategory(""); setRoleFilter(""); setResponseFilter(""); }}>{labels[6]}</button>
+          <button className="button button-secondary" type="button" disabled={!activeService && !recipientQuery && !responseFilter && !effectiveCategory && !effectiveRole}
+            onClick={() => { setServiceFilter(""); setRecipientQuery(""); setRoleCategory(""); setRoleFilter(""); setResponseFilter(""); }}>{labels[6]}</button>
         </div>}
         {!scopedDuties && responseFilter === "pending" && reminderSlots.size > 0 &&
           <button type="button" className="button button-secondary" disabled={reminderIds.size > maxStaffRecipients}
@@ -926,7 +942,7 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
               en: "Add matching duties to selection", de: "Passende Dienste zur Auswahl hinzufügen",
               fr: "Ajouter les services correspondants à la sélection", it: "Aggiungi gli incarichi corrispondenti alla selezione"
             }[getActiveLanguage()]}</button>}
-          {selectedMatches.length > 0 && (recipientQuery.trim() || effectiveCategory || effectiveRole || responseFilter) &&
+          {selectedMatches.length > 0 && (activeService || recipientQuery.trim() || effectiveCategory || effectiveRole || responseFilter) &&
             <button className="button button-secondary" type="button" disabled={busy || reviewRoster} onClick={removeMatchingDuties}>{{
               en: "Remove matching duties", de: "Passende Dienste entfernen",
               fr: "Retirer les services correspondants", it: "Rimuovi gli incarichi corrispondenti"
@@ -970,11 +986,11 @@ export function ServiceStaffEmail({ reminderRef, event, events, contacts, depart
           {(selectionWouldExceedLimit || personIds.length >= maxStaffRecipients) &&
             <small>{translate("events.staffMailRecipientLimit").replace("{limit}", String(maxStaffRecipients))}</small>}
         </div>}
-        {selectedEvents.length > 1 && recipientQuery.trim() && <small role="note">{({
-          en: "Search filters people. Use event selection above to limit the dates included in the email.",
-          de: "Die Suche filtert Personen. Begrenze die Termine in der E-Mail über die Veranstaltungsauswahl oben.",
-          fr: "La recherche filtre les personnes. Sélectionnez les événements ci-dessus pour limiter les dates du mail.",
-          it: "La ricerca filtra le persone. Seleziona gli eventi sopra per limitare le date incluse nella mail.",
+        {selectedEvents.length > 1 && (activeService || recipientQuery.trim()) && <small role="note">{({
+          en: "Filtering alone keeps all selected recipients and dates. Review your selection before sending.",
+          de: "Beim Filtern bleiben alle gewählten Empfänger und Termine erhalten. Prüfe die Auswahl vor dem Versand.",
+          fr: "Les filtres conservent les destinataires et les dates sélectionnés. Vérifiez la sélection avant l’envoi.",
+          it: "I filtri mantengono i destinatari e le date selezionati. Controlla la selezione prima dell’invio.",
         })[getActiveLanguage()]}</small>}
         <div className="event-staff-email-recipients">{shown.map((person) => <label key={person.id}>
           <input type="checkbox" checked={selected.includes(person.id)} disabled={personIds.length >= maxStaffRecipients && !selected.includes(person.id)}

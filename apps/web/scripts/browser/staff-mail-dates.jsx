@@ -42,13 +42,26 @@ async function check() {
   const search = document.querySelector('input[type="search"]');
   const actions = () => [...document.querySelectorAll(".event-staff-email-coverage > ul > li")].map(row => row.querySelectorAll("button"));
   if (!actions()[1][0].textContent.includes("(2)")) throw Error("Count people once across roles");
+  const serviceFilter = document.querySelector(".staff-mail-service-filter");
+  const selectService = async id => {
+    serviceFilter.value = id;
+    serviceFilter.dispatchEvent(new Event("change", {bubbles:true}));
+    await tick();
+  };
+  await selectService("First");
+  if (document.querySelectorAll(".event-staff-email-recipients input").length !== 1 ||
+      document.querySelector(".event-staff-email-recipients").textContent.includes("Pat")) throw Error("Wrong service recipients");
+  await selectService("Second");
   input(search, "Pat");
   await tick();
   document.querySelector(".event-staff-email-recipients input").click();
   await tick();
-  input(search, "Video");
+  input(search, "Lee");
   await tick();
   button("Select matching dates only").click();
+  await tick();
+  await selectService("");
+  input(search, "Video");
   await tick();
   const coverage = document.querySelector(".event-staff-email-coverage");
   coverage.open = true;
