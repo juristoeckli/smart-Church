@@ -623,6 +623,27 @@ async function check() {
   servicePicker.value="";
   servicePicker.dispatchEvent(new Event("change",{bubbles:true}));
   await waitFor(()=>document.querySelector(".personal-run-sheets li")?.textContent.includes("Cue 1"));
+  let overlapTarget;
+  const lateService = {...assignment,id:"late",eventDate:"2099-01-01",title:"Watch night",startTime:"23:40",endTime:"00:30",
+    timePlan:[{...assignment.timePlan[0],title:"Closing",startTime:"23:55",durationMinutes:15}]};
+  const earlyService = {...assignment,id:"early",eventDate:"2099-01-02",title:"Early service",startTime:"00:00",endTime:"01:00",
+    timePlan:[{title:"Private",songRestricted:true,startTime:"00:00",durationMinutes:5},
+      {...assignment.timePlan[0],title:"Welcome",startTime:"00:05",durationMinutes:5},
+      {...assignment.timePlan[0],title:"Adjacent",startTime:"00:10",durationMinutes:5}]};
+  root.render(<PersonalRunSheets key="same-day" timeZone="UTC" formatDate={date=>date} events={[earlyService,lateService]}
+    onOpen={()=>{}} onCue={(service,index)=>overlapTarget=[service.id,index]} />);
+  await waitFor(()=>document.querySelector(".personal-cue-conflict button")?.textContent.includes("Welcome"));
+  const overlapPanel=document.querySelector(".personal-run-sheets");
+  if(overlapPanel.querySelectorAll(".personal-cue-conflict").length!==2 || overlapPanel.textContent.includes("Private"))
+    throw Error("Wrong overnight cue conflicts");
+  overlapPanel.querySelector(".personal-cue-conflict button").click();
+  if(overlapTarget?.join()!=="early,1")throw Error("Lost overlapping cue index");
+  overlapPanel.querySelector(".personal-cue-overlaps").click();
+  await waitFor(()=>overlapPanel.querySelectorAll("li").length===2);
+  scheduleButton("CSV").click();
+  const overlapCsv=await blob.text();
+  if(!overlapCsv.includes("Welcome") || !overlapCsv.includes("Closing") || /Adjacent|Private/.test(overlapCsv))
+    throw Error("Incorrect overlap export");
   let chosenIndex;
   const repeated = { ...assignment, id: "repeated", timePlan: [assignment.timePlan[0],
     { ...assignment.timePlan[0], songRestricted: true }, assignment.timePlan[0]] };

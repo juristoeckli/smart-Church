@@ -113,6 +113,7 @@ export function PersonalRunSheets({ contacts = [], openPerson, events, formatDat
     en: "Show cue team", de: "Team pro Ablaufpunkt anzeigen",
     fr: "Afficher l’équipe de chaque intervention", it: "Mostra la squadra per ogni voce"
   }[getActiveLanguage()];
+  const [overlapsOnly, setOverlapsOnly] = useState(false);
   const [cueSearch, setCueSearch] = useState("");
   const [serviceId, setServiceId] = useState("");
   const [scope, setScope] = useState("");
@@ -162,18 +163,48 @@ export function PersonalRunSheets({ contacts = [], openPerson, events, formatDat
       const songDetails = song && servicePlanSongDetails(song, arrangement, version, getActiveLanguage());
       return {
         notes: item.notes?.trim(), song, songDetails, links: rehearsalLinks(song, arrangement), version: arrangement?.id ?? version,
-        index, date, event: name, time: slot ? scheduledLabel(slot) : untimed, duration: cueDuration(item, slot),
+        slot, index, date, event: name, time: slot ? scheduledLabel(slot) : untimed, duration: cueDuration(item, slot),
         title: [sections.get(item), item.title].filter(Boolean).join(" · "),
         roles: scope ? labels.get(scope)! : [...labels.values()].join(", "),
       };
     });
     return rows.length ? [{ event, date, name, rows }] : [];
   }) : [];
+  // Compare local service dates on one minute axis, including cues after midnight.
+  const intervals = available.flatMap(group => {
+    const midnight = Date.parse(group.event.eventDate + "T00:00:00Z") / 60000;
+    return group.rows.flatMap(row => row.slot && row.slot.end > row.slot.start
+      ? [{ row, group, start: midnight + row.slot.start, end: midnight + row.slot.end }] : []);
+  }).sort((a, b) => a.start - b.start);
+  type Interval = typeof intervals[number];
+  const overlaps = new Map<Interval["row"], Interval[]>();
+  function recordOverlap(source: Interval, target: Interval) {
+    const list = overlaps.get(source.row) ?? [];
+    list.push(target);
+    overlaps.set(source.row, list);
+  }
+  let active: Interval[] = [];
+  for (const current of intervals) {
+    active = active.filter(prior => prior.end > current.start);
+    for (const prior of active) {
+      if (current.group.event.id === prior.group.event.id) continue;
+      recordOverlap(current, prior);
+      recordOverlap(prior, current);
+    }
+    active.push(current);
+  }
+  const [onlyLabel, overlapLabel] = {
+    en: ["Overlapping cues only", "Overlaps with"],
+    de: ["Nur zeitgleiche Einsätze", "Überschneidung mit"],
+    fr: ["Interventions simultanées uniquement", "Chevauchement avec"],
+    it: ["Solo incarichi sovrapposti", "Si sovrappone a"]
+  }[getActiveLanguage()];
   const selected = serviceId ? available.filter(group => group.event.id === serviceId) : available;
   const normalize = (text: string) => text.normalize("NFC").toLocaleLowerCase(getActiveLanguage());
   const terms = normalize(cueSearch).split(/\s+/).filter(Boolean);
-  const groups = !terms.length ? selected : selected.flatMap(group => {
+  const groups = !terms.length && !overlapsOnly ? selected : selected.flatMap(group => {
     const rows = group.rows.filter(row => {
+      if (overlapsOnly && !overlaps.has(row)) return false;
       const text = normalize([row.date, group.event.eventDate, row.event, row.time, row.title, row.roles,
         row.songDetails, row.notes].filter(Boolean).join(" "));
       return terms.every(term => /^#\d+$/.test(term) ? term === "#" + (row.index + 1) : text.includes(term));
@@ -202,6 +233,8 @@ export function PersonalRunSheets({ contacts = [], openPerson, events, formatDat
         </option>)}
       </select>
     </label>}
+    {expanded && (overlaps.size > 0 || overlapsOnly) && <label><input type="checkbox" className="personal-cue-overlaps"
+      checked={overlapsOnly} onChange={e => setOverlapsOnly(e.target.checked)} />{onlyLabel}</label>}
     {expanded && <label>{searchLabel}
       <input type="search" className="personal-cue-search" value={cueSearch} onChange={e => setCueSearch(e.target.value)} />
       {terms.length > 0 && <span role="status">{groups.reduce((count, group) => count + group.rows.length, 0)} / {selected.reduce((count, group) => count + group.rows.length, 0)}</span>}
@@ -220,6 +253,14 @@ export function PersonalRunSheets({ contacts = [], openPerson, events, formatDat
           return <li key={row.index}>{onCue
             ? <button type="button" className="staffing-person-link" onClick={e => onCue(event, row.index, e.currentTarget)}>#{row.index + 1} · {label}</button>
             : label}
+            {overlaps.get(row)?.map(other => {
+              const text = [other.group.date, other.group.name, other.row.time, "#" + (other.row.index + 1), other.row.title].join(" · ");
+              return <div className="personal-cue-conflict" key={other.group.event.id + ":" + other.row.index}>
+                {overlapLabel} {onCue ? <button type="button" className="staffing-person-link" data-no-translate
+                  onClick={e => onCue(other.group.event, other.row.index, e.currentTarget)}>{text}</button>
+                  : <span data-no-translate>{text}</span>}
+              </div>;
+            })}
             {showTeam && event.timePlan?.[row.index] && <CueRoleAssignments item={event.timePlan[row.index]}
               positions={event.positions ?? []} contacts={contacts} openPerson={openPerson} />}
             {row.notes && <div className="personal-cue-notes" data-no-translate style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{row.notes}</div>}
