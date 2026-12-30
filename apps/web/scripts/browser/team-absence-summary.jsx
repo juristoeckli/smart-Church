@@ -410,16 +410,21 @@ async function test(){
       !document.querySelector(".team-calendar caption").textContent.includes("outside this period · 1")) throw Error("Boundary inflated totals");
   action("Absences by team · CSV").click();
   if (!(await blob.text()).includes('"Tech","1","1"')) throw Error("Boundary inflated CSV");
-  let standalone;
+  let standalone, openedConflict;
   window.fetch=async path=>{
     if(path.endsWith("/bootstrap"))return Response.json({canManage:true,absences:[]});
     if(path.includes("/role-conflicts?")) {
       standalone=new URL(path,location.href).searchParams;
-      return Response.json([]);
+      const duty={eventId:"night-id",eventDate:day,eventTitle:"Night service",role:"Monitor",category:"Audio",
+        startTime:"23:45",endTime:"00:31",personName:"Alex",contactId:"private-id",responseStatus:"accepted",
+        absenceStartsOn:"2027-02-02",absenceEndsOn:"2027-02-04",reason:"vacation",roleNumber:2,absenceId:"first-id"};
+      return Response.json(standalone.get("response")==="accepted" ? [
+        duty,{...duty,absenceId:"second-id"},{...duty,roleNumber:5}
+      ] : []);
     }
     return Response.json({error:"Unavailable"},{status:503});
   };
-  root.render(<EventAbsencesModule departmentId="site" department={{timeZone:"UTC"}} csrfToken=""/>);
+  root.render(<EventAbsencesModule onOpenEventRole={(id,slot)=>openedConflict=[id,slot]} departmentId="site" department={{timeZone:"UTC"}} csrfToken=""/>);
   await waitFor(()=>standalone && document.querySelector(".event-conflict-heading form button:enabled"));
   const conflictForm=document.querySelector(".event-conflict-heading form");
   const exactRole=conflictForm.querySelector('input[maxlength="160"]');
@@ -437,6 +442,17 @@ async function test(){
   [...document.querySelectorAll("button")].find(b=>b.textContent==="Show all roles").click();
   await waitFor(()=>!standalone.has("role") && !exactRole.value);
   if(standalone.get("response")!=="accepted")throw Error("Clearing role lost response");
+  await waitFor(()=>document.querySelector(".absence-duties-csv"));
+  const dutyList=document.querySelector(".event-conflict-table-wrap");
+  if(!dutyList.textContent.includes("23:45–00:31 (+1)"))throw Error("Missing overnight duty marker");
+  [...dutyList.querySelectorAll("button")].find(b=>b.textContent==="Monitor · #5").click();
+  if(openedConflict?.[0]!=="night-id" || openedConflict[1].roleNumber!==5 || openedConflict[1].role!=="Monitor")
+    throw Error("Incorrect repeated duty target");
+  document.querySelector(".absence-duties-csv").click();
+  const affected=await blob.text();
+  if(affected.split("\r\n").length!==3 || !affected.includes('"2","Monitor"') || !affected.includes('"5","Monitor"') ||
+      !affected.includes("23:45–00:31 (+1)") || /vacation|2027-02-04|private-id|first-id|night-id/.test(affected))
+    throw Error("Wrong absence duty export "+affected);
   root.unmount();
   document.body.textContent="PASS team absence summary";
 }

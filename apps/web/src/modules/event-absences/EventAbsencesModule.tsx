@@ -1,11 +1,12 @@
-import { getActiveLanguage, translate } from "../../i18n";
+import { getActiveLanguage } from "../../i18n";
 import { formatUserDate } from "../../date-format";
 import { absenceDay, addAbsenceDays } from "./absence-days";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AlertTriangle, CalendarDays, CalendarOff, Pencil, Plus, RotateCcw } from "lucide-react";
 import type { ModuleContext } from "../../module-registry";
 import { AbsenceDateReasonFields, absenceReasons as reasons, newAbsenceDraft, type AbsenceReason as Reason, type AbsenceRecord } from "./AbsenceDateReasonFields";
-import { DutyResponseFilter, TeamAbsenceCalendar } from "./TeamAbsenceCalendar";
+import { downloadServiceCsv } from "../../service-exports";
+import { dutyTime, DutyResponseFilter, TeamAbsenceCalendar } from "./TeamAbsenceCalendar";
 import { StaffAbsencePanel } from "./StaffAbsencePanel";
 import "./event-absences.css";
 
@@ -14,6 +15,14 @@ type ConflictPeriod = {
   absenceStartsOn: string; absenceEndsOn: string;
   absenceStartsAtUtc?: string | null; absenceEndsAtUtc?: string | null; reason: Reason | null;
 };
+
+function conflictTime(row: RoleConflict) {
+  return dutyTime(row.isAllDay ? null : row.startTime ?? null, row.endTime);
+}
+
+function conflictRole(row: RoleConflict) {
+  return row.roleNumber ? row.role + " · #" + row.roleNumber : row.role;
+}
 
 function periodLabel(period: ConflictPeriod, time: Intl.DateTimeFormat) {
   return period.absenceStartsAtUtc && period.absenceEndsAtUtc
@@ -179,6 +188,20 @@ function EventAbsencesPanel({ onOpenEventRole, absenceEvent, department, departm
   }
 
   const validConflictRange = Boolean(from && to && from <= to);
+  const pageDuties = [...new Map(conflicts.map(row => [
+    JSON.stringify([row.eventId, row.roleNumber, row.category, row.role, row.contactId]), row
+  ])).values()];
+  const exportLabel = {
+    en: "Affected duties on this page", de: "Betroffene Dienste auf dieser Seite",
+    fr: "Services concernés sur cette page", it: "Incarichi interessati in questa pagina"
+  }[getActiveLanguage()];
+  function exportPageDuties() {
+    downloadServiceCsv("absence-duties-" + from + "-to-" + to + "-page-" + page + ".csv", [
+      ["Date", "Time", "Time zone", "Event", "Location", "Room", "Position number", "Role", "Category", "Person", "Response"],
+      ...pageDuties.map(row => [row.eventDate, conflictTime(row), department.timeZone, row.eventTitle,
+        row.location ?? "", row.room ?? "", row.roleNumber ?? "", row.role, row.category ?? "", row.personName, row.responseStatus])
+    ]);
+  }
 
   return <main className="event-absences">
     <header className="event-absences-header"><div><span className="event-absences-eyebrow">VOLUNTEER AVAILABILITY</span><h1>Absences</h1><p>Record dates when you are unavailable so event managers can see role conflicts.</p></div><span className="event-absences-icon"><CalendarOff size={22} /></span></header>
@@ -262,16 +285,20 @@ function EventAbsencesPanel({ onOpenEventRole, absenceEvent, department, departm
         <datalist id="absence-role-categories">{categories.map(name => <option key={name} value={name} />)}</datalist>
         <button className="button button-secondary" type="submit" disabled={conflictsLoading && validConflictRange}>Apply filters</button>
       </form></div>
+      {validConflictRange && !conflictsLoading && !conflictsError && pageDuties.length > 0 &&
+        <button type="button" className="button button-secondary absence-duties-csv" onClick={exportPageDuties}>
+          {exportLabel} · CSV ({pageDuties.length})
+        </button>}
       {validConflictRange && conflictsError && <p className="event-absences-message is-error" role="alert">{conflictsError}</p>}
       {validConflictRange && conflictsLoading && <p role="status">Loading staffing conflicts…</p>}
       {!validConflictRange ? <p className="event-absences-empty">Choose a valid date range.</p> : conflicts.length ? <div className="event-conflict-table-wrap"><table><thead><tr><th>Date</th><th>Event</th><th>Role</th><th>Category</th><th>Person</th><th>Response</th>{calendarScope ? <th>Unavailable · Reason</th> : <><th>Unavailable</th><th>Reason</th></>}</tr></thead><tbody>{conflicts.map((conflict) => <tr key={`${conflict.eventId}:${conflict.roleNumber ?? conflict.role}:${conflict.contactId}:${conflict.absenceId}`}><td>{formatUserDate(conflict.eventDate)}
-        <div>{conflict.isAllDay ? translate("events.allDay") : [conflict.startTime, conflict.endTime].filter(Boolean).join("–")}</div>
+        <div>{conflictTime(conflict)}</div>
       </td><td>{onNavigateEntity ? <button className="button button-quiet" type="button" onClick={() => onNavigateEntity("event", conflict.eventId)}>{conflict.eventTitle}</button> : conflict.eventTitle}
         <div data-no-translate>{[conflict.location, conflict.room].filter(Boolean).join(" · ")}</div>
       </td><td>{onOpenEventRole && conflict.roleNumber ? <button type="button" className="button button-quiet"
         onClick={() => onOpenEventRole(conflict.eventId, { roleNumber: conflict.roleNumber!, role: conflict.role, contactId: conflict.contactId,
           conflict: { category: conflict.category?.trim() ?? "", response: conflict.responseStatus, eventDate: conflict.eventDate, start: conflict.startTime ?? null, end: conflict.endTime } })}>
-        <span data-no-translate>{conflict.role}</span></button> : conflict.role}</td><td>{conflict.category || "—"}</td><td>{conflict.personName}</td><td>{conflict.responseStatus}</td>{calendarScope ? <td>
+        <span data-no-translate>{conflictRole(conflict)}</span></button> : <span data-no-translate>{conflictRole(conflict)}</span>}</td><td>{conflict.category || "—"}</td><td>{conflict.personName}</td><td>{conflict.responseStatus}</td>{calendarScope ? <td>
         {(conflict.periods?.length ? conflict.periods : [conflict]).map((period, index) =>
           <div key={index}>{periodLabel(period, time)}{period.reason && <> · {reasons[period.reason]}</>}</div>)}
       </td> : <><td>{periodLabel(conflict, time)}</td><td>{conflict.reason ? reasons[conflict.reason] : "—"}</td></>}</tr>)}</tbody></table></div> : !conflictsLoading && !conflictsError && <p className="event-absences-empty">No assigned role conflicts match these filters.</p>}

@@ -273,6 +273,8 @@ For a service crossing midnight, the conflict appears under the service start da
 
 In **Assigned volunteers unavailable**, enter the complete position name under **Exact role** and choose **Apply filters**. The name ignores case and surrounding spaces. For example, Monitor matches monitor but not Monitor 2. Combine it with a role category or search term. **Duty response** switches immediately between all responses, accepted duties and pending requests. **Show all roles** clears the role while keeping the response selection.
 
+Use **Affected duties on this page** to download a staffing CSV for the current conflict page. It includes volunteer names, response, venue and numbered positions but omits absence periods, reasons and internal IDs. Multiple absence records for the same assignment produce one line per page. (+1) marks an overnight finish.
+
 ### Export duty conflicts from the absence calendar
 
 Enable duty conflicts in the team absence calendar. The summary starts with the current page. Choose **Duty conflicts across all pages** to load the full filtered result. Check the scope in the summary heading before exporting.

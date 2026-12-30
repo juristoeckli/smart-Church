@@ -20,7 +20,7 @@ type OpenRole = NonNullable<import("../../module-registry").ModuleContext["onOpe
 type Props = { onOpenEventRole?: OpenRole; initialDate?: string; eventId?: string; departmentId: string; timeZone: string; revision: number;
   onConflicts?: (from: string, to: string, category: string, person: string, eventOnly: boolean, dayKey?: string, role?: string, response?: string) => void };
 
-function dutyTime(start: string | null, end?: string | null) {
+export function dutyTime(start: string | null, end?: string | null) {
   if (!start) return translate("events.allDay");
   return end ? start + "–" + end + (end < start ? " (+1)" : "") : start;
 }
