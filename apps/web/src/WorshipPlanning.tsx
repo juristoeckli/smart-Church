@@ -116,7 +116,7 @@ function ArchivedArrangements({ song, draft, restore }: {
 }
 
 function arrangementFields(item: ArrangementDraft | undefined, song: Pick<WorshipSong, "defaultKey" | "bpm" | "timeSignature">) {
-  if (!item) return [];
+  if (!item) return ["", song.defaultKey?.trim(), song.bpm && song.bpm + " BPM", song.timeSignature?.trim(), ""];
   const bpm = item.bpm ?? song.bpm;
   const seconds = item.durationText === undefined ? item.durationSeconds : parseArrangementDuration(item.durationText);
   return [item.name.trim(), item.key?.trim() || song.defaultKey?.trim(), bpm && bpm + " BPM", item.timeSignature?.trim() || song.timeSignature?.trim(),
@@ -132,8 +132,9 @@ export function ArrangementImpact({ song, draft, events, today, plans }: {
   song?: WorshipSong; draft: SongDraft; events?: readonly ServiceEvent[]; today: string;
 }) {
   const before = song?.arrangements.find(item => item.active && item.id === song.defaultArrangementId);
-  const after = draft.arrangements.find(item => item.isDefault);
-  const changed = Boolean(after && draft.defaultArrangementChanged && (!after.id || after.id !== before?.id));
+  const after = draft.arrangements.find(item => item.isDefault) ?? draft.arrangements[0];
+  const defaultAffected = Boolean(song && (before?.id !== after?.id || (after && !after.id) ||
+    JSON.stringify(arrangementFields(before, song)) !== JSON.stringify(arrangementFields(after, draft))));
   const removed = song?.arrangements.filter(item => item.active && !draft.arrangements.some(candidate => candidate.id === item.id)) ?? [];
   const restored = song?.arrangements.filter(item => !item.active && draft.arrangements.some(candidate => candidate.id === item.id)) ?? [];
   const edits = new Map<string, ArrangementDraft>();
@@ -144,7 +145,7 @@ export function ArrangementImpact({ song, draft, events, today, plans }: {
     return true;
   }) ?? [];
   const affected = [...removed, ...restored, ...edited];
-  const active = changed || affected.length > 0;
+  const active = defaultAffected || affected.length > 0;
   const usage = useMemo(() => {
     if (!active || !events || !song) return [];
     const implicit = new Set(events.filter(event => event.timePlan?.some(item =>
@@ -166,8 +167,9 @@ export function ArrangementImpact({ song, draft, events, today, plans }: {
   const editedLabel = { en: "Edited arrangement", de: "Bearbeitetes Arrangement",
     fr: "Arrangement modifié", it: "Arrangiamento modificato" }[getActiveLanguage()];
   const changeLabel = (id: string) => edits.has(id) ? editedLabel : restored.some(item => item.id === id) ? restoredLabel : removedLabel;
-  const defaultRemoved = removed.some(item => item.id === before?.id);
-  const defaultAffected = changed || defaultRemoved || Boolean(before && edits.has(before.id));
+  const inheritedLabel = !before && !after ? {
+    en: "Song defaults", de: "Song-Standardwerte", fr: "Valeurs du chant", it: "Valori del brano"
+  }[getActiveLanguage()] : defaultLabel;
   const label = (item?: WorshipSongArrangement) => {
     const next = item && edits.get(item.id);
     return arrangementSummary(item, song) + (next ? " → " + arrangementSummary(next, draft) : "");
@@ -184,10 +186,10 @@ export function ArrangementImpact({ song, draft, events, today, plans }: {
   });
   return <aside className="arrangement-impact directory-card">
     <strong>{heading} · {events ? impacts.length : unavailable}</strong>
-    {defaultAffected && <p>{defaultLabel} · <span data-no-translate>{arrangementSummary(before, song)} → {arrangementSummary(after ?? draft.arrangements[0], draft)}</span></p>}
+    {defaultAffected && <p>{inheritedLabel} · <span data-no-translate>{arrangementSummary(before, song)} → {arrangementSummary(after, draft)}</span></p>}
     <ul>{impacts.map(({ event, implicit, impacted }) => <li key={event.id}>
       {formatUserDate(event.eventDate)} {event.startTime} · <span data-no-translate>{event.title}</span>
-      {implicit && <small> · {defaultLabel}</small>}
+      {implicit && <small> · {inheritedLabel}</small>}
       {impacted.map(item => <small key={item.id}> · {changeLabel(item.id)} · <span data-no-translate>{label(item)}</span></small>)}
     </li>)}</ul>
     {templates.length > 0 && <details open>
@@ -197,7 +199,7 @@ export function ArrangementImpact({ song, draft, events, today, plans }: {
         <ul>{template.items.map(item => <li key={item.number}>
           <span data-no-translate>#{item.number} · {item.title}</span> · {item.arrangementId
             ? <>{changeLabel(item.arrangementId)} · <span data-no-translate>{label(affected.find(candidate => candidate.id === item.arrangementId))}</span></>
-            : defaultLabel}
+            : inheritedLabel}
         </li>)}</ul>
       </div>)}
     </details>}

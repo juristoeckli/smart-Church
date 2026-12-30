@@ -100,6 +100,27 @@ async function check() {
       !impact.includes("Explicit") || !impact.includes("Sunday template") || !impact.includes("#2") ||
       !impact.includes("Band · C · 90 BPM · 3:01 → Band · D · 110 BPM · 6/8 · 3:15") ||
       /Protected|Unavailable|Cancelled|Historical/.test(impact)) throw Error("Bad arrangement impact " + impact);
+  const standalone = {...song,defaultKey:"C",bpm:80,timeSignature:"4/4",defaultArrangementId:null,arrangements:[]};
+  const standalonePreview = async arrangements => {
+    root.render(<ArrangementImpact today="2027-01-01" song={standalone} events={upcoming}
+      plans={[{id:"p",name:"Sunday template",active:true,items:[cue,{...cue,arrangementId:"band"}]}]}
+      draft={{...standalone,defaultKey:"G",arrangements}} />);
+    await new Promise(resolve=>setTimeout(resolve,60));
+    return document.querySelector(".arrangement-impact")?.innerText ?? "";
+  };
+  const direct = await standalonePreview([]);
+  if (!direct.includes("Song defaults · C · 80 BPM · 4/4 → G · 80 BPM · 4/4") ||
+      !direct.includes("Uses default") || !direct.includes("Sunday template") || /Explicit|#2|Unavailable/.test(direct))
+    throw Error("Incorrect direct song impact " + direct);
+  const first = await standalonePreview([{name:"First arrangement",bpm:115}]);
+  if (!first.includes("First arrangement · G · 115 BPM · 4/4") || !first.includes("Uses default"))
+    throw Error("First arrangement missing " + first);
+  root.render(<ArrangementImpact today="2027-01-01" song={{...song,defaultKey:"G",bpm:80}} events={upcoming}
+    plans={[]} draft={{defaultKey:"G",bpm:80,arrangements:[]}} />);
+  await new Promise(resolve=>setTimeout(resolve,60));
+  const removed = document.querySelector(".arrangement-impact")?.innerText ?? "";
+  if (!removed.includes("Band · C · 90 BPM · 3:01 → G · 80 BPM") || !removed.includes("Removed arrangement") ||
+      !removed.includes("Explicit") || !removed.includes("Uses default")) throw Error("Last arrangement removal " + removed);
   document.body.textContent = "PASS template arrangement";
 }
 check().catch(error => { document.body.textContent = String(error); });
