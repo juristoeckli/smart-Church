@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 
-export type SelectedCancellationEvent = { id: string; title: string; eventDate: string; startTime: string; rosterRevision?: string };
+export type SelectedCancellationEvent = { id: string; title: string; eventDate: string; startTime: string; registrationCount?: number; rosterRevision?: string };
 
 export type CancellationReview = { id: string; rosterRevision: string };
 
@@ -32,5 +32,13 @@ export async function lockSelectedCancellations(client: PoolClient, departmentId
     return !event || row.title !== event.title || row.eventDate !== event.eventDate || row.startTime !== event.startTime ||
       (event.rosterRevision !== undefined && event.rosterRevision !== row.rosterRevision);
   })) return null;
+  // Read after the event locks so registrations committed while waiting are visible.
+  if (selection.some(item => item.registrationCount !== undefined)) {
+    const registrations = await client.query<{ event_id: string; count: number }>(
+      `SELECT event_id, count(*)::int AS count FROM event_registrations
+       WHERE event_id=ANY($1::uuid[]) AND status='registered' GROUP BY event_id`, [[...expected.keys()]]);
+    const counts = new Map(registrations.rows.map(item => [item.event_id, item.count]));
+    if (selection.some(item => item.registrationCount !== (counts.get(item.id.toLowerCase()) ?? 0))) return null;
+  }
   return rows.map(row => row.id);
 }

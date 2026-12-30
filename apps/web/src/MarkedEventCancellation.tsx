@@ -11,7 +11,7 @@ const labels = {
   it: ["Annulla eventi selezionati", "Saranno annullate solo le date selezionate. Il motivo sarà incluso negli avvisi.", "Eventi importati o già annullati ignorati", "Motivo", "Conferma annullamento", "Seleziona al massimo 50 eventi idonei.", "Annullamento non riuscito. Aggiorna il calendario prima di riprovare."],
 };
 
-type Target = Pick<ServiceEvent, "id" | "title" | "eventDate" | "startTime" | "rosterRevision">;
+type Target = Pick<ServiceEvent, "id" | "title" | "eventDate" | "startTime" | "rosterRevision" | "registrationCount">;
 
 export function MarkedEventCancellation({ events, directory, swaps, visibleIds, departmentId, csrfToken, onCancelled }: {
   directory: ReadonlyMap<string, string>;
@@ -50,6 +50,14 @@ export function MarkedEventCancellation({ events, directory, swaps, visibleIds, 
   const pending = preview.length ? swaps.filter(swap => swap.status === "pending" &&
     (checked.has(swap.event_id) || checked.has(swap.target_event_id))) : [];
   const swapDates = new Set(pending.flatMap(swap => [swap.event_id, swap.target_event_id]).filter(id => checked.has(id)));
+  const [registered, omitRegistered] = {
+    en: ["Active registrations", "Uncheck dates with registrations"],
+    de: ["Aktive Anmeldungen", "Termine mit Anmeldungen abwählen"],
+    fr: ["Inscriptions actives", "Décocher les dates avec inscriptions"],
+    it: ["Iscrizioni attive", "Deseleziona date con iscrizioni"],
+  }[getActiveLanguage()];
+  const registeredDates = selected.filter(item => (item.registrationCount ?? 0) > 0);
+  const totalRegistered = registeredDates.reduce((sum, item) => sum + (item.registrationCount ?? 0), 0);
   async function submit() {
     if (busy || !reason.trim() || invalid) return;
     setBusy(true);
@@ -77,7 +85,8 @@ export function MarkedEventCancellation({ events, directory, swaps, visibleIds, 
       setError("");
       setReason("");
       setChecked(new Set(eligible.filter(item => visible.has(item.id)).map(item => item.id)));
-      setPreview(eligible.map(({ id, title, eventDate, startTime, rosterRevision }) => ({ id, title, eventDate, startTime, rosterRevision }))
+      setPreview(eligible.map(({ id, title, eventDate, startTime, rosterRevision, registrationCount }) =>
+        ({ id, title, eventDate, startTime, rosterRevision, registrationCount: registrationCount ?? 0 }))
         .sort((a, b) => a.eventDate.localeCompare(b.eventDate) || a.startTime.localeCompare(b.startTime)));
     }}>{title} ({eligible.length})</button>
     {preview.length > 0 && <dialog ref={dialog} className="modal" aria-labelledby="marked-cancel-title"
@@ -94,10 +103,18 @@ export function MarkedEventCancellation({ events, directory, swaps, visibleIds, 
           setError("");
         }} />
           <span data-no-translate>{formatUserDate(item.eventDate)} · {item.startTime} · {item.title}</span>
+          {Boolean(item.registrationCount) && <strong> · {registered} ({item.registrationCount})</strong>}
           {swapDates.has(item.id) && <strong> · {swapLabel}</strong>}
           {!visible.has(item.id) && <strong> · {outside}</strong>}
         </label>
       </li>)}</ol>
+      {registeredDates.length > 0 && <div className="cancellation-registrations">
+        <p role="status">{registered} ({totalRegistered})</p>
+        <button type="button" className="button button-secondary" disabled={busy} onClick={() => {
+          setChecked(new Set(selected.filter(item => !item.registrationCount).map(item => item.id)));
+          setError("");
+        }}>{omitRegistered} ({registeredDates.length})</button>
+      </div>}
       <CancellationImpact affected={affected} directory={directory} swaps={swaps} />
       {swapDates.size > 0 && <button type="button" className="button button-secondary" disabled={busy}
         onClick={() => { setChecked(new Set([...checked].filter(id => !swapDates.has(id)))); setError(""); }}>

@@ -273,7 +273,7 @@ async function checkSchedule() {
   await refreshSchedule(false);
   if (document.querySelector(".event-details-modal")) throw Error("Removed event retained stale staffing");
   const marked = ["a", "b", "c", "d", "outside", "imported"].map((id, i) => ({
-    ...gathering(id, id, today), rosterRevision: "100." + i, importedFrom: i === 5 ? "churchtools" : undefined,
+    ...gathering(id, id, today), rosterRevision: "100." + i, registrationCount: [2,3,0,0,20,30][i], importedFrom: i === 5 ? "churchtools" : undefined,
     positions: [{ name: "Audio", contactId: "lee", responseStatus: "accepted" },
       { name: "Declined", contactId: "pat", responseStatus: "declined" },
       { name: "", contactId: "pat" }, { name: "Vacant" }],
@@ -287,6 +287,15 @@ async function checkSchedule() {
   const impact = dialog.querySelector(".cancellation-impact");
   if (!impact.textContent.includes("Visible assignments (4) · Linked volunteers (1) · Visible pending swaps (1)") ||
       /Pat|Vacant|outside|imported/.test(impact.textContent)) throw Error("Wrong cancellation impact");
+  const registrations = dialog.querySelector(".cancellation-registrations");
+  if (!registrations.textContent.includes("Active registrations (5)") ||
+      !registrations.textContent.includes("Uncheck dates with registrations (2)")) throw Error("Incorrect registration scope");
+  flushSync(() => registrations.querySelector("button").click());
+  const checks = [...dialog.querySelectorAll("input[type=checkbox]")];
+  if (checks.map(input => Number(input.checked)).join("") !== "00110" ||
+      dialog.querySelector(".cancellation-registrations")) throw Error("Did not leave registered dates out");
+  flushSync(() => checks[0].click());
+  flushSync(() => checks[1].click());
   const omit = [...dialog.querySelectorAll("button")].find(el => el.textContent.includes("Uncheck dates with pending swaps (2)"));
   flushSync(() => omit.click());
   if (impact.querySelectorAll("li").length !== 2 || impact.textContent.includes("pending swaps") ||
@@ -305,7 +314,7 @@ async function checkSchedule() {
   }
   dialog.querySelector("form").requestSubmit();
   if (cancellation?.selectedEvents.map(item => item.id + ":" + item.rosterRevision).join() !== "b:100.1,d:100.3" ||
-      JSON.stringify(cancellation).includes("Lee")) throw Error("Incorrect cancellation snapshot");
+      cancellation.selectedEvents.map(item => item.registrationCount).join() !== "3,0" || JSON.stringify(cancellation).includes("Lee")) throw Error("Incorrect cancellation snapshot");
   root.unmount();
   document.body.textContent = "PASS schedule startup";
 }

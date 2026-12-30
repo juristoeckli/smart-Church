@@ -14,8 +14,16 @@ export async function checkSelectedCancellation(db) {
       event_date date, start_time time, source_system text, cancelled_at timestamptz, updated_at timestamptz DEFAULT now())`);
     for (const row of events) await db.query("INSERT INTO service_events VALUES ($1,$2,$3,$4,$5,NULL,NULL)",
       [row.id, department, row.title, row.eventDate, row.startTime]);
+    await db.query("CREATE TEMP TABLE event_registrations(event_id uuid, status text)");
     const lock = rows => lockSelectedCancellations(db, department, a.id, rows);
     assert.deepEqual(await lock([b,a]), [a.id,b.id].sort());
+    const counts = [{...a,registrationCount:0},{...b,registrationCount:1}];
+    await db.query("INSERT INTO event_registrations VALUES ($1,'waitlisted'),($2,'registered'),($3,'registered')",[a.id,b.id,c.id]);
+    assert.deepEqual(await lock(counts), [a.id,b.id].sort());
+    await db.query("UPDATE event_registrations SET status='registered' WHERE event_id=$1",[a.id]);
+    assert.equal(await lock(counts), null, "new registration blocks the whole selection");
+    await db.query("UPDATE event_registrations SET status='cancelled'");
+    assert.equal(await lock(counts), null, "withdrawal also requires fresh review");
     const { rows: reviewed } = await db.query(`SELECT id,title,event_date::text AS "eventDate",
       left(start_time::text,5) AS "startTime", extract(epoch FROM updated_at)::text AS "rosterRevision"
       FROM service_events WHERE id IN ($1,$2)`, [a.id,b.id]);
