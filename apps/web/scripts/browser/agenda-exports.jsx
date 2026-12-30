@@ -687,6 +687,25 @@ async function check() {
     if (!["Band version", "Key: F", "119 BPM", "7/8", "Selected arrangement unavailable"].every(value => output.split(value).length === 2)
       || /Wait for the conductor|Hidden instruction/.test(output) || output.includes("example.test") || output.includes("Hidden music")) throw Error("Wrong assignment arrangement " + output.slice(-300));
   }
+  const cueSearchInput = document.querySelector(".personal-cue-search");
+  const searchMyCues = value => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(cueSearchInput,value);
+    cueSearchInput.dispatchEvent(new Event("input",{bubbles:true}));
+  };
+  searchMyCues("CONDUCTOR 119 7/8");
+  await waitFor(()=>document.querySelectorAll(".personal-run-sheets li").length===1);
+  scheduleButton("CSV").click();
+  const foundCue = await blob.text();
+  if(!foundCue.includes("Opening hymn") || /Unresolved|conductor|Hidden instruction/.test(foundCue))throw Error("Personal search export mismatch");
+  searchMyCues("conductor unresolved");
+  await waitFor(()=>!scheduleButton("CSV"));
+  searchMyCues("#2");
+  await waitFor(()=>document.querySelector(".personal-run-sheets li")?.textContent.includes("Unresolved version"));
+  searchMyCues("Hidden instruction");
+  await waitFor(()=>!document.querySelector(".personal-run-sheets li"));
+  if(scheduleButton("CSV"))throw Error("Restricted cue searchable");
+  searchMyCues("");
+  await waitFor(()=>document.querySelectorAll(".personal-run-sheets li").length===2);
   const cueNotes = document.querySelector(".personal-run-sheets .include-cue-notes");
   if(cueNotes.checked || !document.querySelector(".personal-cue-notes")?.textContent.includes("Wait for the conductor") ||
       document.querySelector(".personal-run-sheets").textContent.includes("Hidden instruction")) throw Error("Incorrect personal cue notes");

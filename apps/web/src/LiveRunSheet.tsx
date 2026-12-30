@@ -113,6 +113,7 @@ export function PersonalRunSheets({ contacts = [], openPerson, events, formatDat
     en: "Show cue team", de: "Team pro Ablaufpunkt anzeigen",
     fr: "Afficher l’équipe de chaque intervention", it: "Mostra la squadra per ogni voce"
   }[getActiveLanguage()];
+  const [cueSearch, setCueSearch] = useState("");
   const [serviceId, setServiceId] = useState("");
   const [scope, setScope] = useState("");
   const [all, direct, empty] = {
@@ -168,7 +169,20 @@ export function PersonalRunSheets({ contacts = [], openPerson, events, formatDat
     });
     return rows.length ? [{ event, date, name, rows }] : [];
   }) : [];
-  const groups = serviceId ? available.filter(group => group.event.id === serviceId) : available;
+  const selected = serviceId ? available.filter(group => group.event.id === serviceId) : available;
+  const normalize = (text: string) => text.normalize("NFC").toLocaleLowerCase(getActiveLanguage());
+  const terms = normalize(cueSearch).split(/\s+/).filter(Boolean);
+  const groups = !terms.length ? selected : selected.flatMap(group => {
+    const rows = group.rows.filter(row => {
+      const text = normalize([row.date, group.event.eventDate, row.event, row.time, row.title, row.roles,
+        row.songDetails, row.notes].filter(Boolean).join(" "));
+      return terms.every(term => /^#\d+$/.test(term) ? term === "#" + (row.index + 1) : text.includes(term));
+    });
+    return rows.length ? [{ ...group, rows }] : [];
+  });
+  const searchLabel = {
+    en: "Search my cues", de: "Meine Einsätze durchsuchen", fr: "Rechercher mes interventions", it: "Cerca nei miei incarichi"
+  }[getActiveLanguage()];
   const allServices = { en: "All services", de: "Alle Gottesdienste", fr: "Tous les cultes", it: "Tutti i culti" }[getActiveLanguage()];
   return <details className="personal-run-sheets directory-card" onToggle={e => setExpanded(e.currentTarget.open)}>
     <summary>{title} ({matches.reduce((total, group) => total + group.items.length, 0)}) · {timeZone}</summary>
@@ -182,11 +196,15 @@ export function PersonalRunSheets({ contacts = [], openPerson, events, formatDat
     {expanded && (available.length > 1 || serviceId) && <label>{translate("events.gathering")}
       <select className="personal-service-filter" value={serviceId} onChange={e => setServiceId(e.target.value)}>
         <option value="">{allServices}</option>
-        {serviceId && !groups.length && <option value={serviceId} disabled>{empty}</option>}
+        {serviceId && !selected.length && <option value={serviceId} disabled>{empty}</option>}
         {available.map(group => <option key={group.event.id} value={group.event.id} data-no-translate>
           {group.date} · {group.name} ({group.rows.length})
         </option>)}
       </select>
+    </label>}
+    {expanded && <label>{searchLabel}
+      <input type="search" className="personal-cue-search" value={cueSearch} onChange={e => setCueSearch(e.target.value)} />
+      {terms.length > 0 && <span role="status">{groups.reduce((count, group) => count + group.rows.length, 0)} / {selected.reduce((count, group) => count + group.rows.length, 0)}</span>}
     </label>}
     {expanded && !groups.length && <p role="status">{empty}</p>}
     {groups.length > 0 && <label><input type="checkbox" className="personal-show-team" checked={showTeam}

@@ -303,6 +303,8 @@ The cancellation preview shows active registrations for each date in the chosen 
 
 In the list and month views, **Export staffing** and **Print staffing** include the position number from event details. Two Audio duties keep their original numbers even when filtering hides one of them. Event summaries without positions leave the number blank. Printed times use the department time zone. (+1) means the service ends the next day. The CSV includes the end date, end time and time zone. All-day services and services without a recorded finish leave both end fields blank.
 
+Use **Search my cues** to find assignments by service, date, exact cue number (such as **#2**), section, title, role, notes or song details. Every word must match the same cue and its service. Exports use only matching cues. Searching a note does not include it in exports.
+
 Use the service selector in personal run sheets to limit your cues and exports to one service. Times, rooms and numbered labels distinguish same-day services in the selector, headings and combined exports. Choose **All services** to clear the selection.
 
 Personal run sheets and exports show cue durations in minutes. **Shared slot** means the song is included in a scheduled block and has no separate time allocation.
