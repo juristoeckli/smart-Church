@@ -468,6 +468,14 @@ async function test() {
       attendanceWrites[1].adults !== 47) throw Error("Retry used stale counts");
   window.fetch = savedFetch;
   const vacancyModes = await waitFor(() => document.querySelectorAll(".event-toolbar-main .event-duty-quick-filters button")[2]);
+  document.querySelectorAll(".event-toolbar-main .event-duty-quick-filters button")[1].click();
+  await waitFor(() => mySongs()?.textContent.includes("Filled × 2"));
+  document.querySelector(".personal-duty-vacancies").click();
+  await waitFor(() => document.querySelectorAll(".event-clickable-row .event-name-trigger").length === 1);
+  if (!mySongs()?.textContent.includes("Gathering × 2") || mySongs().textContent.includes("Filled"))
+    throw Error("My songs ignored the vacancy filter");
+  document.querySelector(".personal-duty-vacancies").click();
+  await waitFor(() => mySongs()?.textContent.includes("Filled × 2"));
   vacancyModes.click();
   const visibleDuties = () => [...document.querySelectorAll(".event-clickable-row .event-name-trigger")].map(row => row.textContent);
   await waitFor(() => visibleDuties().length === 3);

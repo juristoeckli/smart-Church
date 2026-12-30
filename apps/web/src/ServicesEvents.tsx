@@ -2261,7 +2261,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   const ownDutyRows = (scheduleView === "list" || scheduleView === "month") && showMyDuties && !isLoading && !loadError && eventsDepartmentId === departmentId
     ? buildOwnDutyRows(scheduleView === "month" ? calendarEvents : dutyRosterEvents, dutyPositionMatches, showMyRequests, eventTimeLabel, !showMyConfirmed)
     : [];
-  const songScope = conflictMode ? calendarEvents : showMyConfirmed || showMyRequests || activeRole || roleCategoryFilter ? dutyRosterEvents : matchingResponsibleEvents;
+  const songScope = conflictMode ? calendarEvents : vacancyFilter || showMyConfirmed || showMyRequests || activeRole || roleCategoryFilter ? dutyRosterEvents : matchingResponsibleEvents;
   const personalSongs = showMyDuties && !isLoading && !loadError && eventsDepartmentId === departmentId && <MarkedServiceSongs noteView={noteView} contacts={contacts} openPerson={onOpenStaffProfile} departmentId={departmentId}
     personal={{ matches: dutyPositionMatches, pending: showMyRequests, confirmed: showMyConfirmed }}
     events={songScope.filter(event => !event.cancelledAt && (scheduleView !== "month" || event.eventDate.startsWith(calendarMonth)))}
