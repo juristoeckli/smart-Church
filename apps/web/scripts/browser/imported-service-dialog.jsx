@@ -1,6 +1,7 @@
 import React from "react";
 import "./text-download.mjs";
 import { createRoot } from "react-dom/client";
+import { StaffingFilterPresets } from "../../src/StaffingFilterPresets";
 import { ServicesEvents } from "../../src/ServicesEvents";
 
 const event = {
@@ -687,6 +688,30 @@ async function check() {
   const scope = recipients.closest(".event-staff-email-recipients").innerText;
   if (!scope.includes("Band") || /Audio|Video|Setup/.test(scope) || writes !== priorWrites)
     throw Error("Reminder selection expanded or sent " + scope);
+  let appliedPreset;
+  const presetKey = "test-preacher-" + Date.now();
+  const showFilter = today => root.render(<StaffingFilterPresets key={today} storageKey={presetKey} today={today}
+    current={{ period:"range", from:today, to:today, role:"", category:"", responsible:"", status:"",
+      staffing:"pendingPreacher", showHidden:false }} available={()=>true} apply={row=>{ appliedPreset=row; }} />);
+  showFilter("2026-12-31");
+  await tick();
+  const savedFilters = document.querySelector(".event-staffing-presets");
+  savedFilters.open = true;
+  const period = savedFilters.querySelector("select");
+  period.value = "sunday";
+  period.dispatchEvent(new Event("change",{bubbles:true}));
+  const presetName = savedFilters.querySelector("input");
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(presetName,"Preaching");
+  presetName.dispatchEvent(new Event("input",{bubbles:true}));
+  await tick();
+  savedFilters.querySelector("form button").click();
+  await waitFor(()=>savedFilters.textContent.includes("2027-01-03"));
+  showFilter("2027-01-04");
+  await tick();
+  document.querySelector(".event-staffing-presets strong ~ button").click();
+  if (appliedPreset?.staffing !== "pendingPreacher" || appliedPreset.from !== "2027-01-10" || appliedPreset.to !== appliedPreset.from)
+    throw Error("Saved pending preacher filter did not roll forward");
+  localStorage.removeItem(presetKey);
   document.body.textContent = "PASS imported service dialog";
 }
 check().catch(error => { document.body.textContent = String(error); });

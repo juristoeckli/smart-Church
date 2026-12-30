@@ -1,9 +1,10 @@
 import { useState } from "react";
+import { planningPeriods, planningPeriodLabels } from "./EventDateRangeControls";
 import { schedulePeriod } from "./event-date-range";
 import { getActiveLanguage } from "./i18n";
 import { isChurchToolsRosterFilter, type ChurchToolsRosterFilter, rosterReadiness, type RosterReadiness, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 
-const periods = ["fixed", "week", "month", "nextMonth"] as const;
+const periods = ["fixed", "week", "month", "nextMonth", ...planningPeriods] as const;
 type Period = typeof periods[number];
 const periodLabels = {
   en: ["Save dates as", "Fixed dates", "This week", "This month", "Next month"],
@@ -56,7 +57,7 @@ export function StaffingFilterPresets({ storageKey, current, available, apply, t
   const [rows, setRows] = useState(() => read(storageKey));
   const [name, setName] = useState("");
   const [error, setError] = useState("");
-  const [periodLabel, ...options] = periodLabels[getActiveLanguage()];
+  const [periodLabel, ...options] = [...periodLabels[getActiveLanguage()], ...planningPeriodLabels()];
   const [relative, setRelative] = useState<Period>("fixed");
   const draft = { ...current, name: name.trim(), relative: current.period === "range" ? relative : "fixed" as const };
   const resolve = (row: Saved) => row.period === "range" && row.relative && row.relative !== "fixed"

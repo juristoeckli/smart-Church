@@ -20,6 +20,8 @@ With staff email access, check the pending local positions you want to follow up
 
 ## Find missing teams in imported services
 
+In **Date range**, choose **Upcoming Sunday** (including today if it is Sunday), **Next week** (Monday through Sunday) or **Next 28 days** (including today). In **Saved staffing filters**, select the same option under **Save dates as** to recalculate the dates each time you apply the filter. **Fixed dates** keeps the original dates.
+
 Choose **ChurchTools pastor awaiting confirmation** or **ChurchTools preacher awaiting confirmation** to follow up on one duty independently. A confirmed preacher does not clear a pending pastor request, and vice versa. Each filter requires a visible pending request and no visible confirmation for that duty. The combined team review still treats either confirmation as coverage.
 
 Use the separate ChurchTools filters for services without a visible pastor or without a visible preacher to check each duty independently. The combined filter finds services where neither is visible. Open the review for an individual team to narrow the results by reason, mark matching services or export the filtered review without volunteer names. Select a numbered role in the review to open that duty. A reason filter limits the shortcuts and the CSV to the matching reasons and numbered positions. Combined duties appear once in the matching positions column. Services with no matching position still open from the event title. Numbered preaching roles and bilingual titles such as **Predigt / Sermon #2** count. Hidden and declined assignments do not count.

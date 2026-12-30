@@ -8,6 +8,16 @@ const labels = {
   it: ["Periodo", "Dal", "Al", "Questa settimana", "Questo mese", "Mese prossimo", "La data finale non può precedere quella iniziale."],
 };
 
+export const planningPeriods = ["sunday", "nextWeek", "next28"] as const;
+export function planningPeriodLabels() {
+  return {
+    en: ["Upcoming Sunday", "Next week", "Next 28 days"],
+    de: ["Kommender Sonntag", "Nächste Woche", "Nächste 28 Tage"],
+    fr: ["Dimanche à venir", "Semaine prochaine", "28 prochains jours"],
+    it: ["Domenica in arrivo", "Prossima settimana", "Prossimi 28 giorni"],
+  }[getActiveLanguage()];
+}
+
 export const rangeLabel = () => labels[getActiveLanguage()][0];
 
 export function EventDateRangeControls({ today, range, onChange }: {
@@ -23,6 +33,8 @@ export function EventDateRangeControls({ today, range, onChange }: {
     {(["week", "month", "nextMonth"] as const).map((period, i) =>
       <button type="button" className="button button-secondary" key={period}
         onClick={() => onChange(schedulePeriod(today, period))}>{t[i + 3]}</button>)}
+    {planningPeriods.map((period, i) => <button type="button" className="button button-secondary" key={period}
+      onClick={() => onChange(schedulePeriod(today, period))}>{planningPeriodLabels()[i]}</button>)}
     {invalid && <span role="alert">{t[6]}</span>}
   </div>;
 }

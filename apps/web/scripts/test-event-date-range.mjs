@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { schedulePeriod, withinScheduleRange } from "../src/event-date-range.ts";
 
+assert.deepEqual(schedulePeriod("2027-01-03", "sunday"), { from:"2027-01-03", to:"2027-01-03" });
+assert.deepEqual(schedulePeriod("2026-12-31", "sunday"), { from:"2027-01-03", to:"2027-01-03" });
 for (const [today, period, from, to] of [
+  ["2027-01-03", "nextWeek", "2027-01-04", "2027-01-10"],
+  ["2026-12-28", "nextWeek", "2027-01-04", "2027-01-10"],
+  ["2028-02-28", "next28", "2028-02-28", "2028-03-26"],
   ["2027-01-03", "week", "2026-12-28", "2027-01-03"],
   ["2026-03-29", "week", "2026-03-23", "2026-03-29"],
   ["2028-03-31", "previousMonth", "2028-02-01", "2028-02-29"],
