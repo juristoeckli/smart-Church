@@ -1201,9 +1201,41 @@ async function list(base: string, token: string, endpoint: string) {
 }
 async function listComplete(base: string, token: string, endpoint: string) {
   const items: JsonObject[] = [];
+  const staffingCatalog = endpoint === "services" || endpoint === "servicegroups";
+  const seen = new Set<string>();
+  let expected: number | undefined;
+  let pages: number | undefined;
   for (let page = 1; page <= 100; page += 1) {
     const payload = await get(base, token, endpoint + (endpoint.includes("?") ? "&" : "?") + "limit=200&page=" + page);
-    const entries = rows(payload); items.push(...entries);
+    const entries = rows(payload);
+    if (staffingCatalog) {
+      // ChurchTools can cap the requested limit and report only a total and page size.
+      const paging = payload.meta?.pagination ?? payload.data?.meta?.pagination ?? payload.meta ?? {};
+      const total = paging.total ?? paging.totalCount ?? paging.total_count;
+      const size = Number(paging.perPage ?? paging.per_page ?? paging.limit);
+      const lastPage = paging.lastPage ?? paging.last_page ?? paging.totalPages ?? paging.total_pages;
+      if (Number(paging.currentPage ?? paging.current_page ?? page) !== page) return { items, complete: false };
+      if (total != null) {
+        const count = Number(total);
+        if (!Number.isSafeInteger(count) || count < 0 || (expected !== undefined && expected !== count)) return { items, complete: false };
+        expected = count;
+      }
+      if (lastPage != null) {
+        const last = Number(lastPage) === 0 && !expected ? 1 : Number(lastPage);
+        if (!Number.isSafeInteger(last) || last < page || (pages !== undefined && pages !== last)) return { items, complete: false };
+        pages = last;
+      }
+      const ids = entries.map(idOf).filter(Boolean);
+      if (ids.some(id => seen.has(id))) return { items, complete: false };
+      for (const id of ids) seen.add(id);
+      items.push(...entries);
+      const done = pages !== undefined ? page === pages : expected !== undefined
+        ? items.length >= expected : entries.length < (Number.isSafeInteger(size) && size > 0 ? size : 200);
+      if (done) return { items, complete: expected === undefined || items.length === expected };
+      if (!entries.length) return { items, complete: false };
+      continue;
+    }
+    items.push(...entries);
     const meta = payload.meta?.pagination ?? payload.meta ?? payload.data?.meta?.pagination ?? {};
     const last = Number(meta.lastPage ?? meta.last_page ?? meta.totalPages ?? 0);
     if (last > 0 ? page >= last : entries.length < 200) return { items, complete: true };
@@ -1360,8 +1392,9 @@ async function churchToolsEventRoles(config: Settings, token: string, events: Js
     throw new ChurchToolsStaffingCatalogError("ChurchTools returned too many service definitions to resolve event assignments.");
   }
   let limited = !catalog.complete;
+  const catalogRoles = catalog.items.map(staffingFields);
   const groupId = (role: JsonObject) => String(role.serviceGroupId ?? role.serviceGroup?.id ?? "");
-  if (requestedGroups.size || catalog.items.some(role => groupId(role) && !firstText(role.serviceGroupName, role.serviceGroup?.name))) {
+  if (requestedGroups.size || catalogRoles.some(role => groupId(role) && !inlineServiceCategory(role))) {
     try {
       const result = await listComplete(config.instance_url, token, "servicegroups");
       limited ||= !result.complete;
@@ -1377,10 +1410,10 @@ async function churchToolsEventRoles(config: Settings, token: string, events: Js
       limited = true;
     }
   }
-  const roles = new Map(catalog.items.flatMap(role => {
+  const roles = new Map(catalogRoles.flatMap(role => {
     const id = idOf(role);
     const name = firstText(role.name, role.title);
-    const category = firstText(role.serviceGroupName, role.serviceGroup?.name, groups.get(groupId(role)));
+    const category = firstText(inlineServiceCategory(role), groups.get(groupId(role)));
     return id && name ? [[id, { name, ...(category ? { category } : {}) }] as const] : [];
   }));
   // Missing individual references differ from a truncated catalog. Only the affected
@@ -1436,7 +1469,8 @@ async function readChurchToolsStaffingMappingCatalog(config: Settings, token: st
   const services = await listComplete(config.instance_url, token, "services");
   if (!services.complete) return null;
   const groups = new Map<string, string>();
-  if (services.items.some(role => (role.serviceGroupId ?? role.serviceGroup?.id) && !firstText(role.serviceGroupName, role.serviceGroup?.name))) {
+  const catalogRoles = services.items.map(staffingFields);
+  if (catalogRoles.some(role => staffingGroupId(role) && !inlineServiceCategory(role))) {
     try {
       const result = await listComplete(config.instance_url, token, "servicegroups");
       if (result.complete) for (const row of result.items) {
@@ -1450,12 +1484,12 @@ async function readChurchToolsStaffingMappingCatalog(config: Settings, token: st
   }
   const ids = new Set<string>();
   const roles = [];
-  for (const row of services.items) {
+  for (const row of catalogRoles) {
     const sourceServiceId = verifiedChurchToolsServiceId(row.id);
     const name = firstText(row.name, row.title);
     if (!sourceServiceId || !name || ids.has(sourceServiceId)) return null;
     ids.add(sourceServiceId);
-    const category = firstText(row.serviceGroupName, row.serviceGroup?.name, groups.get(String(row.serviceGroupId ?? row.serviceGroup?.id)));
+    const category = firstText(inlineServiceCategory(row), groups.get(staffingGroupId(row)));
     roles.push({ sourceServiceId, name: name.slice(0, 160), ...(category ? { category: category.slice(0, 80) } : {}) });
   }
   return roles;

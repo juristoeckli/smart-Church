@@ -910,6 +910,35 @@ try {
   assert.deepEqual(await roster(newId), []);
   assert.equal((await settings()).emptyRosterConflicts, 0);
   console.log("PASS direct withdrawals, restoration and confirmed empty staffing");
+  fresh.eventServices = currentRoles;
+  const catalogPages = [];
+  let repeatPage = false;
+  globalThis.fetch = async url => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname !== "/api/services" && pathname !== "/api/servicegroups") return fullDirectSource(url);
+    const page = Number(searchParams.get("page"));
+    const services = pathname === "/api/services";
+    catalogPages.push([pathname, page]);
+    const source = services
+      ? [{id:2,name:"Audio"}, {id:1,name:"Pastor",service_group_id:28}]
+      : [{id:27,name:"Production"}, {id:28,name:"Programme"}];
+    const current = repeatPage ? 1 : page;
+    return Response.json({ data: [source[current - 1]], meta: { pagination: services
+      ? {currentPage:current,total:2,perPage:1} : {current_page:current,total_count:2,per_page:1} } });
+  };
+  await runRoster();
+  const pagedRoster = await roster(newId);
+  assert.deepEqual(pagedRoster.map(slot => slot.name), ["Pastor","Band"]);
+  assert.equal(pagedRoster[0].category, "Programme");
+  assert.equal(pagedRoster[0].contactId, recoveredContact);
+  for (const path of ["/api/services","/api/servicegroups"]) {
+    assert.ok(catalogPages.some(([endpoint,page]) => endpoint === path && page === 2));
+  }
+  repeatPage = true;
+  const repeated = await app.inject({method:"POST",url:"/api/modules/sync/churchtools/run",headers:{admin:"yes",csrf:"yes"}});
+  assert.ok(repeated.statusCode >= 400, repeated.body);
+  assert.deepEqual(await roster(newId), pagedRoster);
+  console.log("PASS later service and group catalog pages, repeated-page protection");
   console.log("PASS concealed pastor cleared during incomplete sync without changing Band");
   console.log("PASS partial roster cancellation, restoration, local override and idempotent audit");
   console.log("PASS contradictory roster retry, preservation, independent event progress and genuine empty roster");
